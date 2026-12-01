@@ -172,10 +172,14 @@ describe("file history storage", () => {
     const path = await directory();
     await writeFile(join(path, bodyName("unindexed")), `${JSON.stringify(turn("kept"))}\n`);
     const legacy = new Memento();
-    const store = await openFileHistoryStore(path, legacy);
-    expect((await store.sessions()).map((value) => value.id)).toEqual(["unindexed"]);
-    await store.remove("unindexed");
-    expect(await (await openFileHistoryStore(path, legacy)).sessions()).toEqual([]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = await openFileHistoryStore(path, legacy);
+      expect((await store.sessions()).map((value) => value.id)).toEqual(["unindexed"]);
+      expect(warn).toHaveBeenCalledWith("Dext rebuilt the conversation index from 1 conversation body file(s).");
+      await store.remove("unindexed");
+      expect(await (await openFileHistoryStore(path, legacy)).sessions()).toEqual([]);
+    } finally { warn.mockRestore(); }
   });
 
   it("rebuilds a corrupted index from the conversation bodies", async () => {
