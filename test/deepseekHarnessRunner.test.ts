@@ -139,6 +139,28 @@ describe("Harness runner", { timeout: 15000 }, () => {
     await value.dispose();
     await discovery;
   });
+  it("closes the old connection and creates a new provider session after ending a conversation", async () => {
+    const transports: DeepSeekHarnessTransport[] = [];
+    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) => {
+      const transport = new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client);
+      transports.push(transport);
+      return transport;
+    }, async () => undefined);
+    runners.push(value);
+    const onAgentSessionId = vi.fn<(provider: string, sessionId: string) => void>();
+    const initial = { ...request("first"), metadata: { agentSessionId: "conversation", onAgentSessionId } };
+    expect(await value.runConversation(initial)).toBe("first");
+    expect(onAgentSessionId).toHaveBeenCalledExactlyOnceWith("deepseek-harness", expect.any(String));
+    const originalSession = onAgentSessionId.mock.calls[0]![1];
+
+    value.endSession("conversation");
+    await transports[0]!.connection.closed;
+    expect(transports[0]!.alive).toBe(false);
+
+    expect(await value.runConversation({ ...initial, input: "second" })).toBe("second");
+    expect(onAgentSessionId).toHaveBeenCalledTimes(2);
+    expect(onAgentSessionId.mock.lastCall![1]).not.toBe(originalSession);
+  });
   it("streams ACP plan snapshots without marking unfinished work completed at the end of a turn", async () => {
     const events: AgentStreamEvent[] = [];
     await runner().runConversation({ ...request("todo"), onEvent: (event) => events.push(event) });
