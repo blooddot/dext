@@ -9,6 +9,7 @@ export interface WorktreeRemoval {
   readonly branchRef?: string;
   readonly head?: string;
   readonly targetRef?: string;
+  readonly deliveryWarning?: "pending" | "target-unavailable";
 }
 
 export interface WorktreeBranchDeletion {
@@ -31,25 +32,25 @@ export async function worktreeRemoval(
   if (changes.length) throw new Error(`Worktree "${identity.root}" contains local changes.`);
   await authorize();
   const { branchRef, head } = registration;
-  const branches = await localMergeBranches(live);
   if (registration.detached && head) {
     const refs = await runWorktreeGit(live.root, ["for-each-ref", `--contains=${head}`, "--format=%(refname)", "refs/heads"]);
     if (!refs.trim()) throw new Error("The detached HEAD is not protected by any local branch.");
   }
+  let deliveryWarning: WorktreeRemoval["deliveryWarning"];
   if (targetRef && head) {
-    const target = branches.find((branch) => branch.ref === targetRef);
-    if (!target || !await gitCommitIncluded(live.root, head, target.head)) {
-      throw new Error(`The worktree still has commits pending delivery to ${targetRef}.`);
-    }
+    const target = (await localMergeBranches(live)).find((branch) => branch.ref === targetRef);
+    if (!target) deliveryWarning = "target-unavailable";
+    else if (!await gitCommitIncluded(live.root, head, target.head)) deliveryWarning = "pending";
   }
-  return { identity: state.identity, ...(branchRef ? { branchRef } : {}), ...(head ? { head } : {}), ...(targetRef ? { targetRef } : {}) };
+  return { identity: state.identity, ...(branchRef ? { branchRef } : {}), ...(head ? { head } : {}),
+    ...(targetRef ? { targetRef } : {}), ...(deliveryWarning ? { deliveryWarning } : {}) };
 }
 
 export async function removeGitWorktree(
   anchor: GitWorktreeIdentity, expected: WorktreeRemoval, authorize: () => Promise<void>
 ): Promise<void> {
   await withGitWorktreeWrite(expected.identity, async () => {
-    const current = await worktreeRemoval(anchor, expected.identity, expected.targetRef, authorize);
+    const current = await worktreeRemoval(anchor, expected.identity, undefined, authorize);
     if (expected.branchRef !== current.branchRef || expected.head !== current.head) throw new Error("The worktree changed after review. Confirm removal again.");
     await authorize();
     await runWorktreeGit(anchor.root, ["worktree", "remove", "--", current.identity.root]);

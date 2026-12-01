@@ -113,7 +113,7 @@ describe("Git status within a worktree", () => {
 });
 
 describe("protected worktree cleanup", () => {
-  it("blocks dirty, locked, in-use and undelivered worktrees and separates directory removal from branch deletion", async () => {
+  it("protects dirty, locked, and in-use worktrees and preserves undelivered commits on removal", async () => {
     const root = join(repo.directory, "task");
     const anchor = await identifyGitWorktree(repo.root);
     await repo.git("worktree", "add", "-b", "task", root, repo.head);
@@ -128,13 +128,19 @@ describe("protected worktree cleanup", () => {
     await repo.git("worktree", "lock", "--", root);
     await expect(worktreeRemoval(anchor, identity, targetRef, canWrite)).rejects.toThrow("locked by Git");
     await repo.git("worktree", "unlock", "--", root);
-    await expect(worktreeRemoval(anchor, identity, targetRef, canWrite)).rejects.toThrow("commits pending delivery");
     await expect(worktreeBranchDeletion(anchor, "refs/heads/task", targetRef)).rejects.toThrow("still checked out");
-    await repo.git("merge", "--ff-only", "task");
+    const taskHead = (await repo.git("rev-parse", "refs/heads/task")).trim();
     const removal = await worktreeRemoval(anchor, identity, targetRef, canWrite);
+    expect(removal).toMatchObject({ branchRef: "refs/heads/task", head: taskHead, deliveryWarning: "pending" });
+
     await removeGitWorktree(anchor, removal, canWrite);
+
     await expect(revalidateGitWorktree(identity)).rejects.toThrow();
-    expect(await repo.git("branch", "--list", "task")).toContain("task");
+    expect((await repo.git("rev-parse", "refs/heads/task")).trim()).toBe(taskHead);
+    expect((await repo.git("rev-parse", targetRef)).trim()).toBe(repo.head);
+    await expect(worktreeBranchDeletion(anchor, "refs/heads/task", targetRef)).rejects.toThrow("does not contain the branch's current commit");
+
+    await repo.git("merge", "--ff-only", "task");
     const deletion = await worktreeBranchDeletion(anchor, "refs/heads/task", targetRef);
     await writeFile(join(repo.root, "tracked.txt"), "target moved\n");
     await repo.git("commit", "-am", "target moved");

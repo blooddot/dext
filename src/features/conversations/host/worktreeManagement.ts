@@ -108,8 +108,7 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
         const removalBlocked = !relative(identity.gitDir, identity.commonDir) ? "The main worktree cannot be removed."
           : registration.locked !== undefined ? "The worktree is locked by Git."
             : state.operations.length ? "The worktree has a Git operation in progress."
-              : state.changes.length ? "The worktree contains local changes."
-                : delivery?.startsWith("Pending delivery") ? delivery : undefined;
+              : state.changes.length ? "The worktree contains local changes." : undefined;
         if (removalBlocked) row.removalBlocked = removalBlocked;
         else {
           try { await this.host.authorizeRemoval(identity); } catch (error) { row.removalBlocked = error instanceof Error ? error.message : String(error); }
@@ -330,8 +329,17 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
       ?? [...this.host.journal.entries(identity.commonDir)].reverse().find(({ intent }) => sameIdentity(intent.task.identity, identity))?.intent.target.ref;
     const authorize = () => this.host.authorizeRemoval(identity);
     const reviewed = await worktreeRemoval(page.anchor.identity, identity, target, authorize);
+    const branch = reviewed.branchRef?.slice("refs/heads/".length);
+    const targetBranch = reviewed.targetRef?.slice("refs/heads/".length);
+    const details = [
+      `The working directory "${identity.root}" will be permanently removed.`,
+      ...(branch && reviewed.head ? [`The local branch "${branch}" and its commits will be kept.`]
+        : reviewed.head ? ["A local branch will retain the checked-out commit."] : []),
+      ...(reviewed.deliveryWarning === "pending" ? [`There are commits pending delivery to "${targetBranch}".`]
+        : reviewed.deliveryWarning === "target-unavailable" ? [`The delivery target "${targetBranch}" is unavailable.`] : [])
+    ];
     const confirmed = await vscode.window.showWarningMessage("Remove Worktree?", {
-      modal: true, detail: `${identity.root}\n${reviewed.branchRef ?? "Detached HEAD"}`
+      modal: true, detail: details.join("\n\n")
     }, "Remove Worktree");
     if (confirmed !== "Remove Worktree" || this.pages.get(key) !== page || !this.editors.has(key)) return;
     await this.refreshAfterWrite(key, page, async () => {

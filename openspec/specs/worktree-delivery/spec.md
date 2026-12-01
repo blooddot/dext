@@ -157,17 +157,18 @@ Agent SHALL 返回结构化修复补丁。宿主 MUST 以任务 worktree、当�
 
 ### Requirement: 关闭会话、移除目录和删除分支独立执行
 
-关闭 Tab SHALL 保留 worktree。Remove Worktree 与 Delete Branch SHALL 独立确认和执行。宿主 MUST 保护正在使用、存在未提交改动或合并尚未完成的目录，并给出具体受阻原因。
+关闭 Tab SHALL 保留 worktree。Remove Worktree 与 Delete Branch SHALL 独立确认和执行。Remove Worktree 确认框 SHALL 说明要移除的目录以及保留的分支和提交。宿主 MUST 保护正在使用、存在未提交改动或正进行 Git 操作的目录，并给出具体受阻原因。
 
 #### Scenario: 安全移除并保留分支和历史
 
-- **WHEN** 用户关闭不再使用的任务 Tab，任务 worktree 干净且交付已完成，并确认 Remove Worktree
+- **WHEN** 用户关闭不再使用的任务 Tab，任务 worktree 干净，并确认 Remove Worktree
 - **THEN** Git 移除该 worktree，分支与历史记录保留
+- **AND** 已知目标分支仍缺少任务提交时，确认框说明待交付状态，用户确认后仍可移除目录
 - **AND** 重新打开原会话时可查看历史，继续执行显示目录已移除
 
 #### Scenario: 移除受阻
 
-- **WHEN** 目录被打开的会话或运行任务使用、是当前窗口目录、含改动、被 Git 锁定、正进行 Git 操作，或已知选定目标仍缺少任务提交
+- **WHEN** 目录被打开的会话或运行任务使用、是当前窗口目录、含改动、被 Git 锁定、正进行 Git 操作，或分离 HEAD 的提交缺少本地分支保护
 - **THEN** 管理页显示具体原因，目录和分支保持原样
 
 #### Scenario: 显式删除已交付分支
