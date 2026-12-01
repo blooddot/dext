@@ -27,7 +27,9 @@ export class DextHistoryPanel implements vscode.Disposable {
     private readonly preferences: ConversationPreferences,
     private readonly storage: DextStorage,
     /** Absent in host tests that do not render the appearance menu. */
-    private readonly appearance?: DextAppearanceController
+    private readonly appearance?: DextAppearanceController,
+    private readonly openReference: (reference: string, sessionId?: string, turnId?: string) => Promise<void> = (reference) =>
+      openDextFileReference(reference, this.storage)
   ) {}
 
   showInActiveEditor(): Promise<void> {
@@ -79,7 +81,8 @@ export class DextHistoryPanel implements vscode.Disposable {
         });
       }
       if (message.type === "openFileReference" && typeof message.reference === "string") {
-        void openDextFileReference(message.reference, this.storage);
+        void this.openReference(message.reference, message.sessionId, message.turnId).catch((error: unknown) =>
+          vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)));
       }
       if (message.type === "historyCommand"
         && typeof message.command === "string"
@@ -316,7 +319,8 @@ export class DextHistoryPanel implements vscode.Disposable {
       if (reference) {
         event.preventDefault();
         event.stopPropagation();
-        vscode.postMessage({ type: 'openFileReference', reference: reference.dataset.openFileReference || '' });
+        const turn = reference.closest('[data-session-id][data-turn-id]');
+        vscode.postMessage({ type: 'openFileReference', reference: reference.dataset.openFileReference || '', sessionId: turn?.dataset.sessionId, turnId: turn?.dataset.turnId });
         return;
       }
       const historyAction = target?.closest('[data-history-command]');

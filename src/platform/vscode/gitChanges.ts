@@ -1,3 +1,7 @@
+import { lstat, readFile, readlink } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
+import { gitWorktreeFile, readGitWorktree } from "../node/worktreeGit.js";
+import { worktreeRoot, type WorktreeExecutionScope } from "../../shared/contracts/worktree.js";
 import * as vscode from "vscode";
 
 /** The slice of the built-in Git extension API this feature needs, taken from
@@ -33,8 +37,12 @@ interface FileStamp {
   key: string;
 }
 
-async function fileStamp(uri: vscode.Uri): Promise<FileStamp | undefined> {
+async function fileStamp(uri: vscode.Uri, worktree?: WorktreeExecutionScope): Promise<FileStamp | undefined> {
   try {
+    if (worktree) {
+      const stat = await lstat(uri.fsPath);
+      return { mtime: stat.mtimeMs, key: `${stat.mtimeMs}:${stat.size}` };
+    }
     const stat = await vscode.workspace.fs.stat(uri);
     return { mtime: stat.mtime, key: `${stat.mtime}:${stat.size}` };
   } catch {
@@ -42,28 +50,82 @@ async function fileStamp(uri: vscode.Uri): Promise<FileStamp | undefined> {
   }
 }
 
+/** Snapshot Git's link text even when the target cannot be opened. */
+export async function readWorktreeSnapshot(path: string): Promise<{ bytes: Uint8Array; isSymbolicLink: boolean } | undefined> {
+  try {
+    const stat = await lstat(path);
+    const isSymbolicLink = stat.isSymbolicLink();
+    const bytes = isSymbolicLink ? await readlink(path, { encoding: "buffer" }) : await readFile(path);
+    return { bytes, isSymbolicLink };
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 /** Every path Git reports as dirty, worktree and index. The paths are
  * workspace-relative — with the folder name only in a multi-root workspace,
  * the form `contextHost.workspaceFileUri` resolves back to a file. */
-async function dirtyPaths(): Promise<{ path: string; uri: vscode.Uri }[] | undefined> {
+interface DirtyFile {
+  path: string;
+  uri: vscode.Uri;
+  deleted?: boolean;
+}
+
+async function dirtyPaths(worktree?: WorktreeExecutionScope, includeRenameSources = false): Promise<{ files: DirtyFile[]; head?: string | undefined } | undefined> {
+  if (worktree) {
+    try {
+      const { identity, changes, registration } = await readGitWorktree(worktree.identity);
+      const paths = changes.flatMap((change) => {
+        const current = { path: change.path, deleted: change.index === "D" || change.worktree === "D" };
+        return includeRenameSources && change.originalPath
+          ? [current, { path: change.originalPath, deleted: true }]
+          : [current];
+      });
+      const resolved = await Promise.all(paths.map(async (change) => {
+        const path = relative(worktreeRoot(worktree), join(identity.root, ...change.path.split("/"))).replaceAll("\\", "/");
+        try {
+          const uri = vscode.Uri.file(await gitWorktreeFile({ ...identity, root: worktreeRoot(worktree) }, path));
+          return { path, uri, deleted: change.deleted };
+        } catch { return undefined; }
+      }));
+      return { files: resolved.filter((file) => file !== undefined), head: registration.head };
+    } catch {
+      return undefined;
+    }
+  }
   const git = await gitApi();
   if (!git?.repositories.length) return undefined;
-  return git.repositories.flatMap((repository) =>
+  return { files: git.repositories.flatMap((repository) =>
     [...repository.state.workingTreeChanges, ...repository.state.indexChanges]
-      .map((change) => ({ path: vscode.workspace.asRelativePath(change.uri), uri: change.uri })));
+      .map((change) => ({ path: vscode.workspace.asRelativePath(change.uri), uri: change.uri }))) };
 }
 
 /** What Git reported dirty when a turn started, keyed by path. A file that was
  * already uncommitted before the turn is only this turn's change if it moved. */
-export type DirtyBaseline = ReadonlyMap<string, string>;
+export interface DirtyBaseline {
+  readonly stamps: ReadonlyMap<string, string>;
+  readonly head: string | undefined;
+  /** A missing dirty file has empty content. Undefined marks a failed read. */
+  readonly contents: ReadonlyMap<string, Uint8Array | undefined>;
+}
 
-export async function dirtyBaseline(): Promise<DirtyBaseline> {
-  const baseline = new Map<string, string>();
-  for (const file of (await dirtyPaths()) ?? []) {
-    const stamp = await fileStamp(file.uri);
-    if (stamp) baseline.set(file.path, stamp.key);
+export async function dirtyBaseline(worktree?: WorktreeExecutionScope): Promise<DirtyBaseline> {
+  const dirty = await dirtyPaths(worktree, true);
+  const stamps = new Map<string, string>();
+  const contents = new Map<string, Uint8Array | undefined>();
+  for (const file of dirty?.files ?? []) {
+    const stamp = await fileStamp(file.uri, worktree);
+    if (stamp) stamps.set(file.path, stamp.key);
+    else if (file.deleted) stamps.set(file.path, "deleted");
+    if (worktree) {
+      const before = await readWorktreeSnapshot(file.uri.fsPath)
+        .then((snapshot) => snapshot?.bytes ?? new Uint8Array(), () => undefined);
+      contents.set(file.path, before);
+    }
   }
-  return baseline;
+  return { stamps, head: dirty?.head, contents };
 }
 
 /** A path as the agent named it, in the workspace-relative form the rest of
@@ -90,17 +152,29 @@ function workspacePath(path: string): string | undefined {
 export async function changedWorkspaceFiles(
   since: number,
   written: readonly string[] = [],
-  baseline?: DirtyBaseline
+  baseline?: DirtyBaseline,
+  worktree?: WorktreeExecutionScope
 ): Promise<string[] | undefined> {
-  const reported = [...new Set(written.flatMap((path) => workspacePath(path) ?? []))].sort();
+  const resolved = worktree
+    ? await Promise.all(written.map(async (input) => {
+      const root = worktreeRoot(worktree);
+      const path = (isAbsolute(input) ? relative(root, input) : input).replaceAll("\\", "/");
+      try {
+        await gitWorktreeFile({ ...worktree.identity, root }, path);
+        return path;
+      } catch { return undefined; }
+    }))
+    : written.map(workspacePath);
+  const reported = [...new Set(resolved.filter((path) => path !== undefined))].sort();
   if (reported.length) return reported;
-  const dirty = await dirtyPaths();
+  const dirty = await dirtyPaths(worktree);
   if (!dirty) return undefined;
   const paths = new Set<string>();
-  for (const file of dirty) {
-    const stamp = await fileStamp(file.uri);
-    if (!stamp || stamp.mtime < since || baseline?.get(file.path) === stamp.key) continue;
-    paths.add(file.path);
+  for (const file of dirty.files) {
+    const stamp = await fileStamp(file.uri, worktree);
+    const previous = baseline?.stamps.get(file.path);
+    if (stamp && stamp.mtime >= since && previous !== stamp.key) paths.add(file.path);
+    if (!stamp && file.deleted && baseline && previous !== "deleted") paths.add(file.path);
   }
   return [...paths].sort();
 }

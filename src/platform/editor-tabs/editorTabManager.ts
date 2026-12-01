@@ -102,6 +102,10 @@ export class EditorTabManager {
     for (const record of this.tabs.values()) record.panel.postMessage?.(message);
   }
 
+  post(key: string, message: unknown): void {
+    this.tabs.get(key)?.panel.postMessage?.(message);
+  }
+
   /** Reveals an already open tab. Returns false when nothing is open for the key. */
   reveal(key: string): boolean {
     const record = this.tabs.get(key);

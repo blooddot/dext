@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { gitWorktreeWriteInProgress } from "../../../platform/node/worktreeGit.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { ConversationHistoryStore, DextHistorySession, DextHistorySummary } from "../contracts/history.js";
@@ -11,6 +12,7 @@ import { orderedConversationIds } from "../domain/conversationOrder.js";
 import { conversationTitle, historyTurnTitle } from "../presentation/historyRender.js";
 import { defaultConversationSelection, withoutSkills } from "../domain/agentSelection.js";
 import type { AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
+import type { ConversationWorktreeBinding, ConversationWorktreeView } from "../contracts/worktree.js";
 
 /** Everything the controller publishes. The sidebar implements it with the
  * Webview's IPC channel; the controller never touches `vscode` itself. */
@@ -41,6 +43,10 @@ export interface ConversationControllerOptions {
   publisher: ConversationPublisher;
   application: ConversationApplication;
   execution: ConversationExecution;
+  worktrees?: {
+    select(candidate: string): Promise<ConversationWorktreeBinding>;
+    resolve(binding?: ConversationWorktreeBinding): Promise<ConversationWorktreeBinding | undefined>;
+  };
   /** Injected so tests do not wait for real timers. */
   schedule?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   cancelSchedule?: (handle: ReturnType<typeof setTimeout>) => void;
@@ -61,6 +67,10 @@ function sessionSignature(session: DextHistorySession): string {
   return `${session.updatedAt}:${session.turns.length}:${last?.id ?? ""}:${last?.process.length ?? 0}`;
 }
 
+function worktreeView(binding: ConversationWorktreeBinding): ConversationWorktreeView {
+  return { root: binding.scopeRoot ?? binding.identity.root, locked: binding.locked };
+}
+
 /** Owns the in-memory conversation set: which tabs are open, which one is
  * active, the per-tab composer selection and the saved layout. Execution,
  * plan state lives in its own controller. */
@@ -79,6 +89,7 @@ export class ConversationController {
   private readonly summaries = new Map<string, DextHistorySummary>();
   private hydration?: Promise<void>;
   private readonly pendingSelectionSaves = new Map<string, Promise<void> | undefined>();
+  private readonly worktreeSelections = new Set<string>();
   private readonly postedSessionSignatures = new Map<string, string>();
   private layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
   private layoutWriteInFlight: Promise<void> | undefined;
@@ -106,6 +117,13 @@ export class ConversationController {
 
   sessionsList(): DextHistorySession[] {
     return [...this.sessions.values()];
+  }
+
+  openSessions(): DextHistorySession[] {
+    return this.openConversations.flatMap((id) => {
+      const session = this.sessions.get(id);
+      return session ? [session] : [];
+    });
   }
 
   selection(sessionId: string): AgentSelection | undefined {
@@ -274,13 +292,15 @@ export class ConversationController {
     const session = this.sessions.get(sessionId);
     const summary = this.summaries.get(sessionId);
     if (!session && !summary) return undefined;
+    const worktree = session?.worktree ?? summary?.worktree;
     return {
       id: sessionId,
       title: this.preferences.title(sessionId) ?? conversationTitle(session ?? summary!),
       updatedAt: session?.updatedAt ?? summary!.updatedAt,
       turnCount: session?.turns.length ?? summary!.turnCount,
       pinned: this.preferences.isPinned(sessionId),
-      running: this.options.execution.running(sessionId)
+      running: this.options.execution.running(sessionId),
+      ...(worktree ? { worktree: worktreeView(worktree) } : {})
     };
   }
 
@@ -349,6 +369,7 @@ export class ConversationController {
       ...(session.activePlanPath ? { planPath: session.activePlanPath } : {}),
       planStatus: session.planStatus ?? "new",
       ...(session.resource ? { resource: session.resource } : {}),
+      ...(session.worktree ? { worktree: worktreeView(session.worktree) } : {}),
       ...(switchId !== undefined ? { switchId } : {}),
       ...(hostInitiated ? { hostInitiated: true as const } : {})
     });
@@ -386,18 +407,22 @@ export class ConversationController {
 
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
-  async start(replaceActiveTab = false, resource?: ResourceSession): Promise<DextHistorySession> {
+  async start(replaceActiveTab = false, resource?: ResourceSession, worktree?: ConversationWorktreeBinding): Promise<DextHistorySession> {
     const previousSelection = this.conversationSelections.get(this.activeSession.id) ?? this.options.application.currentSelection();
     const index = replaceActiveTab ? this.openConversations.indexOf(this.activeSession.id) : -1;
     if (replaceActiveTab) this.options.application.endAgentSession(this.activeSession.id);
     const session = outputSession();
     if (resource) session.resource = resource;
-    this.activeSession = session;
-    this.sessions.set(session.id, session);
     const selection = resource
       ? { ...defaultConversationSelection(previousSelection), mode: "ask" as const, agentPreset: "standard" }
       : defaultConversationSelection(previousSelection);
     if (!resource && selection.skillLoading) session.initialSkillLoading = selection.skillLoading;
+    if (worktree) {
+      await this.history.updateWorktree(session, worktree);
+      session.worktree = worktree;
+    }
+    this.activeSession = session;
+    this.sessions.set(session.id, session);
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
     if (index === -1) this.openConversations.push(session.id);
@@ -411,6 +436,58 @@ export class ConversationController {
     return session;
   }
 
+  async selectWorktree(sessionId: string, directory: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    const worktrees = this.options.worktrees;
+    if (!session || !this.openConversations.includes(sessionId) || session.resource || !worktrees) {
+      throw new Error("Choose a worktree from an open regular conversation.");
+    }
+    if (session.worktree?.locked || session.turns.length || session.providerSessions || session.forkProviderSessions) {
+      throw new Error("This conversation's worktree is locked. Start a new conversation to change it.");
+    }
+    if (this.options.execution.running(sessionId) || this.worktreeSelections.has(sessionId)) {
+      throw new Error("Wait for the current conversation operation to finish before changing worktrees.");
+    }
+    this.worktreeSelections.add(sessionId);
+    try {
+      const binding = await worktrees.select(directory);
+      if (!this.openConversations.includes(sessionId)) throw new Error("The conversation was closed.");
+      await this.history.updateWorktree(session, binding);
+      session.worktree = binding;
+      await this.postConversationState();
+    } finally {
+      this.worktreeSelections.delete(sessionId);
+    }
+  }
+
+  async prepareWorktree(session: DextHistorySession, signal: AbortSignal): Promise<ConversationWorktreeBinding | undefined> {
+    if (this.worktreeSelections.has(session.id)) {
+      throw new Error("Wait for the worktree selection to finish.");
+    }
+    if (!session.worktree && (session.resource || session.turns.length || session.providerSessions || session.forkProviderSessions)) {
+      return undefined;
+    }
+    const worktrees = this.options.worktrees;
+    if (!worktrees && session.worktree) throw new Error("This worktree cannot be validated by the current host.");
+    const binding = await worktrees?.resolve(session.worktree);
+    signal.throwIfAborted();
+    if (binding && gitWorktreeWriteInProgress(binding.identity)) {
+      throw new Error("Wait for the Git operation in this conversation's worktree to finish.");
+    }
+    if (binding && !session.worktree?.locked) {
+      await this.history.updateWorktree(session, binding);
+      session.worktree = binding;
+    }
+    return binding;
+  }
+
+  async validateWorktree(binding: ConversationWorktreeBinding): Promise<void> {
+    if (gitWorktreeWriteInProgress(binding.identity)) throw new Error("A Git operation is in progress in this worktree.");
+    if (!await this.options.worktrees?.resolve(binding)) {
+      throw new Error("This worktree cannot be validated by the current host.");
+    }
+  }
+
   /** Replaces a conversation's composer controls and synchronizes the active selection. */
   setSelection(sessionId: string, selection: AgentSelection): void {
     this.conversationSelections.set(sessionId, selection);
@@ -419,12 +496,15 @@ export class ConversationController {
 
   /** Explicit resource removal also clears saved checkboxes, so re-importing a
    * package does not silently re-enable it in an older conversation. */
-  async reconcileInstalledSkills(installed: ReadonlySet<string>): Promise<void> {
+  async reconcileInstalledSkills(installed: ReadonlySet<string>, isExternal?: (worktree: ConversationWorktreeBinding) => boolean): Promise<void> {
     await this.hydrate();
     // Selections outlive the bodies, so every stored conversation is visited,
     // including a tab this window has not saved yet.
     const sessionIds = new Set([...this.history.summaries(true).map((summary) => summary.id), ...this.sessions.keys()]);
+    const bindings = new Map(this.history.summaries(true).map(({ id, worktree }) => [id, worktree]));
     for (const sessionId of sessionIds) {
+      const worktree = this.sessions.get(sessionId)?.worktree ?? bindings.get(sessionId);
+      if (worktree && isExternal?.(worktree)) continue;
       const previous = this.conversationSelections.get(sessionId) ?? this.preferences.conversationSelection(sessionId);
       if (!previous?.skills?.length) continue;
       const skills = previous.skills.filter((id) => installed.has(id));

@@ -18,6 +18,7 @@ import {
   type TurnRecordContext
 } from "../contracts/history.js";
 import { truncateMiddle } from "../domain/truncation.js";
+import type { ConversationWorktreeBinding } from "../contracts/worktree.js";
 
 /** Keep both ends: a command's conclusion matters as much as its start. Every
  * oversized value also lands in `spill`, which becomes the turn's overflow file. */
@@ -180,6 +181,18 @@ export class DextHistoryStore implements ConversationHistoryStore {
     });
   }
 
+  async updateWorktree(session: Pick<DextHistorySession, "id" | "createdAt" | "updatedAt" | "initialSkillLoading">, binding: ConversationWorktreeBinding): Promise<void> {
+    await this.mutate(async () => {
+      const summary = this.summary(session.id) ?? {
+        id: session.id, createdAt: session.createdAt, updatedAt: session.updatedAt, turnCount: 0,
+        ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {})
+      };
+      if (summary.worktree?.locked) throw new Error("This conversation's worktree is locked.");
+      summary.worktree = structuredClone(binding);
+      await this.backend.writeMeta(summary);
+    });
+  }
+
   async updatePlanContext(sessionId: string, activePlanPath: string | undefined, planStatus: PlanStatus): Promise<void> {
     await this.mutate(async () => {
       const summary = this.summary(sessionId);
@@ -218,7 +231,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
         session.providerSessions = { ...session.providerSessions, ...providerSessions };
       }
       session.turns.splice(index, 1);
-      if (!session.resource && !session.turns.length && !Object.keys(session.providerSessions ?? {}).length
+      if (!session.resource && !session.worktree && !session.turns.length && !Object.keys(session.providerSessions ?? {}).length
         && !Object.keys(session.forkProviderSessions ?? {}).length) {
         await this.backend.remove(sessionId);
       } else {
@@ -238,7 +251,8 @@ export class DextHistoryStore implements ConversationHistoryStore {
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
     initialSkillLoading?: ConversationSkillLoading,
-    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
+    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>,
+    worktree?: ConversationWorktreeBinding
   ): Promise<DextHistorySession> {
     return this.mutate(async () => {
       const createdAt = Date.now();
@@ -255,6 +269,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
           : {}),
         ...(providerInstructionBaselines && Object.keys(providerInstructionBaselines).length
           ? { providerInstructionBaselines: { ...providerInstructionBaselines } } : {}),
+        ...(worktree ? { worktree: structuredClone(worktree) } : {}),
         ...(initialSkillLoading ? { initialSkillLoading } : {})
       };
       await this.backend.writeTurns(session);

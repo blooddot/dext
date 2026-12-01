@@ -2,6 +2,7 @@ import type { UiFormDefinition, UiFormResult, UiInteractionState } from "./uiFor
 import type { UiViewResult } from "./uiView.js";
 import type { WritableAgentPermission } from "./permissions.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "./conversationInstructions.js";
+import type { WorktreeExecutionScope } from "./worktree.js";
 export type MethodKind = "command" | "skill";
 export type MethodSource = "builtin" | "global" | "project";
 export const CONVERSATION_SKILL_LOADING_MODES = ["on-demand", "every-turn"] as const;
@@ -308,6 +309,9 @@ export interface ResolvedInvocation {
 }
 
 export interface ExecutionMetadata {
+  readonly worktree?: WorktreeExecutionScope;
+  /** Host-side revalidation for a provider that can wake after the turn ends. */
+  readonly validateWorktree?: () => Promise<void>;
   /** Internal: skip changes already written by the Agent during auto-apply. */
   autoApplyPatch?: boolean;
   agentPreset?: string;

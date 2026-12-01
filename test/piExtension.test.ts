@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiBridge } from "../src/features/agents/host/piBridge.js";
 interface Tool { name: string; parameters: unknown; constrainedSampling?: unknown; execute(id: string, args: unknown, signal?: AbortSignal): Promise<{ content: { text: string }[]; isError: boolean; terminate?: boolean }> }
 interface SettleEvent { outcome: string; context: { canContinue: boolean } }
@@ -14,6 +14,34 @@ afterEach(() => {
   if (previous.token === undefined) delete process.env.DEXT_PI_BRIDGE_TOKEN; else process.env.DEXT_PI_BRIDGE_TOKEN = previous.token;
 });
 describe("shipped Pi extension", () => {
+  it("checks the host before an idle Pi wake or compaction and aborts when the worktree moved", async () => {
+    let valid = true;
+    const check = vi.fn(() => Promise.resolve({ status: valid ? "accepted" : "rejected" }));
+    const bridge = new PiBridge({ permission: "full-access", tools: [], mcpServers: [], validateWorktree: true }, check);
+    bridges.push(bridge);
+    process.env.DEXT_PI_BRIDGE = bridge.endpoint;
+    process.env.DEXT_PI_BRIDGE_TOKEN = bridge.token;
+    const abort = vi.fn();
+    type Listener = (event: { toolName?: string }, context: { abort: () => void }) => unknown;
+    const listeners = new Map<string, Listener[]>();
+    const module = await import(pathToFileURL(resolve("media/pi-extension.mjs")).href) as { default(api: object): Promise<void> };
+    await module.default({
+      registerTool: () => {},
+      on: (event: string, listener: Listener) => listeners.set(event, [...(listeners.get(event) ?? []), listener]),
+      getActiveTools: () => [], setActiveTools: () => {}, registerMcpServer: () => {}
+    });
+    shutdowns.push(() => { listeners.get("session_shutdown")?.[0]?.({}, { abort }); });
+    await bridge.ready();
+    bridge.clearTurn(); await tick();
+    await listeners.get("before_agent_start")?.[0]?.({}, { abort });
+    expect(abort).not.toHaveBeenCalled();
+    valid = false;
+    await listeners.get("before_agent_start")?.[0]?.({}, { abort });
+    expect(await listeners.get("session_before_compact")?.[0]?.({}, { abort })).toEqual({ cancel: true });
+    expect(await listeners.get("tool_call")?.[0]?.({ toolName: "write" }, { abort })).toMatchObject({ block: true });
+    expect(abort).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenCalledTimes(4);
+  });
   it("registers the real schema, carries structured arguments and guards hidden tools", async () => {
     const schema = { type: "object", properties: { value: { type: "string" } }, required: ["value"] };
     const requests: unknown[] = [];

@@ -2429,6 +2429,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #model-control[aria-
 
 #mode-control { max-width: 108px; }
 #agent-control { max-width: 142px; }
+#worktree-control { max-width: 142px; }
 #permission-control.is-full-access {
   border-color: color-mix(
     in srgb,
@@ -2604,6 +2605,27 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 
 .composer-popover[hidden] {
   display: none;
+}
+
+#worktree-menu {
+  left: var(--worktree-menu-offset, 0px);
+  right: auto;
+  width: min(228px, calc(100vw - 24px));
+  min-width: 0;
+}
+
+#worktree-menu .composer-menu-option {
+  display: block;
+}
+
+#worktree-menu .composer-menu-option:disabled {
+  color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
+  background: transparent;
+  cursor: default;
+}
+
+#worktree-menu .composer-menu-empty {
+  overflow-wrap: anywhere;
 }
 
 .composer-model-popover {

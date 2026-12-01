@@ -102,7 +102,7 @@ export interface TranscriptHost {
   deleteTurn(sessionId: string, turnId: string): void;
   createTodos(): AgentTodoView;
   createQuestions(turnId: string, sessionId: string | undefined): AgentInputView;
-  openReference(reference: ContextReferenceOccurrence): void;
+  openReference(reference: ContextReferenceOccurrence, turnId: string, sessionId?: string): void;
   /** Optional composer grammar highlighter, injected by the browser entry so this
    * module never imports the webview implementation. */
   colorizeSource?(element: HTMLElement): void;
@@ -190,7 +190,7 @@ export class TranscriptView {
       prompt = document.createElement("span");
       prompt.className = "output-turn-prompt";
       for (const part of inputReferenceDisplayParts(source)) {
-        prompt.append(part.kind === "ref" ? this.referenceChip(part.reference) : document.createTextNode(part.value));
+        prompt.append(part.kind === "ref" ? this.referenceChip(part.reference, turnId, options.sessionId) : document.createTextNode(part.value));
       }
       // Code was written by the reader as source, so it keeps the composer's
       // colors; prose stays prose.
@@ -335,14 +335,14 @@ export class TranscriptView {
   }
 
   /** The prompt's @path tokens stay readable chips, at prose size. */
-  private referenceChip(reference: ContextReferenceOccurrence): HTMLElement {
+  private referenceChip(reference: ContextReferenceOccurrence, turnId: string, sessionId?: string): HTMLElement {
     const descriptor = fileReferenceChipDescriptor(contextReferenceLabel(reference), reference.payload);
     return createFileReferenceChip({
       document: this.host.document,
       ...descriptor,
       modifierClass: "turn-prompt-reference",
       icon: reference.kind === "dir" ? "folder" : reference.kind === "symbol" ? "symbol-method" : "file",
-      ...(reference.kind === "file" ? { onOpen: () => this.host.openReference(reference) } : {})
+      ...(reference.kind === "file" ? { onOpen: () => this.host.openReference(reference, turnId, sessionId) } : {})
     });
   }
 

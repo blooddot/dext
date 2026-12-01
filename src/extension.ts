@@ -1,3 +1,4 @@
+import { worktreeRoot, type WorktreeExecutionScope } from "./shared/contracts/worktree.js";
 import * as vscode from "vscode";
 import { DextApplication } from "./app/application.js";
 import { DextConversationPreferences } from "./features/conversations/host/conversationPreferences.js";
@@ -16,8 +17,9 @@ import { renderResourceError } from "./features/resources/presentation/resourceD
 import { DextHistoryPanel } from "./features/conversations/host/historyEditorProvider.js";
 import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle } from "./features/conversations/presentation/historyRender.js";
 import { turnChanges, changedSpan } from "./features/conversations/domain/turnDiff.js";
-import { workspaceFileUri } from "./platform/vscode/contextHost.js";
+import { workspaceFileUri, worktreeUriAllowed } from "./platform/vscode/contextHost.js";
 import { gitHeadUri } from "./platform/vscode/gitChanges.js";
+import { showMultiFileDiff, type DiffFile } from "./platform/vscode/multiFileDiff.js";
 import { TurnSnapshots } from "./platform/vscode/turnSnapshots.js";
 import type { DextHistoryRecord, DextHistorySession } from "./features/conversations/contracts/history.js";
 import { DEFAULT_HISTORY_LIMITS } from "./features/conversations/contracts/history.js";
@@ -29,6 +31,8 @@ import { EditorTabRestorer } from "./platform/editor-tabs/editorTabSerializer.js
 import { restoreEditorTabState } from "./platform/editor-tabs/editorTabState.js";
 import { EDITOR_TAB_VIEW_TYPES, parseEditorTabKey } from "./platform/editor-tabs/editorTabTypes.js";
 import { DextSidebarProvider } from "./app/sidebarProvider.js";
+import { WORKTREE_DIFF_SCHEME, WorktreeManagement } from "./features/conversations/host/worktreeManagement.js";
+import { WorktreeJournal } from "./features/conversations/host/worktreeJournal.js";
 import { DextAppearanceController } from "./platform/vscode/appearance.js";
 import { appearanceColorStyle } from "./platform/vscode/appearanceColors.js";
 import { parseDextAppearanceRequest } from "./platform/webviewProtocol.js";
@@ -85,7 +89,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // History trims whole conversations inside its own persist(), where no
   // preferences object exists; clear what trimming left behind at startup.
   await preferences.pruneConversations(history.summaries(true).map((summary) => summary.id));
-  const historyPanel = new DextHistoryPanel(context.extensionUri, history, preferences, application.storage, appearance);
+  const historyPanel = new DextHistoryPanel(context.extensionUri, history, preferences, application.storage, appearance,
+    (reference, sessionId, turnId) => sidebar.openReference(reference, sessionId, turnId));
   // Same root the sidebar writes to; the class only holds the path.
   const snapshots = new TurnSnapshots(application.storage.globalStorageUri);
   const sidebar = new DextSidebarProvider(context.extensionUri, application, history, preferences, appearance);
@@ -127,10 +132,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       const kind = parseEditorTabKey(key)?.kind;
+      if (kind === "worktrees") {
+        void worktreeManagement.handleMessage(key, message);
+        return;
+      }
       const provider = kind === "globalResources" ? editors.resources : undefined;
       void reportCommandError(() => provider?.handleMessage(key, message) ?? Promise.resolve());
     }
   );
+  const worktreeManagement = new WorktreeManagement(editorTabs, {
+    validate: (scope) => sidebar.validateWorktree(scope),
+    origin: (identity) => Boolean(sidebar.worktreeOrigin(identity)),
+    defaultTarget: (identity) => sidebar.worktreeOrigin(identity)?.sourceBranchRef,
+    authorize: (identity, options) => sidebar.authorizeWorktreeWrite(identity, options),
+    authorizeRemoval: (identity) => sidebar.authorizeWorktreeRemoval(identity),
+    journal: new WorktreeJournal(context.globalState),
+    summaries: () => history.summaries(true),
+    title: (session) => preferences.title(session.id),
+    resume: async (sessionId) => {
+      await vscode.commands.executeCommand("dext.history.continueConversation", { sessionId });
+    },
+    repair: async (sessionId, scene) => {
+      await focusSidebar();
+      return sidebar.resolveWorktreeConflict(sessionId, scene);
+    }
+  });
   const editorTabRestorer = new EditorTabRestorer(editorTabs);
   // Every document follows the persisted choice, including a sidebar that was
   // reloaded while another surface made the change.
@@ -421,14 +447,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (!session) throw new Error("Conversation not found in Dext history.");
     return session;
   };
-  /** The turn's own starting point for one file: the closest earlier turn that
-   * saved it; only a file no turn touched before falls back to HEAD. */
-  const turnStartUri = async (session: DextHistorySession, index: number, path: string): Promise<vscode.Uri | undefined> => {
+  /** Prefer the recorded starting point, then fall back for older history. */
+  const turnStartUri = async (
+    session: DextHistorySession, index: number, path: string, liveWorktree?: WorktreeExecutionScope | null
+  ): Promise<vscode.Uri | undefined> => {
+    const turn = session.turns[index];
+    const savedStart = turn && await snapshots.find(session.id, turn.id, path, "start");
+    if (savedStart) return savedStart;
+    const worktree = turn?.worktree;
     for (const earlierTurn of session.turns.slice(0, index).reverse()) {
+      const earlier = earlierTurn.worktree;
+      if (Boolean(worktree) !== Boolean(earlier)) continue;
+      if (worktree && earlier && (worktreeRoot(earlier) !== worktreeRoot(worktree)
+        || earlier.identity.gitDir !== worktree.identity.gitDir || earlier.identity.gitDirFileId !== worktree.identity.gitDirFileId
+        || earlier.identity.rootFileId !== worktree.identity.rootFileId || earlier.identity.commonDir !== worktree.identity.commonDir)) continue;
       const saved = await snapshots.find(session.id, earlierTurn.id, path);
       if (saved) return saved;
     }
-    const workspace = workspaceFileUri(path)?.uri;
+    if (liveWorktree === null) return undefined;
+    const workspace = workspaceFileUri(path, liveWorktree && worktreeRoot(liveWorktree))?.uri;
+    if (liveWorktree && workspace && !await worktreeUriAllowed(liveWorktree, workspace)) return undefined;
     return workspace ? await gitHeadUri(workspace) : undefined;
   };
   /** A snapshot copy and a `git:` HEAD copy are both only readable this way. */
@@ -441,7 +479,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const forkConversation = async (source: DextHistorySession, turns: readonly DextHistoryRecord[]): Promise<void> => {
     const selection = defaultConversationSelection(application.agents.currentSelection());
-    const forked = await history.fork(turns, source.providerSessions, selection.skillLoading, source.providerInstructionBaselines);
+    const forked = await history.fork(turns, source.providerSessions, selection.skillLoading, source.providerInstructionBaselines, source.worktree);
     // A fork of a conversation the user took the trouble to name would be hard
     // to recognize under a name derived from its first message.
     const name = preferences.title(source.id);
@@ -583,6 +621,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   updateHistoryContext();
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(DextSidebarProvider.viewType, sidebar),
+    vscode.workspace.registerTextDocumentContentProvider(WORKTREE_DIFF_SCHEME, worktreeManagement),
+    vscode.commands.registerCommand("dext.manageWorktrees", () =>
+      reportCommandError(async () => worktreeManagement.open(await sidebar.workspaceWorktree()))),
+    vscode.commands.registerCommand("dext.reviewWorktree", (sessionId?: string) =>
+      reportCommandError(async () => {
+        const binding = await sidebar.conversationWorktree(sessionId);
+        await worktreeManagement.open(await sidebar.workspaceWorktree(), binding.identity.root, sessionId);
+      })),
     vscode.commands.registerCommand(DextSidebarProvider.openInputNotificationCommand, (id: unknown) => sidebar.acceptInputNotification(id)),
     historyPanel,
     vscode.commands.registerCommand("dext.openHistory", () => historyPanel.showInActiveEditor()),
@@ -691,53 +737,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
         // `vscode.changes` takes three URIs per entry, so the reasons travel
         // separately; this is only the list of comparable files.
-        const files: { path: string; reason: string; before: vscode.Uri; after: vscode.Uri }[] = [];
+        const files: DiffFile[] = [];
+        let worktree: WorktreeExecutionScope | null | undefined = turn.worktree;
+        let unavailable: string | undefined;
+        if (worktree) {
+          try { await sidebar.validateWorktree(worktree); } catch (error) {
+            unavailable = error instanceof Error ? error.message : String(error);
+            worktree = null;
+          }
+        }
         for (const change of changes) {
-          const after = await snapshots.end(session.id, turn.id, change.path);
-          const before = await turnStartUri(session, index, change.path);
-          if (before && after) files.push({ path: change.path, reason: change.reason, before, after });
+          const after = await snapshots.end(session.id, turn.id, change.path, worktree);
+          const before = await turnStartUri(session, index, change.path, worktree);
+          if (before && after) files.push({ path: change.path, before, after });
         }
         if (!files.length) {
           await vscode.window.showWarningMessage(
-            "These files cannot be compared: the workspace is not in a Git repository, or they no longer exist."
+            unavailable ?? "These files cannot be compared: the workspace is not in a Git repository, or they no longer exist."
           );
           return;
         }
+        if (unavailable) void vscode.window.showWarningMessage(unavailable);
         const title = `Dext turn — ${historyTurnTitle(turn)}`;
-        // The file the caller clicked, if any: the tab is the same, only the
-        // shown diff changes.
-        const reveal = files.find((file) => file.path === context?.path);
-        // A multi diff renders a flat collapse list unless VS Code's file list is
-        // on; turn it on so the turn opens as a folder tree beside the diffs.
-        // shortcut: global UI state, and editors created before it need a reload.
-        try {
-          const multiDiff = vscode.workspace.getConfiguration("multiDiffEditor");
-          if (!multiDiff.get<boolean>("experimental.fileList")) {
-            await multiDiff.update("experimental.fileList", true, vscode.ConfigurationTarget.Global);
-          }
-          await vscode.commands.executeCommand("multiDiffEditor.viewFileListAsTree");
-          await vscode.commands.executeCommand("multiDiffEditor.positionFileListLeft");
-        } catch {
-          // A VS Code without that file list still opens the diffs below.
-        }
-        // One tab per turn, holding every file of the turn: a stable source URI is
-        // what VS Code matches on, and `reveal` is how the clicked file is shown in
-        // it. The reason is not part of it — `vscode.changes` takes URIs only.
-        try {
-          await vscode.commands.executeCommand("_workbench.openMultiDiffEditor", {
-            title,
-            multiDiffSourceUri: snapshots.turnDirectory(session.id, turn.id),
-            resources: files.map((file) => ({ originalUri: file.before, modifiedUri: file.after })),
-            ...(reveal ? { reveal: { modifiedUri: reveal.after } } : {})
-          });
-        } catch {
-          // Older VS Code: no reveal, so every click is its own tab.
-          await vscode.commands.executeCommand(
-            "vscode.changes",
-            title,
-            files.map((file): [vscode.Uri, vscode.Uri, vscode.Uri] => [file.after, file.before, file.after])
-          );
-        }
+        await showMultiFileDiff(title, snapshots.turnDirectory(session.id, turn.id), files, context?.path);
       })
     ),
     // The changed-file row's own action: a chip naming the lines the turn
@@ -751,12 +773,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         if (!turn || !path || !turnChanges(turn).some((change) => change.path === path)) {
           throw new Error("Conversation turn file not found.");
         }
-        const file = workspaceFileUri(path)?.uri;
-        if (!file) throw new Error("This changed file is outside the workspace.");
+        const worktree = turn.worktree;
+        if (worktree) await sidebar.validateWorktree(worktree);
+        const file = workspaceFileUri(path, worktree && worktreeRoot(worktree))?.uri;
+        if (!file || (worktree && !await worktreeUriAllowed(worktree, file))) throw new Error("This changed file is outside the workspace.");
         // The chip must name the file the Agent will open, so its lines come from
         // that file as it is now, not from the turn's own copy.
         const now = await fileText(file);
-        const start = await turnStartUri(session, index, path);
+        const start = await turnStartUri(session, index, path, worktree);
         const before = start ? await fileText(start) : undefined;
         const range = now !== undefined && before !== undefined ? changedSpan(before, now) : undefined;
         const reference = await fileAttachment(file, range);

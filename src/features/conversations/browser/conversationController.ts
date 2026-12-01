@@ -1,5 +1,6 @@
 import type { DextHistorySession } from "../contracts/history.js";
 import type { ConversationSummary } from "../contracts/protocol.js";
+import type { ConversationWorktreeView } from "../contracts/worktree.js";
 
 /** Identity and render generation for the browser conversation view. The
  * Webview can receive a delayed IPC payload after the reader selected another
@@ -8,6 +9,7 @@ import type { ConversationSummary } from "../contracts/protocol.js";
 export class ConversationBrowser {
   /** The tab the reader selected locally. */
   activeId: string | undefined;
+  readonly worktrees = new Map<string, ConversationWorktreeView>();
   /** Monotonically identifies the latest tab click. */
   switchId = 0;
   /** Rendering a restored conversation can include Markdown, highlighting and
@@ -17,6 +19,16 @@ export class ConversationBrowser {
   renderedId: string | undefined;
   /** Signature of that painted DOM, used to restore it from the view cache. */
   renderedSignature: string | undefined;
+
+  setWorktree(sessionId: string, worktree: ConversationWorktreeView | undefined): void {
+    if (worktree) this.worktrees.set(sessionId, worktree);
+    else this.worktrees.delete(sessionId);
+  }
+
+  syncWorktrees(sessions: readonly ConversationSummary[]): void {
+    this.worktrees.clear();
+    for (const session of sessions) this.setWorktree(session.id, session.worktree);
+  }
 
   /** Commits a tab press locally and returns the id its responses must carry. */
   beginSelection(sessionId: string): number {

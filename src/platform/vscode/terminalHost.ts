@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import * as vscode from "vscode";
 import { insideRoot } from "../node/insideRoot.js";
 import type { DeterministicHandler } from "../../features/workflow/contracts/runtime.js";
+import { worktreeRoot } from "../../shared/contracts/worktree.js";
 import type { TerminalResult } from "../../shared/contracts/types.js";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -189,9 +190,10 @@ export function execute(command: string, cwd: string, timeoutMs: number, environ
   });
 }
 
-export const terminalRunHandler: DeterministicHandler = async ({ arguments: args }) => {
+export const terminalRunHandler: DeterministicHandler = async ({ arguments: args, metadata }) => {
   const command = requiredString(args.command, "command");
-  const root = trustedWorkspaceRoot();
+  const workspace = trustedWorkspaceRoot();
+  const root = metadata.worktree ? diskPath(worktreeRoot(metadata.worktree)) : workspace;
   const cwd = workspaceCwd(root, args.cwd);
   const timeoutMs = timeoutValue(args.timeout_ms);
   return execute(command, cwd, timeoutMs, environmentValue(args.env));

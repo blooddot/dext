@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { open, readdir, readFile, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { insideRoot } from "../../../platform/node/insideRoot.js";
+import { insideRealRoot, insideRoot } from "../../../platform/node/insideRoot.js";
 import { parseSkillMetadata } from "../domain/skillMetadata.js";
 import { parseCommandSource, resolvedCommand, type ParsedSkillCommand } from "../domain/skillCommand.js";
 import type { ConversationSkillEntry, SkillCommandResolution, SkillCommandSummary } from "../contracts/skill.js";
@@ -114,7 +114,7 @@ export class SkillCatalog {
   private readonly skillVariants = new Map<string, SkillVariant[]>();
   private readonly notes: string[] = [];
 
-  async reload(workspaceRoot: string, skillDirs: readonly string[] = [], globalRoot?: string): Promise<void> {
+  async reload(workspaceRoot: string, skillDirs: readonly string[] = [], globalRoot?: string, scoped = false): Promise<void> {
     this.entries.clear();
     this.commandEntries.clear();
     this.invalidCommands.clear();
@@ -134,6 +134,7 @@ export class SkillCatalog {
     const skillDirectories = new Map<string, string[]>();
     for (const root of roots) {
       const global = root === globalSkills;
+      if (scoped && !global && !await insideRealRoot(workspaceRoot, root)) continue;
       const scope = global ? dirname(root) : insideRoot(workspaceRoot, root) ? workspaceRoot : root;
       skillDirectories.set(root, await this.addSkillsRoot(root, scope, global));
     }
@@ -146,6 +147,7 @@ export class SkillCatalog {
     const seenPacks = new Set<string>();
     for (const pack of packRoots) {
       const global = pack.priority === 2;
+      if (scoped && !global && !await insideRealRoot(workspaceRoot, pack.root)) continue;
       await this.addPackRoot(pack.root, pack.base, global ? pack.base : workspaceRoot, seenPacks, pack.priority, global);
     }
     // Loose commands come last so a pack's manifest (registered first at the
@@ -183,7 +185,10 @@ export class SkillCatalog {
   async load(id: string, workspaceRoot: string, workspacePath = ".", agent = "shared"): Promise<{ instructions: string; sourcePath: string }> {
     const base = resolve(workspaceRoot, workspacePath);
     if (!insideRoot(workspaceRoot, base)) throw new Error("skill workspace must stay inside the current project.");
-    const { sourcePath } = this.sourceFor(id, agent);
+    const { sourcePath, root, scope } = this.sourceFor(id, agent);
+    if (!await insideRealRoot(root, sourcePath) || !await insideRealRoot(scope, sourcePath)) {
+      throw new Error("SKILL.md resolves outside its registered root.");
+    }
     const source = await readFile(sourcePath, "utf8");
     return { instructions: source, sourcePath };
   }
@@ -288,6 +293,7 @@ export class SkillCatalog {
         const sourcePath = join(skillDirectory, "SKILL.md");
         let metadata: Awaited<ReturnType<typeof readSkillSource>> | undefined;
         try {
+          if (!await insideRealRoot(scope, sourcePath)) continue;
           metadata = await readSkillSource(sourcePath, entry.name);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -348,7 +354,9 @@ export class SkillCatalog {
       if (!directory.isDirectory() || seen.has(directory.name)) continue;
       let manifest: SkillPackManifest | undefined;
       try {
-        const source = await readFile(join(root, directory.name, SKILL_PACK_MANIFEST_FILE), "utf8");
+        const path = join(root, directory.name, SKILL_PACK_MANIFEST_FILE);
+        if (!await insideRealRoot(scope, path)) continue;
+        const source = await readFile(path, "utf8");
         let parsed: unknown;
         try {
           parsed = JSON.parse(source);
@@ -381,7 +389,7 @@ export class SkillCatalog {
           const variants = this.skillVariants.get(record.id) ?? [];
           this.skillVariants.set(record.id, variants);
           const path = record.file ? resolve(base, record.file) : undefined;
-          if (!path || !insideRoot(base, path)) { this.notes.push(`${record.id}: variant path escapes the resource root or is missing.`); continue; }
+          if (!path || !insideRoot(base, path) || !await insideRealRoot(scope, path)) { this.notes.push(`${record.id}: variant path escapes the resource root or is missing.`); continue; }
           try {
             const { diagnostics: _diagnostics, ...metadata } = await readSkillSource(path, record.id);
             void _diagnostics;
@@ -403,7 +411,7 @@ export class SkillCatalog {
           continue;
         }
         const path = resolve(base, record.file);
-        if (!insideRoot(base, path)) {
+        if (!insideRoot(base, path) || !await insideRealRoot(scope, path)) {
           this.registerInvalidCommand(record.id, "Command path escapes the resource root.", priority, agent);
           continue;
         }
@@ -440,6 +448,7 @@ export class SkillCatalog {
       const commandsRoot = join(directory, "commands");
       let files: Dirent<string>[];
       try {
+        if (!await insideRealRoot(directory, commandsRoot)) continue;
         files = await readdir(commandsRoot, { withFileTypes: true, encoding: "utf8" });
       } catch {
         continue;

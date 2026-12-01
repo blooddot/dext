@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
+import { worktreeUriAllowed } from "./contextHost.js";
+import type { WorktreeExecutionScope } from "../../shared/contracts/worktree.js";
 import { patchResultFrom } from "../../shared/protocol/patch.js";
 import { contentHash } from "../node/hash.js";
-import type { ApplyResult, CodeRef, PatchChange, Range } from "../../shared/contracts/types.js";
+import type { ApplyResult, CodeRef, ExecutionMetadata, PatchChange, PatchResult, Range } from "../../shared/contracts/types.js";
 import type { DeterministicHandler } from "../../features/workflow/contracts/runtime.js";
 
 function vscodeRange(range: Range): vscode.Range {
@@ -17,13 +19,14 @@ function fullDocumentRange(document: vscode.TextDocument): vscode.Range {
   return new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length));
 }
 
-async function validatedChange(change: PatchChange, autoApply = false): Promise<{
+async function validatedChange(change: PatchChange, autoApply = false, worktree?: WorktreeExecutionScope): Promise<{
   document: vscode.TextDocument;
   range: vscode.Range;
   alreadyApplied: boolean;
+  version: number;
 }> {
   const uri = vscode.Uri.parse(change.uri, true);
-  if (uri.scheme !== "file" || !vscode.workspace.getWorkspaceFolder(uri)) {
+  if (uri.scheme !== "file" || !(worktree ? await worktreeUriAllowed(worktree, uri) : vscode.workspace.getWorkspaceFolder(uri))) {
     throw new Error("apply only writes files inside the current workspace.");
   }
   const document = await vscode.workspace.openTextDocument(uri);
@@ -38,8 +41,11 @@ async function validatedChange(change: PatchChange, autoApply = false): Promise<
       // An empty ranged after-image cannot prove that a deletion landed.
       // Keep the existing conflict check rather than accepting arbitrary drift.
       && (change.after !== "" || !change.range)) {
-      return { document, range: afterRange, alreadyApplied: true };
+      return { document, range: afterRange, alreadyApplied: true, version: document.version };
     }
+  }
+  if (change.documentVersion !== undefined && change.documentVersion !== document.version) {
+    throw new Error(`'${document.uri.fsPath}' changed after the edit preview was created.`);
   }
   const targetRange = change.range ? vscodeRange(change.range) : fullDocumentRange(document);
   if (!document.validateRange(targetRange).isEqual(targetRange)) {
@@ -52,7 +58,7 @@ async function validatedChange(change: PatchChange, autoApply = false): Promise<
   if (change.contentHash && contentHash(current) !== change.contentHash) {
     throw new Error(`'${document.uri.fsPath}' no longer matches the edit preview.`);
   }
-  return { document, range: targetRange, alreadyApplied: false };
+  return { document, range: targetRange, alreadyApplied: false, version: document.version };
 }
 
 function startsBefore(a: vscode.Position, b: vscode.Position): boolean {
@@ -94,6 +100,14 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
     throw new Error("apply requires a trusted workspace.");
   }
   const patch = patchResultFrom(args.result);
+  return applyWorkspacePatch(patch, metadata);
+};
+
+export async function applyWorkspacePatch(
+  patch: PatchResult | undefined, metadata: Readonly<ExecutionMetadata>
+): Promise<ApplyResult> {
+  if (!vscode.workspace.isTrusted) throw new Error("apply requires a trusted workspace.");
+  if (metadata.worktree) await metadata.validateWorktree?.();
   if (!patch) {
     return {
       kind: "apply",
@@ -114,7 +128,7 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
 
   let validated: Awaited<ReturnType<typeof validatedChange>>[];
   try {
-    validated = await Promise.all(changes.map((change) => validatedChange(change, metadata.autoApplyPatch)));
+    validated = await Promise.all(changes.map((change) => validatedChange(change, metadata.autoApplyPatch, metadata.worktree)));
   } catch (error) {
     return {
       kind: "apply",
@@ -142,6 +156,19 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
     } satisfies ApplyResult;
   }
 
+  if (metadata.worktree) await metadata.validateWorktree?.();
+  if (!vscode.workspace.isTrusted) throw new Error("apply requires a trusted workspace.");
+
+  const changedDocument = validated.find(({ document, version }) => document.version !== version);
+  if (changedDocument) {
+    return {
+      kind: "apply",
+      status: "conflict",
+      files: [],
+      summary: `'${changedDocument.document.uri.fsPath}' changed after the edit preview was created.`
+    } satisfies ApplyResult;
+  }
+
   const edit = new vscode.WorkspaceEdit();
   for (const [index, change] of changes.entries()) {
     if (validated[index]!.alreadyApplied) continue;
@@ -161,8 +188,8 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
     [...new Map(written.map(({ document }) => [document.uri.toString(), document.uri])).values()]
       .map((uri) => vscode.workspace.openTextDocument(uri))
   );
-  const saved = await Promise.all(documents.map((document) => document.save()));
-  if (saved.some((success) => !success)) {
+  const saved = await Promise.allSettled(documents.map((document) => document.save()));
+  if (saved.some((result) => result.status === "rejected" || !result.value)) {
     return {
       kind: "apply",
       status: "conflict",
@@ -176,4 +203,4 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
     files: documents.map(codeRef),
     summary: `Applied ${written.length} change${written.length === 1 ? "" : "s"} to ${documents.length} file${documents.length === 1 ? "" : "s"}.`
   } satisfies ApplyResult;
-};
+}

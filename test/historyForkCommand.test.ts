@@ -21,6 +21,7 @@ const host = vi.hoisted(() => ({
   registerWebviewViewProvider: vi.fn(),
   showErrorMessage: vi.fn().mockResolvedValue(undefined),
   showWarningMessage: vi.fn().mockResolvedValue(undefined),
+  snapshotFiles: new Set<string>(),
   /** The Host API boundary of the Code run these tests exercise. */
   executeInput: vi.fn<(source: string, metadata: Readonly<ExecutionMetadata>) => Promise<InputExecutionResponse>>()
 }));
@@ -28,7 +29,10 @@ const host = vi.hoisted(() => ({
 vi.mock("vscode", () => {
   const subscribe = () => ({ dispose() {} });
   return {
-    Uri: { joinPath: (base: Uri, ...parts: string[]) => ({ fsPath: join(base.fsPath, ...parts) }) },
+    Uri: {
+      file: (fsPath: string) => ({ fsPath, scheme: "file" }),
+      joinPath: (base: Uri, ...parts: string[]) => ({ fsPath: join(base.fsPath, ...parts) })
+    },
     commands: {
       executeCommand: host.executeCommand,
       registerCommand: (id: string, command: (context: unknown) => Promise<void>) => {
@@ -48,7 +52,12 @@ vi.mock("vscode", () => {
       showErrorMessage: host.showErrorMessage
     },
     workspace: {
+      fs: { stat: async ({ fsPath }: Uri) => {
+        if (!host.snapshotFiles.has(fsPath)) throw new Error("FileNotFound");
+        return { type: 1 };
+      } },
       getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
+      registerTextDocumentContentProvider: subscribe,
       isTrusted: true,
       onDidChangeConfiguration: subscribe,
       onDidGrantWorkspaceTrust: subscribe,
@@ -79,6 +88,38 @@ vi.mock("../src/app/application.js", () => ({
     executeInput(source: string, metadata: Readonly<ExecutionMetadata>) { return host.executeInput(source, metadata); }
   }
 }));
+
+it("opens history diffs from the current turn's start snapshot before using an earlier turn's end", async () => {
+  const { history, state } = createConversationHarness();
+  const response = { kind: "workflow" as const, executions: [] };
+  const path = "tracked.txt";
+  await history.addSuccess("first turn", [], response, "source", "agent", "first", { changedFiles: [path] });
+  await history.addSuccess("second turn", [], response, "source", "agent", "second", { changedFiles: [path] });
+  vi.mocked(openFileHistoryStore).mockResolvedValue(history);
+  host.executeCommand.mockClear();
+  const previous = join(process.cwd(), "turn-changes", "source", "first", path);
+  const start = join(process.cwd(), "turn-starts", "source", "second", path);
+  const end = join(process.cwd(), "turn-changes", "source", "second", path);
+  for (const file of [previous, start, end]) host.snapshotFiles.add(file);
+  const subscriptions: Disposable[] = [];
+  const uri = { fsPath: process.cwd() };
+  try {
+    await activate({ globalStorageUri: uri, extensionUri: uri, globalState: state, workspaceState: state, subscriptions } as unknown as ExtensionContext);
+    const diff = host.commands.get("dext.history.openTurnDiff")!;
+    const expectBaseline = (baseline: string) => expect(host.executeCommand).toHaveBeenLastCalledWith(
+      "_workbench.openMultiDiffEditor", expect.objectContaining({ resources: [{ originalUri: { fsPath: baseline }, modifiedUri: { fsPath: end } }] })
+    );
+    await diff({ sessionId: "source", turnId: "second" });
+    expectBaseline(start);
+    host.snapshotFiles.delete(start);
+    await diff({ sessionId: "source", turnId: "second" });
+    expectBaseline(previous);
+  } finally {
+    host.snapshotFiles.clear();
+    for (const subscription of subscriptions.reverse()) subscription.dispose();
+    await deactivate();
+  }
+});
 
 it.each([
   { command: "dext.history.forkConversation", inputs: ["first prompt", "second prompt"] },

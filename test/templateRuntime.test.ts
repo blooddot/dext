@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
@@ -119,6 +121,37 @@ const FIELD_VALUES = {
 };
 
 describe("template API", () => {
+  it("loads a same-named template from the captured worktree", { tags: "worktree-integration" }, async () => {
+    const repo = await createWorktreeRepository();
+    const external = join(repo.directory, "task");
+    try {
+      await repo.git("worktree", "add", "-b", "task", external);
+      for (const [root, title] of [[repo.root, "Window"], [external, "Task"]] as const) {
+        const templates = join(root, ".dext", "templates");
+        await mkdir(templates, { recursive: true });
+        await writeFile(join(templates, "adr.md"), TEMPLATE.replace("# ADR-", `# ${title}-`));
+      }
+      const runtime = setup();
+      runtime.setWorkspaceRoot(repo.root);
+      runtime.setWorkspaceTrusted(true);
+      selectAgent(runtime);
+      runtime.setAgentRunner({ run: async () => FIELD_VALUES });
+      const identity = await identifyGitWorktree(repo.root, external);
+      const invocation = templateCall([
+        { name: "input", value: "Record a decision" },
+        { name: "source", value: ".dext/templates/adr.md" }
+      ]);
+      const [primary, task] = await Promise.all([
+        runtime.execute(invocation),
+        runtime.execute(invocation, [], { worktree: { identity } })
+      ]);
+      expect(primary.result).toMatchObject({ text: expect.stringContaining("# Window-0081") });
+      expect(task.result).toMatchObject({ text: expect.stringContaining("# Task-0081") });
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
   it("renders the template from the model's field values and never from its prose", async () => {
     await withTemplate(async (_root, runtime) => {
       const seen: { outputSchema: unknown; allowWorkspaceWrite: boolean | undefined; includePatch: boolean | undefined }[] = [];

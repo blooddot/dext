@@ -5,12 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   receive: undefined as ((message: unknown) => void) | undefined,
   execute: vi.fn(),
+  update: vi.fn(),
   post: vi.fn(),
   html: ""
 }));
 vi.mock("vscode", () => ({
   ViewColumn: { Active: -1 },
-  workspace: { getConfiguration: () => ({ get: () => undefined }) },
+  ConfigurationTarget: { Global: 1 },
+  workspace: { getConfiguration: () => ({ get: () => undefined, update: state.update }) },
   Uri: { joinPath: (_: unknown, ...parts: string[]) => ({ toString: () => parts.join("/") }) },
   commands: { executeCommand: state.execute },
   window: {
@@ -34,6 +36,7 @@ import { DextHistoryStore } from "../src/features/conversations/host/historyStor
 import { MemoryHistoryBackend } from "./historyBackend.js";
 import { DextConversationPreferences } from "../src/features/conversations/host/conversationPreferences.js";
 import type { DextStorage } from "../src/platform/vscode/dextStorage.js";
+import { showMultiFileDiff } from "../src/platform/vscode/multiFileDiff.js";
 
 class MemoryState {
   private values = new Map<string, unknown>();
@@ -53,6 +56,30 @@ beforeEach(async () => {
 });
 
 describe("History turn action routing", () => {
+  it("reveals the selected file in a stable diff tab and keeps selection on older hosts", async () => {
+    const source = { path: "/saved turn" } as VSCode.Uri;
+    const first = { path: "tracked.txt", before: {} as VSCode.Uri, after: {} as VSCode.Uri };
+    const selected = { path: "second.txt", before: {} as VSCode.Uri, after: {} as VSCode.Uri };
+    const files = [first, selected];
+    await showMultiFileDiff("Turn", source, files, selected.path);
+    expect(state.execute).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", {
+      title: "Turn", multiDiffSourceUri: source,
+      resources: files.map((file) => ({ originalUri: file.before, modifiedUri: file.after })),
+      reveal: { modifiedUri: selected.after }
+    });
+    state.execute.mockImplementation(async (command: string) => {
+      if (command === "_workbench.openMultiDiffEditor") throw new Error("Unavailable");
+    });
+    try {
+      await showMultiFileDiff("Turn", source, files, selected.path);
+      expect(state.execute).toHaveBeenLastCalledWith("vscode.diff", selected.before, selected.after, selected.path);
+      await showMultiFileDiff("Turn", source, files);
+      expect(state.execute).toHaveBeenLastCalledWith("vscode.changes", "Turn",
+        files.map((file) => [file.after, file.before, file.after]));
+    } finally {
+      state.execute.mockReset();
+    }
+  });
   it.each(["openTurnDiff", "renameTurn", "forkFromTurn", "copyTurnInput", "copyTurn", "openSpill", "deleteTurn"])("routes %s with the clicked turn and session", (action) => {
     state.receive?.({ type: "historyCommand", command: `dext.history.${action}`, sessionId: "session-1", turnId: "turn-1" });
     expect(state.execute).toHaveBeenCalledExactlyOnceWith(`dext.history.${action}`, { sessionId: "session-1", turnId: "turn-1" });

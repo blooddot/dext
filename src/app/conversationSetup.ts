@@ -3,11 +3,12 @@ import type { ResourceDocument, ResourceSession } from "../features/resources/co
 import type { ConversationHistoryStore } from "../features/conversations/contracts/history.js";
 import type { ConversationPreferences } from "../features/conversations/contracts/preferences.js";
 import type { TurnExecutionHost } from "../features/conversations/contracts/execution.js";
-import type { SkillCommandResolution } from "../features/workflow/contracts/skill.js";
 import type { ExecutionMetadata, InputExecutionResponse } from "../shared/contracts/types.js";
+import type { WorktreeExecutionScope } from "../shared/contracts/worktree.js";
 import type { WebviewResponse } from "../platform/webviewProtocol.js";
 import { AgentEventStream } from "../features/conversations/host/agentEventStream.js";
 import { ConversationController } from "../features/conversations/host/conversationController.js";
+import type { ConversationWorktrees } from "../features/conversations/host/conversationWorktree.js";
 import { InteractionController } from "../features/conversations/host/interactionController.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
 import { PlanController } from "../features/conversations/host/planController.js";
@@ -21,6 +22,7 @@ import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 export interface ConversationSetupDependencies {
   history: ConversationHistoryStore;
   preferences: ConversationPreferences;
+  worktrees?: ConversationWorktrees;
   post: (message: WebviewResponse) => Promise<void>;
   postWhenReady: (message: WebviewResponse) => void;
   currentSelection: () => AgentSelection;
@@ -34,10 +36,10 @@ export interface ConversationSetupDependencies {
     metadata: Readonly<ExecutionMetadata>
   ) => Promise<InputExecutionResponse>;
   draftResource: (resource: ResourceSession, source: string, metadata: Readonly<ExecutionMetadata>) => Promise<{ draft: ResourceDocument; response: InputExecutionResponse }>;
-  resolveSkillCommand?: (id: string, selectedSkillIds: readonly string[], args: string, agent?: string) => SkillCommandResolution;
+  resolveSkillCommand?: TurnExecutionHost["resolveSkillCommand"];
   isTrustedLocalWorkspace: () => boolean;
-  readPlan: (planPath: string) => Promise<string>;
-  knownPlan: (reference: string) => boolean;
+  readPlan: (planPath: string, worktree?: WorktreeExecutionScope) => Promise<string>;
+  knownPlan: (reference: string, worktree?: WorktreeExecutionScope) => boolean;
   activeSessionId: () => string;
   disposed: () => boolean;
   maxEventTextLength?: () => number;
@@ -45,9 +47,9 @@ export interface ConversationSetupDependencies {
   /** Workspace paths a turn wrote since a timestamp, plus the paths the turn's
    * own tool steps reported writing; absent when the workspace has no baseline
    * to compare the turn against. */
-  changedFiles?: (since: number, sessionId: string, turnId: string, written: readonly string[]) => Promise<string[] | undefined>;
+  changedFiles?: (since: number, sessionId: string, turnId: string, written: readonly string[], worktree?: WorktreeExecutionScope) => Promise<string[] | undefined>;
   /** Records what the workspace looked like before the turn's first write. */
-  turnStarted?: (turnId: string) => void;
+  turnStarted?: (turnId: string, worktree?: WorktreeExecutionScope) => void | Promise<void>;
   notifyInput: () => PromiseLike<boolean>;
   openInputTarget: (target: InputNotificationTarget) => Promise<void>;
   postActiveExecution: (sessionId: string, switchId?: number, hostInitiated?: boolean) => Promise<void>;
@@ -74,6 +76,7 @@ export function createConversationServices(dependencies: ConversationSetupDepend
   const controller = new ConversationController({
     history: dependencies.history,
     preferences: dependencies.preferences,
+    ...(dependencies.worktrees ? { worktrees: dependencies.worktrees } : {}),
     publisher: { post: dependencies.post, postWhenReady: dependencies.postWhenReady },
     application: {
       currentSelection: dependencies.currentSelection,
@@ -137,7 +140,7 @@ export function createConversationServices(dependencies: ConversationSetupDepend
     events,
     notifier: {
       started: async (snapshot) => {
-        dependencies.turnStarted?.(snapshot.turnId);
+        await dependencies.turnStarted?.(snapshot.turnId, snapshot.worktree);
         await dependencies.post({
           type: "executing",
           sessionId: snapshot.sessionId,

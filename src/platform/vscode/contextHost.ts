@@ -1,8 +1,10 @@
 import * as vscode from "vscode";
-import { extname } from "node:path";
+import { extname, resolve } from "node:path";
 import type { ContextHost, TextSnapshot } from "../../shared/contracts/context.js";
 import { parseFileReference } from "../../features/workspace/domain/fileReference.js";
 import type { DirRef, Range } from "../../shared/contracts/types.js";
+import { worktreeRoot, type WorktreeExecutionScope } from "../../shared/contracts/worktree.js";
+import { insideRealRoot, insideRoot } from "../node/insideRoot.js";
 import type { DextStorage } from "./dextStorage.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
@@ -48,7 +50,7 @@ async function snapshot(
   };
 }
 
-export function workspaceFileUri(filePath: string): { uri: vscode.Uri; range?: vscode.Range } | undefined {
+export function workspaceFileUri(filePath: string, root?: string): { uri: vscode.Uri; range?: vscode.Range } | undefined {
   const parsed = parseFileReference(filePath);
   const absoluteUri = /^file:\/\//i.test(parsed.path)
     ? vscode.Uri.parse(parsed.path, true)
@@ -66,7 +68,7 @@ export function workspaceFileUri(filePath: string): { uri: vscode.Uri; range?: v
       : undefined;
     return { uri: absoluteUri, ...(range ? { range } : {}) };
   }
-  const folders = vscode.workspace.workspaceFolders;
+  const folders = root ? [{ uri: vscode.Uri.file(root), name: "" }] : vscode.workspace.workspaceFolders;
   let folder = folders?.[0];
   if (!folder) return undefined;
   const normalized = parsed.path.replaceAll("\\", "/");
@@ -98,8 +100,9 @@ export function workspaceFileUri(filePath: string): { uri: vscode.Uri; range?: v
   return { uri, ...(range ? { range } : {}) };
 }
 
-function workspaceDirectoryUri(directoryPath: string): vscode.Uri | undefined {
-  const folders = vscode.workspace.workspaceFolders;
+function workspaceDirectoryUri(directoryPath: string, root?: string): vscode.Uri | undefined {
+  if (root && directoryPath === ".") return vscode.Uri.file(root);
+  const folders = root ? [{ uri: vscode.Uri.file(root), name: "" }] : vscode.workspace.workspaceFolders;
   let folder = folders?.[0];
   if (!folder) return undefined;
   const normalized = directoryPath.replaceAll("\\", "/");
@@ -206,11 +209,30 @@ export async function openWorkspaceFileReference(filePath: string): Promise<void
   }
 }
 
-/** Opens a Dext-owned global plan or attachment when its reference was created
- * under global storage; ordinary references retain workspace-only validation. */
-export async function openDextFileReference(filePath: string, storage: DextStorage): Promise<void> {
+/** Plans follow the conversation worktree. Attachments use the window's Dext storage. */
+export async function openDextFileReference(filePath: string, storage: DextStorage, worktree?: WorktreeExecutionScope): Promise<void> {
   filePath = filePath.trim().replace(/^@(?=\.dext(?:-global)?\/)/i, "");
   const localLink = localFileLink(filePath);
+  if (worktree) {
+    const workspace = vscode.Uri.file(worktreeRoot(worktree));
+    const stored = storage.uriForReference("plans", filePath, workspace)
+      ?? storage.uriForReference("attachments", filePath);
+    const target = stored ? { uri: stored, range: undefined }
+      : localLink ? { uri: vscode.Uri.file(localLink.path), range: localLink.range }
+      : workspaceFileUri(filePath, workspace.fsPath);
+    if (!target || target.uri.scheme !== "file") throw new Error("This file is outside the conversation worktree or Dext storage.");
+    const path = target.uri.fsPath;
+    const inDirectory = (root: string): Promise<boolean> | boolean =>
+      insideRoot(root, path, { allowRoot: false }) && insideRealRoot(root, path, { allowRoot: false });
+    const windowRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const inStorage = await inDirectory(storage.directory("plans", "global").fsPath)
+      || await inDirectory(storage.directory("attachments", "global").fsPath)
+      || (windowRoot && await inDirectory(storage.directory("attachments", "workspace").fsPath) && await insideRealRoot(windowRoot, path));
+    if (!inStorage && !await worktreeUriAllowed(worktree, target.uri)) {
+      throw new Error("This file is outside the conversation worktree or Dext storage.");
+    }
+    return openWorkspaceDocument(target.uri, target.range, false);
+  }
   if (localLink) return openWorkspaceDocument(vscode.Uri.file(localLink.path), localLink.range, false);
   // Markdown output may use a standard file URL instead of a workspace-relative
   // path. Keep that useful and open explicitly supplied local file references,
@@ -237,10 +259,26 @@ export async function openDextFileReference(filePath: string, storage: DextStora
   });
 }
 
+export async function worktreeUriAllowed(scope: WorktreeExecutionScope, uri: vscode.Uri): Promise<boolean> {
+  const root = worktreeRoot(scope);
+  if (uri.scheme !== "file" || !insideRoot(root, uri.fsPath) || !await insideRealRoot(root, uri.fsPath)) return false;
+  const identity = scope.identity;
+  return !(await Promise.all([
+    resolve(identity.root, ".git"), identity.commonDir, identity.gitDir
+  ].map(async (gitPath) => insideRoot(gitPath, uri.fsPath) || await insideRealRoot(gitPath, uri.fsPath)))).some(Boolean);
+}
+
 export class VsCodeContextHost implements ContextHost {
+  constructor(private readonly worktree?: WorktreeExecutionScope) {}
+
+  private allows(uri: vscode.Uri): boolean | Promise<boolean> {
+    if (!this.worktree) return Boolean(vscode.workspace.getWorkspaceFolder(uri));
+    return worktreeUriAllowed(this.worktree, uri);
+  }
+
   async selection(): Promise<TextSnapshot | undefined> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) {
+    if (!editor || (this.worktree && !await this.allows(editor.document.uri))) {
       return undefined;
     }
     return snapshot(editor.document.uri, editor.selection);
@@ -248,16 +286,16 @@ export class VsCodeContextHost implements ContextHost {
 
   async activeFile(): Promise<TextSnapshot | undefined> {
     const editor = vscode.window.activeTextEditor;
-    return editor ? snapshot(editor.document.uri) : undefined;
+    return editor && (!this.worktree || await this.allows(editor.document.uri)) ? snapshot(editor.document.uri) : undefined;
   }
 
   async file(filePath: string): Promise<TextSnapshot | undefined> {
-    const target = workspaceFileUri(filePath);
+    const target = workspaceFileUri(filePath, this.worktree && worktreeRoot(this.worktree));
     // An absolute path is no exception: ref.dir and apply already refuse to
     // leave the workspace, and a read must not be the way around them.
-    if (!target || !vscode.workspace.getWorkspaceFolder(target.uri)) return undefined;
+    if (!target || !await this.allows(target.uri)) return undefined;
     if (!target.range) return snapshot(target.uri);
-    const { document, range } = await validatedDocumentRange(target.uri, target.range);
+    const { document, range } = await validatedDocumentRange(target.uri, target.range, !this.worktree);
     if (!range) return undefined;
     return {
       uri: target.uri.toString(),
@@ -272,7 +310,10 @@ export class VsCodeContextHost implements ContextHost {
       "vscode.executeWorkspaceSymbolProvider",
       name
     );
-    const match = symbols?.find((symbol) => symbol.name === name) ?? symbols?.[0];
+    const candidates = this.worktree && symbols
+      ? (await Promise.all(symbols.map(async (symbol) => await this.allows(symbol.location.uri) ? symbol : undefined))).filter((symbol) => symbol !== undefined)
+      : symbols;
+    const match = candidates?.find((symbol) => symbol.name === name) ?? candidates?.[0];
     if (!match) {
       return undefined;
     }
@@ -280,8 +321,8 @@ export class VsCodeContextHost implements ContextHost {
   }
 
   async dir(directoryPath: string): Promise<DirRef | undefined> {
-    const uri = workspaceDirectoryUri(directoryPath);
-    if (!uri || !vscode.workspace.getWorkspaceFolder(uri)) return undefined;
+    const uri = workspaceDirectoryUri(directoryPath, this.worktree && worktreeRoot(this.worktree));
+    if (!uri || !await this.allows(uri)) return undefined;
     const stat = await vscode.workspace.fs.stat(uri);
     if ((stat.type & vscode.FileType.Directory) === 0) {
       throw new Error("ref.dir requires a workspace directory.");

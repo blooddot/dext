@@ -64,7 +64,7 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
     requestId: z.number().int().nonnegative(),
     purpose: z.enum(["code", "text"])
   }),
-  z.object({ type: z.literal("openFileReference"), reference: z.string().min(1) }),
+  z.object({ type: z.literal("openFileReference"), reference: z.string().min(1), sessionId: z.string().min(1).optional(), turnId: z.string().min(1).optional() }),
   z.object({ type: z.literal("openBuiltinApiDefinition"), id: z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]*$/) }),
   z.object({ type: z.literal("openExternalLink"), url: z.string().min(1) }),
   fileSearchRequestSchema,

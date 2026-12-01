@@ -52,6 +52,8 @@ import { AgentTodoView } from "../features/conversations/browser/agentTodoView.j
 import { AgentTraceView } from "../features/conversations/browser/agentTraceView.js";
 import { ComposerDraftStore } from "../features/conversations/browser/composerController.js";
 import { observeComposerOverflow } from "../features/conversations/browser/composerOverflow.js";
+import { renderComposerWorktree } from "../features/conversations/browser/composerWorktree.js";
+import type { ComposerWorktreeAction, ComposerWorktreeStatus } from "../features/conversations/contracts/worktree.js";
 import {
   composerMenuCategory, composerMenuChoice, composerMenuEmpty, composerMenuItem
 } from "../features/conversations/browser/composerMenu.js";
@@ -145,6 +147,10 @@ const elements = {
   skillsControl: element<HTMLButtonElement>("skills-control"),
   skillsControlValue: element<HTMLElement>("skills-control-value"),
   skillsMenu: element<HTMLElement>("skills-menu"),
+  worktreeControl: element<HTMLButtonElement>("worktree-control"),
+  worktreeValue: element<HTMLElement>("worktree-control-value"),
+  worktreeMenu: element<HTMLElement>("worktree-menu"),
+  worktreeShell: element<HTMLElement>("worktree-menu-shell"),
   resourceSourceToggle: element<HTMLElement>("resource-source-toggle"),
   resourceSourceDescribe: element<HTMLButtonElement>("resource-source-describe"),
   resourceSourceImport: element<HTMLButtonElement>("resource-source-import"),
@@ -182,6 +188,8 @@ const elements = {
 };
 
 const browser = new ConversationBrowser();
+const composerWorktreeStatuses = new Map<string, ComposerWorktreeStatus>();
+let worktreeMenuVersion = "";
 const drafts = new ComposerDraftStore();
 const queuedTurns = new QueuedTurns();
 /** The user-owned acceptance list each conversation has stored. The host owns it:
@@ -427,7 +435,7 @@ const transcript = new TranscriptView({
     vscode.postMessage({ type: "togglePlanAcceptance", planPath, itemId, checked });
   }),
   createQuestions: (turnId, sessionId) => createTurnQuestions(turnId, sessionId),
-  openReference: (reference) => openInputReference(reference),
+  openReference: (reference, turnId, sessionId) => openInputReference(reference, turnId, sessionId),
   colorizeSource: (pre) => colorizeSource(pre)
 });
 
@@ -581,10 +589,14 @@ registerSlashCommandProvider(() => ({
   selectedSkillIds: sidebarState?.agentSelection.skills ?? []
 }));
 
-function openInputReference(reference: ContextReferenceOccurrence): void {
+function openInputReference(reference: ContextReferenceOccurrence, turnId?: string, sessionId = browser.activeId): void {
   if (reference.kind === "file") {
-    vscode.postMessage({ type: "openFileReference", reference: reference.payload });
+    postFileReference(reference.payload, sessionId, turnId);
   }
+}
+
+function postFileReference(reference: string, sessionId?: string, turnId?: string): void {
+  vscode.postMessage({ type: "openFileReference", reference, ...(sessionId ? { sessionId } : {}), ...(turnId ? { turnId } : {}) });
 }
 
 /** Open output links through the host, since Webview CSP prevents navigation. */
@@ -599,7 +611,8 @@ function openOutputLink(event: MouseEvent): void {
   event.preventDefault();
   event.stopPropagation();
   if (reference) {
-    vscode.postMessage({ type: "openFileReference", reference });
+    const turnId = link.closest<HTMLElement>(".output-turn")?.dataset.turnId;
+    postFileReference(reference, browser.activeId, turnId);
   } else if (externalUrl) {
     vscode.postMessage({ type: "openExternalLink", url: externalUrl });
   }
@@ -634,6 +647,7 @@ function updateRunState(): void {
     for (const button of menu.querySelectorAll<HTMLButtonElement>("button")) button.disabled = selectionLocked || button.dataset.presetDisabled === "true" || button.dataset.permissionDisabled === "true";
   }
   if (selectionLocked) closeComposerMenus();
+  refreshWorktreeControl();
   const codeMode = !activeResource() && inputMode === "code";
   // Agent and Code send a writable turn, so they apply the preset as-is. Ask and
   // Plan's Send are read-only and substitute a confined preset instead.
@@ -1472,6 +1486,9 @@ const conversationTabDrag = enableConversationTabDrag(elements.conversationTabs,
 });
 
 function renderConversations(sessions: readonly ConversationSummary[], activeId: string): void {
+  for (const id of composerWorktreeStatuses.keys()) {
+    if (!sessions.some((session) => session.id === id)) composerWorktreeStatuses.delete(id);
+  }
   const activeChanged = browser.setActiveId(activeId);
   if (activeChanged) scheduleComposerDraftRestore(activeId);
   runningConversationIds.clear();
@@ -1505,10 +1522,38 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
 const composerMenus = [
   { control: elements.modeControl, menu: elements.modeMenu },
   { control: elements.skillsControl, menu: elements.skillsMenu },
+  { control: elements.worktreeControl, menu: elements.worktreeMenu },
   { control: elements.permissionControl, menu: elements.permissionMenu },
   { control: elements.agentControl, menu: elements.agentMenu },
   { control: elements.modelControl, menu: elements.modelMenu }
 ];
+
+function requestWorktreeAction(action: ComposerWorktreeAction): void {
+  if (!browser.activeId) return;
+  vscode.postMessage({ type: "conversationWorktree", sessionId: browser.activeId, action });
+}
+
+function refreshWorktreeControl(): void {
+  const sessionId = browser.activeId;
+  const resource = Boolean(activeResource());
+  elements.worktreeShell.hidden = resource;
+  if (resource) return;
+  const known = sessionId ? composerWorktreeStatuses.get(sessionId) : undefined;
+  const binding = sessionId ? browser.worktrees.get(sessionId) : undefined;
+  const status = known && (!binding || known.path === binding.root)
+    ? { ...known, locked: known.locked || Boolean(binding?.locked) }
+    : binding ? { path: binding.root, locked: binding.locked, unavailable: "Checking Git worktree availability…" } : undefined;
+  const running = sessionId ? runningConversationIds.has(sessionId) : false;
+  const version = JSON.stringify([sessionId, status, running]);
+  if (version === worktreeMenuVersion) return;
+  worktreeMenuVersion = version;
+  renderComposerWorktree(elements.worktreeControl, elements.worktreeValue, elements.worktreeMenu, status, running, (action) => {
+    closeComposerMenus();
+    elements.worktreeControl.focus();
+    requestWorktreeAction(action);
+  });
+  if (!elements.worktreeMenu.hidden && document.activeElement === elements.worktreeControl) focusMenuItem(elements.worktreeMenu, 0);
+}
 
 observeComposerOverflow(element<HTMLElement>("composer-controls"));
 
@@ -1547,10 +1592,25 @@ function closeComposerExtras(): void {
   elements.composerMore.closest(".composer-controls")?.classList.remove("show-extra");
 }
 
+function positionWorktreeMenu(): void {
+  const menu = elements.worktreeMenu;
+  if (menu.hidden) return;
+  menu.style.removeProperty("--worktree-menu-offset");
+  const { left, right } = menu.getBoundingClientRect();
+  const offset = Math.max(8 - left, Math.min(0, document.documentElement.clientWidth - 8 - right));
+  menu.style.setProperty("--worktree-menu-offset", `${offset}px`);
+}
+
+window.addEventListener("resize", positionWorktreeMenu);
+
 function toggleComposerMenu(menu: HTMLElement): void {
-  if (composerSelectionLocked()) return;
+  if (composerSelectionLocked() && menu !== elements.worktreeMenu) return;
   closeComposerMenus(menu.hidden ? menu : undefined);
   if (!menu.hidden) {
+    if (menu === elements.worktreeMenu) {
+      positionWorktreeMenu();
+      requestWorktreeAction("refresh");
+    }
     queueMicrotask(() => focusMenuSelection(menu, menu !== elements.skillsMenu));
   }
 }
@@ -1626,12 +1686,14 @@ function syncTurnActions(): void {
 
 
 function renderExecution(response: RuntimeResponse): DocumentFragment {
+  const sessionId = browser.activeId;
+  const turnId = transcript.active?.disclosure.dataset.turnId;
   const fragment = document.createDocumentFragment();
   fragment.append(...renderTurnResult({
     ...domUiAdapter(document),
     markdown: copyableText,
     json: jsonOutput,
-    plan: (planPath) => planActions(document, planPath, (reference) => vscode.postMessage({ type: "openFileReference", reference }))
+    plan: (planPath) => planActions(document, planPath, (reference) => postFileReference(reference, sessionId, turnId))
   }, response.result, response.patchApplication));
   return fragment;
 }
@@ -2293,7 +2355,7 @@ elements.dismissInputError.addEventListener("click", () => {
   editor.focus();
 });
 elements.planTarget.addEventListener("click", () => {
-  if (activePlanPath) vscode.postMessage({ type: "openFileReference", reference: activePlanPath });
+  if (activePlanPath) postFileReference(activePlanPath, browser.activeId);
   else vscode.postMessage({ type: "choosePlan" });
 });
 elements.planChoose.addEventListener("click", () => vscode.postMessage({ type: "choosePlan" }));
@@ -2543,6 +2605,11 @@ elements.inputShell.addEventListener("paste", (event) => {
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
   if (clipboard.accept(message) || fileSearch.accept(message) || fileDrop.accept(message)) return;
+  if (message.type === "composerWorktree") {
+    composerWorktreeStatuses.set(message.sessionId, message.status);
+    if (message.sessionId === browser.activeId) refreshWorktreeControl();
+    return;
+  }
   if (message.type === "turnRenamed") {
     if (browser.renderedId === message.sessionId) {
       transcript.get(message.turnId)?.title.rename(message.title, message.displayTitle);
@@ -2628,9 +2695,11 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       clearVisibleConversation();
     }
     browser.activeId = message.activeId;
+    browser.setWorktree(message.activeId, message.worktree);
     if (activeChanged) scheduleComposerDraftRestore(message.activeId, message.switchId);
     if (message.resource) resourceSessions.set(message.activeId, message.resource);
     else resourceSessions.delete(message.activeId);
+    refreshWorktreeControl();
     selectRenderedConversationTab(elements.conversationTabs, elements.resultSection, message.activeId);
     if (lastSidebarState) renderAgentControls({ ...lastSidebarState, agentSelection: message.selection });
     activePlanPath = message.planPath;
@@ -2640,6 +2709,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   if (message.type === "conversations") {
     if (message.switchId !== undefined && message.switchId !== browser.switchId) return;
     if (!message.hostInitiated && message.switchId === undefined && browser.activeId && message.activeId !== browser.activeId) return;
+    browser.syncWorktrees(message.sessions);
     if (message.resource) resourceSessions.set(message.activeId, message.resource);
     else resourceSessions.delete(message.activeId);
     renderConversations(message.sessions, message.activeId);

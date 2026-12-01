@@ -7,9 +7,9 @@ import { DextHistoryStore } from "../src/features/conversations/host/historyStor
 import { MemoryHistoryBackend } from "./historyBackend.js";
 import { DextConversationPreferences } from "../src/features/conversations/host/conversationPreferences.js";
 import { AgentEventStream } from "../src/features/conversations/host/agentEventStream.js";
-import { ConversationController } from "../src/features/conversations/host/conversationController.js";
+import { ConversationController, type ConversationControllerOptions } from "../src/features/conversations/host/conversationController.js";
 import { InteractionController } from "../src/features/conversations/host/interactionController.js";
-import { PlanController } from "../src/features/conversations/host/planController.js";
+import { PlanController, type PlanFileHost } from "../src/features/conversations/host/planController.js";
 import { TurnExecutionCoordinator } from "../src/features/conversations/host/turnExecutionCoordinator.js";
 import type { ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
 import type { ResourceDocument, ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
@@ -52,8 +52,10 @@ export interface ConversationHarnessOptions {
   executeInput?: (source: string, metadata: Readonly<ExecutionMetadata>) => Promise<InputExecutionResponse>;
   draftResource?: (resource: ResourceSession, source: string, metadata: Readonly<ExecutionMetadata>) => Promise<{ draft: ResourceDocument; response: InputExecutionResponse }>;
   planText?: string;
+  readPlan?: PlanFileHost["readPlan"];
   trusted?: boolean;
   running?: (sessionId: string) => boolean;
+  worktrees?: ConversationControllerOptions["worktrees"];
   resolveSkillCommand?: (id: string, selectedSkillIds: readonly string[], args: string) => SkillCommandResolution;
 }
 
@@ -87,6 +89,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
   const controller = new ConversationController({
     history,
     preferences,
+    ...(options.worktrees ? { worktrees: options.worktrees } : {}),
     publisher: { post, postWhenReady },
     application: {
       currentSelection: () => selection,
@@ -115,7 +118,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
   const plans = new PlanController({
     host: {
       isTrustedLocalWorkspace: () => options.trusted ?? true,
-      readPlan: async () => options.planText ?? "",
+      readPlan: options.readPlan ?? (async () => options.planText ?? ""),
       knownPlan: () => true
     },
     sessions: {

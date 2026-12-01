@@ -4,15 +4,16 @@ import { planAcceptanceItems, planTodoItems, planTodoInstruction, type PlanTodoP
 import { mergePlanAcceptance, togglePlanAcceptance } from "../domain/planAcceptance.js";
 import type { AgentTodoItem, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import type { DextHistorySession, PlanStatus } from "../contracts/history.js";
+import type { WorktreeExecutionScope } from "../../../shared/contracts/worktree.js";
 
 /** The host capabilities plan work needs. Reading the actual file is a port so
  * the controller never touches `vscode.workspace.fs` directly. */
 export interface PlanFileHost {
   isTrustedLocalWorkspace: () => boolean;
   /** Reads the plan the user is editing, not the text that started the turn. */
-  readPlan: (planPath: string) => Promise<string>;
+  readPlan: (planPath: string, worktree?: WorktreeExecutionScope) => Promise<string>;
   /** True when the reference names a Dext plan this host can serve. */
-  knownPlan: (reference: string) => boolean;
+  knownPlan: (reference: string, worktree?: WorktreeExecutionScope) => boolean;
 }
 
 export interface PlanSessionPort {
@@ -52,6 +53,7 @@ export class PlanController {
   /** The last acceptance state published per conversation, so a round that
    * writes tasks does not resend an unchanged list. */
   private readonly publishedAcceptance = new Map<string, string>();
+  private readonly latestBuild = new WeakMap<DextHistorySession, symbol>();
 
   constructor(private readonly options: PlanControllerOptions) {}
 
@@ -81,29 +83,43 @@ export class PlanController {
   /** Handing a plan to the Agent re-reads the file rather than trusting the
    * text from the turn, so edits the user made in the editor are what gets
    * built. The path comes from the webview, so it is checked before any read. */
-  async build(planPath: string, session = this.options.sessions.active(), expectedPlanHash?: string): Promise<void> {
+  async build(
+    planPath: string,
+    session = this.options.sessions.active(),
+    expectedPlanHash?: string,
+    worktree = session.worktree
+  ): Promise<void> {
+    const binding = session.worktree;
+    const assertWorktree = () => {
+      if (session.worktree !== binding) {
+        throw new Error("The conversation worktree changed while opening the Plan. Build it again from the current worktree.");
+      }
+    };
     if (!this.options.host.isTrustedLocalWorkspace()) {
       throw new Error("Building a plan requires a trusted local workspace.");
     }
     let text: string;
     try {
-      text = await this.options.host.readPlan(planPath);
+      text = worktree ? await this.options.host.readPlan(planPath, worktree) : await this.options.host.readPlan(planPath);
     } catch {
       throw new Error(`Plan '${planPath}' is no longer available.`);
     }
+    assertWorktree();
     if (!text.trim()) throw new Error(`Plan '${planPath}' is empty.`);
     if (expectedPlanHash && createHash("sha256").update(text).digest("hex") !== expectedPlanHash) {
       throw new Error("The saved Plan changed after it was queued. Synchronize it and execute again.");
     }
     if (this.options.running(session.id)) throw new Error("Stop the running turn before building a plan.");
+    const previousPath = session.activePlanPath;
     const previousStatus = session.planStatus ?? "active";
+    const build = Symbol();
+    this.latestBuild.set(session, build);
     session.activePlanPath = planPath;
     session.planStatus = "running";
     await this.options.sessions.savePlanContext(session.id, planPath, "running");
     await this.options.sessions.postPlanContext();
     try {
-      // The turn starts in the conversation this Build was clicked in. The check
-      // above awaits AI work, so a tab switch must not move the build elsewhere.
+      assertWorktree();
       await this.options.startTurn(session, "plan", [
         `Implement the saved revision of ${planPath} included below. Use this text as the plan. Do not edit the plan file itself.`,
         planTodoInstruction(planTodoItems(text)),
@@ -113,9 +129,13 @@ export class PlanController {
     } catch (error) {
       // A start the coordinator rejected never took this plan; leaving the
       // status running would keep Build disabled with no turn behind it.
-      if (!this.options.running(session.id)) {
+      if (this.latestBuild.get(session) === build && session.activePlanPath === planPath
+        && session.planStatus === "running" && !this.options.running(session.id)) {
         session.planStatus = previousStatus;
-        await this.options.sessions.savePlanContext(session.id, planPath, previousStatus);
+        const path = session.worktree === binding ? planPath : previousPath;
+        if (path === undefined) delete session.activePlanPath;
+        else session.activePlanPath = path;
+        await this.options.sessions.savePlanContext(session.id, path, previousStatus);
         await this.options.sessions.postPlanContext();
       }
       throw error;
@@ -209,7 +229,7 @@ export class PlanController {
     const session = this.options.sessions.active();
     if (this.options.running(session.id)) throw new Error("Stop the running turn before changing the active plan.");
     if (reference) {
-      if (!this.options.host.knownPlan(reference)) throw new Error(`'${reference}' is not a Dext plan file.`);
+      if (!this.options.host.knownPlan(reference, session.worktree)) throw new Error(`'${reference}' is not a Dext plan file.`);
       session.activePlanPath = reference;
       session.planStatus = "active";
     } else {

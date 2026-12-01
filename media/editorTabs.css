@@ -26,6 +26,25 @@ h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 h2 { font-size: 16px; font-weight: 600; }
 h3 { font-size: 14px; font-weight: 600; }
 p { overflow-wrap: anywhere; }
+.worktree-page { max-width: 960px; margin: 0 auto; }
+.worktree-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.worktree-row { margin-top: 16px; padding-block: 14px; border-top: 1px solid var(--vscode-panel-border); }
+.worktree-row h2, .worktree-row p { margin: 0; }
+.worktree-path { font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.worktree-review { margin-top: 16px; }
+.worktree-files { list-style: none; padding: 0; }
+.worktree-file { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0; }
+.worktree-file span { overflow-wrap: anywhere; }
+.worktree-file small { color: var(--vscode-descriptionForeground); }
+.worktree-field { display: block; margin: 12px 0 4px; }
+.worktree-review input:not([type="checkbox"]), .worktree-review select {
+  margin: 0 8px 8px 0;
+  max-width: 100%;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  padding: 4px;
+}
 .resource-panel, .resource-definition { max-width: 1040px; margin: 0 auto; min-width: 0; }
 /* Keep navigation geometry independent of the selected page and its content height. */
 

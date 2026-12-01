@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unlink, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { changedWorkspaceFiles, dirtyBaseline, gitHeadUri } from "../src/platform/vscode/gitChanges.js";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 
 /** One workspace folder at `/w`, one Git repository, and the files Git reports
  * as dirty. Only the members `gitChanges` reads are mocked. */
@@ -83,6 +87,28 @@ describe("changedWorkspaceFiles", () => {
   it("reports no list at all outside a Git repository", async () => {
     mocks.gitInstalled = false;
     expect(await changedWorkspaceFiles(0)).toBeUndefined();
+  });
+
+  it("collects changes and deletions from the bound worktree only", { tags: "worktree-integration" }, async () => {
+    const repo = await createWorktreeRepository();
+    try {
+      const root = join(repo.directory, "task");
+      await repo.git("worktree", "add", "-b", "task", root);
+      const identity = await identifyGitWorktree(repo.root, root);
+      const baseline = await dirtyBaseline({ identity });
+      expect(baseline.head).toBe(repo.head);
+      const file = join(identity.root, "tracked.txt");
+      await writeFile(file, "task");
+      await utimes(file, 1, 1);
+      await unlink(join(identity.root, "rename me.txt"));
+      const other = join(repo.root, "tracked.txt");
+      await writeFile(other, "other directory");
+      expect(await changedWorkspaceFiles(50, [other], baseline, { identity })).toEqual(["rename me.txt", "tracked.txt"]);
+      expect(await changedWorkspaceFiles(1_001, [], baseline, { identity })).toEqual(["rename me.txt"]);
+      expect(await changedWorkspaceFiles(50, [file, other], baseline, { identity })).toEqual(["tracked.txt"]);
+    } finally {
+      await repo.cleanup();
+    }
   });
 });
 

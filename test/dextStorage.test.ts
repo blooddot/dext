@@ -1,19 +1,32 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, normalize } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { openDextFileReference } from "../src/platform/vscode/contextHost.js";
 import { DextStorage, referencedAttachmentNames } from "../src/platform/vscode/dextStorage.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 
-const storageState = vi.hoisted(() => ({ attachments: new Map<string, number>(), deleted: [] as string[] }));
+const storageState = vi.hoisted(() => ({
+  attachments: new Map<string, number>(), deleted: [] as string[], workspaceRoot: "",
+  executeCommand: vi.fn<(command: string, uri: { fsPath: string }) => void>()
+}));
 
 vi.mock("vscode", () => ({
   FileType: { File: 1, Directory: 2 },
+  commands: { executeCommand: storageState.executeCommand },
   FileSystemError: class extends Error { code = ""; },
   Uri: {
+    file: (fsPath: string) => ({ scheme: "file", fsPath }),
     parse: (value: string) => ({ scheme: value.split(":")[0] }),
     joinPath: (base: { fsPath: string }, ...parts: string[]) => {
       const fsPath = [base.fsPath, ...parts].join("/");
-      return { fsPath, path: fsPath, toString: () => `file://${fsPath}` };
+      return { scheme: "file", fsPath, path: fsPath, toString: () => `file://${fsPath}` };
     }
   },
   workspace: {
+    get workspaceFolders() {
+      return storageState.workspaceRoot ? [{ uri: { fsPath: storageState.workspaceRoot } }] : undefined;
+    },
     getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
     fs: {
       readDirectory: async () => [...storageState.attachments.keys()].map((fsPath) => [fsPath.split("/").at(-1), 1]),
@@ -29,12 +42,44 @@ vi.mock("vscode", () => ({
 const storage = new DextStorage({ fsPath: "/store" } as never);
 
 beforeEach(() => {
+  storageState.workspaceRoot = "";
+  storageState.executeCommand.mockClear();
   storageState.attachments.clear();
   storageState.deleted.length = 0;
 });
 const transcript = `conversation-${"a".repeat(24)}.md`;
 
 describe("Dext storage attachments", () => {
+  it("opens legacy workspace and global attachment references from their saved locations in a bound conversation", {
+    tags: "worktree-integration", timeout: 35000
+  }, async () => {
+    const repo = await createWorktreeRepository();
+    try {
+      storageState.workspaceRoot = repo.root;
+      const task = join(repo.directory, "task");
+      await repo.git("worktree", "add", "-b", "task", task);
+      const worktree = { identity: await identifyGitWorktree(repo.root, task), locked: true };
+      const image = `${"a".repeat(24)}.png`;
+      const scopedStorage = new DextStorage({ fsPath: join(repo.directory, "global") } as never);
+      const windowPath = join(scopedStorage.directory("attachments", "workspace").fsPath, image);
+      const taskDir = join(task, ".dext", "attachments");
+      const globalPath = join(scopedStorage.directory("attachments", "global").fsPath, image);
+      for (const directory of [scopedStorage.directory("attachments", "workspace").fsPath, taskDir, scopedStorage.directory("attachments", "global").fsPath]) {
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, image), directory);
+      }
+      for (const [location, path] of [["workspace", windowPath], ["global", globalPath]] as const) {
+        const reference = scopedStorage.reference("attachments", image, location);
+        await openDextFileReference(`@${reference}`, scopedStorage, worktree);
+        const [command, uri] = storageState.executeCommand.mock.lastCall ?? [];
+        expect(command).toBe("vscode.open");
+        expect(normalize(uri!.fsPath)).toBe(path);
+      }
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
   it("hands an agent the path of a History transcript saved as an attachment", () => {
     expect(storage.attachmentPrompt(`Explain @.dext-global/attachments/${transcript}`))
       .toContain(`- /store/attachments/${transcript}`);

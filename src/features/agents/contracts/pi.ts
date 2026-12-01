@@ -11,6 +11,7 @@ export interface PiBridgeConfig {
   tools: string[];
   /** Pi packages are loaded, so their tools must pass the read-only gate. */
   plugins?: boolean;
+  validateWorktree?: boolean;
   mcpServers: readonly AgentMcpServer[];
   resultSchema?: Record<string, unknown>;
 }
@@ -18,6 +19,7 @@ export type PiBridgeRequest =
   | { id: string; kind: "question"; questions: AgentInputQuestion[] }
   | { id: string; kind: "submit_result"; args: unknown }
   | { id: string; kind: "fetch"; url: string }
+  | { id: string; kind: "validate_worktree" }
   | { id: string; kind: "plan_todo"; report: unknown };
 export interface PiUiRequest extends PiRecord { type: "extension_ui_request"; id: string; method: string }
 

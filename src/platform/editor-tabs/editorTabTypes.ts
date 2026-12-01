@@ -4,22 +4,25 @@
  * A stable key is derived from the page kind plus an optional resource id, never from a document
  * title or an array index, so the same target resolves to the same tab across reloads.
  */
-export type EditorTabKind = "globalResources" | "history";
+export type EditorTabKind = "globalResources" | "history" | "worktrees";
 
 export const EDITOR_TAB_VIEW_TYPES: Record<EditorTabKind, string> = {
   globalResources: "dext.globalResources",
-  history: "dext.history"
+  history: "dext.history",
+  worktrees: "dext.worktrees"
 };
 
 export const EDITOR_TAB_TITLES: Record<EditorTabKind, string> = {
   globalResources: "Dext Resources",
-  history: "Dext History"
+  history: "Dext History",
+  worktrees: "Manage Worktrees"
 };
 
 /** Page choices exposed by each editor tab kind. */
 export const EDITOR_TAB_PAGES: Record<EditorTabKind, readonly string[]> = {
   globalResources: ["list", "detail"],
-  history: ["list"]
+  history: ["list"],
+  worktrees: ["list", "review"]
 };
 
 export const EDITOR_TAB_RESTORE_VERSION = 1;

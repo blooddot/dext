@@ -1,6 +1,7 @@
 import type { ResourceDocument, ResourceSession, ResourceTarget } from "../../resources/contracts/resourceSession.js";
 import type { AgentStreamEvent, AgentTodoItem, ConversationSkillLoading, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "../../../shared/contracts/conversationInstructions.js";
+import type { ConversationWorktreeBinding } from "./worktree.js";
 
 /** Persisted conversation shape. This contract is safe to import from the
  * browser bundle: it has no VS Code, filesystem or timer dependency. */
@@ -64,6 +65,7 @@ export interface DextHistoryRecord {
   resourceSource?: ResourceSourceKind;
   /** Workspace-relative paths this turn wrote, bounded; no diff content. */
   changedFiles?: string[];
+  worktree?: ConversationWorktreeBinding;
 }
 
 /** The Plan context fields a turn stores with its record. */
@@ -71,7 +73,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles">
+  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "worktree">
   & Pick<DextHistorySession, "initialSkillLoading">;
 
 export interface DextHistorySession {
@@ -79,6 +81,7 @@ export interface DextHistorySession {
   createdAt: number;
   updatedAt: number;
   turns: DextHistoryRecord[];
+  worktree?: ConversationWorktreeBinding;
   /** Provider-owned session ids, keyed by provider name, used for native
    * resume/fork operations. */
   providerSessions?: Record<string, string>;
@@ -113,6 +116,7 @@ export interface DextHistorySummary {
   createdAt: number;
   updatedAt: number;
   turnCount: number;
+  worktree?: ConversationWorktreeBinding;
   /** The first turn's input, kept so a conversation has a title without
    * reading its body. */
   firstInput?: string;
@@ -180,6 +184,7 @@ export function historySummaryOf(session: DextHistorySession): DextHistorySummar
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     turnCount: session.turns.length,
+    ...(session.worktree ? { worktree: session.worktree } : {}),
     ...(session.turns[0] ? { firstInput: session.turns[0].input } : {}),
     ...(session.archivedAt !== undefined ? { archivedAt: session.archivedAt } : {}),
     ...(session.resource ? { resource: session.resource } : {}),
@@ -203,6 +208,7 @@ export function historySessionOf(summary: DextHistorySummary, turns: readonly De
     createdAt: summary.createdAt,
     updatedAt: summary.updatedAt,
     turns: [...turns],
+    ...(summary.worktree ? { worktree: summary.worktree } : {}),
     ...(sessionResource ? { resource: sessionResource } : {}),
     ...(summary.activePlanPath !== undefined ? { activePlanPath: summary.activePlanPath } : {}),
     ...(summary.planStatus !== undefined ? { planStatus: summary.planStatus } : {}),
@@ -232,6 +238,7 @@ export interface ConversationHistoryStore {
   remove(sessionId: string): Promise<void>;
   renameTurn(sessionId: string, turnId: string, title: string): Promise<boolean>;
   updateResourceContext(sessionId: string, resource: ResourceSession): Promise<void>;
+  updateWorktree(session: Pick<DextHistorySession, "id" | "createdAt" | "updatedAt" | "initialSkillLoading">, binding: ConversationWorktreeBinding): Promise<void>;
   updatePlanContext(sessionId: string, activePlanPath: string | undefined, planStatus: PlanStatus): Promise<void>;
   updatePlanProgress(sessionId: string, path: string, todos: readonly AgentTodoItem[], acceptance?: readonly PlanAcceptanceItem[]): Promise<void>;
   removeTurn(sessionId: string, turnId: string, providerSessions?: Readonly<Record<string, string>>): Promise<boolean>;
@@ -239,7 +246,8 @@ export interface ConversationHistoryStore {
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
     initialSkillLoading?: ConversationSkillLoading,
-    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
+    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>,
+    worktree?: ConversationWorktreeBinding
   ): Promise<DextHistorySession>;
   setProviderSession(sessionId: string, provider: string, providerSessionId: string, baseline?: NativeConversationBaseline): Promise<void>;
   /** Where this turn's truncated text was spilled, if it was. */

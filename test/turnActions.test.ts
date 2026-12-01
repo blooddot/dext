@@ -10,7 +10,10 @@ import type { ExecutionMetadata } from "../src/shared/contracts/types.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 
 const host = vi.hoisted(() => ({ executeCommand: vi.fn().mockResolvedValue(undefined), showInformationMessage: vi.fn() }));
-vi.mock("vscode", () => ({ commands: host, window: host, extensions: { getExtension: () => undefined } }));
+vi.mock("vscode", () => ({
+  commands: host, window: host, extensions: { getExtension: () => undefined },
+  workspace: { workspaceFolders: [] }
+}));
 
 class MemoryState {
   private values = new Map<string, unknown>();

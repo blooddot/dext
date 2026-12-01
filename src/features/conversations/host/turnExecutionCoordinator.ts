@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import type { WorktreeConflictScene } from "../../../platform/node/worktreeConflict.js";
+import { requestWorktreeRepair, type WorktreeRepairProposal } from "./worktreeRepairAgent.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import type {
@@ -41,6 +43,7 @@ import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault
  * background subagent finished and woke it with the result. */
 interface Wake {
   turnId: string; startedAt: number; label: string;
+  worktree?: DextHistoryRecord["worktree"];
   events: AgentStreamEvent[]; controller: AbortController;
 }
 
@@ -111,7 +114,7 @@ export interface TurnExecutionCoordinatorOptions {
   /** Workspace paths this turn wrote, as of `since`; absent when the workspace
    * offers no baseline to compare against. `written` holds the paths the turn's
    * own tool steps reported writing, which need no comparison. */
-  changedFiles?: (since: number, sessionId: string, turnId: string, written: readonly string[]) => Promise<string[] | undefined>;
+  changedFiles?: (since: number, sessionId: string, turnId: string, written: readonly string[], worktree?: DextHistoryRecord["worktree"]) => Promise<string[] | undefined>;
   /** Called when no conversation is running any more. */
   onIdle?: () => Promise<void>;
 }
@@ -159,16 +162,16 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
   }
 
   /** Reports a provider run that started after its turn settled. */
-  private agentWake(sessionId: string, report: AgentWakeReport): void {
+  private agentWake(sessionId: string, report: AgentWakeReport, worktree?: DextHistoryRecord["worktree"]): void {
     if (!this.options.sessions.session(sessionId)) return;
     const wake = this.wakes.get(sessionId);
     if (report.state === "notice") {
-      if (!wake) this.startWake(sessionId, wakeLabel(report.text));
+      if (!wake) this.startWake(sessionId, wakeLabel(report.text), worktree);
       return;
     }
     // A late report after a stopped or dropped wake has nothing left to record.
     if (!wake) {
-      if (report.state === "event") this.startWake(sessionId, "Background activity");
+      if (report.state === "event") this.startWake(sessionId, "Background activity", worktree);
       return;
     }
     if (report.state === "event") { this.options.events.append(sessionId, wake.events, report.event); return; }
@@ -179,11 +182,17 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
    * running consumes the wake's own frames, so it never starts twice.
    * shortcut: a wake that arrives while a turn record is still being written is
    * dropped; recording it needs a per-conversation wake queue. */
-  private startWake(sessionId: string, label: string): Wake | undefined {
+  private startWake(sessionId: string, label: string, worktree?: DextHistoryRecord["worktree"]): Wake | undefined {
     if (this.activeExecutions.has(sessionId)) return undefined;
-    const wake: Wake = { turnId: randomBytes(12).toString("hex"), startedAt: Date.now(), label, events: [], controller: new AbortController() };
+    const wake: Wake = {
+      turnId: randomBytes(12).toString("hex"), startedAt: Date.now(), label, events: [], controller: new AbortController(),
+      ...(worktree ? { worktree } : {})
+    };
     this.wakes.set(sessionId, wake);
-    const snapshot: ExecutionSnapshot = { sessionId, turnId: wake.turnId, mode: "agent", source: label, startedAt: wake.startedAt };
+    const snapshot: ExecutionSnapshot = {
+      sessionId, turnId: wake.turnId, mode: "agent", source: label, startedAt: wake.startedAt,
+      ...(worktree ? { worktree } : {})
+    };
     this.activeExecutions.set(sessionId, { ...snapshot, controller: wake.controller, events: wake.events });
     // Both posts are best effort: the run itself is already in flight.
     void this.options.sessions.postConversationState().catch(() => undefined);
@@ -198,9 +207,10 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     try {
       const session = this.options.sessions.session(sessionId);
       if (!session || (!error && !text.trim())) return;
-      const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events));
+      const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events), wake.worktree);
       const turnContext: TurnRecordContext = {
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
+        ...(wake.worktree ? { worktree: wake.worktree } : {}),
         ...(changed?.length ? { changedFiles: changed } : {})
       };
       if (error) {
@@ -253,6 +263,75 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     return this.options.interactions.requestAgentInput(sessionId, turnId, request, signal);
   }
 
+  async resolveWorktreeConflict(session: DextHistorySession, scene: WorktreeConflictScene): Promise<WorktreeRepairProposal> {
+    const sessionId = session.id;
+    if (this.activeExecutions.has(sessionId)) throw new Error("Wait for this conversation's current Dext turn to finish.");
+    if (!session.worktree || session.worktree.identity.gitDir !== scene.state.identity.gitDir || session.resource) {
+      throw new Error("Choose a conversation bound to this worktree before resolving with AI.");
+    }
+    const selection = this.options.selection(sessionId);
+    const profile = this.options.host.profiles().find((candidate) => candidate.id === selection.profileId);
+    if (!profile) throw new Error("Choose an available Agent in the task conversation before resolving with AI.");
+    const controller = new AbortController();
+    const turnId = randomBytes(12).toString("hex");
+    const isolatedSessionId = `${sessionId}:repair:${turnId}`;
+    const worktree = Object.freeze({ identity: scene.state.identity, locked: true });
+    const source = `Resolve Git conflicts in ${worktree.identity.root}`;
+    const snapshot: ExecutionSnapshot = { sessionId, turnId, source, startedAt: Date.now(), mode: "ask", worktree };
+    const events: AgentStreamEvent[] = [];
+    const prior = conversationContext(session.turns);
+    const publish = (event: AgentStreamEvent) => this.options.events.append(sessionId, events, event);
+    const validateWorktree = async () => {
+      if (!this.options.sessions.validateWorktree) throw new Error("This worktree cannot be validated by the current host.");
+      await this.options.sessions.validateWorktree(worktree);
+    };
+    this.activeExecutions.set(sessionId, { ...snapshot, controller, events });
+    let saved: DextHistoryRecord | undefined;
+    try {
+      await validateWorktree();
+      await this.options.sessions.postConversationState();
+      await this.options.notifier.started(snapshot);
+      const proposal = await requestWorktreeRepair(scene, {
+        signal: controller.signal, publish,
+        requestInput: (request, signal) => this.requestAgentInput(sessionId, turnId, request, signal),
+        ask: async (prompt) => {
+          const response = await this.options.host.executeConversation("ask", prompt, {
+            worktree, validateWorktree, agentSessionId: isolatedSessionId, agent: profile.id,
+            model: selection.model ?? "", reasoningEffort: selection.reasoningEffort ?? "", speed: selection.speed ?? "",
+            serviceTier: selection.serviceTier ?? "", agentPreset: harnessPresetOrDefault(selection.agentPreset),
+            piPlugins: [], signal: controller.signal, onAgentEvent: publish,
+            ...(prior ? { conversationContext: prior } : {}),
+            requestAgentInput: (request, signal) => this.requestAgentInput(sessionId, turnId, request, signal),
+            ui: this.uiInteraction(sessionId, turnId, events)
+          }, { outputLanguage: null });
+          const answer = response.executions.find((execution) => execution.result.kind === "ask")?.result;
+          return answer?.kind === "ask" ? answer.text : "";
+        }
+      });
+      const response = wakeResponse(source, proposal.summary, Date.now() - snapshot.startedAt);
+      saved = await this.options.history.addSuccess(source, events, response, sessionId, "ask", turnId, { worktree });
+      this.options.sessions.recordTurn(sessionId, saved);
+      await this.options.notifier.executed(sessionId, turnId, response);
+      const executedChecks = events.filter((event) => event.phase === "tool" && event.toolKind === "command" && event.done && event.title)
+        .map((event) => ({ command: event.title!, output: event.text }));
+      return { ...proposal, ...(executedChecks.length ? { executedChecks } : {}) };
+    } catch (error) {
+      const failure = controller.signal.aborted ? new Error("Worktree AI repair was stopped.") : error;
+      saved = await this.options.history.addFailure(source, events, failure, sessionId, "ask", turnId, { worktree });
+      this.options.sessions.recordTurn(sessionId, saved);
+      await this.options.notifier.failed(sessionId, turnId, failure instanceof Error ? failure.message : String(failure));
+      throw failure;
+    } finally {
+      this.options.host.endAgentSession?.(isolatedSessionId);
+      this.options.events.flush();
+      this.activeExecutions.delete(sessionId);
+      this.options.interactions.clearTurn(sessionId, turnId);
+      await this.options.sessions.postConversationState();
+      await this.options.notifier.finished(sessionId, turnId, saved);
+      if (!this.activeExecutions.size) await this.options.onIdle?.();
+    }
+  }
+
   async execute(session: DextHistorySession, mode: "agent" | "ask" | "plan" | "code", source: string, options: ExecuteTurnOptions = {}): Promise<void> {
     const { planPath, executePlan = false, resourceSource = "describe" } = options;
     const sessionId = session.id;
@@ -278,41 +357,55 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     let command: TurnCommandSnapshot | undefined;
     let commandInstruction: string | undefined;
     let taskSource = source;
-    if (useConversationSkills && this.options.host.resolveSkillCommand) {
-      const invocation = splitCommandInput(source);
-      if (invocation) {
-        const resolved = this.options.host.resolveSkillCommand(invocation.commandId, selectedSkills, invocation.arguments, profile?.provider);
-        if (resolved.status === "ok") {
-          command = { id: resolved.command.id, skillId: resolved.command.skillId };
-          commandInstruction = [
-            `The user invoked /${resolved.command.id} from the skill '${resolved.command.skillId}'.`,
-            resolved.command.instruction
-          ].join("\n\n");
-          taskSource = invocation.arguments || source;
-        } else if (resolved.status === "inactive") {
-          throw new Error(`/${invocation.commandId} requires the skill '${resolved.command.skillId}'. Select it in Skills first.`);
-        } else if (resolved.status === "invalid") {
-          throw new Error(`/${invocation.commandId} cannot run: ${resolved.reason}`);
-        } else {
-          throw new Error(`Unknown Dext command '/${invocation.commandId}'.`);
-        }
-      }
-    }
     const events: AgentStreamEvent[] = [];
     const turnId = randomBytes(12).toString("hex");
     const executionPlanPath = executePlan ? planPath ?? session.activePlanPath : planPath;
-    const plan: PlanRunContext = this.options.plans.startRun(session, taskSource, executePlan, executionPlanPath);
-    const { planRun, todoProgress, planExecution } = plan;
     const controller = new AbortController();
     const startedAt = Date.now();
-    this.activeExecutions.set(sessionId, {
+    const snapshot: ExecutionSnapshot = {
       sessionId, turnId, source, startedAt, mode,
       ...(executionPlanPath ? { planPath: executionPlanPath } : {}),
-      ...(executePlan ? { executePlan: true } : {}),
-      controller, events
-    });
+      ...(executePlan ? { executePlan: true } : {})
+    };
+    this.activeExecutions.set(sessionId, { ...snapshot, controller, events });
+    let worktree: DextHistoryRecord["worktree"];
+    let plan: PlanRunContext;
+    try {
+      if (useConversationSkills && this.options.host.resolveSkillCommand) {
+        const invocation = splitCommandInput(source);
+        if (invocation) {
+          const resolve = this.options.host.resolveSkillCommand;
+          const args = [invocation.commandId, selectedSkills, invocation.arguments, profile?.provider] as const;
+          if (session.worktree) await this.options.sessions.validateWorktree?.(session.worktree);
+          const resolved = await (session.worktree ? resolve(...args, session.worktree) : resolve(...args));
+          if (resolved.status === "ok") {
+            command = { id: resolved.command.id, skillId: resolved.command.skillId };
+            commandInstruction = [
+              `The user invoked /${resolved.command.id} from the skill '${resolved.command.skillId}'.`,
+              resolved.command.instruction
+            ].join("\n\n");
+            taskSource = invocation.arguments || source;
+          } else if (resolved.status === "inactive") {
+            throw new Error(`/${invocation.commandId} requires the skill '${resolved.command.skillId}'. Select it in Skills first.`);
+          } else if (resolved.status === "invalid") {
+            throw new Error(`/${invocation.commandId} cannot run: ${resolved.reason}`);
+          } else {
+            throw new Error(`Unknown Dext command '/${invocation.commandId}'.`);
+          }
+        }
+      }
+      controller.signal.throwIfAborted();
+      plan = this.options.plans.startRun(session, taskSource, executePlan, executionPlanPath);
+      worktree = await this.options.sessions.prepareWorktree?.(session, controller.signal);
+      controller.signal.throwIfAborted();
+      if (worktree) this.activeExecutions.set(sessionId, { ...snapshot, controller, events, worktree });
+    } catch (error) {
+      this.activeExecutions.delete(sessionId);
+      throw error;
+    }
+    const { planRun, todoProgress, planExecution } = plan;
     await this.options.sessions.postConversationState();
-    await this.options.notifier.started({ sessionId, turnId, mode, source, startedAt, ...(executionPlanPath ? { planPath: executionPlanPath } : {}), ...(executePlan ? { executePlan: true } : {}) });
+    await this.options.notifier.started({ ...snapshot, ...(worktree ? { worktree } : {}) });
     let failed = false;
     let cancelled = false;
     let queuedPlan: { path: string; hash: string } | undefined;
@@ -320,10 +413,11 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     let saved: DextHistoryRecord | undefined;
     let outcome: PlanExecutionOutcome | undefined = planExecution?.planOutcome;
     const recordContext = async (): Promise<TurnRecordContext> => {
-      const changed = await this.options.changedFiles?.(startedAt, sessionId, turnId, writtenPaths(events));
+      const changed = await this.options.changedFiles?.(startedAt, sessionId, turnId, writtenPaths(events), worktree);
       return {
         ...planExecution,
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
+        ...(worktree ? { worktree } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(command ? { command } : {}),
         ...(session.resource ? { resourceSource } : {}),
@@ -339,6 +433,10 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       const priorConversation = conversationContext(session.turns);
       const metadata = {
         agentSessionId: sessionId,
+        ...(worktree ? { worktree, validateWorktree: async () => {
+          if (!this.options.sessions.validateWorktree) throw new Error("This worktree cannot be validated by the current host.");
+          await this.options.sessions.validateWorktree(worktree);
+        } } : {}),
         // Snapshot the conversation's own Agent controls. The application-level
         // selection follows the active tab, so a background plan round or a tab
         // switch must not make this turn run with another conversation's
@@ -396,7 +494,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         },
         // Survives this turn: Pi can wake the agent after it settled, and that
         // output is recorded as a turn instead of being dropped.
-        onAgentWake: (report: AgentWakeReport) => this.agentWake(sessionId, report)
+        onAgentWake: (report: AgentWakeReport) => this.agentWake(sessionId, report, worktree)
       };
       let response: InputExecutionResponse;
       let roundSource = todoProgress ? `${taskSource}\n\nCurrent host task state (takes precedence over the document's unchecked boxes):\n${planTodoInstruction(todoProgress.snapshot())}` : taskSource;
@@ -518,7 +616,8 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       }
     }
     if (!failed && !controller.signal.aborted && queuedPlan) {
-      await this.options.plans.build(queuedPlan.path, session, queuedPlan.hash);
+      if (worktree) await this.options.sessions.validateWorktree?.(worktree);
+      await this.options.plans.build(queuedPlan.path, session, queuedPlan.hash, worktree);
     }
   }
 }

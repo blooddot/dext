@@ -50,12 +50,27 @@ export default async function dextPiExtension(pi) {
   });
   config = await configured;
   const call = (kind, args, signal) => new Promise((resolve) => {
-    if (!active || socket.destroyed || signal?.aborted) { resolve({ status: "unavailable" }); return; }
+    if ((!active && kind !== "validate_worktree") || socket.destroyed || signal?.aborted) { resolve({ status: "unavailable" }); return; }
     const id = `pi-tool-${++sequence}`;
     const finish = (reply) => { signal?.removeEventListener("abort", abort); pending.delete(id); resolve(reply); };
     const abort = () => finish({ status: "cancelled" });
     pending.set(id, finish); signal?.addEventListener("abort", abort, { once: true }); send({ id, kind, ...args });
   });
+  if (config.validateWorktree) {
+    const allowed = async () => (await call("validate_worktree", {}, AbortSignal.timeout(30000))).status === "accepted";
+    pi.on("before_agent_start", async (_event, ctx) => { if (!await allowed()) ctx.abort(); });
+    // Pi may compact the transcript before emitting before_agent_start.
+    pi.on("session_before_compact", async (_event, ctx) => {
+      if (await allowed()) return undefined;
+      ctx.abort();
+      return { cancel: true };
+    });
+    pi.on("tool_call", async (_event, ctx) => {
+      if (await allowed()) return undefined;
+      ctx.abort();
+      return { block: true, reason: "The conversation worktree is no longer available." };
+    });
+  }
   const result = (reply) => ({ content: [{ type: "text", text: JSON.stringify(reply) }], isError: ["unavailable", "rejected"].includes(reply.status) });
   const string = { type: "string" }, question = { type: "object", properties: {
     id: string, header: string, question: string, detail: string, isSecret: { type: "boolean" }, multiSelect: { type: "boolean" },

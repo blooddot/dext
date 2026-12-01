@@ -1,3 +1,7 @@
+import { symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 import { createHash } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentResult, PatchResult, ResolvedInvocation } from "../src/shared/contracts/types.js";
@@ -137,6 +141,39 @@ describe("VS Code patch host", () => {
     const result = await applyPatchHandler(invocation("before", "after"));
     expect(result).toMatchObject({ kind: "apply", status: "conflict" });
     expect(vscodeState.text).toBe("newer");
+  });
+
+  it("rejects a stale document version even when the preview text matches", async () => {
+    document.version = 2;
+    const result = await applyPatchHandler(invocation("before", "after"));
+    expect(result).toMatchObject({ kind: "apply", status: "conflict" });
+    expect(vscodeState.writes).toBe(0);
+  });
+
+  it("applies in the captured worktree and rejects sibling paths and links to them", { tags: "worktree-integration" }, async () => {
+    const repo = await createWorktreeRepository();
+    const task = join(repo.directory, "task");
+    const initial = uri.fsPath;
+    try {
+      await repo.git("worktree", "add", "-b", "task", task);
+      const identity = await identifyGitWorktree(repo.root, task);
+      const link = join(identity.root, "window");
+      await symlink(repo.root, link, process.platform === "win32" ? "junction" : "dir");
+      const apply = (path: string) => {
+        uri.fsPath = path;
+        return applyPatchHandler({
+          ...invocation("before", "after"),
+          metadata: { worktree: { identity }, validateWorktree: async () => undefined }
+        });
+      };
+      await expect(apply(join(repo.root, "tracked.txt"))).resolves.toMatchObject({ status: "conflict" });
+      await expect(apply(join(link, "tracked.txt"))).resolves.toMatchObject({ status: "conflict" });
+      await expect(apply(join(identity.root, "tracked.txt"))).resolves.toMatchObject({ status: "applied" });
+      expect(vscodeState.writes).toBe(1);
+    } finally {
+      uri.fsPath = initial;
+      await repo.cleanup();
+    }
   });
 
   it("requires workspace trust", async () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 vi.mock("vscode", async () => (await import("./planHostMock.js")).createVscodeMock());
@@ -15,7 +16,9 @@ import { toBoundaryJson } from "../src/shared/protocol/resultSerialization.js";
 import { DextStorage } from "../src/platform/vscode/dextStorage.js";
 import type { DextKernelHostOptions } from "../src/runner/dextHost.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
-import type { InvocationAst, InvocationValue, RuntimeResponse } from "../src/shared/contracts/types.js";
+import type { ExecutionMetadata, InvocationAst, InvocationValue, RuntimeResponse } from "../src/shared/contracts/types.js";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 import { planHostState as state, resetPlanHostState, type PlanHostStub } from "./planHostMock.js";
 
 const contextHost: ContextHost = {
@@ -215,6 +218,40 @@ describe("code API plan() saving", () => {
 
     expect(savedPlanPath(crossed)).toBe(join(globalPlans(), name));
     expect(await readFile(savedPlanPath(crossed), "utf8")).toBe(`${goal}\n`);
+  });
+
+  it("saves and validates same-named plans in their own worktrees and retains global paths", { tags: "worktree-integration" }, async () => {
+    const repo = await createWorktreeRepository();
+    const alternate = join(repo.directory, "task");
+    try {
+      await repo.git("worktree", "add", "-b", "task", alternate);
+      const app = application();
+      app.workspaceUri = { fsPath: repo.root };
+      app.workspaceRoot = repo.root;
+      state.workspaceFolder = repo.root;
+      const run = async (root: string): Promise<ExecutionMetadata> => ({
+        worktree: { identity: await identifyGitWorktree(repo.root, root) },
+        validateWorktree: async () => undefined
+      });
+      const [primary, task] = await Promise.all([run(repo.root), run(alternate)]);
+      const plan = invocation({ input: goal, location: "workspace" });
+      const [first, second] = await Promise.all([
+        app.executeCodeCall(plan, primary, []), app.executeCodeCall(plan, task, [])
+      ]);
+      const reference = savedPlanPath(first);
+      expect(savedPlanPath(second)).toBe(reference);
+      expect(app.planUri(reference, primary.worktree)?.fsPath).toBe(join(repo.root, reference));
+      expect(app.planUri(reference, task.worktree)?.fsPath).toBe(join(alternate, reference));
+      const hash = createHash("sha256").update(`${goal}\n`).digest("hex");
+      await expect(app.validateQueuedPlan(reference, hash, primary)).resolves.toBe(reference);
+      await expect(app.validateQueuedPlan(reference, hash, task)).resolves.toBe(reference);
+      await expect(app.validateQueuedPlan(join(repo.root, reference), hash, task)).rejects.toThrow("conversation worktree");
+      const global = savedPlanPath(await app.executeCodeCall(invocation({ input: goal, location: "global" }), task, []));
+      expect(global).toBe(join(globalPlans(), name));
+      await expect(app.validateQueuedPlan(global, hash, task)).resolves.toBe(`.dext-global/plans/${name}`);
+    } finally {
+      await repo.cleanup();
+    }
   });
 
   it("is wired into the kernel host's execute callback", async () => {

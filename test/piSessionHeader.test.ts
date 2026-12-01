@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { piSessionCwd } from "../src/features/agents/host/piSessionHeader.js";
+import { piSessionCwd, validatePiSessionCwd } from "../src/features/agents/host/piSessionHeader.js";
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))); });
@@ -53,5 +53,13 @@ describe("Pi session header", () => {
     const root = await temporary(), path = join(root, "session.jsonl");
     await writeFile(path, JSON.stringify({ type: "session", cwd: root }));
     expect(await piSessionCwd(path)).toBe(root);
+  });
+  it("rejects an existing recorded path from another worktree when restoring a bound session", async () => {
+    const root = await temporary(), path = join(root, "session.jsonl"), other = join(root, "other worktree");
+    await mkdir(other);
+    await writeFile(path, header({ cwd: other }));
+    await expect(validatePiSessionCwd(path)).resolves.toBeUndefined();
+    await expect(validatePiSessionCwd(path, other)).resolves.toBeUndefined();
+    await expect(validatePiSessionCwd(path, root)).rejects.toThrow(/does not match its conversation worktree/);
   });
 });

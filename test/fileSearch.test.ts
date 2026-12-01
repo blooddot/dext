@@ -1,3 +1,7 @@
+import { stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { identifyGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 import { describe, expect, it, vi } from "vitest";
 import { fileMatchScore, rankFileMatches } from "../src/features/workspace/domain/fileSearch.js";
 
@@ -49,7 +53,13 @@ describe("composer file search ranking", () => {
 const searchHost = vi.hoisted(() => ({ findFiles: vi.fn(), asRelativePath: (uri: { path: string }) => uri.path,
   getWorkspaceFolder: (uri: { path: string }) => uri.path.startsWith("../") ? undefined : { uri },
   createFileSystemWatcher: vi.fn(() => ({ onDidCreate: () => ({ dispose() {} }), onDidDelete: () => ({ dispose() {} }), dispose() {} })) }));
-vi.mock("vscode", () => ({ workspace: searchHost }));
+vi.mock("vscode", () => ({
+  Uri: { file: (fsPath: string) => ({ fsPath }) },
+  FileType: { File: 1 },
+  workspace: { ...searchHost, fs: {
+    stat: async ({ fsPath }: { fsPath: string }) => ({ type: (await stat(fsPath)).isFile() ? 1 : 2 })
+  } }
+}));
 
 it("search controller suppresses stale responses and disposal during a pending index", async () => {
   const { FileSearchController } = await import("../src/features/workspace/host/fileSearchController.js");
@@ -99,4 +109,26 @@ it("indexes names with a colon or a leading dot-dot directory and skips files ou
   await controller.search({ type: "searchFiles", requestId: 1, query: "" });
   expect(post.mock.calls).toEqual([[{ type: "searchFilesResult", requestId: 1, files: ["notes:2024.md", "..cache/build.md"] }]]);
   controller.dispose();
+});
+
+
+it("indexes the files inside the conversation worktree instead of the window", { tags: "worktree-integration" }, async () => {
+  const { FileSearchController } = await import("../src/features/workspace/host/fileSearchController.js");
+  const repo = await createWorktreeRepository();
+  const task = join(repo.directory, "task");
+  const post = vi.fn(async () => {});
+  const controller = new FileSearchController(post);
+  try {
+    await repo.git("worktree", "add", "-b", "task", task);
+    await Promise.all([
+      writeFile(join(repo.root, "window-only.txt"), "window"),
+      writeFile(join(task, "task-only.txt"), "task")
+    ]);
+    const identity = await identifyGitWorktree(repo.root, task);
+    await controller.search({ type: "searchFiles", requestId: 1, query: "only" }, { identity });
+    expect(post).toHaveBeenCalledWith({ type: "searchFilesResult", requestId: 1, files: ["task-only.txt"] });
+  } finally {
+    controller.dispose();
+    await repo.cleanup();
+  }
 });

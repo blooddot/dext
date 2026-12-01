@@ -73,7 +73,7 @@ export class DextStorage {
 
   /** Resolves both current global references and the longstanding workspace
    * `.dext/...` paths. An unrelated path is never treated as Dext storage. */
-  uriForReference(kind: StoredDextFile, reference: string): vscode.Uri | undefined {
+  uriForReference(kind: StoredDextFile, reference: string, workspace = vscode.workspace.workspaceFolders?.[0]?.uri): vscode.Uri | undefined {
     const normalized = reference.replaceAll("\\", "/");
     const globalPrefix = `${GLOBAL_REFERENCE_ROOT}/${kind}/`;
     const workspacePrefix = `.dext/${kind}/`;
@@ -84,7 +84,6 @@ export class DextStorage {
     const segments = safeSegments(normalized.slice(prefix.length));
     if (!segments) return undefined;
     if (prefix === globalPrefix) return vscode.Uri.joinPath(this.globalStorageUri, kind, ...segments);
-    const workspace = vscode.workspace.workspaceFolders?.[0]?.uri;
     return workspace ? vscode.Uri.joinPath(workspace, ".dext", kind, ...segments) : undefined;
   }
 

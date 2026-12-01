@@ -19,7 +19,7 @@ import { piFetch } from "./piFetch.js";
 import { PiBridge } from "./piBridge.js";
 import { piQuestion, piUi } from "./piInteractions.js";
 import { PiRpcTransport } from "./piRpcTransport.js";
-import { piSessionCwd } from "./piSessionHeader.js";
+import { validatePiSessionCwd } from "./piSessionHeader.js";
 import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
@@ -43,6 +43,8 @@ interface Active {
 interface Session { binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
   baseline?: NativeConversationBaseline;
   nativeStructured?: boolean;
+  worktreeGuard?: (() => Promise<void>) | undefined;
+  worktreeError?: Error | undefined;
   /** Pi keeps running after `agent_settled` when a plugin wakes it; this reports
    * those runs so the host records them instead of dropping their output. */
   wake?: ((report: AgentWakeReport) => void) | undefined; wakeRun?: { events: PiEvents } | undefined }
@@ -137,19 +139,6 @@ export class PiAgentRunner implements AgentRunner {
     if (!insideRoot(root, canonical, { allowRoot: false })) throw new Error("The stored Pi session is outside Dext's session directory.");
     return canonical;
   }
-  /** Pi exits before answering when a session records a workspace that no longer
-   * exists, so report the cause before spending a process. Only a definite
-   * "missing or not a directory" rejects; any other `stat` failure stays Pi's
-   * call, because a permission or network-path problem is not a moved workspace. */
-  private async missingWorkspace(path: string): Promise<string | undefined> {
-    const cwd = await piSessionCwd(path);
-    if (!cwd) return undefined;
-    try { return (await stat(cwd)).isDirectory() ? undefined : cwd; }
-    catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      return code === "ENOENT" || code === "ENOTDIR" ? cwd : undefined;
-    }
-  }
   /** Pi reports a catalog entry it no longer offers as a bare `set_model`
    * failure, so point at the one place that fixes a stale model ID. */
   private async setModel(session: Session, provider: string, id: string, signal: AbortSignal): Promise<unknown> {
@@ -167,6 +156,7 @@ export class PiAgentRunner implements AgentRunner {
     let session: Session | undefined;
     const bridge = new PiBridge({ permission, tools: piTools(permission, Boolean(request.contract), process.platform, request.workspaceTrusted === true), mcpServers: request.mcpServers ?? [],
       ...(plugins.length ? { plugins: true } : {}),
+      ...(request.metadata.worktree ? { validateWorktree: true } : {}),
       ...(request.contract ? { resultSchema: resultToolParameters(request.contract.outputJsonSchema) } : {}) }, (frame) => this.bridgeRequest(session, frame));
     let transport: PiRpcTransport | undefined;
     try {
@@ -177,6 +167,7 @@ export class PiAgentRunner implements AgentRunner {
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
       session = { binding, transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
+        ...(request.metadata.worktree ? { worktreeGuard: request.metadata.validateWorktree } : {}),
         ...(launch.nativeStructured ? { nativeStructured: true } : {}) };
       const current = session;
       transport.onRecord = (frame) => this.record(current, frame);
@@ -187,6 +178,16 @@ export class PiAgentRunner implements AgentRunner {
     } catch (error) { bridge.dispose(); await transport?.close(); throw error; }
   }
   private async bridgeRequest(session: Session | undefined, frame: PiBridgeRequest): Promise<unknown> {
+    if (frame.kind === "validate_worktree") {
+      if (!session?.worktreeGuard) return { status: "unavailable" };
+      try {
+        await session.worktreeGuard();
+        return { status: "accepted" };
+      } catch (error) {
+        session.worktreeError = error instanceof Error ? error : new Error(String(error));
+        return { status: "rejected" };
+      }
+    }
     const active = session?.active;
     if (!active || active.done || active.controller.signal.aborted) return { status: "unavailable" };
     if (frame.kind === "question") return piQuestion(active.request, frame.id, frame.questions, active.controller.signal, active.timeout);
@@ -224,7 +225,8 @@ export class PiAgentRunner implements AgentRunner {
     this.emit(active, frame);
     if (frame.type === "agent_settled") {
       active.done = true;
-      if (frame.aborted === true) active.reject(new ExecutionCancelledError());
+      if (session.worktreeError) active.reject(session.worktreeError);
+      else if (frame.aborted === true) active.reject(new ExecutionCancelledError());
       else if (active.events.error || active.retryError) active.reject(new Error(active.events.error ?? active.retryError));
       // An accepted submission already ended this turn on Pi's side, but Pi still
       // reports the batch's last assistant message as a tool-use stop.
@@ -238,6 +240,13 @@ export class PiAgentRunner implements AgentRunner {
     const report = session.wake;
     if (!report) return;
     if (!session.wakeRun) {
+      if (frame.type === "agent_settled" && session.worktreeError) {
+        const message = session.worktreeError.message;
+        session.worktreeError = undefined;
+        report({ state: "notice", text: "Background activity" });
+        report({ state: "end", text: "", error: message });
+        return;
+      }
       if (frame.type !== "agent_start") return;
       session.wakeRun = { events: new PiEvents(`wake:${randomUUID()}`) };
     }
@@ -246,8 +255,9 @@ export class PiAgentRunner implements AgentRunner {
     for (const event of run.events.consume(frame)) report({ state: "event", event });
     if (frame.type !== "agent_settled") return;
     session.wakeRun = undefined;
-    report({ state: "end", text: run.events.finalText,
-      ...(frame.aborted === true ? { error: "Pi stopped the background run." } : run.events.error ? { error: run.events.error } : {}) });
+    const error = session.worktreeError?.message ?? (frame.aborted === true ? "Pi stopped the background run." : run.events.error);
+    session.worktreeError = undefined;
+    report({ state: "end", text: run.events.finalText, ...(error ? { error } : {}) });
   }
   private async stop(session: Session): Promise<void> {
     for (const command of ["clear_queue", "abort_retry", "abort"]) {
@@ -362,6 +372,10 @@ export class PiAgentRunner implements AgentRunner {
     controller.signal.addEventListener("abort", onAbort, { once: true });
     try {
       const command = piCommand(request.profile);
+      if (request.metadata.worktree) {
+        if (!request.metadata.validateWorktree) throw new Error("Pi requires a host-validated worktree.");
+        await request.metadata.validateWorktree();
+      }
       const binding = await this.binding(request, command);
       session = this.sessions.get(key);
       if (session) this.forgetRecycle(key);
@@ -369,10 +383,10 @@ export class PiAgentRunner implements AgentRunner {
       let resume: string | undefined;
       if (!session && !request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId) {
         const stored = decodePiSession(request.metadata.conversationProviderSessionId);
-        if (stored.binding === binding) {
-          resume = await this.validateSession(stored.path);
-          const moved = await this.missingWorkspace(resume);
-          if (moved) throw new Error(`The workspace recorded by this Pi session no longer exists (${moved}), so the session cannot be resumed. It was moved or deleted. Start a new conversation, or start again in the new location.`);
+        if (stored.binding === binding || request.metadata.worktree) {
+          const path = await this.validateSession(stored.path);
+          await validatePiSessionCwd(path, request.metadata.worktree ? request.cwd : undefined);
+          if (stored.binding === binding) resume = path;
         }
       }
       if (!session) {
@@ -408,7 +422,7 @@ export class PiAgentRunner implements AgentRunner {
       const completed = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; }); void completed.catch(() => {});
       active = { request, controller, timeout, events: new PiEvents(`${key}:${randomUUID()}`), resolve: resolveTurn, reject: rejectTurn, done: false, uiIds: new Set() };
       session.active = active; session.transport.onActivity = timeout.activity; session.bridge.beginTurn();
-      session.wake = request.metadata.onAgentWake; session.wakeRun = undefined;
+      session.wake = request.metadata.onAgentWake; session.wakeRun = undefined; session.worktreeError = undefined;
       if (!request.allowWorkspaceWrite && request.mcpServers?.length) request.onEvent?.({ phase: "status", text: "The configured MCP servers stay off for this read-only turn; Dext's own MCP tools remain available. Code MCP calls remain available through Dext." });
       try { active.events.setBaseline(await session.transport.request("get_session_stats", {}, 1000, controller.signal)); } catch { /* Message-level usage remains available. */ }
       if (controller.signal.aborted) throw controller.signal.reason;

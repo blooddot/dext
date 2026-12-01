@@ -296,9 +296,10 @@ describe("sidebar Webview baselines", () => {
   it("delegates native selection, editor, diff, clipboard and output calls to the host", async () => {
     const { sidebar, post } = sidebarFor();
     const setActivePlan = vi.fn();
+    const session = { id: "active" };
     Object.assign(sidebar, {
       application: { storage: { globalStorageUri: {} }, dextTypesPath: () => "dist/dext.d.ts" },
-      conversation: { controller: { hydrate: vi.fn() } },
+      conversation: { controller: { hydrate: vi.fn(), active: () => session } },
       setActivePlan
     });
     native.select.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ reference: ".dext-global/plans/example.plan.md" });

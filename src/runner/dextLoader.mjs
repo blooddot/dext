@@ -18,7 +18,7 @@
  * leak into the next one.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import path from "node:path";
@@ -90,7 +90,14 @@ function apiFileUrl(specifier) {
   for (const root of roots) {
     const candidate = path.join(root, id);
     const file = resolveCandidate(candidate);
-    if (file) return pathToFileURL(file).href;
+    if (file) {
+      const actual = realpathSync(file);
+      const fromRoot = path.relative(realpathSync(root), actual);
+      if (!fromRoot || fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot)) {
+        throw new Error(`'${specifier}' resolves outside its API directory.`);
+      }
+      return pathToFileURL(actual).href;
+    }
     tried.push(candidate);
   }
   throw new Error(`Cannot find '${specifier}': no file matched ${tried.join(", ") || "any configured API directory"}.\n`);

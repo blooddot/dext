@@ -17,7 +17,7 @@ describe("conversation protocol", () => {
     // The removed Code continue request is no longer part of the union; retry is.
     expect(types).not.toContain("continueTurn");
     expect(types).toContain("retryTurn");
-    expect(types).toHaveLength(27);
+    expect(types).toHaveLength(28);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -33,6 +33,7 @@ describe("conversation protocol", () => {
       { type: "correctPlan", planPath: ".dext/plans/a.plan.md" },
       { type: "togglePlanAcceptance", planPath: ".dext/plans/a.plan.md", itemId: "accept-0123abcd", checked: true },
       { type: "selectConversation", sessionId: "session" },
+      { type: "conversationWorktree", sessionId: "session", action: "create" },
       { type: "moveConversation", sessionId: "a", beforeSessionId: null },
       { type: "pinConversation", sessionId: "a", pinned: true },
       { type: "agentSelection", selection },
@@ -46,6 +47,7 @@ describe("conversation protocol", () => {
     for (const request of accepted) expect(webviewRequestSchema.safeParse(request).success, JSON.stringify(request)).toBe(true);
     expect(webviewRequestSchema.safeParse({ type: "agentSelection", selection: { ...selection, skills: Array.from({ length: 65 }, (_, index) => `skill-${index}`) } }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "agentSelection", selection: { ...selection, skills: [1] } }).success).toBe(false);
+    expect(webviewRequestSchema.safeParse({ type: "conversationWorktree", sessionId: "session", action: "select", path: "C:/other" }).success).toBe(false);
   });
 
   it("keeps the older message behavior intact", () => {

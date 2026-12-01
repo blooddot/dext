@@ -1,3 +1,4 @@
+import { worktreeRoot, type WorktreeExecutionScope } from "../../../shared/contracts/worktree.js";
 import { uiCallForm, uiCallResult, validateUiFormResult, type UiAction } from "../../../shared/contracts/uiForm.js";
 import type { UiNode } from "../../../shared/contracts/uiView.js";
 import { performance } from "node:perf_hooks";
@@ -319,6 +320,12 @@ export interface RuntimeResultRepair {
   repair?: (request: RuntimeResultRepairRequest) => Promise<ResultRepairOutcome>;
 }
 
+type McpCaller = (
+  tool: string,
+  input: Record<string, unknown>,
+  onProcessEvent?: ExecutionMetadata["onMcpEvent"]
+) => Promise<McpRawResult>;
+
 export class DextRuntime implements WorkflowRuntime {
   private readonly handlers: Readonly<Record<string, DeterministicHandler>>;
   private readonly agents = new Map<string, AgentProfile>();
@@ -331,17 +338,15 @@ export class DextRuntime implements WorkflowRuntime {
   /** Resolved once by the host; `undefined` means no language instruction is
    * injected and the provider keeps deciding from the user's message. */
   private outputLanguage: ResolvedOutputLanguage | undefined;
-  private skillLoader: ((skill: string, workspace: DirRef, agent?: string) => Promise<{ instructions: string; sourcePath: string }>) | undefined;
+  private skillLoader: ((skill: string, workspace: DirRef, agent: string, root: string) => Promise<{ instructions: string; sourcePath: string }>) | undefined;
   private conversationSkillLookup: ((id: string, root: string, agent: string) => Promise<ConversationSkillEntry>) | undefined;
-  private ruleLoader: ((path: string) => Promise<string | undefined>) | undefined;
+  private ruleLoader: ((path: string, root: string) => Promise<string | undefined>) | undefined;
   /** Dext's global resource root: a template a global API keeps beside its
    * global rules and skills lives here, outside every workspace. */
   private templateRoot: string | undefined;
-  private mcpCaller: ((
-    tool: string,
-    input: Record<string, unknown>,
-    onProcessEvent?: ExecutionMetadata["onMcpEvent"]
-  ) => Promise<McpRawResult>) | undefined;
+  private mcpCaller: McpCaller | undefined;
+  private globalMcp: { registry: MethodRegistry; call: McpCaller } | undefined;
+  private scopedResolver: ((scope: WorktreeExecutionScope) => ContextResolver) | undefined;
   private resultRepair: RuntimeResultRepair | undefined;
   /** Host-owned tools every provider is handed, so a Dext capability is available
    * whichever CLI the reader picked. */
@@ -485,7 +490,7 @@ export class DextRuntime implements WorkflowRuntime {
     this.workspaceTrusted = trusted;
   }
 
-  setSkillLoader(loader: (skill: string, workspace: DirRef, agent?: string) => Promise<{ instructions: string; sourcePath: string }>): void {
+  setSkillLoader(loader: (skill: string, workspace: DirRef, agent: string, root: string) => Promise<{ instructions: string; sourcePath: string }>): void {
     this.skillLoader = loader;
   }
 
@@ -493,7 +498,7 @@ export class DextRuntime implements WorkflowRuntime {
     this.conversationSkillLookup = lookup;
   }
 
-  setRuleLoader(loader: (path: string) => Promise<string | undefined>): void {
+  setRuleLoader(loader: (path: string, root: string) => Promise<string | undefined>): void {
     this.ruleLoader = loader;
   }
 
@@ -501,12 +506,16 @@ export class DextRuntime implements WorkflowRuntime {
     this.templateRoot = root;
   }
 
-  setMcpCaller(caller: (
-    tool: string,
-    input: Record<string, unknown>,
-    onProcessEvent?: ExecutionMetadata["onMcpEvent"]
-  ) => Promise<McpRawResult>): void {
+  setMcpCaller(caller: McpCaller): void {
     this.mcpCaller = caller;
+  }
+
+  setGlobalMcp(registry: MethodRegistry, call: McpCaller): void {
+    this.globalMcp = { registry, call };
+  }
+
+  setScopedContextResolver(resolve: (scope: WorktreeExecutionScope) => ContextResolver): void {
+    this.scopedResolver = resolve;
   }
 
   /**
@@ -530,9 +539,15 @@ export class DextRuntime implements WorkflowRuntime {
     // across two language preferences. Code-mode Agent calls otherwise reach the
     // provider without the interaction-language instruction.
     const languageInstruction = outputLanguageInstruction(this.outputLanguage);
-    let method = this.registry.get(invocation.method);
+    const root = metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot;
+    const external = metadata.worktree !== undefined && relative(this.workspaceRoot, root) !== "";
+    const globalOnly = external && invocation.method.startsWith("mcp.");
+    const globalMcp = this.globalMcp;
+    let method = (globalOnly ? globalMcp?.registry : this.registry)?.get(invocation.method);
     if (!method) {
-      throw new Error(this.missingMethodMessage(invocation.method));
+      throw new Error(globalOnly
+        ? `MCP tool '${invocation.method}' is unavailable. External worktree conversations can only use global MCP tools.`
+        : this.missingMethodMessage(invocation.method));
     }
     const argumentNames = new Set<string>();
     for (const argument of invocation.arguments) {
@@ -557,28 +572,31 @@ export class DextRuntime implements WorkflowRuntime {
     if (CLI_BUILTIN_IDS.has(method.id)) {
       metadata = builtinCliMetadata(rawArguments, [...this.agents.values()], this.agentSelection, metadata);
     }
-    const resolvedInvocation = await this.resolver.resolve(invocation, method);
+    const resolver = metadata.worktree ? this.scopedResolver?.(metadata.worktree) ?? this.resolver : this.resolver;
+    const resolvedInvocation = await resolver.resolve(invocation, method);
     const resolved = {
       ...resolvedInvocation,
       context: mergeContext(resolvedInvocation.context, supplementalContext),
       metadata
     };
     if (["skill", "ask", "agent", "template"].includes(method.id) && !resolved.arguments.workspace) {
-      resolved.arguments.workspace = defaultWorkspace(this.workspaceRoot);
+      resolved.arguments.workspace = defaultWorkspace(root);
     }
     // A template call replaces the built-in result contract with the fields its
     // template declares, so the CLI's native structured-output schema is the
     // template itself rather than a fixed Dext result.
-    const template = method.id === "template" ? await this.loadTemplate(resolved.arguments) : undefined;
+    if (metadata.worktree && resolved.arguments.workspace) await workspaceCwd(root, resolved.arguments.workspace);
+    const template = method.id === "template" ? await this.loadTemplate(resolved.arguments, root) : undefined;
     if (template) contract = this.ax.compileOutput(method, templateOutputSchema(template.spec, template.preset));
     let result: DextResult;
     if (method.executor.kind === "deterministic" && method.executor.handler === "mcpTool") {
       if (!this.workspaceTrusted) {
         throw new Error("MCP tools require a trusted local workspace.");
       }
-      if (!this.mcpCaller) throw new Error("MCP registry is not configured.");
+      const call = globalOnly ? globalMcp?.call : this.mcpCaller;
+      if (!call) throw new Error("MCP registry is not configured.");
       const tool = method.id.slice("mcp.".length);
-      const raw = await this.mcpCaller(
+      const raw = await call(
         tool,
         resolved.arguments as Record<string, unknown>,
         metadata.onMcpEvent
@@ -600,7 +618,7 @@ export class DextRuntime implements WorkflowRuntime {
         }
         let runnerMetadata = metadata;
         if (CONVERSATION_METHODS.has(method.id)) {
-          const directory = workspaceDirectory(resolved.arguments.workspace, this.workspaceRoot);
+          const directory = workspaceDirectory(resolved.arguments.workspace, root);
           const skills = stringListArgument(resolved.arguments.skills, "skills");
           const skillInstructions: string[] = [];
           if (skills.length) {
@@ -609,7 +627,7 @@ export class DextRuntime implements WorkflowRuntime {
             }
             if (!this.skillLoader) throw new Error("Agent call skill loading is not configured.");
             for (const skill of skills) {
-              const loaded = await this.skillLoader(skill, directory, profile.provider);
+              const loaded = await this.skillLoader(skill, directory, profile.provider, root);
               skillInstructions.push([
                 `Follow the skill '${skill}' from ${loaded.sourcePath} for this ${method.id} call.`,
                 loaded.instructions
@@ -622,18 +640,18 @@ export class DextRuntime implements WorkflowRuntime {
             if (!this.workspaceTrusted) {
               throw new Error("rules require a trusted local workspace.");
             }
-            const rulesRoot = join(this.workspaceRoot, ".dext", "rules");
+            const rulesRoot = join(root, ".dext", "rules");
             for (const rule of rules) {
               if (isAbsolute(rule) || rule.includes("\0")) {
                 throw new Error("rules must use paths relative to .dext/rules.");
               }
               const resolvedPath = resolve(rulesRoot, rule);
-              if (!await insideRealRoot(this.workspaceRoot, resolvedPath) || !await insideRealRoot(rulesRoot, resolvedPath)) {
+              if (!await insideRealRoot(root, resolvedPath) || !await insideRealRoot(rulesRoot, resolvedPath)) {
                 throw new Error("rules must stay below .dext/rules.");
               }
               try {
                 const content = this.ruleLoader
-                  ? await this.ruleLoader(resolvedPath)
+                  ? await this.ruleLoader(resolvedPath, root)
                   : await readFile(resolvedPath, "utf8");
                 if (content === undefined) throw new Error("file not found");
                 ruleInstructions.push(`Apply rule '${rule}':\n\n${content}`);
@@ -665,10 +683,11 @@ export class DextRuntime implements WorkflowRuntime {
             && "path" in workspace
             && typeof workspace.path === "string"
             ? { kind: "dirRef", uri: workspace.uri, path: workspace.path }
-            : defaultWorkspace(this.workspaceRoot);
+            : defaultWorkspace(root);
           const skill = resolved.arguments.skill;
           if (typeof skill !== "string") throw new Error("skill requires a skill name.");
-          const loaded = await this.skillLoader(skill, directory, profile.provider);
+          if (metadata.worktree) await workspaceCwd(root, directory);
+          const loaded = await this.skillLoader(skill, directory, profile.provider, root);
           runnerMetadata = {
             ...metadata,
             // Skill calls are not conversation methods, so the language
@@ -687,8 +706,8 @@ export class DextRuntime implements WorkflowRuntime {
         }
         const onEvent = runnerMetadata.onAgentEvent ? guardPlanDocumentEvents(runnerMetadata.onAgentEvent) : undefined;
         const cwd = CONVERSATION_METHODS.has(method.id)
-          ? await workspaceCwd(this.workspaceRoot, resolved.arguments.workspace)
-          : this.workspaceRoot;
+          ? await workspaceCwd(root, resolved.arguments.workspace)
+          : root;
         const includePatch = method.id !== "template" && resolved.arguments.patch !== false;
         const raw = await this.agentRunner.run({
           profile,
@@ -780,21 +799,22 @@ export class DextRuntime implements WorkflowRuntime {
    * instruction, so an untrusted workspace never gets to supply one.
    */
   private async loadTemplate(
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    root: string
   ): Promise<{ spec: TemplateSpec; preset: TemplatePreset }> {
     if (!this.workspaceTrusted) throw new Error("template requires a trusted local workspace.");
     const source = args.source;
     if (typeof source !== "string" || !source.trim()) throw new Error("template requires a template path.");
-    const absolute = isAbsolute(source) ? source : resolve(this.workspaceRoot, source);
-    if (!await insideRealRoot(this.workspaceRoot, absolute)) throw new Error("The template must stay inside the workspace.");
-    const spec = parseTemplate(await this.readTemplate(source, absolute), source);
+    const absolute = isAbsolute(source) ? source : resolve(root, source);
+    if (!await insideRealRoot(root, absolute)) throw new Error("The template must stay inside the workspace.");
+    const spec = parseTemplate(await this.readTemplate(source, absolute, root), source);
     return { spec, preset: templatePreset(spec, args.values) };
   }
 
   /** The workspace file wins; `.dext/templates/<name>` falls back to the global
    * `templates/` directory, the way rules already fall back to global rules. */
-  private async readTemplate(source: string, absolute: string): Promise<string> {
-    const projectRoot = resolve(this.workspaceRoot, ".dext", "templates");
+  private async readTemplate(source: string, absolute: string, root: string): Promise<string> {
+    const projectRoot = resolve(root, ".dext", "templates");
     const globalRoot = this.templateRoot;
     const fallback = globalRoot && await insideRealRoot(projectRoot, absolute)
       ? resolve(globalRoot, "templates", relative(projectRoot, absolute))
@@ -980,7 +1000,8 @@ export class DextRuntime implements WorkflowRuntime {
     // Skills and commands are user-installed text, so they share the rules
     // trust boundary. The command body already contains its arguments; the
     // remaining input is the task that follows it.
-    const skillInstruction = await this.conversationSkillInstruction(metadata, profile.provider, context !== undefined);
+    const root = metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot;
+    const skillInstruction = await this.conversationSkillInstruction(metadata, profile.provider, context !== undefined, root);
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
       throw new Error("Commands require a trusted local workspace.");
@@ -989,7 +1010,7 @@ export class DextRuntime implements WorkflowRuntime {
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         conversationInstruction,
-        await this.planInstruction(),
+        await this.planInstruction(root, metadata.worktree !== undefined),
         languageInstruction,
         PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
@@ -1019,7 +1040,7 @@ export class DextRuntime implements WorkflowRuntime {
       ...(selectedReasoning ? { reasoningEffort: selectedReasoning } : {}),
       ...(selectedSpeed ? { speed: selectedSpeed } : {}),
       ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
-      cwd: this.workspaceRoot,
+      cwd: root,
       input: conversationInput,
       ...(context ? { conversationInstructions: { outputLanguage } } : {}),
       mode,
@@ -1085,7 +1106,7 @@ export class DextRuntime implements WorkflowRuntime {
     const extraArguments = this.extraCliArguments(profile);
     const response = await this.agentRunner.runStructured({
       profile,
-      cwd: this.workspaceRoot,
+      cwd: metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot,
       input: text,
       outputSchema,
       ...(selectedModel ? { model: selectedModel } : {}),
@@ -1101,7 +1122,8 @@ export class DextRuntime implements WorkflowRuntime {
   private async conversationSkillInstruction(
     metadata: Readonly<ExecutionMetadata>,
     agent: string,
-    separateFixedRules: boolean
+    separateFixedRules: boolean,
+    root: string
   ): Promise<string | undefined> {
     const ids = [...new Set((metadata.skills ?? []).map((skill) => skill.trim()).filter(Boolean))].slice(0, 64);
     const commandSkill = metadata.commandSkillId;
@@ -1110,14 +1132,14 @@ export class DextRuntime implements WorkflowRuntime {
     if (ids.length) {
       if (!this.workspaceTrusted) throw new Error("Skills require a trusted local workspace.");
       if (metadata.skillLoading === "on-demand") {
-        const explicit = commandSkill ? await this.loadConversationSkills([commandSkill], agent) : undefined;
+        const explicit = commandSkill ? await this.loadConversationSkills([commandSkill], agent, root) : undefined;
         const available = ids.filter((id) => id !== commandSkill);
-        const list = available.length ? await this.conversationSkillList(available, agent, metadata) : undefined;
+        const list = available.length ? await this.conversationSkillList(available, agent, metadata, root) : undefined;
         // The Lazy list already defines the scope for this turn, including resumed conversations.
         if (list) return combineInstructions(explicit, list, separateFixedRules ? undefined : LAZY_SKILL_INSTRUCTION);
         instruction = explicit;
       } else {
-        instruction = await this.loadConversationSkills(ids, agent);
+        instruction = await this.loadConversationSkills(ids, agent, root);
       }
     }
 
@@ -1130,10 +1152,10 @@ export class DextRuntime implements WorkflowRuntime {
     return combineInstructions(scope, instruction);
   }
 
-  private async conversationSkillList(ids: readonly string[], agent: string, metadata: Readonly<ExecutionMetadata>): Promise<string | undefined> {
+  private async conversationSkillList(ids: readonly string[], agent: string, metadata: Readonly<ExecutionMetadata>, root: string): Promise<string | undefined> {
     const lookup = this.conversationSkillLookup;
     if (!lookup) throw new Error("Conversation Skill lookup is not configured.");
-    const entries = await Promise.allSettled(ids.map((id) => lookup(id, this.workspaceRoot, agent)));
+    const entries = await Promise.allSettled(ids.map((id) => lookup(id, root, agent)));
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     const list: Array<{ name: string; path: string; revision: string; description: string; id?: string }> = [];
     const unavailable: string[] = [];
@@ -1158,12 +1180,12 @@ export class DextRuntime implements WorkflowRuntime {
     return `${CONVERSATION_SKILL_MANIFEST_HEADER}\n${serialized}`;
   }
 
-  private async loadConversationSkills(ids: readonly string[], agent: string): Promise<string> {
+  private async loadConversationSkills(ids: readonly string[], agent: string, root: string): Promise<string> {
     if (!this.skillLoader) throw new Error("Skill loading is not configured.");
-    const workspace = defaultWorkspace(this.workspaceRoot);
+    const workspace = defaultWorkspace(root);
     const instructions: string[] = [];
     for (const id of ids) {
-      const loaded = await this.skillLoader(id, workspace, agent);
+      const loaded = await this.skillLoader(id, workspace, agent, root);
       instructions.push([
         `Follow the skill '${id}' from ${loaded.sourcePath}.`,
         "Read any files the skill references relative to that directory.",
@@ -1177,11 +1199,12 @@ export class DextRuntime implements WorkflowRuntime {
    * the prompt rather than the user's message. A project can replace that
    * document instruction through `.dext/rules/plan.md`; Dext's response
    * envelope is appended separately so the chat/file boundary remains valid. */
-  private async planInstruction(): Promise<string> {
+  private async planInstruction(root: string, scoped: boolean): Promise<string> {
     if (!this.workspaceTrusted) return DEFAULT_PLAN_INSTRUCTION;
-    const path = join(this.workspaceRoot, ".dext", "rules", "plan.md");
+    const path = join(root, ".dext", "rules", "plan.md");
     try {
-      const content = this.ruleLoader ? await this.ruleLoader(path) : await readFile(path, "utf8");
+      if (scoped && !await insideRealRoot(root, path)) return DEFAULT_PLAN_INSTRUCTION;
+      const content = this.ruleLoader ? await this.ruleLoader(path, root) : await readFile(path, "utf8");
       if (content && content.trim()) return content.trim();
     } catch {
       // No project instruction is the normal case, not a failure.

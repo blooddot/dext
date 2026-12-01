@@ -310,8 +310,8 @@ describe("sidebar panel layout", () => {
     // Changing a discovery directory changes the registered API set, so it needs a reload.
     expect(extension).toMatch(/event\.affectsConfiguration\("dext\.apiDirectories"\)[\s\S]*?await application\.reload\(\);/);
     // Configured API directories are searched, but `.dext/api` comes first.
-    expect(application).toMatch(/apiRoots\(\): string\[\] \{/);
-    expect(application).toMatch(/add\(vscode\.Uri\.joinPath\(vscode\.Uri\.file\(this\.workspaceRoot\), "\.dext", "api"\)\.fsPath\)/);
+    expect(application).toMatch(/apiRoots\(root = this\.workspaceRoot\): string\[\] \{/);
+    expect(application).toMatch(/add\(vscode\.Uri\.joinPath\(vscode\.Uri\.file\(root\), "\.dext", "api"\)\.fsPath\)/);
   });
 
   it("lays concurrent comprehension branches out beside one another", async () => {
@@ -597,7 +597,7 @@ describe("sidebar panel layout", () => {
   it("opens workspace Markdown links from output in the editor", async () => {
     const main = await source("src/webview/main.ts");
     const outputLinks = await source("src/features/workspace/browser/outputLink.ts");
-    expect(main).toMatch(/function openOutputLink[\s\S]*?closest<HTMLAnchorElement>\("a\[href\]"\)[\s\S]*?type: "openFileReference"/);
+    expect(main).toMatch(/function openOutputLink[\s\S]*?closest<HTMLAnchorElement>\("a\[href\]"\)[\s\S]*?postFileReference\(reference, browser\.activeId, turnId\)/);
     expect(main).toContain('elements.result.addEventListener("click", openOutputLink);');
     expect(main).toContain('type: "openExternalLink", url: externalUrl');
     expect(outputLinks).toContain('value.toLowerCase().startsWith("file:")');
@@ -615,9 +615,9 @@ describe("sidebar panel layout", () => {
     expect(typescript).toContain('addExtraLib');
     expect(typescript).toContain('dextTypes');
     expect(editor).toContain('installDextTypescript');
-    expect(sidebar).toContain('await this.fileSearch.search(request)');
+    expect(sidebar).toContain('await this.fileSearch.search(request, scope)');
     const search = await source("src/features/workspace/host/fileSearchController.ts");
-    expect(search).toMatch(/const paths = await this\.workspaceFileIndex\(\)[\s\S]*?rankFileMatches\(paths/);
+    expect(search).toMatch(/await this\.worktreeFileIndex\(worktree\) : await this\.workspaceFileIndex\(\)[\s\S]*?rankFileMatches\(paths/);
     expect(search).toMatch(/private async workspaceFileIndex[\s\S]*?vscode\.workspace\.findFiles\("\*\*\/\*", FILE_INDEX_EXCLUDE, MAX_INDEXED_FILES\)/);
     // A failed listing must not raise the composer's error banner.
     expect(search).toMatch(/private async workspaceFileIndex[\s\S]*?\} catch \{[\s\S]*?paths = \[\];/);
@@ -773,10 +773,14 @@ describe("sidebar panel layout", () => {
     // Clicking another file of the same turn switches the shown diff in that tab:
     // VS Code matches multi-diff editors on the source URI, one per turn.
     const extension = await source("src/extension.ts");
-    expect(extension).toContain("multiDiffSourceUri: snapshots.turnDirectory(session.id, turn.id)");
+    expect(extension).toContain("snapshots.turnDirectory(session.id, turn.id), files, context?.path");
     expect(extension).toContain("changedSpan(before, now)");
-    expect(extension).toContain('"_workbench.openMultiDiffEditor"');
-    expect(extension).toContain("reveal: { modifiedUri: reveal.after }");
+    expect(extension).toContain("await showMultiFileDiff(");
+    const multiFileDiff = await source("src/platform/vscode/multiFileDiff.ts");
+    expect(multiFileDiff).toContain('"_workbench.openMultiDiffEditor"');
+    expect(multiFileDiff).toContain('"vscode.diff", reveal.before, reveal.after');
+    expect(multiFileDiff).toContain('"vscode.changes"');
+    expect(multiFileDiff).toContain("reveal: { modifiedUri: reveal.after }");
     // Reasons stay in the turn body; the diff opens no second editor beside it.
     expect(extension).not.toContain("ViewColumn.Beside");
     // Only destructive actions on the active turn go dead while a turn is
