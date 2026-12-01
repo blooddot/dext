@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import ts from "typescript";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/workflow/domain/dextApiTypes.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
@@ -31,12 +32,28 @@ import { methodReturnType } from "../src/features/workflow/domain/methodSignatur
 
 const run = promisify(execFile);
 const script = resolve("scripts", "generateDextTypes.mjs");
-const tsc = resolve("node_modules", "typescript", "bin", "tsc");
 const roots: string[] = [];
 
-/** Type-checks a generated workspace project exactly as the editor's service does. */
-async function typecheckWorkspace(root: string): Promise<void> {
-  await run(process.execPath, [tsc, "-p", join(root, ".dext", "tsconfig.json"), "--noEmit"]);
+function typecheckConfig(configPath: string) {
+  const diagnostics: ts.Diagnostic[] = [];
+  const config = ts.getParsedCommandLineOfConfigFile(configPath, { noEmit: true }, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: (diagnostic) => { diagnostics.push(diagnostic); }
+  });
+  if (config) {
+    const program = ts.createProgram({
+      rootNames: config.fileNames, options: config.options,
+      ...(config.projectReferences ? { projectReferences: config.projectReferences } : {})
+    });
+    diagnostics.push(...config.errors, ...ts.getPreEmitDiagnostics(program));
+  }
+  return diagnostics.filter(({ category }) => category === ts.DiagnosticCategory.Error).map(({ code, messageText }) => ({
+    code, message: ts.flattenDiagnosticMessageText(messageText, "\n")
+  }));
+}
+
+function typecheckWorkspace(root: string) {
+  return typecheckConfig(join(root, ".dext", "tsconfig.json"));
 }
 
 afterEach(async () => {
@@ -75,7 +92,7 @@ describe("generated Dext TypeScript surface", () => {
       '// @ts-expect-error Claude model remains an alias',
       'await ask({ input: "x", cli: "claude", model: { model: "local/flash" } });'
     ].join("\n"));
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
   }, 60000);
   it("follows both model union members into the shipped declaration", () => {
     const declaration = dextModuleDeclaration();
@@ -165,7 +182,7 @@ describe("generated Dext TypeScript surface", () => {
       '// @ts-expect-error a script cannot attach arbitrary DOM fields',
       'await ui.render({ nodes: [{ type: "Text", text: "node", class: "class" }] });'
     ].join("\n"));
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
   }, 60000);
 
   it("writes api/dext.d.ts, tsconfig.json and the ESM marker", () => {
@@ -269,7 +286,7 @@ describe("generated Dext TypeScript surface", () => {
       "console.log(prefix.prefix);",
       ""
     ].join("\n"), "utf8");
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
   }, 60_000);
 
   it("keeps two tools that render the same result name apart", () => {
@@ -329,7 +346,7 @@ describe("generated Dext TypeScript surface", () => {
       "console.log(pong.pong);",
       ""
     ].join("\n"), "utf8");
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
   }, 60_000);
 
   it("declares a tool once when two directories declare it", () => {
@@ -382,7 +399,7 @@ describe("generated Dext TypeScript surface", () => {
       "dext/api/*": ["./api/*.ts", "./api/*.mts", "./api/*/index.ts"]
     });
     expect(files[1]!.createOnly).toBe(true);
-    // A global API is a real file in Dext's storage, so a real tsc has to accept it.
+    // A global API is a real file in Dext's storage, so the compiler must accept it.
     const root = await tempWorkspace();
     for (const file of files) await writeFile(join(root, file.path), file.content);
     await mkdir(join(root, "dext"), { recursive: true });
@@ -395,7 +412,7 @@ describe("generated Dext TypeScript surface", () => {
       'export const asked = await agent({ input: `x ${answer()}` });',
       'export type Result = AgentResult;'
     ].join("\n"));
-    await run(process.execPath, [tsc, "-p", join(root, "tsconfig.json"), "--noEmit"]);
+    expect(typecheckConfig(join(root, "tsconfig.json"))).toEqual([]);
   });
 
   it("sets erasableSyntaxOnly and nodenext in the generated tsconfig", () => {
@@ -429,7 +446,7 @@ describe("generated Dext TypeScript surface", () => {
   it("compiles the skeleton we generate, and rejects a bare result annotation", async () => {
     // A result interface is exported by the `dext` module, not declared globally, so
     // `Promise<AskResult>` only compiles when the type is imported. The recorder and
-    // the `.dx` codemod both emit that import; this proves it against a real tsc.
+    // the `.dx` codemod both emit that import; this verifies it with the compiler.
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
     const api = join(root, ".dext", "api", "sample.ts");
@@ -440,15 +457,10 @@ describe("generated Dext TypeScript surface", () => {
       ""
     ].join("\n");
     await writeFile(api, ['import { ask, type AskResult } from "dext";', "", body].join("\n"), "utf8");
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
 
     await writeFile(api, ['import { ask } from "dext";', "", body].join("\n"), "utf8");
-    const failure = await typecheckWorkspace(root).then(
-      () => undefined,
-      (error: unknown) => error as ExecFailure
-    );
-    expect(failure).toBeDefined();
-    expect(`${failure!.stdout}${failure!.stderr}`).toContain("Cannot find name 'AskResult'");
+    expect(typecheckWorkspace(root)).toEqual([{ code: 2304, message: expect.stringContaining("Cannot find name 'AskResult'") }]);
   }, 60_000);
 
   it("resolves dext/api/<id> imports the way the kernel loader does", async () => {
@@ -482,7 +494,7 @@ describe("generated Dext TypeScript surface", () => {
       ].join("\n"),
       "utf8"
     );
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
   }, 60_000);
 
   it("type-checks a project's MCP calls against its own manifest", async () => {
@@ -518,16 +530,11 @@ describe("generated Dext TypeScript surface", () => {
       ""
     ].join("\n");
     await writeFile(consumer, body, "utf8");
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
 
     // The named tool returns the manifest's shape rather than `any`.
     await writeFile(consumer, `${body}console.log(document.missing);\n`, "utf8");
-    const failure = await typecheckWorkspace(root).then(
-      () => undefined,
-      (error: unknown) => error as ExecFailure
-    );
-    expect(failure).toBeDefined();
-    expect(`${failure!.stdout}${failure!.stderr}`).toContain("Property 'missing' does not exist");
+    expect(typecheckWorkspace(root)).toEqual([{ code: 2339, message: expect.stringContaining("Property 'missing' does not exist") }]);
   }, 60_000);
 
   it("accepts a checkout that handed the generated files back as CRLF", { timeout: 60_000 }, async () => {
@@ -592,7 +599,7 @@ describe("generated Dext TypeScript surface", () => {
       compilerOptions: { paths: Record<string, string[]> };
     };
     expect(config.compilerOptions.paths["dext/api/*"]).toContain("../tools/api/*.ts");
-    await expect(typecheckWorkspace(root)).resolves.toBeUndefined();
+    expect(typecheckWorkspace(root)).toEqual([]);
     const result = await run(process.execPath, [script, "--workspace", root, "--check"]);
     expect(result.stdout).toContain("up to date");
   }, 60_000);
