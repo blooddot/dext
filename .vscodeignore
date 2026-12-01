@@ -2,6 +2,7 @@
 .vscode/**
 .vscode-test/**
 .dext/**
+AGENTS.md
 # Local scratch from review/width-check runs; nothing loads it at runtime.
 .taste-skill/**
 .npmrc
