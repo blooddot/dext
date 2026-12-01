@@ -220,7 +220,10 @@ export async function openDextFileReference(filePath: string, storage: DextStora
     const target = stored ? { uri: stored, range: undefined }
       : localLink ? { uri: vscode.Uri.file(localLink.path), range: localLink.range }
       : workspaceFileUri(filePath, workspace.fsPath);
-    if (!target || target.uri.scheme !== "file") throw new Error("This file is outside the conversation worktree or Dext storage.");
+    // VS Code's global storage can use the local user-data provider.
+    if (!target || (target.uri.scheme !== "file" && stored?.scheme !== "vscode-userdata")) {
+      throw new Error("This file is outside the conversation worktree or Dext storage.");
+    }
     const path = target.uri.fsPath;
     const inDirectory = (root: string): Promise<boolean> | boolean =>
       insideRoot(root, path, { allowRoot: false }) && insideRealRoot(root, path, { allowRoot: false });
