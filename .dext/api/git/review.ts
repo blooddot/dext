@@ -337,9 +337,9 @@ function commitCoverage(state: ReviewState, current: Snapshot) {
 
 async function requireCommitCoverage(): Promise<void> {
   const state = await readState(true);
-  if (!state) return;
   const current = await snapshot();
-  if (state.head !== current.head && !Object.keys(current.files).length) return;
+  if (state?.head !== current.head && !Object.keys(current.files).length) return;
+  if (!state) throw new Error('当前工作区没有审查基线。请运行 git.review("workspace") 后再提交。');
   const coverage = commitCoverage(state, current);
   if (!coverage) throw new Error('当前审查基线无法确认。请运行 git.review("workspace", true) 后再提交。');
   const { unreviewed, pending, open, ready } = coverage;
@@ -720,7 +720,7 @@ async function saveRound(
   return [summary,
     outside.size ? `另有 ${outside.size} 个独立文件变更留待单独审查。` : "",
     outsideFollowUp.length ? `本批范围外仍待补审：${outsideFollowUp.join("、")}。` : "",
-    commitCoverage(state, after)?.ready ? "本批审查已完成，可以运行 git.commit()。" : ""
+    commitCoverage(state, after)?.ready ? "本批审查已完成，可以运行 git.commit({ requireReview: true })。" : ""
   ].filter(Boolean).join("\n\n");
 }
 
@@ -747,7 +747,7 @@ async function reviewWorkspace(full: boolean): Promise<SkillResult> {
       : plan.carried.length && previous ? reviewStatus(previous) : "";
     const text = [`git.review：${plan.reason}，本轮跳过模型调用。`, summary,
       changed.length ? `有 ${changed.length} 个文件仍待另行审查。要重新审查，运行 review("workspace", true)。` : "",
-      previous && plan.carried.length && commitCoverage(previous, current)?.ready ? "本批审查已完成，可以运行 git.commit()。" : ""
+      previous && plan.carried.length && commitCoverage(previous, current)?.ready ? "本批审查已完成，可以运行 git.commit({ requireReview: true })。" : ""
     ].filter(Boolean).join("\n\n");
     console.log(text);
     return { kind: "skill", text };

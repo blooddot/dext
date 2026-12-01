@@ -9,6 +9,13 @@ const DEFAULT_TASK = "请整理当前工作区的改动，按功能创建独立�
 const CHANGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}-/;
 
+type CommitOptions = {
+  /** 本次提交的额外要求。 */
+  input?: string;
+  /** 提交前要求审查基线覆盖当前工作区改动，默认关闭。 */
+  requireReview?: boolean;
+};
+
 /** `git <args>` in the workspace root. A command git refuses reads as empty.
  * The output is not trimmed: a porcelain status line starts with the index position,
  * and that leading space is what puts every path at the same offset. */
@@ -73,12 +80,9 @@ async function scopeBrief(change: string, sweep: boolean): Promise<string> {
   ].join("\n");
 }
 
-/**
- * Split current changes into one Conventional Commit per feature.
- * @param input Additional requirements for this run.
- */
-async function commitChanges(input: string): Promise<AgentResult> {
-  await reviewState.requireCommitCoverage();
+/** Split current changes into one Conventional Commit per feature. */
+async function commitChanges({ input, requireReview }: CommitOptions): Promise<AgentResult> {
+  if (requireReview === true) await reviewState.requireCommitCoverage();
   return agent({
     input: input || DEFAULT_TASK,
     patch: false,
@@ -96,16 +100,16 @@ async function commitSpec(change: string, sweep: boolean): Promise<AgentResult> 
   });
 }
 
-/** 按功能拆分当前工作区的改动。`input` 可提供额外要求。 */
-export function commit(input?: string): Promise<AgentResult>;
+/** 按功能拆分当前工作区的改动。传入 `{ requireReview: true }` 可要求审查基线。 */
+export function commit(input?: string | CommitOptions): Promise<AgentResult>;
 /**
  * 将指定 OpenSpec change 对应的工作区改动提交为一个 commit。
  * @param change 原 change 名称或完整归档目录名，例如 `2026-11-20-unify-ui-primitives`。
  * @param options.sweep 确认工作区所有改动都属于该 change：跳过逐 hunk 归属判断，直接提交。
  */
 export function commit(mode: "spec", change: string, options?: { sweep?: boolean }): Promise<AgentResult>;
-export async function commit(input = "", change?: string, options?: { sweep?: boolean }): Promise<AgentResult> {
-  if (arguments.length < 2) return await commitChanges(input);
+export async function commit(input: string | CommitOptions = "", change?: string, options?: { sweep?: boolean }): Promise<AgentResult> {
+  if (arguments.length < 2) return await commitChanges(typeof input === "string" ? { input } : input);
 
   if (arguments.length > 3 || input !== "spec") {
     throw new Error('按 OpenSpec change 提交时，请使用 commit("spec", change)。');
