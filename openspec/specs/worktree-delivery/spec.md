@@ -8,7 +8,7 @@
 
 ### Requirement: 按仓库管理 worktree
 
-Manage Worktrees SHALL 按仓库列出 Dext 创建及外部创建的 worktree，展示分支、物理目录、关联会话、未提交改动、冲突和合并状态。管理页 SHALL 提供 Open Folder、Resume Conversation、View Changes、Review and Merge、Remove Worktree 及适用的 Delete Branch，所有新增可见文案和无障碍标签 MUST 使用英文。
+Manage Worktrees SHALL 按仓库列出 Dext 创建及外部创建的 worktree，展示分支、物理目录、关联会话、未提交改动、冲突和合并状态。管理页 SHALL 提供 Changes、Commits、Merge、Open Folder、Resume Conversation、View Changes、Remove Worktree 及适用的 Delete Branch，所有新增可见文案和无障碍标签 MUST 使用英文。
 
 #### Scenario: 管理页同时展示两种来源
 
@@ -21,24 +21,24 @@ Manage Worktrees SHALL 按仓库列出 Dext 创建及外部创建的 worktree，
 - **WHEN** 用户在 Dext 以外变更分支、索引或 worktree 注册
 - **THEN** 管理页刷新后展示 Git 当前状态，并重新判断各操作的可用性
 
-### Requirement: 审查与提交所选文件
+### Requirement: 审查变更和提交暂存区
 
-Review and Merge SHALL 标明源分支和路径、目标分支和实际路径，并用现有多文件 Diff 分别提供待提交文件及相对所选目标的待合入提交与文件变化。系统 SHALL 在用户确认后仅提交所选文件，并报告任务目录剩余改动。
+Manage Worktrees SHALL 标明源分支和路径，在 Commits 和 Merge 显示目标分支和实际路径。Changes SHALL 按 Unstaged、Staged、Untracked 显示变更，支持树形和列表视图。单击文件 SHALL 显示当前分类对应的差异，双击文件或目录 SHALL 更新 Git 暂存区。分类的批量按钮 SHALL 对该分类内的适用文件执行暂存或取消暂存。Open Native Diff SHALL 直接打开 VS Code 原生多文件 Diff，按当前 worktree 的变更分类组织文件树并定位到所选差异。无法打开原生多文件 Diff 时 SHALL 打开所选文件的原生单文件 Diff。
 
 #### Scenario: 部分文件已有暂存改动
 
-- **WHEN** 任务目录包含已暂存、未暂存和未跟踪文件，用户审查后选定其中一部分并确认提交
-- **THEN** 新提交只含所确认路径的审查版本，未选文件的暂存状态和工作文件保持原样
-- **AND** 面板显示实际提交与剩余改动，提交失败时重新读取实际索引和文件状态
+- **WHEN** 用户在任务目录有暂存变更时确认 Commit
+- **THEN** 新提交包含 Git 暂存区的已审查版本，未暂存和未跟踪内容保持原样
+- **AND** 面板显示实际提交并刷新剩余改动，提交失败时重新读取索引和文件状态
 
 #### Scenario: 已审查内容发生变化
 
-- **WHEN** 用户确认提交时选中路径的内容、索引状态或 HEAD 已改变
+- **WHEN** 用户确认提交后，暂存内容或 HEAD 已改变
 - **THEN** 系统要求刷新审查，保留现场供用户再次确认
 
 ### Requirement: 合并预览固定提交及目标目录
 
-系统 SHALL 允许显式改选本地目标分支，并基于固定的源和目标提交展示待合入提交、文件差异、冲突及目标检出目录。执行前 MUST 重新核对两边的 HEAD、分支、目录身份、工作区和索引状态。
+用户 SHALL 通过 Preview Merge 或 Refresh Preview 构建所选目标的预览。改选目标分支 SHALL 立即使已显示的预览失效。预览 SHALL 基于固定的源和目标提交展示待合入提交、文件差异、冲突及目标检出目录。执行前 MUST 重新核对两边的 HEAD、分支、目录身份、工作区和索引状态。
 
 #### Scenario: 目标目录有本地改动或 Git 操作
 
@@ -157,7 +157,7 @@ Agent SHALL 返回结构化修复补丁。宿主 MUST 以任务 worktree、当�
 
 ### Requirement: 关闭会话、移除目录和删除分支独立执行
 
-关闭 Tab SHALL 保留 worktree。Remove Worktree 与 Delete Branch SHALL 独立确认和执行。Remove Worktree 确认框 SHALL 说明要移除的目录以及保留的分支和提交。宿主 MUST 保护正在使用、存在未提交改动或正进行 Git 操作的目录，并给出具体受阻原因。
+关闭 Tab SHALL 保留 worktree。Remove Worktree 与 Delete Branch SHALL 独立确认和执行。Remove Worktree SHALL 使用警告色，确认框 SHALL 说明要移除的目录以及保留的分支和提交。宿主 MUST 保护正在使用、存在未提交改动或正进行 Git 操作的目录，并给出具体受阻原因。
 
 #### Scenario: 安全移除并保留分支和历史
 

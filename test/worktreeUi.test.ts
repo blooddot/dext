@@ -1,12 +1,11 @@
 import { join } from "node:path";
 import { readFile, unlink, writeFile } from "node:fs/promises";
-import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { composerWorktreeOptions } from "../src/features/conversations/browser/composerWorktree.js";
 import { WorktreeManagement } from "../src/features/conversations/host/worktreeManagement.js";
 import { EditorTabManager } from "../src/platform/editor-tabs/editorTabManager.js";
 import { editorTabKey } from "../src/platform/editor-tabs/editorTabTypes.js";
-import { identifyGitWorktree, revalidateGitWorktree } from "../src/platform/node/worktreeGit.js";
+import { createGitWorktree, identifyGitWorktree, revalidateGitWorktree } from "../src/platform/node/worktreeGit.js";
 import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import { WorktreeJournal } from "../src/features/conversations/host/worktreeJournal.js";
@@ -26,7 +25,7 @@ describe("Composer worktree menu", () => {
     expect(model.label).toBe("task");
     expect(model.reason).toBe("Worktree locked for this conversation.");
     expect(model.items.map(({ label, reason }) => [label, Boolean(reason)])).toEqual([
-      ["Select Existing Worktree", true], ["Create Worktree", false], ["Review and Merge", false], ["Manage Worktrees", false]
+      ["Select Existing Worktree", true], ["Create Worktree", false], ["Manage Worktrees", false]
     ]);
   });
 
@@ -42,7 +41,7 @@ describe("Composer worktree menu", () => {
     const browser = await readFile("src/webview/main.ts", "utf8");
     expect(sidebar).toMatch(/composerMenu\("skills"[\s\S]*?composerMenu\("worktree"/u);
     expect(sidebar).toMatch(/case "conversationWorktree":\s+await this\.worktreeAction\(request\.sessionId, request\.action\)/u);
-    expect(sidebar).toContain("this.worktreeDrafts.set(sessionId, draft)");
+    expect(sidebar).toContain("this.worktreeDrafts.set(key, draft)");
     expect(browser).toContain("{ control: elements.worktreeControl, menu: elements.worktreeMenu }");
     expect(browser).toContain("bindMenuKeys(item.menu");
   });
@@ -69,10 +68,22 @@ describe("Composer worktree menu", () => {
     await sidebar.receive(request);
     expect(native.showInputBox).toHaveBeenLastCalledWith(expect.objectContaining({ value: "task" }));
   });
+
+  it("opens Manage Worktrees with the active conversation from the Composer menu", async () => {
+    const sidebar = Object.create(DextSidebarProvider.prototype) as { receive(raw: unknown): Promise<void> };
+    Object.assign(sidebar, {
+      conversation: { controller: { active: () => ({ id: "task-session" }) } },
+      postComposerWorktree: vi.fn(async () => {})
+    });
+
+    await sidebar.receive({ type: "conversationWorktree", sessionId: "task-session", action: "manage" });
+
+    expect(native.executeCommand).toHaveBeenLastCalledWith("dext.manageWorktrees", "task-session");
+  });
 });
 
 describe("Manage Worktrees host", () => {
-  it("omits an unselected task conversation and sends only checked rename resolution paths", () => {
+  it("opens the Merge view and renders the selectable paths from the actual conflict", () => {
     const html = renderWorktreeManagement({
       revision: "revision", repository: "repo", rows: [],
       review: {
@@ -83,31 +94,8 @@ describe("Manage Worktrees host", () => {
     });
     expect(html).toContain('data-resolution-path="0"');
     expect(html).toContain("resolution.txt");
-    const script = /<script>([\s\S]+)<\/script>/u.exec(html)![1]!;
-    const postMessage = vi.fn();
-    const task = { value: "" };
-    const page = {
-      dataset: { revision: "revision" },
-      addEventListener: vi.fn<(type: string, listener: (event: { target: { closest: () => { dataset: { worktreeAction: string } } } }) => void) => void>()
-    };
-    runInNewContext(script, {
-      acquireVsCodeApi: () => ({ getState: () => undefined, setState: vi.fn(), postMessage }),
-      document: {
-        getElementById: (id: string) => id === "worktree-page" ? page : id === "worktree-repair-session" ? task : { value: "refs/heads/main" },
-        querySelectorAll: (selector: string) => selector === "[data-resolution-path]:checked" ? [{ dataset: { resolutionPath: "0" } }] : []
-      },
-      window: { addEventListener: vi.fn() }
-    });
-    const click = (worktreeAction: string) => page.addEventListener.mock.calls[0]![1]({
-      target: { closest: () => ({ dataset: { worktreeAction } }) }
-    });
-    click("resolve");
-    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ action: "resolve", sessionId: undefined }));
-    task.value = "second";
-    click("resolve");
-    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ action: "resolve", sessionId: "second" }));
-    click("continue");
-    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ action: "continue", files: ["0"] }));
+    expect(html).toContain('data-view="merge"');
+    expect(html).toContain("Resolve with AI");
   });
 
   it("refreshes live repository state and resolves actions inside the rendered repository", {
@@ -119,32 +107,56 @@ describe("Manage Worktrees host", () => {
       await repo.git("worktree", "add", "-b", "task", directory);
       const anchor = await identifyGitWorktree(repo.root);
       const task = await identifyGitWorktree(repo.root, directory);
-      const key = editorTabKey("worktrees", { scope: anchor.commonDir });
+      const key = editorTabKey("worktrees", { scope: anchor.root });
       await writeFile(join(directory, "tracked.txt"), "worktree content\n");
       const setHtml = vi.fn();
       const postMessage = vi.fn();
       const createPanel = vi.fn(() => ({ setHtml, postMessage, reveal: vi.fn(), dispose: vi.fn() }));
       const resume = vi.fn(async () => {});
+      const origin = vi.fn((identity: typeof task) => identity.root === task.root);
       const state = new Map<string, unknown>();
       let taskOpen = true;
-      const manager = new WorktreeManagement(new EditorTabManager({ createPanel }), {
+      const editors = new EditorTabManager({ createPanel });
+      const manager = new WorktreeManagement(editors, {
         validate: async ({ identity }) => { await revalidateGitWorktree(identity); },
-        origin: (identity) => identity.root === task.root,
+        origin,
         defaultTarget: () => undefined,
         authorize: async ({ root }) => { expect([anchor.root, task.root]).toContain(root); },
         authorizeRemoval: async ({ root }) => {
           if (root === task.root && taskOpen) throw new Error("Close the conversations using this worktree before removing it.");
         },
+        create: (identity) => createGitWorktree(identity, {
+          branch: "created", directory: join(repo.directory, "created"), start: { kind: "head" }
+        }, () => {}),
         journal: new WorktreeJournal({ get: (key) => state.get(key) as never, update: async (key, value) => { state.set(key, value); } }),
         summaries: () => [{ id: "session", createdAt: 1, updatedAt: 1, turnCount: 0, worktree: { identity: task, locked: true } }],
         title: () => "Task conversation",
         resume,
         repair: async () => { throw new Error("No Agent in this fixture."); }
       });
-      await manager.open({ identity: anchor });
       const html = () => String(setHtml.mock.lastCall?.[0]);
       const revision = () => /data-revision="([^"]+)"/u.exec(html())?.[1];
       const send = (action: string, other = {}) => manager.handleMessage(key, { type: "worktreeAction", revision: revision(), action, ...other });
+      let failResolution!: (error: Error) => void;
+      const firstResolution = new Promise<{ anchor: { identity: typeof anchor } }>((_resolve, reject) => { failResolution = reject; });
+      const resolve = vi.fn(async () => ({ anchor: { identity: anchor } })).mockImplementationOnce(() => firstResolution);
+
+      const opening = manager.open(anchor.root, resolve);
+      expect(editors.has(key)).toBe(true);
+      expect(html()).toContain("Loading worktrees…");
+      await manager.open(anchor.root, resolve);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(createPanel).toHaveBeenCalledTimes(1);
+
+      failResolution(new Error("Git repository could not be resolved."));
+      await opening;
+      expect(html()).toContain("Git repository could not be resolved.");
+      expect(html()).toContain(">Retry</button>");
+      const retry = send("refresh");
+      expect(html()).toContain("Loading worktrees…");
+      await retry;
+
+      expect(html()).not.toContain("Loading worktrees…");
       expect(html()).toContain("Created by Dext");
       expect(html()).toContain("External");
       expect(html()).toContain("1 changed file");
@@ -153,28 +165,99 @@ describe("Manage Worktrees host", () => {
       expect(resume).toHaveBeenCalledExactlyOnceWith("session");
       await send("resume", { id: "0", sessionId: "session" });
       expect(resume).toHaveBeenCalledTimes(1);
-      expect(postMessage).toHaveBeenCalledWith({ type: "worktreeError", message: "This conversation is no longer associated with the worktree." });
-      await send("review", { id: "1" });
-      expect(html()).toContain("<h1>Review and Merge</h1>");
+      expect(postMessage).toHaveBeenCalledWith({ type: "worktreeError", revision: revision(), message: "This conversation is no longer associated with the worktree." });
+      await manager.open(anchor.root, async () => ({ anchor: { identity: anchor }, sourceRoot: task.root }), "session");
+      expect(html()).toContain("<h1>Manage Worktrees</h1>");
+      expect(html()).toContain('id="worktree-review"');
+      expect(html()).toContain('data-worktree-row="1" data-selected="true"');
+      expect(html()).toMatch(/id="worktree-page"[^>]*data-view="changes"/u);
       await send("resolve");
-      expect(postMessage).toHaveBeenCalledWith({ type: "worktreeError", message: "Select a conversation bound to the task worktree." });
+      expect(postMessage).toHaveBeenCalledWith({ type: "worktreeError", revision: revision(), message: "Select a conversation bound to the task worktree." });
       expect(createPanel).toHaveBeenCalledTimes(1);
-      expect(html()).toContain("Select Files to Commit");
-      await send("selected", { files: ["0"] });
-      expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({ title: "Selected Commit Changes" }));
+      expect(html()).toContain("Unstaged (1)");
+      await send("fileDiff", { id: "0", requestId: 1, group: "working" });
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+        type: "worktreeFileDiff", id: "0", requestId: 1, group: "working", after: expect.stringContaining("worktree content")
+      }));
+      await send("openFileDiff", { id: "0", group: "working" });
+      expect(createPanel).toHaveBeenCalledTimes(1);
+      expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({
+        title: "Worktree Changes · task · Unstaged",
+        reveal: { modifiedUri: expect.objectContaining({ path: "/Unstaged/tracked.txt" }) }
+      }));
+      await send("commit", { message: "task update" });
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "worktreeError", message: "Stage files before committing." }));
+      await send("stageFiles", { files: ["0"], group: "working" });
+      expect(html()).toContain("Staged (1)");
+
+      const tracked = join(directory, "tracked.txt");
+      const untracked = join(directory, "new.txt");
+      await writeFile(tracked, "working version\n");
+      await writeFile(untracked, "new file\n");
+      await send("refresh");
+      await send("openFileDiff", { id: "0", group: "staged" });
+      type DiffUri = Parameters<WorktreeManagement["provideTextDocumentContent"]>[0];
+      const [, nativeDiff] = native.executeCommand.mock.calls.filter(([command]) => command === "_workbench.openMultiDiffEditor").at(-1) as
+        [string, { resources: { originalUri: DiffUri; modifiedUri: DiffUri }[]; reveal: { modifiedUri: DiffUri } }];
+      expect(nativeDiff.reveal.modifiedUri.path).toBe("/Staged/tracked.txt");
+      expect(nativeDiff.resources.map(({ originalUri, modifiedUri }) => [
+        modifiedUri.path, manager.provideTextDocumentContent(originalUri), manager.provideTextDocumentContent(modifiedUri)
+      ])).toEqual([
+        ["/Unstaged/tracked.txt", "worktree content\n", "working version\n"],
+        ["/Staged/tracked.txt", "base\n", "worktree content\n"],
+        ["/Untracked/new.txt", "", "new file\n"]
+      ]);
+      await writeFile(tracked, "worktree content\n");
+      await unlink(untracked);
+      await send("refresh");
       native.showWarningMessage.mockResolvedValueOnce(undefined);
-      await send("commit", { message: "task update", files: ["0"] });
-      expect(native.showWarningMessage).toHaveBeenCalledWith("Commit selected files?", expect.objectContaining({ modal: true }), "Commit Selected Files");
+      await send("commit", { message: "task update" });
+      expect(native.showWarningMessage).toHaveBeenCalledWith("Commit staged files?", expect.objectContaining({ modal: true }), "Commit");
       expect(await repo.git("rev-parse", "refs/heads/task")).toBe(`${repo.head}\n`);
+      await send("unstageFiles", { group: "staged" });
+      expect(html()).toContain("Unstaged (1)");
       await send("changes", { id: "1" });
-      expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({ title: "Worktree Changes" }));
-      native.showWarningMessage.mockResolvedValueOnce("Commit Selected Files");
-      await send("commit", { message: "task update", files: ["0"] });
+      expect(html()).toContain("Unstaged (1)");
+      origin.mockClear();
+      await send("stageFiles", { group: "working" });
+      expect(origin).not.toHaveBeenCalled();
+      expect(html()).toContain("Staged (1)");
+      await send("fileDiff", { id: "0", requestId: 1, group: "staged" });
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+        type: "worktreeFileDiff", id: "0", requestId: 1, group: "staged", after: expect.stringContaining("worktree content")
+      }));
+      native.showWarningMessage.mockResolvedValueOnce("Commit");
+      await send("commit", { message: "task update" });
       expect(html()).toContain("Committed ");
+      await repo.git("branch", "comparison", repo.head);
+      await send("compare", { target: "refs/heads/comparison", view: "commits" });
+      expect(html()).toContain("Source-only Commits (1)");
+      expect(html()).toMatch(/id="worktree-page"[^>]*data-view="commits"/u);
+      expect(html()).not.toContain('class="worktree-merge-result"');
       await send("preview", { target: "refs/heads/main" });
       expect(html()).toContain("Fast-forward");
+      expect(html()).toContain("Preview updated.");
       expect(html()).toContain("task update");
-      await send("mergeDiff", { target: "refs/heads/main" });
+      expect(html()).toContain("1 ahead · ↓ 0 behind");
+      expect(html()).toContain("Pending delivery to main");
+      const taskCommit = (await repo.git("rev-parse", "refs/heads/task")).trim();
+      taskOpen = false;
+      await send("refresh");
+      const removeButton = /<button[^>]*data-worktree-action="remove" data-worktree-id="1"[^>]*>/u.exec(html())?.[0];
+      expect(removeButton).toBeDefined();
+      expect(removeButton).not.toContain("disabled");
+      native.showWarningMessage.mockResolvedValueOnce(undefined);
+      await send("remove", { id: "1" });
+      expect(native.showWarningMessage).toHaveBeenLastCalledWith("Remove Worktree?", {
+        modal: true,
+        detail: `The working directory "${task.root}" will be permanently removed.\n\nThe local branch "task" and its commits will be kept.\n\nThere are commits pending delivery to "main".`
+      }, "Remove Worktree");
+      await expect(revalidateGitWorktree(task)).resolves.toEqual(task);
+      expect((await repo.git("rev-parse", "refs/heads/task")).trim()).toBe(taskCommit);
+      taskOpen = true;
+      await send("commitDiff", { id: taskCommit });
+      expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({ title: expect.stringContaining("task update") }));
+      await send("mergeDiff", { target: "refs/heads/main", id: "0" });
       expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({ title: "Merge Changes" }));
       const dirty = join(repo.root, "unsaved-on-disk.txt");
       native.showWarningMessage.mockImplementationOnce(async () => {
@@ -183,6 +266,12 @@ describe("Manage Worktrees host", () => {
       });
       await send("merge", { target: "refs/heads/main" });
       expect(html()).toMatch(/target worktree .* has local changes/u);
+      await send("targetChanges", { target: "refs/heads/main" });
+      expect(native.executeCommand).toHaveBeenCalledWith("_workbench.openMultiDiffEditor", expect.objectContaining({
+        title: "Target Worktree Changes", resources: expect.arrayContaining([expect.objectContaining({
+          modifiedUri: expect.objectContaining({ path: "/after/unsaved-on-disk.txt" })
+        })])
+      }));
       expect((await repo.git("rev-parse", "HEAD")).trim()).toBe(repo.head);
       await unlink(dirty);
       await send("preview", { target: "refs/heads/main" });
@@ -190,20 +279,36 @@ describe("Manage Worktrees host", () => {
       await send("merge", { target: "refs/heads/main" });
       expect(html()).toContain("Merged into ");
       expect(await readFile(join(repo.root, "tracked.txt"), "utf8")).toBe("worktree content\n");
+      await repo.git("commit", "--allow-empty", "-m", "target only");
+      await send("refresh");
+      expect(html()).toContain("Target-only Commits (1)");
+      expect(html()).toContain("target only");
       await send("list");
-      expect(html()).toContain("No uncommitted changes.");
       expect(html()).toContain("Close the conversations using this worktree before removing it.");
+      await send("changes", { id: "1" });
+      expect(html()).toContain("No uncommitted files.");
       taskOpen = false;
       await send("refresh");
       native.showWarningMessage.mockResolvedValueOnce("Remove Worktree");
       await send("remove", { id: "1" });
       expect(html()).toContain("Removed worktree");
       await expect(revalidateGitWorktree(task)).rejects.toThrow();
-      expect((await repo.git("rev-parse", "refs/heads/task")).trim()).toBe((await repo.git("rev-parse", "HEAD")).trim());
+      expect((await repo.git("rev-parse", "refs/heads/task")).trim()).toBe(taskCommit);
       native.showWarningMessage.mockResolvedValueOnce("Delete Branch");
       await send("delete", { id: "0" });
       expect(html()).toContain("Deleted branch refs/heads/task");
       expect(await repo.git("branch", "--list", "task")).toBe("");
+      await send("create");
+      expect(html()).toContain("Created worktree");
+      expect((await identifyGitWorktree(repo.root, join(repo.directory, "created"))).root)
+        .toBe(join(repo.directory, "created"));
+
+      editors.close(key);
+      const pending = manager.open(anchor.root, resolve);
+      expect(html()).toContain("Loading worktrees…");
+      editors.close(key);
+      await pending;
+      expect(editors.has(key)).toBe(false);
     } finally {
       await repo.cleanup();
     }

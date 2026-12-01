@@ -9,6 +9,7 @@ export interface EditorTabHtmlOptions {
   mermaidUri?: string;
   /** Codicon font stylesheet, needed by pages that draw toolbar glyphs from the font. */
   codiconStylesheetUri?: string;
+  worktreeDiff?: { scriptUri: string; stylesheetUri: string; workerUri: string };
   /** Shared appearance stylesheet and host-theme sync bundle. The choice itself
    * is made from the sidebar's view title, so editor pages only need the shell
    * attribute (to avoid a first-paint flash) and the broadcast listener. */
@@ -25,8 +26,10 @@ export interface EditorTabHtmlOptions {
 export function renderEditorTabHtml(body: string, stylesheetUri: string, cspSource: string, options: EditorTabHtmlOptions = {}): string {
   const nonce = randomBytes(16).toString("hex");
   const appearance = options.appearance;
+  const diff = options.worktreeDiff;
   const colorStyle = appearance?.colorStyle ?? "";
-  const policy = `default-src 'none'; style-src ${escapeAttribute(cspSource)}${options.scriptUri || colorStyle ? " 'unsafe-inline'" : ""};${options.codiconStylesheetUri ? ` font-src ${escapeAttribute(cspSource)};` : ""} script-src 'nonce-${nonce}';`;
+  const source = escapeAttribute(cspSource);
+  const policy = `default-src 'none'; style-src ${source}${options.scriptUri || colorStyle || diff ? " 'unsafe-inline'" : ""};${options.codiconStylesheetUri || diff ? ` font-src ${source};` : ""} script-src 'nonce-${nonce}';${diff ? ` worker-src blob:; connect-src ${source};` : ""}`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1.0">`
     + `<meta http-equiv="Content-Security-Policy" content="${policy}">`
@@ -34,6 +37,9 @@ export function renderEditorTabHtml(body: string, stylesheetUri: string, cspSour
     + (options.mermaidUri ? `<meta name="dext-mermaid" content="${escapeAttribute(options.mermaidUri)}">` : "")
     + (options.codiconStylesheetUri ? `<link rel="stylesheet" href="${escapeAttribute(options.codiconStylesheetUri)}">` : "")
     + `<link rel="stylesheet" href="${escapeAttribute(stylesheetUri)}">`
+    + (diff ? `<meta name="dext-worktree-diff" content="${escapeAttribute(diff.scriptUri)}">`
+      + `<meta name="dext-editor-worker" content="${escapeAttribute(diff.workerUri)}">`
+      + `<link rel="stylesheet" href="${escapeAttribute(diff.stylesheetUri)}">` : "")
     + (appearance ? `<link rel="stylesheet" href="${escapeAttribute(appearance.stylesheetUri)}">` : "")
     + (colorStyle ? `<style>${colorStyle}</style>` : "")
     + `</head><body class="editor-tab"${appearance ? ` data-dext-theme="${appearance.theme}"` : ""}>`

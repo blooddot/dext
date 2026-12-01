@@ -20,7 +20,8 @@
 
 - **WHEN** 侧栏宽度不足且用户使用键盘导航 Composer
 - **THEN** 用户仍能找到并操作 Worktree 选择器，读到分支、路径和不可用原因
-- **AND** 菜单提供 Select Existing Worktree、Create Worktree、Review and Merge、Manage Worktrees，关闭菜单后焦点返回入口
+- **AND** 菜单提供 Select Existing Worktree、Create Worktree 和 Manage Worktrees，关闭菜单后焦点返回入口
+- **AND** 从会话打开管理页时，定位到该会话绑定的 worktree，并可在同一页审查变更和合并
 
 #### Scenario: 重开会话并恢复绑定
 

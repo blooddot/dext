@@ -77,7 +77,8 @@ export async function startLab(port = 0) {
       // own CSP does; without it the editor silently loses every language feature.
       response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; worker-src 'self' blob:; connect-src 'self';");
       response.setHeader('Content-Type', page ? 'text/html; charset=utf-8' : asset.endsWith('.css') ? 'text/css' : asset.endsWith('.ttf') ? 'font/ttf' : 'text/javascript');
-      response.end(page ?? await readFile(join(outdir, asset)));
+      const worktreeAsset = /^worktreeDiff\.(?:js|css)$/u.test(asset ?? "");
+      response.end(page ?? await readFile(worktreeAsset ? resolve(directory, "../../dist/webview", asset) : join(outdir, asset)));
     } catch { response.writeHead(404).end(); }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });

@@ -662,6 +662,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (this.worktreeFormSession) return;
     this.worktreeFormSession = sessionId;
     try {
+      if (action === "manage") {
+        await vscode.commands.executeCommand("dext.manageWorktrees", sessionId);
+        return;
+      }
       const binding = await this.conversationWorktree(sessionId);
       if (action === "select") {
         const status = await this.worktrees.status(session);
@@ -673,9 +677,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         })), { title: "Select Existing Worktree", placeHolder: "Choose a directory from this repository" });
         if (chosen && session === this.activeSession) await this.selectConversationWorktree(sessionId, chosen.directory);
       } else if (action === "create") {
-        await this.promptCreateWorktree(sessionId, binding);
-      } else if (session === this.activeSession) {
-        await vscode.commands.executeCommand(action === "review" ? "dext.reviewWorktree" : "dext.manageWorktrees", sessionId);
+        await this.promptCreateWorktree(sessionId, binding.identity, (request) => this.createConversationWorktree(sessionId, request));
       }
     } finally {
       this.worktreeFormSession = undefined;
@@ -683,12 +685,17 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async promptCreateWorktree(sessionId: string, binding: ConversationWorktreeBinding): Promise<void> {
-    const draft = this.worktreeDrafts.get(sessionId) ?? {};
+  async createManagedWorktree(identity: GitWorktreeIdentity) {
+    await this.validateWorktree({ identity });
+    return this.promptCreateWorktree(identity.gitDir, identity, (request) => this.worktrees.createInWorktree(identity, request));
+  }
+
+  private async promptCreateWorktree<T>(key: string, identity: GitWorktreeIdentity, create: (request: WorktreeCreationRequest) => Promise<T>): Promise<T | undefined> {
+    const draft = this.worktreeDrafts.get(key) ?? {};
     const branch = await vscode.window.showInputBox({ title: "Create Worktree", prompt: "Enter a new local branch name", value: draft.branch ?? "" });
     if (!branch?.trim()) return;
     draft.branch = branch.trim();
-    this.worktreeDrafts.set(sessionId, draft);
+    this.worktreeDrafts.set(key, draft);
     const choices = [
       { label: "Current HEAD", startKind: "head" }, { label: "Local Branch", startKind: "branch" }, { label: "Commit", startKind: "commit" }
     ] as const;
@@ -696,7 +703,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const start = await vscode.window.showQuickPick(defaults, { title: "Starting Point", placeHolder: "Choose the starting point for the new branch" });
     if (!start) return;
     if (start.startKind === "branch") {
-      const output = await runWorktreeGit(binding.identity.root, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
+      const output = await runWorktreeGit(identity.root, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
       const branches = output.split(/\r?\n/u).filter(Boolean).map((ref) => ref.slice("refs/heads/".length));
       const previous = draft.start?.kind === "branch" && draft.start.ref;
       if (previous && branches.includes(previous)) branches.sort((a, b) => Number(b === previous) - Number(a === previous));
@@ -710,7 +717,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     } else {
       draft.start = { kind: "head" };
     }
-    const suggested = join(dirname(binding.identity.root), `${basename(binding.identity.root)}-${draft.branch.replace(/[^a-z0-9._-]/giu, "-")}`);
+    const suggested = join(dirname(identity.root), `${basename(identity.root)}-${draft.branch.replace(/[^a-z0-9._-]/giu, "-")}`);
     const directory = await vscode.window.showInputBox({
       title: "Worktree Directory", prompt: "Enter the absolute path for the new worktree", value: draft.directory ?? suggested,
       validateInput: (value) => isAbsolute(value.trim()) ? undefined : "Enter an absolute local directory path."
@@ -721,8 +728,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       modal: true, detail: `${draft.branch}\n${draft.directory}`
     }, "Create Worktree");
     if (confirm !== "Create Worktree") return;
-    await this.createConversationWorktree(sessionId, { branch: draft.branch, start: draft.start, directory: draft.directory });
-    this.worktreeDrafts.delete(sessionId);
+    const created = await create({ branch: draft.branch, start: draft.start, directory: draft.directory });
+    this.worktreeDrafts.delete(key);
+    return created;
   }
 
   // History hands over its own copy of a conversation; an already open one

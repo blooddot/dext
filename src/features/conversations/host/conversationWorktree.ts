@@ -101,9 +101,25 @@ export class ConversationWorktrees {
     if (!workspace || session.resource) {
       throw new Error("Creating a worktree requires a regular conversation in a trusted local workspace.");
     }
-    const identity = session.worktree?.identity;
-    const source = await identifyGitWorktree(workspace, identity?.root);
-    if (identity) await revalidateGitWorktree(identity);
+    const source = session.worktree?.identity ?? await identifyGitWorktree(workspace);
+    if (this.host.workspaceRoot() !== workspace) throw new Error("The workspace changed while preparing the new worktree.");
+    const origin = await this.createInWorktree(source, request);
+    try {
+      return await this.host.open({ identity: origin.identity, locked: false });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new WorktreeCreationError(
+        `Git created the worktree at "${origin.identity.root}", but Dext could not open its conversation: ${reason}`,
+        origin, error
+      );
+    }
+  }
+
+  async createInWorktree(source: GitWorktreeIdentity, request: WorktreeCreationRequest): Promise<GitWorktreeOrigin> {
+    const workspace = this.host.workspaceRoot();
+    if (!workspace) throw new Error("Creating a worktree requires a trusted local workspace.");
+    await revalidateGitWorktree(source);
+    await identifyGitWorktree(workspace, source.root);
     const authorize = (): void => {
       if (this.host.workspaceRoot() !== workspace) {
         throw new Error("The workspace changed before Git could create the worktree.");
@@ -123,11 +139,11 @@ export class ConversationWorktrees {
     }
     try {
       await this.remember(origin);
-      return await this.host.open({ identity: origin.identity, locked: false });
+      return origin;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new WorktreeCreationError(
-        `Git created the worktree at "${origin.identity.root}", but Dext could not open its conversation: ${reason}`,
+        `Git created the worktree at "${origin.identity.root}", but Dext could not save its origin: ${reason}`,
         origin, error
       );
     }

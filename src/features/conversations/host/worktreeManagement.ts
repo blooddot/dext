@@ -6,12 +6,13 @@ import * as vscode from "vscode";
 import { z } from "zod";
 import { describeEditorTab, type EditorTabManager } from "../../../platform/editor-tabs/editorTabManager.js";
 import { editorTabKey, EDITOR_TAB_VIEW_TYPES } from "../../../platform/editor-tabs/editorTabTypes.js";
-import { gitWorktreeFile, gitWorktreeTreeFile, identifyGitWorktree, listGitWorktrees, readGitWorktree } from "../../../platform/node/worktreeGit.js";
-import { commitWorktreeSelection, reviewGitWorktree, type WorktreeReview, type WorktreeReviewFile } from "../../../platform/node/worktreeDelivery.js";
-import { deliverWorktreeMerge, gitCommitIncluded, localMergeBranches, previewWorktreeMerge, recoverWorktreeMergeResult, type LocalMergeBranch, type WorktreeMergePreview } from "../../../platform/node/worktreeMerge.js";
+import { gitWorktreeFile, gitWorktreeTreeFile, identifyGitWorktree, listGitWorktrees, readGitWorktree, WorktreeCreationError, type GitWorktreeState } from "../../../platform/node/worktreeGit.js";
+import { changeWorktreeIndex, commitStagedWorktree, isStagedWorktreeChange, reviewGitWorktree, type WorktreeIndexReview, type WorktreeReviewEntry } from "../../../platform/node/worktreeDelivery.js";
+import { worktreeDiffSides, worktreeFileText } from "../../../platform/node/worktreeFileDiff.js";
+import { deliverWorktreeMerge, gitCommitIncluded, localMergeBranches, previewWorktreeMerge, recoverWorktreeMergeResult, worktreeBranchCommits, worktreeBranchDistance, worktreeCommitDelta, type LocalMergeBranch, type WorktreeMergePreview } from "../../../platform/node/worktreeMerge.js";
 import { beginWorktreeRepair, finishWorktreeConflict, readWorktreeConflict, stageWorktreeResolution, worktreeMergeSite, type WorktreeConflictFile, type WorktreeConflictScene } from "../../../platform/node/worktreeConflict.js";
 import { showMultiFileDiff, type DiffFile } from "../../../platform/vscode/multiFileDiff.js";
-import type { GitWorktreeIdentity, WorktreeExecutionScope } from "../../../shared/contracts/worktree.js";
+import type { GitWorktreeIdentity, GitWorktreeOrigin, WorktreeExecutionScope, WorktreeFileDelta } from "../../../shared/contracts/worktree.js";
 import type { DextHistorySummary } from "../contracts/history.js";
 import { conversationTitle } from "../presentation/historyRender.js";
 import { renderWorktreeManagement, type WorktreeManagementRow, type WorktreeReviewView } from "../presentation/worktreeManagement.js";
@@ -25,19 +26,31 @@ export const WORKTREE_DIFF_SCHEME = "dext-worktree-diff";
 
 const actionSchema = z.object({
   type: z.literal("worktreeAction"), revision: z.string().uuid(),
-  action: z.enum(["refresh", "list", "folder", "resume", "changes", "review", "preview", "staged", "working", "selected", "commit", "mergeDiff", "merge", "repair", "resolve", "repairDiff", "conflictDiff", "mergeEditor", "stage", "continue", "abort", "remove", "delete"]),
+  action: z.enum(["refresh", "list", "create", "folder", "resume", "changes", "review", "compare", "preview", "staged", "fileDiff", "openFileDiff", "stageFiles", "unstageFiles", "commit", "commitDiff", "targetChanges", "mergeDiff", "merge", "repair", "resolve", "repairDiff", "conflictDiff", "mergeEditor", "stage", "continue", "abort", "remove", "delete"]),
+  requestId: z.number().int().positive().optional(),
   id: z.string().optional(), sessionId: z.string().min(1).max(128).optional(),
+  view: z.enum(["changes", "commits", "merge"]).optional(),
+  group: z.enum(["staged", "working", "untracked"]).optional(),
   target: z.string().optional(), files: z.array(z.string().regex(/^\d+$/u)).optional(), message: z.string().optional()
 }).strict();
+
+type ChangeGroup = NonNullable<z.infer<typeof actionSchema>["group"]>;
+const changeGroups = [["working", "Unstaged"], ["staged", "Staged"], ["untracked", "Untracked"]] as const;
+type WorktreePageView = Omit<Parameters<typeof renderWorktreeManagement>[0], "revision">;
 
 interface WorktreePage {
   anchor: WorktreeExecutionScope;
   revision: string;
   selected?: string | undefined;
-  entries: Map<string, { identity: GitWorktreeIdentity | undefined; row: WorktreeManagementRow }>;
+  entries: Map<string, { identity: GitWorktreeIdentity | undefined; row: WorktreeManagementRow; delivery?: string | undefined }>;
   target?: string | undefined;
-  review?: WorktreeReview | undefined;
+  review?: WorktreeIndexReview | undefined;
   preview?: WorktreeMergePreview | undefined;
+  previewRequested?: boolean;
+  previewFeedback?: string | undefined;
+  comparison?: Awaited<ReturnType<typeof worktreeBranchCommits>> | undefined;
+  view?: "changes" | "commits" | "merge";
+  committed?: boolean;
   notice?: string | undefined;
   error?: string | undefined;
   repairSession?: string | undefined;
@@ -45,6 +58,16 @@ interface WorktreePage {
   repairs?: { proposal: WorktreeRepairProposal; applied: Awaited<ReturnType<typeof applyWorktreeRepair>>; intentId: string } | undefined;
   deletionCandidates?: Map<string, { branchRef: string; targetRef: string }>;
   busy: boolean;
+  presentation?: WorktreePageView;
+}
+
+interface WorktreeOpening {
+  workspace: string;
+  revision: string;
+  resolve: () => Promise<{ anchor: WorktreeExecutionScope; sourceRoot?: string | undefined }>;
+  repairSession?: string | undefined;
+  visible: boolean;
+  failed?: boolean;
 }
 
 interface WorktreeManagementHost {
@@ -53,6 +76,7 @@ interface WorktreeManagementHost {
   defaultTarget(identity: GitWorktreeIdentity): string | undefined;
   authorize(identity: GitWorktreeIdentity, options: { checkUnsaved: boolean; paths?: readonly string[] }): Promise<void>;
   authorizeRemoval(identity: GitWorktreeIdentity): Promise<void>;
+  create(identity: GitWorktreeIdentity): Promise<GitWorktreeOrigin | undefined>;
   journal: WorktreeJournal;
   summaries(): readonly DextHistorySummary[];
   title(session: DextHistorySummary): string | undefined;
@@ -65,73 +89,197 @@ function sameIdentity(a: GitWorktreeIdentity | undefined, b: GitWorktreeIdentity
     && relative(a.gitDir, b.gitDir) === "" && a.gitDirFileId === b.gitDirFileId && a.rootFileId === b.rootFileId);
 }
 
+function worktreeRowStatus(state: GitWorktreeState, delivery: string | undefined): string {
+  const count = state.changes.length;
+  const conflicts = state.changes.filter(({ kind }) => kind === "unmerged").length;
+  return [
+    count ? `${count} changed ${count === 1 ? "file" : "files"}` : "Clean",
+    ...(conflicts ? [`${conflicts} unresolved conflicts`] : []),
+    ...(state.operations.length ? [`Git operation: ${state.operations.join(", ")}`] : []),
+    ...(state.registration.locked !== undefined ? ["Locked by Git"] : []),
+    ...(delivery ? [delivery] : [])
+  ].join(" · ");
+}
+
+function removalBlock(state: GitWorktreeState): string | undefined {
+  return !relative(state.identity.gitDir, state.identity.commonDir) ? "The main worktree cannot be removed."
+    : state.registration.locked !== undefined ? "The worktree is locked by Git."
+      : state.operations.length ? "The worktree has a Git operation in progress."
+        : state.changes.length ? "The worktree contains local changes." : undefined;
+}
+
 export class WorktreeManagement implements vscode.TextDocumentContentProvider {
   private readonly pages = new Map<string, WorktreePage>();
+  private readonly openings = new Map<string, WorktreeOpening>();
   private readonly diffContent = new Map<string, Map<string, string>>();
 
   constructor(private readonly editors: EditorTabManager, private readonly host: WorktreeManagementHost) {}
 
-  async open(anchor: WorktreeExecutionScope, reviewRoot?: string, repairSession?: string): Promise<void> {
-    await this.host.validate(anchor);
-    const key = editorTabKey("worktrees", { scope: anchor.identity.commonDir });
-    const page: WorktreePage = {
-      anchor, revision: randomUUID(), entries: new Map(), busy: false,
-      selected: reviewRoot, repairSession
+  async open(workspace: string, resolve: WorktreeOpening["resolve"], repairSession?: string): Promise<void> {
+    const key = editorTabKey("worktrees", { scope: workspace });
+    const existing = this.editors.has(key);
+    const previous = existing ? this.openings.get(key) : undefined;
+    const current = existing && !previous?.visible ? this.pages.get(key) : undefined;
+    const panel = this.editors.open(describeEditorTab("worktrees", key, EDITOR_TAB_VIEW_TYPES.worktrees)).panel;
+    if (current?.busy || (previous && !previous.failed && previous.repairSession === repairSession)) return;
+
+    const opening: WorktreeOpening = { workspace, revision: randomUUID(), resolve, repairSession, visible: false };
+    this.openings.set(key, opening);
+    const isCurrent = () => this.openings.get(key) === opening && this.editors.has(key);
+    const renderOpening = (error?: string) => {
+      opening.visible = true;
+      panel.setHtml?.(renderWorktreeManagement({
+        revision: opening.revision, repository: workspace, rows: [],
+        initialLoad: error === undefined ? "loading" : "failed", ...(error !== undefined ? { error } : {})
+      }));
     };
-    this.pages.set(key, page);
-    await this.refresh(key, page);
+    if (!current) {
+      this.pages.delete(key);
+      renderOpening();
+    }
+    let page: WorktreePage | undefined;
+    try {
+      const { anchor, sourceRoot } = await resolve();
+      if (!isCurrent() || current?.busy) return;
+      const sameScope = current && sameIdentity(current.anchor.identity, anchor.identity)
+        && (!sourceRoot || (current.selected && relative(sourceRoot, current.selected) === ""));
+      if (sameScope && (!repairSession || repairSession === current.repairSession)) return;
+      if (!opening.visible) renderOpening();
+      page = sameScope ? { ...current, anchor, repairSession, busy: true } : {
+        anchor, revision: randomUUID(), entries: new Map(), busy: true,
+        selected: sourceRoot ?? anchor.identity.root, repairSession, view: "changes"
+      };
+      this.pages.set(key, page);
+      await this.refresh(key, page, false);
+    } catch (error) {
+      if (!isCurrent() || current?.busy) return;
+      opening.failed = true;
+      this.pages.delete(key);
+      renderOpening(this.errorMessage(error));
+    } finally {
+      if (page) page.busy = false;
+      if (!opening.failed && this.openings.get(key) === opening) this.openings.delete(key);
+    }
   }
 
-  private async refresh(key: string, page: WorktreePage): Promise<void> {
+  private refreshOtherPages(sourceKey: string, identity: GitWorktreeIdentity): void {
+    for (const [key, page] of this.pages) {
+      if (key === sourceKey || page.busy || !this.editors.has(key) || relative(identity.commonDir, page.anchor.identity.commonDir)) continue;
+      page.busy = true;
+      page.previewRequested = false;
+      void this.refresh(key, page, false).catch((error: unknown) => {
+        this.editors.post(key, { type: "worktreeError", revision: page.revision, message: this.errorMessage(error) });
+      }).finally(() => { page.busy = false; });
+    }
+  }
+
+  private async refresh(key: string, page: WorktreePage, reveal = true): Promise<void> {
     await this.host.validate(page.anchor);
     const { root } = page.anchor.identity;
-    const registrations = await listGitWorktrees(root);
     const summaries = this.host.summaries();
-    const branches = await localMergeBranches(page.anchor.identity);
+    const [registrations, branches] = await Promise.all([listGitWorktrees(root), localMergeBranches(page.anchor.identity)]);
+    const anchorBranch = registrations.find((registration) => relative(registration.root, root) === "")?.branchRef;
     const data = await Promise.all(registrations.filter((item) => !item.bare).map(async (registration, index) => {
       const row: WorktreeManagementRow = {
         id: String(index), path: registration.root, branch: registration.branchRef?.replace(/^refs\/heads\//u, "") ?? "Detached HEAD",
-        source: "External", status: "Clean", conversations: [], changedFiles: 0
+          source: "External", status: "Clean", conversations: [], changedFiles: 0
       };
       try {
         const identity = await identifyGitWorktree(root, registration.root);
         const state = await readGitWorktree(identity);
-        const conflicts = state.changes.filter((change) => change.kind === "unmerged").length;
         row.changedFiles = state.changes.length;
         row.source = this.host.origin(identity) ? "Created by Dext" : "External";
-        row.status = [state.changes.length ? `${state.changes.length} changed ${state.changes.length === 1 ? "file" : "files"}` : "Clean",
-          ...(conflicts ? [`${conflicts} unresolved conflicts`] : []),
-          ...(state.operations.length ? [`Git operation: ${state.operations.join(", ")}`] : []),
-          ...(registration.locked !== undefined ? ["Locked by Git"] : [])].join(" · ");
         const delivery = await this.deliveryStatus(identity, state.registration.branchRef, state.registration.head, branches);
-        if (delivery) row.status += ` · ${delivery}`;
-        const removalBlocked = !relative(identity.gitDir, identity.commonDir) ? "The main worktree cannot be removed."
-          : registration.locked !== undefined ? "The worktree is locked by Git."
-            : state.operations.length ? "The worktree has a Git operation in progress."
-              : state.changes.length ? "The worktree contains local changes." : undefined;
+        row.status = worktreeRowStatus(state, delivery);
+        const removalBlocked = removalBlock(state);
         if (removalBlocked) row.removalBlocked = removalBlocked;
         else {
           try { await this.host.authorizeRemoval(identity); } catch (error) { row.removalBlocked = error instanceof Error ? error.message : String(error); }
         }
         row.conversations = summaries.filter((summary) => sameIdentity(summary.worktree?.identity, identity))
           .map((summary) => ({ id: summary.id, title: this.host.title(summary) ?? conversationTitle(summary) }));
-        return { row, identity };
+        return { row, identity, delivery };
       } catch (error) {
         row.unavailable = error instanceof Error ? error.message : String(error);
         return { row, identity: undefined };
       }
     }));
-    if (this.pages.get(key) !== page) return;
-    page.entries = new Map(data.map((entry) => [entry.row.id, entry]));
-    page.revision = randomUUID();
+    if (this.pages.get(key) !== page || (!reveal && !this.editors.has(key))) return;
     const active = data.find(({ row }) => page.selected && relative(row.path, page.selected) === "");
-    const review = active?.identity && await this.loadReview(page, active.identity, active.row);
-    const removedBranches = active ? [] : await this.removedBranches(page, branches);
-    if (this.pages.get(key) !== page) return;
-    const panel = this.editors.open(describeEditorTab("worktrees", key, EDITOR_TAB_VIEW_TYPES.worktrees)).panel;
-    panel.setHtml?.(renderWorktreeManagement({ revision: page.revision, repository: root, rows: data.map(({ row }) => row),
+    if (!active?.identity) {
+      page.review = undefined;
+      page.comparison = undefined;
+      page.preview = undefined;
+      page.scene = undefined;
+      page.target = undefined;
+      page.previewRequested = false;
+    }
+    const [review, removedBranches] = await Promise.all([
+      active?.identity && this.loadReview(page, active.identity, active.row, branches, anchorBranch),
+      this.removedBranches(page, branches).catch((error: unknown) => {
+        page.error ??= this.errorMessage(error);
+        return [];
+      })
+    ]);
+    const base = branches.find(({ ref }) => ref === (page.target ?? anchorBranch));
+    const distances = new Map<string, ReturnType<typeof worktreeBranchDistance>>();
+    if (base) await Promise.all(data.map(async ({ row, identity }) => {
+      const head = registrations.find(({ root }) => root === row.path)?.head;
+      if (!head || !identity) return;
+      let distance = distances.get(head);
+      if (!distance) {
+        distance = worktreeBranchDistance(root, head, base.head);
+        distances.set(head, distance);
+      }
+      try { row.distance = await distance; } catch { /* One unavailable ref does not prevent the list from opening. */ }
+    }));
+    if (this.pages.get(key) !== page || (!reveal && !this.editors.has(key))) return;
+    page.entries = new Map(data.map((entry) => [entry.row.id, entry]));
+    this.renderPage(key, page, { repository: root, rows: data.map(({ row }) => row),
       ...(active ? { selected: active.row.id } : {}), ...(review ? { review } : {}), removedBranches,
-      ...(page.error ? { error: page.error } : {}), ...(!review && page.notice ? { notice: page.notice } : {}) }));
+      ...(base ? { comparisonBase: base.ref.slice("refs/heads/".length) } : {}),
+      ...(page.view ? { view: page.view } : {}), ...(page.committed ? { committed: true } : {}),
+      ...(page.error ? { error: page.error } : {}), ...(!review && page.notice ? { notice: page.notice } : {}) }, reveal);
+  }
+
+  private renderPage(key: string, page: WorktreePage, presentation: WorktreePageView, reveal: boolean): void {
+    if (this.pages.get(key) !== page || (!reveal && !this.editors.has(key))) return;
+    page.presentation = presentation;
+    page.revision = randomUUID();
+    const descriptor = describeEditorTab("worktrees", key, EDITOR_TAB_VIEW_TYPES.worktrees);
+    this.editors.open(descriptor, reveal).panel.setHtml?.(renderWorktreeManagement({ ...presentation, revision: page.revision }));
+    page.committed = false;
+  }
+
+  private async refreshIndexReview(key: string, page: WorktreePage, review: WorktreeIndexReview): Promise<void> {
+    const presentation = page.presentation;
+    if (this.pages.get(key) !== page || !this.editors.has(key)) return;
+    const selected = presentation?.selected !== undefined ? page.entries.get(presentation.selected) : undefined;
+    const removalBlocked = removalBlock(review.state);
+    // A newly clean linked worktree needs the removal checks from the full refresh.
+    if (!presentation?.review || presentation.review.notice || !selected || !removalBlocked) {
+      await this.refresh(key, page, false);
+      return;
+    }
+    page.review = review;
+    const next = { ...presentation, review: { ...presentation.review, files: this.reviewFiles(review) } };
+    selected.row = { ...selected.row, changedFiles: review.files.length, status: worktreeRowStatus(review.state, selected.delivery), removalBlocked };
+    next.rows = presentation.rows.map((row) => row.id === selected.row.id ? selected.row : row);
+    delete next.review.preview;
+    delete next.review.previewError;
+    delete next.review.previewFeedback;
+    delete next.error;
+    delete next.committed;
+    if (page.view) next.view = page.view;
+    this.renderPage(key, page, next, false);
+  }
+
+  private reviewFiles(review: Pick<WorktreeIndexReview, "files">): WorktreeReviewView["files"] {
+    return review.files.map(({ change, unavailable }, index) => ({
+      id: String(index), label: change.originalPath ? `${change.originalPath} → ${change.path}` : change.path,
+      key: change.path, kind: change.kind, index: change.index, working: change.worktree,
+      ...(unavailable ? { unavailable } : {})
+    }));
   }
 
   private async removedBranches(page: WorktreePage, branches: readonly LocalMergeBranch[]) {
@@ -175,13 +323,18 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     return result?.resultHead ? `Delivered to ${label} at ${result.resultHead.slice(0, 12)}` : `Included in ${label}; result commit unavailable`;
   }
 
-  private async loadReview(page: WorktreePage, identity: GitWorktreeIdentity, row: WorktreeManagementRow): Promise<WorktreeReviewView | undefined> {
+  private async loadReview(
+    page: WorktreePage, identity: GitWorktreeIdentity, row: Pick<WorktreeManagementRow, "branch" | "conversations">,
+    allBranches: readonly LocalMergeBranch[], anchorBranch: string | undefined
+  ): Promise<WorktreeReviewView | undefined> {
     page.review = undefined;
     page.preview = undefined;
+    page.comparison = undefined;
     page.scene = undefined;
     try {
-      const [review, allBranches] = await Promise.all([reviewGitWorktree(identity), localMergeBranches(identity)]);
-      page.review = review;
+      const review = await reviewGitWorktree(identity, false);
+      const files = new Map(review.files.map((file) => [file.change, file]));
+      page.review = { ...review, loadFiles: (entries) => Promise.resolve(entries.map(({ change }) => files.get(change)!)) };
       if (review.state.operations.includes("merge")) {
         for (const entry of [...this.host.journal.entries(identity.commonDir)].reverse()) {
           if (!sameIdentity(worktreeMergeSite(entry.intent).ours.identity, identity)) continue;
@@ -199,18 +352,39 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
         }
       }
       const registration = review.state.registration;
-      const branches = allBranches.filter(({ ref }) => ref !== registration.branchRef)
-        .map(({ ref, registration }) => ({ ref, label: `${ref.slice("refs/heads/".length)}${registration ? ` · ${registration.root}` : " · Not checked out"}` }));
-      const preferred = page.target ?? this.host.journal.target(identity) ?? this.host.defaultTarget(identity);
-      page.target = branches.find(({ ref }) => ref === preferred)?.ref;
-      if (!page.scene && page.target && registration.branchRef && registration.head) {
-        try { page.preview = await previewWorktreeMerge(identity, page.target); } catch (error) {
-          page.error ??= error instanceof Error ? error.message : String(error);
-        }
+      const targets = allBranches.filter(({ ref }) => ref !== registration.branchRef);
+      const preferred = [page.target, this.host.journal.target(identity), this.host.defaultTarget(identity), anchorBranch];
+      const selected = preferred.map((candidate) => targets.find(({ ref }) => ref === candidate)).find(Boolean);
+      let previewError: string | undefined;
+      if (page.target && page.target !== selected?.ref) {
+        page.previewRequested = false;
+        previewError = "The previous target branch is unavailable. Select a branch and preview it again.";
+      }
+      page.target = selected?.ref;
+      const branches = targets.map(({ ref, registration }) => ({
+        ref, label: ref.slice("refs/heads/".length), ...(registration ? { path: registration.root } : {})
+      }));
+      let comparisonError: string | undefined;
+      if (selected && registration.head) {
+        const [comparison, preview] = await Promise.allSettled([
+          worktreeBranchCommits(identity.root, registration.head, selected.head),
+          !page.scene && page.previewRequested && registration.branchRef ? previewWorktreeMerge(identity, selected.ref) : undefined
+        ]);
+        if (comparison.status === "fulfilled") page.comparison = comparison.value;
+        else comparisonError = this.errorMessage(comparison.reason);
+        if (preview.status === "rejected") previewError = this.errorMessage(preview.reason);
+        else if (preview.value && (preview.value.source.head !== registration.head || preview.value.target.head !== selected.head)) {
+          previewError = "A branch changed during the comparison. Preview the selected target again.";
+        } else page.preview = preview.value;
       }
       const preview = page.preview;
       return {
-        source: { branch: row.branch, path: identity.root, ...(registration.head ? { head: registration.head } : {}) }, branches,
+        source: { branch: registration.branchRef?.slice("refs/heads/".length) ?? row.branch, path: identity.root,
+          scope: `${identity.root}:${identity.gitDirFileId}`, ...(registration.head ? { head: registration.head } : {}) }, branches,
+        ...(page.comparison ? { comparison: page.comparison } : {}),
+        ...(comparisonError ? { comparisonError } : {}),
+        ...(previewError ? { previewError } : {}),
+        ...(preview && page.previewFeedback ? { previewFeedback: page.previewFeedback } : {}),
         conversations: row.conversations,
         ...(page.repairSession || row.conversations.length === 1 ? { repairSession: page.repairSession ?? row.conversations[0]!.id } : {}),
         ...(page.scene?.intent.direction === "repair" ? { activeRepair: true } : {}),
@@ -223,18 +397,16 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
               .map((command) => ({ command }))
           ]
         } : {}),
-        files: review.files.map(({ change, unavailable }, index) => ({
-          id: String(index), label: change.originalPath ? `${change.originalPath} → ${change.path}` : change.path,
-          status: change.kind === "untracked" ? "Untracked" : [
-            ...(change.index !== "." ? [`Staged (${change.index})`] : []),
-            ...(change.worktree !== "." ? [`Working tree (${change.worktree})`] : [])
-          ].join(" · "), ...(unavailable ? { unavailable } : {})
-        })),
+        files: this.reviewFiles(review),
         ...(page.notice ? { notice: page.notice } : {}), ...(page.target ? { target: page.target } : {}),
+        ...(review.state.operations.length || review.files.some(({ change }) => change.kind === "unmerged")
+          ? { indexBlocked: "Finish the current Git operation before changing the index." } : {}),
+        ...(!registration.branchRef ? { commitBlocked: "Check out a local branch before committing." } : {}),
         ...(preview ? { preview: {
           ...(preview.target.state ? { path: preview.target.state.identity.root } : {}), head: preview.target.head,
           kind: { "up-to-date": "Already merged", "fast-forward": "Fast-forward", merge: "Merge commit" }[preview.kind],
-          changes: preview.files.length, commits: preview.commits.map((commit) => `${commit.oid.slice(0, 12)} ${commit.subject}`),
+          changes: preview.files, commits: preview.commits,
+          targetChanges: preview.target.state?.changes.length ?? 0,
           conflicts: preview.conflicts.map(({ path, types }) => `${path} ${types.join(", ")}`.trim()),
           ...(preview.source.state.operations.length || preview.source.state.changes.length ? {
             repairBlocked: "Finish the Git operation or set aside local changes in the task worktree before starting repair."
@@ -246,6 +418,10 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
       page.error = error instanceof Error ? error.message : String(error);
       return undefined;
     }
+  }
+
+  private errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
   }
 
   private previewBlock(preview: WorktreeMergePreview): { blocked?: string } {
@@ -270,24 +446,63 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
 
   async handleMessage(key: string, raw: unknown): Promise<void> {
     const parsed = actionSchema.safeParse(raw);
+    if (!parsed.success || !this.editors.has(key)) return;
+    const opening = this.openings.get(key);
+    if (opening?.visible && parsed.data.revision === opening.revision) {
+      if (opening.failed && parsed.data.action === "refresh") await this.open(opening.workspace, opening.resolve, opening.repairSession);
+      return;
+    }
     const page = this.pages.get(key);
-    if (!parsed.success || !page || !this.editors.has(key) || page.busy || parsed.data.revision !== page.revision) return;
-    const { action, id, sessionId } = parsed.data;
+    if (!page) return;
+    const { action, id, sessionId, revision, view } = parsed.data;
+    if (action === "fileDiff") {
+      if (revision === page.revision) await this.showWorktreeFileDiff(key, page, parsed.data);
+      return;
+    }
+    if (page.busy) {
+      this.editors.post(key, { type: "worktreeError", revision, message: "This view is updating. Try again shortly." });
+      return;
+    }
+    if (revision !== page.revision) {
+      this.editors.post(key, { type: "worktreeError", revision, message: "This view changed. Refresh before retrying." });
+      return;
+    }
     page.busy = true;
     try {
-      await this.host.validate(page.anchor);
+      // The write authorizes the same identity when the anchor has no narrower folder scope.
+      if ((action !== "stageFiles" && action !== "unstageFiles") || page.anchor.scopeRoot
+        || !sameIdentity(page.review?.state.identity, page.anchor.identity)) await this.host.validate(page.anchor);
       page.error = undefined;
+      page.previewFeedback = undefined;
+      if (view) page.view = view;
+      if (view && view !== "merge") page.previewRequested = false;
       if (action === "refresh" || action === "list") {
         if (action === "list") {
           page.selected = undefined;
           page.target = undefined;
           page.notice = undefined;
+          page.previewRequested = false;
         }
         await this.refresh(key, page);
         return;
       }
       if (action === "delete") {
         await this.deleteBranch(key, page, id);
+        return;
+      }
+      if (action === "create") {
+        const source = page.review?.state.identity ?? page.anchor.identity;
+        await this.refreshAfterWrite(key, page, async () => {
+          try {
+            const created = await this.host.create(source);
+            if (!created) return;
+            this.selectWorktree(page, created.identity.root);
+            page.notice = `Created worktree ${created.identity.root}.`;
+          } catch (error) {
+            if (error instanceof WorktreeCreationError && error.available) this.selectWorktree(page, error.available.identity.root);
+            throw error;
+          }
+        });
         return;
       }
       if (action !== "folder" && action !== "resume" && action !== "changes" && action !== "review" && action !== "remove") {
@@ -305,23 +520,28 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
           throw new Error("This conversation is no longer associated with the worktree.");
         }
         await this.host.resume(sessionId);
-      } else if (action === "changes") {
-        await this.viewChanges(entry.identity);
       } else if (action === "remove") {
         await this.removeWorktree(key, page, entry.identity);
       } else {
-        page.selected = entry.identity.root;
-        page.target = undefined;
-        page.notice = undefined;
-        page.repairSession = undefined;
-        page.repairs = undefined;
+        this.selectWorktree(page, entry.identity.root);
         await this.refresh(key, page);
       }
     } catch (error) {
-      this.editors.post(key, { type: "worktreeError", message: error instanceof Error ? error.message : String(error) });
+      this.editors.post(key, { type: "worktreeError", revision, message: this.errorMessage(error) });
     } finally {
       page.busy = false;
+      if (this.pages.get(key) === page && revision === page.revision) this.editors.post(key, { type: "worktreeActionComplete", revision });
     }
+  }
+
+  private selectWorktree(page: WorktreePage, root: string) {
+    page.selected = root;
+    page.view = "changes";
+    page.target = undefined;
+    page.previewRequested = false;
+    page.notice = undefined;
+    page.repairSession = undefined;
+    page.repairs = undefined;
   }
 
   private async removeWorktree(key: string, page: WorktreePage, identity: GitWorktreeIdentity): Promise<void> {
@@ -345,14 +565,18 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     await this.refreshAfterWrite(key, page, async () => {
       await removeGitWorktree(page.anchor.identity, reviewed, authorize);
       await this.host.journal.rememberRemoval(reviewed);
-      page.selected = undefined;
+      if (page.selected && relative(page.selected, identity.root) === "") {
+        page.selected = undefined;
+        page.target = undefined;
+        page.previewRequested = false;
+      }
       page.notice = `Removed worktree ${identity.root}.`;
     });
   }
 
   private async deleteBranch(key: string, page: WorktreePage, id?: string): Promise<void> {
     const candidate = id && page.deletionCandidates?.get(id);
-    if (!candidate || page.selected) throw new Error("Select an unoccupied branch from the current worktree list.");
+    if (!candidate) throw new Error("Select an unoccupied branch from the current worktree list.");
     const checked = await worktreeBranchDeletion(page.anchor.identity, candidate.branchRef, candidate.targetRef);
     const confirmed = await vscode.window.showWarningMessage("Delete Branch?", {
       modal: true, detail: `${checked.branchRef} (${checked.head})\nDelivered to ${checked.targetRef}`
@@ -368,7 +592,9 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     const review = page.review;
     if (!review) throw new Error("Open a worktree review before using this action.");
     const identity = review.state.identity;
-    await this.host.validate({ identity });
+    const changesIndex = request.action === "stageFiles" || request.action === "unstageFiles";
+    // Index writes already authorize and revalidate this identity before entering Git.
+    if (!changesIndex) await this.host.validate({ identity });
     if (this.pages.get(key) !== page) return;
     if (request.action === "repairDiff") {
       const changes = page.repairs;
@@ -381,32 +607,85 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
       await this.conflictAction(key, page, request.action, request.id, request.files);
       return;
     }
-    if (request.action === "preview") {
+    if (request.action === "compare" || request.action === "preview") {
       const target = (await localMergeBranches(identity)).find(({ ref }) => ref === request.target);
       if (!target || target.ref === review.state.registration.branchRef) throw new Error("Select a different local target branch.");
-      page.target = target.ref;
       await this.host.journal.selectTarget(identity, target.ref);
+      page.target = target.ref;
+      page.previewRequested = request.action === "preview";
+      if (page.previewRequested) page.previewFeedback = "Preview updated.";
       await this.refresh(key, page);
       return;
     }
-    if (request.action === "staged" || request.action === "working" || request.action === "selected" || request.action === "commit") {
-      const selected = request.action === "selected" || request.action === "commit"
-        ? this.reviewSelection(review, request.files ?? []) : review.files;
-      if (request.action !== "commit") {
-        await this.viewReviewDiff(selected, request.action);
+    if (request.action === "commitDiff") {
+      const commit = [...(page.comparison?.sourceOnly ?? []), ...(page.comparison?.targetOnly ?? []), ...(page.preview?.commits ?? [])]
+        .find(({ oid }) => oid === request.id);
+      if (!commit) throw new Error("Select a commit from the current comparison.");
+      const { parent, files } = await worktreeCommitDelta(identity.root, commit.oid);
+      if (!files.length) throw new Error("This commit has no file changes.");
+      await this.viewTreeDiff(identity.root, `Commit ${commit.oid.slice(0, 12)} · ${commit.subject}`, parent, commit.oid, files);
+      return;
+    }
+    if (request.action === "staged") {
+      const files = await review.loadFiles(review.files.filter(({ change }) => isStagedWorktreeChange(change)));
+      await this.openDiff("Staged Changes", files
+        .flatMap(({ versions }) => versions.map(({ path, head, index }) => ({ path, before: head?.bytes, after: index?.bytes }))));
+      return;
+    }
+    if (request.action === "openFileDiff") {
+      const { id, group } = request;
+      const entry = id !== undefined && /^\d+$/u.test(id) ? review.files[Number(id)] : undefined;
+      if (!entry || !group || !this.inGroup(entry, group)) throw new Error("Select a comparable file.");
+      await this.openWorktreeDiff(review, entry, group);
+      return;
+    }
+    if (changesIndex) {
+      const { group } = request;
+      const direction = request.action === "stageFiles" ? "stage" : "unstage";
+      if (!group || (group === "staged") !== (direction === "unstage")) throw new Error("Select files from the correct change section.");
+      const entries = request.files === undefined ? review.files.filter((file) => !file.unavailable && this.inGroup(file, group))
+        : [...new Set(request.files)].map((id) => {
+          const file = review.files[Number(id)];
+          if (!file || !this.inGroup(file, group)) throw new Error("A file is no longer in this change section.");
+          return file;
+        });
+      page.notice = undefined;
+      page.preview = undefined;
+      page.previewRequested = false;
+      let next: WorktreeIndexReview;
+      try {
+        const loaded = await review.loadFiles(entries, { indexOperation: direction, validate: () => this.host.validate({ identity }) });
+        const files = request.files === undefined ? loaded.filter((file) => !file.unavailable) : loaded;
+        next = await changeWorktreeIndex({ state: review.state, files }, files, direction,
+          (worktree, paths) => this.host.authorize(worktree, { checkUnsaved: direction === "stage", paths }));
+      } catch (error) {
+        page.error = this.errorMessage(error);
+        await this.refresh(key, page, false);
         return;
       }
+      try {
+        await this.refreshIndexReview(key, page, next);
+      } finally {
+        this.refreshOtherPages(key, identity);
+      }
+      return;
+    }
+    if (request.action === "commit") {
       if (!request.message?.trim()) throw new Error("Enter a commit message.");
-      const paths = selected.map(({ change }) => change.path);
-      const choice = await vscode.window.showWarningMessage("Commit selected files?", {
+      const staged = review.files.filter(({ change }) => isStagedWorktreeChange(change));
+      const paths = staged.map(({ change }) => change.path);
+      if (!paths.length) throw new Error("Stage files before committing.");
+      const choice = await vscode.window.showWarningMessage("Commit staged files?", {
         modal: true, detail: [identity.root, request.message.trim(), ...paths].join("\n")
-      }, "Commit Selected Files");
-      if (choice !== "Commit Selected Files" || this.pages.get(key) !== page || !this.editors.has(key)) return;
+      }, "Commit");
+      if (choice !== "Commit" || this.pages.get(key) !== page || !this.editors.has(key)) return;
       await this.refreshAfterWrite(key, page, async () => {
-        const result = await commitWorktreeSelection(review, paths, request.message!,
-          (worktree, files) => this.host.authorize(worktree, { checkUnsaved: true, paths: files }));
-        if (result.status === "failed") throw new Error(result.error);
-        page.notice = `Committed ${result.commit}. ${result.review.files.length} files still have changes.`;
+        const files = await review.loadFiles(staged, { validate: () => this.host.validate({ identity }) });
+        const commit = await commitStagedWorktree({ state: review.state, files }, request.message!,
+          (worktree) => this.host.authorize(worktree, { checkUnsaved: false }));
+        page.committed = true;
+        page.notice = `Committed ${commit}.`;
+        this.refreshOtherPages(key, identity);
       });
       return;
     }
@@ -428,8 +707,16 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     }
     const preview = page.preview;
     if (!preview || request.target !== preview.target.branchRef) throw new Error("Preview the selected target branch first.");
+    if (request.action === "targetChanges") {
+      if (!preview.target.state) throw new Error("The target worktree is unavailable.");
+      await this.host.validate({ identity: preview.target.state.identity });
+      await this.viewChanges(preview.target.state.identity, "Target Worktree Changes");
+      return;
+    }
     if (request.action === "mergeDiff") {
-      await this.viewMergeDiff(preview);
+      const file = request.id === undefined ? undefined : preview.files[Number(request.id)];
+      if (request.id !== undefined && (!/^\d+$/u.test(request.id) || !file)) throw new Error("Select a file from the current merge preview.");
+      await this.viewTreeDiff(identity.root, "Merge Changes", preview.target.head, preview.tree, file ? [file] : preview.files);
       return;
     }
     if (request.action === "repair" || request.action === "resolve") {
@@ -466,7 +753,13 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
         writeIntent: (intent) => this.host.journal.writeIntent(intent),
         writeReceipt: (receipt) => this.host.journal.writeReceipt(receipt)
       });
-      if (receipt.status !== "merged") throw new Error(`${path}\n${receipt.diagnostic ?? "Inspect the Git merge in the target worktree."}`);
+      if (receipt.status !== "merged") {
+        if (receipt.status === "conflict") {
+          this.selectWorktree(page, path);
+          page.view = "merge";
+        }
+        throw new Error(`${path}\n${receipt.diagnostic ?? "Inspect the Git merge in the target worktree."}`);
+      }
       page.notice = `Merged into ${path} at ${receipt.resultHead}.`;
     });
   }
@@ -577,13 +870,29 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     page.notice = `${proposal.summary} ${applied.application.summary} Review the saved changes before staging.`;
   }
 
-  private reviewSelection(review: WorktreeReview, ids: readonly string[]): WorktreeReviewFile[] {
-    if (!ids.length) throw new Error("Select at least one file to review or commit.");
-    return [...new Set(ids)].map((id) => {
-      const entry = review.files[Number(id)];
-      if (!entry || entry.unavailable) throw new Error("A selected file is unavailable. Refresh the review.");
-      return entry;
-    });
+  private inGroup({ change }: WorktreeReviewEntry, group: "staged" | "working" | "untracked"): boolean {
+    if (group === "staged") return isStagedWorktreeChange(change);
+    if (group === "untracked") return change.kind === "untracked";
+    return change.kind !== "unmerged" && change.kind !== "untracked" && change.worktree !== ".";
+  }
+
+  private async showWorktreeFileDiff(key: string, page: WorktreePage, request: z.infer<typeof actionSchema>): Promise<void> {
+    const { group, id, revision, requestId } = request;
+    const review = page.review;
+    const entry = id !== undefined && /^\d+$/u.test(id) ? review?.files[Number(id)] : undefined;
+    if (!review || !group || !entry || !this.inGroup(entry, group)) return;
+    const respond = (result: ReturnType<typeof worktreeFileText>) => {
+      if (this.pages.get(key) === page && revision === page.revision) this.editors.post(key, { type: "worktreeFileDiff", revision, id, group, requestId, ...result });
+    };
+    try {
+      await this.host.validate({ identity: review.state.identity });
+      const [file] = await review.loadFiles([entry]);
+      if (!file?.versions.length) return respond({ note: file?.unavailable ?? "No diff is available." });
+      const { before, after } = worktreeDiffSides(file, group);
+      respond(worktreeFileText(before, after));
+    } catch (error) {
+      respond({ note: this.errorMessage(error) });
+    }
   }
 
   private async refreshAfterWrite(key: string, page: WorktreePage, write: () => Promise<void>): Promise<void> {
@@ -594,34 +903,45 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     await this.refresh(key, page);
   }
 
-  private async viewReviewDiff(files: readonly WorktreeReviewFile[], kind: "staged" | "working" | "selected"): Promise<void> {
-    const comparisons = files.flatMap(({ change, versions }) => {
-      if (kind === "staged" && (change.index === "." || change.kind === "untracked")) return [];
-      if (kind === "working" && change.worktree === ".") return [];
-      return versions.map((version) => ({ path: version.path,
-        before: kind === "working" ? version.index?.bytes : version.head?.bytes,
-        after: kind === "working" ? version.working?.bytes : kind === "staged" ? version.index?.bytes : version.commit?.bytes
-      }));
-    });
-    await this.openDiff({ staged: "Staged Changes", working: "Working Tree Changes", selected: "Selected Commit Changes" }[kind], comparisons);
-  }
-
-  private async viewMergeDiff(preview: WorktreeMergePreview): Promise<void> {
-    const root = preview.source.state.identity.root;
-    const comparisons = await Promise.all(preview.files.map(async ({ path, originalPath }) => ({ path,
-      before: await gitWorktreeTreeFile(root, preview.target.head, originalPath ?? path),
-      after: await gitWorktreeTreeFile(root, preview.tree, path)
+  private async viewTreeDiff(root: string, title: string, before: string | undefined, after: string, files: readonly WorktreeFileDelta[]): Promise<void> {
+    const comparisons = await Promise.all(files.map(async ({ path, originalPath }) => ({ path,
+      before: before ? await gitWorktreeTreeFile(root, before, originalPath ?? path) : undefined,
+      after: await gitWorktreeTreeFile(root, after, path)
     })));
-    await this.openDiff("Merge Changes", comparisons);
+    await this.openDiff(title, comparisons);
   }
 
   provideTextDocumentContent(uri: vscode.Uri): string {
-    const content = this.diffContent.get(uri.authority)?.get(uri.path);
+    const content = this.diffContent.get(uri.authority)?.get((uri.query ?? "") + uri.path);
     if (content === undefined) throw new Error("This worktree comparison has expired. Open View Changes again.");
     return content;
   }
 
-  private async viewChanges(identity: GitWorktreeIdentity): Promise<void> {
+  private async openWorktreeDiff(review: WorktreeIndexReview, selected: WorktreeReviewEntry, selectedGroup: ChangeGroup): Promise<void> {
+    const entries = review.files.filter((entry) => changeGroups.some(([group]) => this.inGroup(entry, group)));
+    const files = await review.loadFiles(entries);
+    const comparisons: { path: string; beforePath?: string; before?: Uint8Array | undefined; after?: Uint8Array | undefined }[] = [];
+    const groups = new Set<string>();
+    let reveal: string | undefined;
+    for (const [group, label] of changeGroups) {
+      for (const file of files) {
+        if (!file.versions.length || !this.inGroup(file, group)) continue;
+        const { before, after } = worktreeDiffSides(file, group);
+        if (!before && !after) continue;
+        const path = label + "/" + file.change.path;
+        const renamed = (group === "staged" ? file.change.index : file.change.worktree) === "R" && file.change.originalPath;
+        comparisons.push({ path, before: before?.bytes, after: after?.bytes, ...(renamed ? { beforePath: label + "/" + renamed } : {}) });
+        groups.add(label);
+        if (group === selectedGroup && file.change === selected.change) reveal = path;
+      }
+    }
+    if (!reveal) throw new Error("Select a comparable file.");
+    const branch = review.state.registration.branchRef?.slice("refs/heads/".length) ?? "Detached HEAD";
+    const title = ["Worktree Changes", branch, ...(groups.size === 1 ? groups : [])].join(" · ");
+    await this.openDiff(title, comparisons, reveal);
+  }
+
+  private async viewChanges(identity: GitWorktreeIdentity, title = "Worktree Changes"): Promise<void> {
     const state = await readGitWorktree(identity);
     const { root } = identity;
     const files: { path: string; before: Uint8Array; after: Uint8Array }[] = [];
@@ -639,23 +959,28 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
       const after = mode ? await readFile(path) : new Uint8Array();
       files.push({ path: change.path, before, after });
     }
-    await this.openDiff("Worktree Changes", files);
+    await this.openDiff(title, files);
   }
 
-  private async openDiff(title: string, comparisons: readonly { path: string; before?: Uint8Array | undefined; after?: Uint8Array | undefined }[]): Promise<void> {
+  private async openDiff(
+    title: string, comparisons: readonly { path: string; beforePath?: string; before?: Uint8Array | undefined; after?: Uint8Array | undefined }[],
+    reveal?: string
+  ): Promise<void> {
     const id = randomUUID();
     const content = new Map<string, string>();
     const files: DiffFile[] = comparisons.filter(({ before, after }) => before || after).map((change) => {
-      const uri = (side: string, bytes: Uint8Array = new Uint8Array()) => {
-        const path = `/${side}/${change.path}`;
-        content.set(path, bytes.includes(0) ? `Binary file (${bytes.length} bytes)\nSHA-256: ${contentHash(bytes)}` : Buffer.from(bytes).toString("utf8"));
-        return vscode.Uri.from({ scheme: WORKTREE_DIFF_SCHEME, authority: id, path });
+      const uri = (side: "before" | "after", bytes: Uint8Array = new Uint8Array()) => {
+        // The native file tree groups by URI path. Keep the side in the query for grouped changes.
+        const query = reveal ? side : "";
+        const path = reveal ? "/" + (side === "before" ? change.beforePath ?? change.path : change.path) : `/${side}/${change.path}`;
+        content.set(query + path, bytes.includes(0) ? `Binary file (${bytes.length} bytes)\nSHA-256: ${contentHash(bytes)}` : Buffer.from(bytes).toString("utf8"));
+        return vscode.Uri.from({ scheme: WORKTREE_DIFF_SCHEME, authority: id, path, query });
       };
       return { path: change.path, before: uri("before", change.before), after: uri("after", change.after) };
     });
     if (!files.length) throw new Error("No comparable changed files are available in this worktree.");
     this.rememberDiff(id, content);
-    await showMultiFileDiff(title, vscode.Uri.from({ scheme: WORKTREE_DIFF_SCHEME, authority: id, path: "/changes" }), files);
+    await showMultiFileDiff(title, vscode.Uri.from({ scheme: WORKTREE_DIFF_SCHEME, authority: id, path: "/changes" }), files, reveal);
   }
 
   private rememberDiff(id: string, content: Map<string, string>): void {

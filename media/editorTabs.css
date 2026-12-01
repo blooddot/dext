@@ -26,24 +26,259 @@ h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 h2 { font-size: 16px; font-weight: 600; }
 h3 { font-size: 14px; font-weight: 600; }
 p { overflow-wrap: anywhere; }
-.worktree-page { max-width: 960px; margin: 0 auto; }
-.worktree-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
-.worktree-row { margin-top: 16px; padding-block: 14px; border-top: 1px solid var(--vscode-panel-border); }
-.worktree-row h2, .worktree-row p { margin: 0; }
-.worktree-path { font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
-.worktree-review { margin-top: 16px; }
-.worktree-files { list-style: none; padding: 0; }
-.worktree-file { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0; }
-.worktree-file span { overflow-wrap: anywhere; }
-.worktree-file small { color: var(--vscode-descriptionForeground); }
-.worktree-field { display: block; margin: 12px 0 4px; }
-.worktree-review input:not([type="checkbox"]), .worktree-review select {
-  margin: 0 8px 8px 0;
-  max-width: 100%;
+.worktree-page {
+  --worktree-border: var(--vscode-panel-border, var(--vscode-widget-border));
+  --worktree-muted: var(--vscode-descriptionForeground);
+  --worktree-tint: var(--vscode-list-inactiveSelectionBackground, var(--vscode-editorWidget-background));
+  --worktree-fill: var(--vscode-sideBar-background, var(--vscode-editorWidget-background));
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+}
+body:has(> .worktree-page) { padding: 0; }
+.worktree-page :is(h1, h2, h3, h4, p) { margin: 0; }
+.worktree-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.worktree-page-header { padding: 16px 24px; border-bottom: 1px solid var(--worktree-border); }
+.worktree-page-header > div { min-width: 0; }
+.worktree-page-header h1 { font-size: 19px; margin-bottom: 2px; }
+.worktree-progress { display: flex; align-items: center; gap: 8px; color: var(--worktree-muted); }
+.worktree-initial-load { padding: 16px 24px; }
+.worktree-page button, .worktree-page summary { overflow-wrap: anywhere; }
+.worktree-page :is(button, input, summary, select):focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.worktree-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.worktree-page .worktree-action-button, .worktree-layout-picker button {
+  background: color-mix(in srgb, var(--vscode-foreground) 13%, var(--vscode-editor-background));
+  border: 1px solid color-mix(in srgb, var(--vscode-foreground) 30%, transparent);
+  color: var(--vscode-foreground);
+}
+.worktree-page .worktree-action-button:hover:not(:disabled),
+.worktree-layout-picker button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vscode-foreground) 23%, var(--vscode-editor-background));
+}
+.worktree-page .worktree-primary {
+  background: var(--vscode-button-background, var(--vscode-button-secondaryBackground));
+  color: var(--vscode-button-foreground, var(--vscode-foreground));
+}
+.worktree-page .worktree-primary:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, var(--vscode-button-secondaryHoverBackground));
+}
+.worktree-muted { color: var(--worktree-muted); }
+.worktree-path { font: 12px/1.5 var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.worktree-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(224px, 24%, 320px) minmax(0, 1fr); }
+.worktree-nav, .worktree-review { min-width: 0; overflow: auto; }
+.worktree-nav { background: var(--worktree-fill); border-right: 1px solid var(--worktree-border); padding: 16px 10px; }
+.worktree-nav > :is(h2, p) { margin-inline: 8px; }
+.worktree-nav > p { margin-top: 3px; font-size: 12px; }
+.worktree-list, .worktree-file-list, .worktree-conflicts, .worktree-options { list-style: none; padding: 0; margin: 0; }
+.worktree-list { margin-top: 12px; }
+.worktree-list-item { position: relative; border: 1px solid transparent; border-radius: 5px; padding: 4px 8px 8px; margin-bottom: 4px; }
+.worktree-list-item:hover { background: var(--vscode-list-hoverBackground); }
+.worktree-list-item[data-selected="true"] { background: var(--worktree-tint); border-color: var(--worktree-border); }
+.worktree-list-item:has(.worktree-select:focus-visible) { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.worktree-page .worktree-list-item .worktree-select:focus-visible { outline: none; }
+.worktree-list-item .worktree-select {
+  display: grid;
+  width: calc(100% - 28px);
+  justify-items: start;
+  gap: 2px;
+  color: inherit;
+  padding: 4px 0 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+.worktree-select strong { font-size: 14px; }
+.worktree-select > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-row-status, .worktree-row-details { font-size: 12px; }
+.worktree-row-details { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; color: var(--worktree-muted); margin-top: 3px; overflow-wrap: anywhere; }
+.worktree-row-details > span { min-width: 0; }
+.worktree-row-actions { position: absolute; top: 5px; right: 6px; }
+.worktree-row-actions[open] { z-index: 2; }
+.worktree-row-actions summary { display: grid; place-items: center; width: 28px; height: 26px; cursor: pointer; border-radius: 4px; font-size: 18px; line-height: 1; }
+.worktree-row-actions summary::-webkit-details-marker { display: none; }
+.worktree-row-actions summary:hover { background: var(--vscode-toolbar-hoverBackground, var(--worktree-tint)); }
+.worktree-menu {
+  display: grid;
+  position: absolute;
+  right: 0;
+  width: min(220px, 65vw);
+  padding: 4px;
+  border: 1px solid var(--worktree-border);
+  border-radius: 5px;
+  background: var(--vscode-menu-background, var(--worktree-fill));
+  box-shadow: 0 3px 12px var(--vscode-widget-shadow, #0005);
+}
+.worktree-page .worktree-menu .worktree-action-button { text-align: left; color: var(--vscode-menu-foreground, inherit); border: 0; background: transparent; }
+.worktree-menu [data-worktree-action="resume"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-page .worktree-menu .worktree-action-button:hover:not(:disabled) { color: var(--vscode-menu-selectionForeground, inherit); background: var(--vscode-menu-selectionBackground, var(--worktree-tint)); }
+.worktree-page .worktree-menu .worktree-action-button[data-worktree-action="remove"]:hover:not(:disabled) {
+  color: var(--vscode-errorForeground, var(--vscode-editorError-foreground, #d44));
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.worktree-menu .worktree-menu-reason { color: var(--worktree-muted); font-size: 12px; padding: 2px 10px 5px; }
+.worktree-removed { border-top: 1px solid var(--worktree-border); margin: 12px 8px 0; padding-top: 8px; }
+.worktree-removed summary { cursor: pointer; }
+.worktree-branch-cleanup { display: grid; justify-items: start; gap: 4px; padding-top: 8px; overflow-wrap: anywhere; }
+.worktree-review { padding: 18px 24px 24px; }
+.worktree-field { display: block; margin: 0 0 4px; color: var(--worktree-muted); font-size: 12px; }
+.worktree-review :is(input:not([type="checkbox"]), select) {
+  font: inherit;
   background: var(--vscode-input-background);
   color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border, transparent);
-  padding: 4px;
+  border: 1px solid var(--vscode-input-border, var(--worktree-border));
+  border-radius: 4px;
+  padding: 5px 8px;
+  max-width: 100%;
+}
+.worktree-preview-toolbar {
+  align-items: flex-end;
+  gap: 8px 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--worktree-border);
+}
+.worktree-merge-field { min-width: 0; }
+.worktree-merge-source {
+  display: grid;
+  align-content: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--worktree-border);
+  border-radius: 4px;
+  background: var(--worktree-fill);
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+  overflow-wrap: anywhere;
+}
+.worktree-merge-direction { align-self: flex-end; padding-bottom: 7px; color: var(--worktree-muted); }
+.worktree-target-picker { flex: 0 1 190px; }
+.worktree-target-picker select { width: 100%; }
+.worktree-preview-toolbar :is(select, button) { min-height: 32px; }
+#worktree-preview-progress { align-self: flex-end; min-height: 32px; }
+.worktree-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--worktree-border); }
+.worktree-tabs button { border: 0; border-radius: 0; padding: 7px 10px; border-bottom: 2px solid transparent; background: transparent; }
+.worktree-tabs button[aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder); color: var(--vscode-foreground); }
+.worktree-tabs button:hover { background: var(--vscode-toolbar-hoverBackground, var(--worktree-tint)); }
+.worktree-tab-panel { padding-top: 14px; }
+.worktree-preview-toolbar:has(#worktree-preview-progress:not([hidden])) + [data-target-stale] { display: none; }
+.worktree-review[data-view="changes"] { display: flex; flex-direction: column; padding-bottom: 0; min-height: 0; overflow: hidden; }
+.worktree-review[data-view="changes"] > :not(#worktree-panel-changes) { flex-shrink: 0; }
+#worktree-panel-changes { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; }
+.worktree-section { padding: 10px 0 12px; border-bottom: 1px solid var(--worktree-border); }
+.worktree-section :is(h3, h4) { margin-bottom: 6px; }
+.worktree-section .worktree-toolbar { margin-top: 8px; }
+.worktree-file-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding: 3px 0; }
+.worktree-file-list button { max-width: 100%; padding: 3px 5px; border-color: transparent; background: transparent; text-align: left; }
+.worktree-file-list button:hover:not(:disabled) { background: var(--vscode-list-hoverBackground, var(--worktree-tint)); }
+.worktree-file-status, .worktree-file-list code, .worktree-merge-summary code { color: var(--worktree-muted); font-family: var(--vscode-editor-font-family, monospace); }
+.worktree-file-status { min-width: 1ch; }
+.worktree-file-list input { margin: 0; accent-color: var(--vscode-focusBorder); }
+.worktree-change-browser {
+  display: grid;
+  grid-template-columns: minmax(185px, 31%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--worktree-border);
+  border-radius: 5px;
+}
+.worktree-change-sidebar { min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--worktree-border); }
+.worktree-layout-picker { position: sticky; top: 0; z-index: 1; padding: 8px; background: var(--worktree-fill); }
+.worktree-layout-picker button { min-width: 58px; }
+.worktree-layout-picker button[aria-pressed="true"] { border-color: var(--vscode-focusBorder); background: var(--worktree-tint); }
+.worktree-change-group { border-top: 1px solid var(--worktree-border); padding: 6px 8px; }
+.worktree-change-group header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 1px 0 5px; }
+.worktree-page .worktree-index-arrow {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+}
+.worktree-page .worktree-index-arrow:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, var(--worktree-tint)); }
+.worktree-index-chevrons { display: flex; flex-direction: column; align-items: center; }
+.worktree-change-group ul { list-style: none; padding: 0; margin: 0; }
+.worktree-change-group details > ul { padding-inline-start: 12px; }
+.worktree-change-group summary { cursor: pointer; padding: 1px 3px; overflow-wrap: anywhere; }
+.worktree-change-group .codicon { margin-inline: 3px 5px; color: var(--worktree-muted); }
+.worktree-index-chevrons .codicon { color: inherit; margin: 0; font-size: 14px; line-height: 7px; }
+.worktree-page .worktree-change-entry {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 5px;
+  text-align: start;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+}
+.worktree-change-entry > span:last-child { overflow-wrap: anywhere; }
+.worktree-change-entry:hover, .worktree-change-group summary:hover { background: var(--vscode-list-hoverBackground, var(--worktree-tint)); }
+.worktree-page .worktree-change-entry[aria-pressed="true"] { background: var(--worktree-tint); border-color: var(--worktree-border); }
+.worktree-change-entry [data-status="A"], .worktree-change-entry [data-status="?"] { color: var(--vscode-gitDecoration-addedResourceForeground, var(--worktree-muted)); }
+.worktree-change-entry [data-status="M"] { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--worktree-muted)); }
+.worktree-change-entry [data-status="D"] { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--worktree-muted)); }
+.worktree-inline-diff { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.worktree-diff-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--worktree-border); overflow-wrap: anywhere; }
+.worktree-diff-heading span { display: block; font-size: 12px; }
+.worktree-diff-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background-color: var(--vscode-editor-background, Canvas); }
+.worktree-diff-status:has(> :not([hidden])) { padding: 5px 12px; }
+.worktree-diff-editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.worktree-diff-editor[hidden] { display: none; }
+.worktree-commit-form { flex-shrink: 0; }
+.worktree-commit-form input { flex: 1 1 240px; min-width: 0; }
+.worktree-conflicts > li { border: 1px solid var(--worktree-border); border-radius: 4px; padding: 8px; margin-bottom: 6px; }
+.worktree-options > li { padding: 2px 0; overflow-wrap: anywhere; }
+.worktree-options input { margin-right: 6px; }
+.worktree-merge-result > .worktree-toolbar { margin-top: 12px; }
+.worktree-merge-result { padding-top: 8px; }
+.worktree-merge-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.worktree-blocked {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--vscode-editorWarning-foreground, var(--worktree-border));
+  background: var(--vscode-inputValidation-warningBackground, var(--worktree-fill));
+  overflow-wrap: anywhere;
+}
+.worktree-preview-feedback, .worktree-notice, #worktree-action-status, #worktree-preview-progress { color: var(--vscode-textLink-foreground, var(--worktree-muted)); }
+.worktree-review .worktree-notice { margin-top: 8px; }
+.worktree-preview-toolbar + p { margin-top: 8px; }
+#worktree-action-status, #worktree-error, .worktree-page > .worktree-notice { padding: 8px 24px; border-bottom: 1px solid var(--worktree-border); }
+#worktree-error { color: var(--vscode-errorForeground, var(--vscode-editorError-foreground)); overflow-wrap: anywhere; }
+.worktree-review pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .worktree-progress .codicon { animation: none; }
+}
+@media (max-width: 620px) {
+  .worktree-page { height: auto; min-height: 100vh; }
+  .worktree-layout { grid-template-columns: minmax(0, 1fr); }
+  .worktree-nav { border-right: 0; border-bottom: 1px solid var(--worktree-border); overflow: visible; }
+  .worktree-list { max-height: 33vh; overflow: auto; }
+  .worktree-row-actions[open] { position: static; }
+  .worktree-row-actions[open] summary { position: absolute; top: 5px; right: 6px; }
+  .worktree-menu { position: static; width: 100%; margin-top: 6px; }
+  .worktree-change-browser { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .worktree-change-sidebar { max-height: 35vh; border-right: 0; border-bottom: 1px solid var(--worktree-border); }
+  .worktree-inline-diff { min-height: 230px; max-height: 45vh; }
+  .worktree-review, .worktree-review[data-view="changes"] { overflow: visible; }
+  .worktree-review, .worktree-page-header, .worktree-initial-load, #worktree-action-status, #worktree-error { padding-inline: 14px; }
+}
+@media (max-width: 420px) {
+  .worktree-merge-direction { display: none; }
 }
 .resource-panel, .resource-definition { max-width: 1040px; margin: 0 auto; min-width: 0; }
 /* Keep navigation geometry independent of the selected page and its content height. */

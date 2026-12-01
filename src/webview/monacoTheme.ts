@@ -9,7 +9,7 @@ export const DEXT_MONACO_THEME = "dext";
  * refreshed (a form field) must not drop them for every other surface. */
 let appliedTheme: EditorTokenTheme | undefined;
 
-export function applyMonacoTheme(theme: EditorTokenTheme | undefined = appliedTheme): void {
+export function applyMonacoTheme(theme: EditorTokenTheme | undefined = appliedTheme, extraColors: readonly string[] = []): void {
   appliedTheme = theme;
   const css = getComputedStyle(document.body);
   const appearance = document.body.dataset.dextTheme;
@@ -21,7 +21,7 @@ export function applyMonacoTheme(theme: EditorTokenTheme | undefined = appliedTh
   // Light and Dark paint their own syntax palette; Auto keeps the workbench theme.
   const palette = appearance === "light" || appearance === "dark";
   const colors: Record<string, string> = {};
-  for (const name of MONACO_COLOR_IDS) {
+  for (const name of [...MONACO_COLOR_IDS, ...extraColors]) {
     const value = css.getPropertyValue(`--vscode-${name.replaceAll(".", "-")}`).trim();
     const color = monacoColor(value);
     if (color) colors[name] = `#${color}`;

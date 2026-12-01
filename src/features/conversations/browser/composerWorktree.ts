@@ -9,7 +9,6 @@ export function composerWorktreeOptions(status: ComposerWorktreeStatus | undefin
     items: [
       { action: "select", label: "Select Existing Worktree", reason: unavailable ?? (status?.locked || running ? "Start a new conversation to change worktrees." : undefined) },
       { action: "create", label: "Create Worktree", reason: unavailable },
-      { action: "review", label: "Review and Merge", reason: unavailable },
       { action: "manage", label: "Manage Worktrees", reason: unavailable }
     ] as const
   };
