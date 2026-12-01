@@ -238,7 +238,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     const { viewport, shell, parent, sub, hit } = await boxes();
     near(sub.width, Math.min(216, shell.width - 24), side + ' width');
     if (!probeOnly) assert.ok(sub.left >= shell.left + 7 && sub.right <= shell.right - 7 && sub.top >= shell.top + 7 && hit,
-      side + ' submenu fits inside the actual clipping column');
+      `${side} submenu fits inside the actual clipping column at ${width}x${height}: ${JSON.stringify({ shell, parent, sub, hit })}`);
     if (side === 'right') near(sub.left, parent.right + 4, 'right gap');
     if (side === 'left') {
       assert.ok(viewport - parent.right >= 228 && shell.right - parent.right < 228, 'the viewport alone would incorrectly allow a right submenu');

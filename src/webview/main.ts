@@ -1394,6 +1394,7 @@ function positionModelSubmenu(): void {
   // to fit inside that column rather than inside the wider host window.
   const column = elements.modelSubmenu.closest(".app-shell")?.getBoundingClientRect();
   const columnLeft = column ? column.left : 0;
+  const columnTop = column ? column.top : 0;
   const columnRight = column ? column.right : document.documentElement.clientWidth || window.innerWidth;
   const submenuWidth = Math.min(216, Math.max(0, columnRight - columnLeft - 24));
   const gap = 4;
@@ -1408,7 +1409,7 @@ function positionModelSubmenu(): void {
     ? `${modelMenu.left - elements.modelSubmenu.parentElement!.getBoundingClientRect().left}px` : "";
   elements.modelSubmenu.style.setProperty("--composer-model-menu-height", `${modelMenu.height}px`);
   elements.modelSubmenu.style.maxHeight = side === "above"
-    ? `${Math.max(0, modelMenu.top - gap - edgePadding)}px` : "";
+    ? `${Math.max(0, modelMenu.top - columnTop - gap - edgePadding)}px` : "";
 }
 
 window.addEventListener("resize", positionModelSubmenu);
