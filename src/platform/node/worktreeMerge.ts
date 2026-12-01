@@ -1,7 +1,7 @@
 import { lstat, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
-import type { GitWorktreeIdentity } from "../../shared/contracts/worktree.js";
+import type { GitWorktreeIdentity, WorktreeCommit, WorktreeFileDelta } from "../../shared/contracts/worktree.js";
 import { contentHash } from "./hash.js";
 import { workingVersion } from "./worktreeDelivery.js";
 import {
@@ -13,12 +13,6 @@ export interface LocalMergeBranch {
   readonly ref: string;
   readonly head: string;
   readonly registration?: GitWorktreeRegistration;
-}
-
-interface FileDelta {
-  readonly status: string;
-  readonly path: string;
-  readonly originalPath?: string;
 }
 
 export interface WorktreeMergeConflict {
@@ -59,8 +53,8 @@ export interface WorktreeMergePreview {
   readonly target: MergeSide;
   readonly kind: "up-to-date" | "fast-forward" | "merge";
   readonly tree: string;
-  readonly commits: readonly { oid: string; subject: string }[];
-  readonly files: readonly FileDelta[];
+  readonly commits: readonly WorktreeCommit[];
+  readonly files: readonly WorktreeFileDelta[];
   readonly conflicts: readonly WorktreeMergeConflict[];
   readonly blocked?: string;
 }
@@ -180,9 +174,9 @@ export async function mergeWorktreeChecked(
   await runWorktreeGit(root, ["merge", ...flags, "--no-edit", "--no-autostash", "--no-overwrite-ignore", incoming]);
 }
 
-function parseFileDelta(output: string): FileDelta[] {
+function parseFileDelta(output: string): WorktreeFileDelta[] {
   const entries = output.split("\0");
-  const files: FileDelta[] = [];
+  const files: WorktreeFileDelta[] = [];
   for (let index = 0; entries[index];) {
     const status = entries[index++]!;
     const path = entries[index++];
@@ -196,6 +190,41 @@ function parseFileDelta(output: string): FileDelta[] {
     }
   }
   return files;
+}
+
+export async function worktreeBranchDistance(root: string, source: string, target: string): Promise<{ ahead: number; behind: number }> {
+  if (source === target) return { ahead: 0, behind: 0 };
+  const output = await runWorktreeGit(root, ["rev-list", "--left-right", "--count", `${source}...${target}`, "--"]);
+  const [ahead, behind] = output.trim().split(/\s+/u).map(Number);
+  if (ahead === undefined || behind === undefined || !Number.isSafeInteger(ahead) || !Number.isSafeInteger(behind)) {
+    throw new Error("Git returned an invalid branch comparison.");
+  }
+  return { ahead, behind };
+}
+
+export async function worktreeBranchCommits(root: string, source: string, target: string) {
+  const output = await runWorktreeGit(root, ["log", "--left-right", "--format=%m%x00%H%x00%s", "-z", `${source}...${target}`, "--"]);
+  const fields = output.split("\0");
+  const sourceOnly: WorktreeCommit[] = [];
+  const targetOnly: WorktreeCommit[] = [];
+  for (let index = 0; fields[index]; index += 3) {
+    const [side, oid, subject] = fields.slice(index, index + 3);
+    if ((side !== "<" && side !== ">") || !oid || !objectId.test(oid) || subject === undefined) {
+      throw new Error("Git returned an invalid branch commit.");
+    }
+    (side === "<" ? sourceOnly : targetOnly).push({ oid, subject });
+  }
+  return { sourceOnly, targetOnly };
+}
+
+export async function worktreeCommitDelta(root: string, oid: string): Promise<{ parent?: string; files: WorktreeFileDelta[] }> {
+  const parents = (await runWorktreeGit(root, ["rev-list", "--parents", "-n", "1", oid, "--"])).trim().split(" ");
+  const parent = parents[1];
+  const output = await runWorktreeGit(root, [
+    "diff-tree", "--no-commit-id", "-r", "-z", "--name-status", "--find-renames",
+    ...(parent ? [parent, oid] : ["--root", oid]), "--"
+  ]);
+  return { ...(parent ? { parent } : {}), files: parseFileDelta(output) };
 }
 
 function targetReason(target?: GitWorktreeState): string | undefined {

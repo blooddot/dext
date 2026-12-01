@@ -23,3 +23,14 @@ export interface GitWorktreeOrigin {
   readonly sourceHead: string;
   readonly sourceBranchRef?: string | undefined;
 }
+
+export interface WorktreeCommit {
+  readonly oid: string;
+  readonly subject: string;
+}
+
+export interface WorktreeFileDelta {
+  readonly status: string;
+  readonly path: string;
+  readonly originalPath?: string;
+}
