@@ -1,5 +1,5 @@
-import { readdir, stat } from "node:fs/promises";
 import { agent, terminal, type AgentResult } from "dext";
+import { readdir, stat } from "node:fs/promises";
 import { reviewState } from "./review.ts";
 
 /** Default request when the caller only selects the API. */
