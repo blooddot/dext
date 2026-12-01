@@ -278,10 +278,10 @@ describe("CLI command resolution", () => {
     expect(invocations[0]).toEqual(expect.arrayContaining(["--model", "gpt-test", 'model_reasoning_effort="high"']));
   });
 
-  it("gates the Agent patch instruction on apply and patch", async () => {
-    const inputs: string[] = [];
+  it("keeps Agent instructions consistent with the effective sandbox and patch option", async () => {
+    const invocations: { args: readonly string[]; input: string }[] = [];
     const runner = new CliAgentRunner(1_000, async (_command, args, input) => {
-      if (args[0] !== "login") inputs.push(input);
+      if (args[0] !== "login") invocations.push({ args, input });
       return {
         stdout: JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done" } }),
         stderr: "",
@@ -307,13 +307,20 @@ describe("CLI command resolution", () => {
     };
 
     await runner.run({ ...base, allowWorkspaceWrite: true });
-    await runner.run({ ...base, allowWorkspaceWrite: true, includePatch: false });
-    await runner.run({ ...base, allowWorkspaceWrite: false });
+    await runner.run({ ...base, structuredApi: true, allowWorkspaceWrite: true, permission: "full-access", includePatch: false });
+    await runner.run({ ...base, allowWorkspaceWrite: false, permission: "full-access" });
     await runner.run({ ...base, allowWorkspaceWrite: false, includePatch: false });
 
+    expect(invocations.map(({ args }) => args[args.indexOf("--sandbox") + 1]))
+      .toEqual(["workspace-write", "danger-full-access", "read-only", "read-only"]);
+    const inputs = invocations.map(({ input }) => input);
+    expect(inputs[0]).toContain("only inside the current trusted workspace");
     expect(inputs[0]).toContain("including an auditable patch whenever changes can be represented");
+    expect(inputs[1]).not.toContain("only inside the current trusted workspace");
+    expect(inputs[1]).not.toContain("change files outside this workspace");
     expect(inputs[1]).toContain("without a patch; report conclusions in text only");
     expect(inputs[1]).not.toContain("auditable patch");
+    expect(inputs[2]).toContain("preview-only: do not modify workspace files");
     expect(inputs[2]).toContain("include a complete applicable patch with exact before and after content");
     expect(inputs[3]).toContain("without a patch; report conclusions in text only");
     expect(inputs[3]).not.toContain("complete applicable patch");

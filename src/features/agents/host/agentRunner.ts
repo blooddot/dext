@@ -1365,16 +1365,21 @@ export class CliAgentRunner implements AgentRunner {
     const input = agentPayload(request);
     const progressInstruction = "While working, emit concise progress updates that summarize what you are inspecting and why, without exposing hidden chain-of-thought. The final agent message must contain only JSON matching the native structured-output schema.";
     const includePatch = request.includePatch !== false;
-    const instruction = request.method.id === "agent" && request.allowWorkspaceWrite
-        ? `You may modify files only inside the current trusted workspace. Do not install packages or change files outside this workspace. Return an AgentResult${includePatch ? ", including an auditable patch whenever changes can be represented" : " without a patch; report conclusions in text only"}.`
+    const permission = permissionForWrite(request.allowWorkspaceWrite, request.permission);
+    const writeInstruction = permission === "workspace-write"
+      ? "You may modify files only inside the current trusted workspace. Do not install packages."
+      : "Do not install packages.";
+    const instruction = request.method.id === "agent" && permission !== "read-only"
+        ? `${writeInstruction} Return an AgentResult${includePatch ? ", including an auditable patch whenever changes can be represented" : " without a patch; report conclusions in text only"}.`
         : request.method.id === "agent"
           ? `This is preview-only: do not modify workspace files, install packages, or run state-changing commands. Return an AgentResult${includePatch ? ". When the task requests a change, include a complete applicable patch with exact before and after content." : " without a patch; report conclusions in text only."}`
           : request.method.id === "template"
             ? "Do not modify workspace files, install packages, or run state-changing commands. Answer with the template's fields and nothing else: every field's value carries only that field's content, so never repeat the template's headings or section structure, which Dext renders from the template itself. A field declared as a line list takes one item per line and no list markers. Fields with fixed allowed values must use one of them verbatim."
-            : `Execute the requested API ${request.allowWorkspaceWrite ? "and modify files only inside the current trusted workspace; do not install packages or change files outside it" : "without modifying workspace files, installing packages, or running state-changing commands"}.`;
+            : permission !== "read-only"
+              ? `Execute the requested API. ${writeInstruction}`
+              : "Execute the requested API without modifying workspace files, installing packages, or running state-changing commands.";
     const serviceTier = request.speed === "fast" ? "priority" : request.speed === "standard" ? "default" : request.serviceTier || undefined;
     const processEnv = await this.processEnvironment(command, request);
-    const permission = permissionForWrite(request.allowWorkspaceWrite, request.permission);
     const extraArguments = request.cliArguments ?? [];
     try {
       const fixed = request.structuredApi ? structuredApiInstructions("provider-schema") : undefined;
