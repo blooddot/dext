@@ -106,12 +106,13 @@ it("opens history diffs from the current turn's start snapshot before using an e
   try {
     await activate({ globalStorageUri: uri, extensionUri: uri, globalState: state, workspaceState: state, subscriptions } as unknown as ExtensionContext);
     const diff = host.commands.get("dext.history.openTurnDiff")!;
-    const expectBaseline = (baseline: string) => expect(host.executeCommand).toHaveBeenLastCalledWith(
+    const expectBaseline = (baseline: string) => expect(host.executeCommand).toHaveBeenCalledWith(
       "_workbench.openMultiDiffEditor", expect.objectContaining({ resources: [{ originalUri: { fsPath: baseline }, modifiedUri: { fsPath: end } }] })
     );
     await diff({ sessionId: "source", turnId: "second" });
     expectBaseline(start);
     host.snapshotFiles.delete(start);
+    host.executeCommand.mockClear();
     await diff({ sessionId: "source", turnId: "second" });
     expectBaseline(previous);
   } finally {

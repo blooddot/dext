@@ -16,13 +16,11 @@ export async function showMultiFileDiff(
   const reveal = files.find((file) => file.path === path);
   try {
     const configuration = vscode.workspace.getConfiguration("multiDiffEditor");
-    if (!configuration.get<boolean>("experimental.fileList")) {
+    if (configuration.get<boolean>("experimental.fileList") === false) {
       await configuration.update("experimental.fileList", true, vscode.ConfigurationTarget.Global);
     }
-    await vscode.commands.executeCommand("multiDiffEditor.viewFileListAsTree");
-    await vscode.commands.executeCommand("multiDiffEditor.positionFileListLeft");
   } catch {
-    // Older VS Code versions can still open the diff below.
+    // The file list setting is only available on some VS Code versions.
   }
   try {
     await vscode.commands.executeCommand("_workbench.openMultiDiffEditor", {
@@ -38,5 +36,11 @@ export async function showMultiFileDiff(
       await vscode.commands.executeCommand("vscode.changes", title,
         files.map((file): [vscode.Uri, vscode.Uri, vscode.Uri] => [file.after, file.before, file.after]));
     }
+    return;
   }
+  // The native editor has to open before its file-list actions are available.
+  await Promise.allSettled([
+    vscode.commands.executeCommand("multiDiffEditor.viewFileListAsTree"),
+    vscode.commands.executeCommand("multiDiffEditor.positionFileListLeft")
+  ]);
 }
