@@ -6,20 +6,21 @@ import { buildApiReferenceText, writeApiReference } from "./scripts/generateApiR
 import { buildStructureIndexAssets } from "./scripts/buildStructureIndexAssets.mjs";
 
 const watch = process.argv.includes("--watch");
+
+async function buildApiAssets() {
+  const declaration = await buildDeclaration();
+  await writeShippedDeclaration(declaration);
+  await writeApiReference(await buildApiReferenceText(declaration));
+}
+
+function buildAssets() {
+  return Promise.all([buildMarkdownStyles(), buildStructureIndexAssets(), buildApiAssets()]);
+}
+
 // `dist` is untracked build output, and rebuilds only add or overwrite. A renamed or
 // removed entry would keep its old file here to be packaged with nothing using it.
 await rm("dist", { recursive: true, force: true });
-await buildMarkdownStyles();
-await buildStructureIndexAssets();
-// The generated `dext` declaration ships with the extension as `dist/dext.d.ts`,
-// so a workspace never carries its own copy of the API surface; `npm run check`
-// proves the shipped file still matches the registry.
-const dextDeclaration = await buildDeclaration();
-await writeShippedDeclaration(dextDeclaration);
-// The API reference is generated from the
-// declaration files themselves, so its signatures and descriptions stay the ones
-// the editor resolves; `npm run check` proves the shipped file matches them too.
-await writeApiReference(await buildApiReferenceText(dextDeclaration));
+if (watch) await buildAssets();
 const contexts = await Promise.all([
   esbuild.context({
     entryPoints: {
@@ -122,8 +123,15 @@ const contexts = await Promise.all([
 if (watch) {
   await Promise.all(contexts.map((context) => context.watch()));
 } else {
-  const results = await Promise.all(contexts.map((context) => context.rebuild()));
-  await Promise.all(contexts.map((context) => context.dispose()));
+  let results;
+  try {
+    [results] = await Promise.all([
+      Promise.all(contexts.map((context) => context.rebuild())),
+      buildAssets()
+    ]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.dispose()));
+  }
   await mkdir("dist/codicons", { recursive: true });
   await Promise.all([
     copyFile("node_modules/@vscode/codicons/dist/codicon.css", "dist/codicons/codicon.css"),
