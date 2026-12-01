@@ -716,9 +716,10 @@ async function saveRound(
     return `git.review：基线没有写进 ${STATE_PATH}（${reason}），本轮未确认审查状态。`;
   }
   const summary = plan.verification ? savedVerificationStatus(state) : reviewStatus(state);
+  const outsideFollowUp = plan.verification ? followUp.filter((path) => !scope.has(path)) : [];
   return [summary,
     outside.size ? `另有 ${outside.size} 个独立文件变更留待单独审查。` : "",
-    plan.verification && followUp.length ? `待补审文件：${followUp.join("、")}。` : "",
+    outsideFollowUp.length ? `本批范围外仍待补审：${outsideFollowUp.join("、")}。` : "",
     commitCoverage(state, after)?.ready ? "本批审查已完成，可以运行 git.commit()。" : ""
   ].filter(Boolean).join("\n\n");
 }
@@ -727,7 +728,8 @@ function savedVerificationStatus(state: ReviewState): string {
   const verification = state.lastVerification!;
   const scope = new Set(verification.paths);
   const ids = new Set(verification.ids);
-  return reviewStatus({ ...state, coverageKnown: true, skipped: state.skipped.filter((path) => scope.has(path)), followUp: [],
+  return reviewStatus({ ...state, coverageKnown: true, skipped: state.skipped.filter((path) => scope.has(path)),
+    followUp: state.followUp?.filter((path) => scope.has(path)) ?? null,
     findings: state.findings?.filter(({ id }) => ids.has(id)) }, true);
 }
 
