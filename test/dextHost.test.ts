@@ -504,10 +504,13 @@ describe("Dext kernel host", () => {
     ].join("\n"));
     let active = 0;
     let peak = 0;
+    let release!: () => void;
+    const overlap = new Promise<void>((resolve) => { release = resolve; });
     const kernel = host(root, async (invocation) => {
       active += 1;
       peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (active === 2) release();
+      await overlap;
       active -= 1;
       return askResponse(invocation);
     }, 2);
@@ -550,19 +553,27 @@ describe("Dext kernel host", () => {
     await expect(readdir(join(root, ".dext", "runs"))).rejects.toThrow();
   });
 
-  it("kills the kernel when a run is cancelled and restarts it for the next run", { timeout: 30000 }, async () => {
+  it("reports busy during startup and execution, then cancels and restarts the kernel", { timeout: 30000 }, async () => {
     const root = await workspace();
-    const stalled = await fixture(root, "stalled.ts", "await new Promise(() => {});\n");
-    const kernel = host(root, async (invocation) => askResponse(invocation));
-    await kernel.start();
+    const stalled = await fixture(root, "stalled.ts", 'import { ask } from "dext";\nawait ask({ input: "started" });\nawait new Promise(() => {});\n');
+    let started!: () => void;
+    const called = new Promise<void>((resolve) => { started = resolve; });
+    const kernel = host(root, async (invocation) => { started(); return askResponse(invocation); });
+    expect(kernel.busy()).toBe(false);
+    const ready = kernel.start();
+    expect(kernel.busy()).toBe(true);
     const controller = new AbortController();
     const running = kernel.run(stalled, { signal: controller.signal });
     const cancelled = expect(running).rejects.toBeInstanceOf(ExecutionCancelledError);
-    setTimeout(() => controller.abort(), 50);
+    await Promise.all([ready, called]);
+    expect(kernel.busy()).toBe(true);
+    controller.abort();
     await cancelled;
+    expect(kernel.busy()).toBe(false);
     expect(kernel.capabilities).toBeUndefined();
     const response = await kernel.run(languageFixture);
     expect(response.steps?.map((step) => step.method)).toEqual(["ask", "stdout", "stderr"]);
+    expect(kernel.busy()).toBe(false);
   });
 
   it("names the import a run forgot", { timeout: 30000 }, async () => {
@@ -624,24 +635,6 @@ describe("Dext kernel host", () => {
     await called;
     release();
     await failed;
-  });
-
-  it("reports whether a run is in flight", { timeout: 30000 }, async () => {
-    // A host is built around one workspace, so the extension replaces it when the
-    // folder changes — but only while it is idle, which is what this reports.
-    const root = await workspace();
-    const stalled = await fixture(root, "busy.ts", "await new Promise(() => {});\n");
-    const kernel = host(root, async (invocation) => askResponse(invocation));
-    expect(kernel.busy()).toBe(false);
-    const controller = new AbortController();
-    const running = kernel.run(stalled, { signal: controller.signal });
-    const cancelled = expect(running).rejects.toBeInstanceOf(ExecutionCancelledError);
-    // The handshake is part of the run, so the host is busy before it is ready.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(kernel.busy()).toBe(true);
-    controller.abort();
-    await cancelled;
-    expect(kernel.busy()).toBe(false);
   });
 
   it("runs two Code conversations in parallel on separate kernels", { timeout: 30000 }, async () => {
