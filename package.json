@@ -1022,7 +1022,7 @@
     "watch": "node esbuild.mjs --watch",
     "lint": "eslint src test",
     "test": "vitest run",
-    "test:package": "vitest run --reporter=dot --tags-filter \"not worktree-integration or worktree-smoke\"",
+    "test:package": "vitest run --mode package --reporter=dot --tags-filter \"not worktree-integration or worktree-smoke\"",
     "test:host": "npm run build && node scripts/runExtensionTest.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",

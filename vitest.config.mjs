@@ -1,4 +1,6 @@
+import { basename } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
+import { BaseSequencer } from "vitest/node";
 
 const gitWorktreeSuites = [
   "test/conversationWorktree.test.ts",
@@ -9,7 +11,17 @@ const gitWorktreeSuites = [
   "test/worktreeUi.test.ts"
 ];
 
-export default defineConfig({
+class PackageSequencer extends BaseSequencer {
+  async sort(files) {
+    const sorted = await super.sort(files);
+    const index = sorted.findIndex((file) => basename(file.moduleId) === "worktreeDelivery.test.ts");
+    // The tag filter leaves one Git test in this file. Start it alongside the other suites.
+    if (index > 0) sorted.unshift(...sorted.splice(index, 1));
+    return sorted;
+  }
+}
+
+export default defineConfig(({ mode }) => ({
   test: {
     environment: "node",
     tags: [
@@ -23,6 +35,7 @@ export default defineConfig({
     // Tests that spawn real processes (node --version, CLIs) need more than 5s when the
     // whole suite runs in parallel; the default surfaces as a spurious timeout.
     testTimeout: 20000,
+    ...(mode === "package" ? { sequence: { sequencer: PackageSequencer } } : {}),
     projects: [
       {
         extends: true,
@@ -38,11 +51,12 @@ export default defineConfig({
         test: {
           name: "git-worktree",
           include: gitWorktreeSuites,
-          // These suites start many real Git processes against temporary repositories.
-          maxWorkers: 2,
-          sequence: { groupOrder: 1 }
+          // Packaging selects only the worktree smoke test. Full test runs keep Git separate.
+          ...(mode === "package"
+            ? { sequence: { groupOrder: 0 } }
+            : { maxWorkers: 2, sequence: { groupOrder: 1 } })
         }
       }
     ]
   }
-});
+}));
