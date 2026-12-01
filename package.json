@@ -1032,7 +1032,7 @@
     "check:build": "node scripts/checkPrepublish.mjs --build",
     "check": "npm run check:source && npm test && npm run check:build",
     "check:workspace-types": "node scripts/generateDextTypes.mjs --workspace . --check",
-    "package": "node -e \"require('node:fs').mkdirSync('release', { recursive: true })\" && vsce package --out release/",
+    "package": "node -e \"require('node:fs').mkdirSync('release', { recursive: true })\" && vsce package --no-dependencies --out release/",
     "vscode:prepublish": "node scripts/checkPrepublish.mjs"
   },
   "dependencies": {

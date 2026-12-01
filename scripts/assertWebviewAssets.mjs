@@ -2,7 +2,7 @@ import { checkBrowserMetafile } from "./checkModuleBoundaries.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { listFiles } from "@vscode/vsce";
+import { listFiles, PackageManager } from "@vscode/vsce";
 import { structureIndexAssets } from "./buildStructureIndexAssets.mjs";
 import { checkStructureIndexRuntime } from "./checkStructureIndexRuntime.mjs";
 const output = resolve("dist", "webview");
@@ -25,7 +25,8 @@ const extensionBundle = await readFile(resolve("dist", "extension.js"), "utf8");
 const mainStyles = await readFile(resolve(output, "main.css"), "utf8");
 // Files on disk can pass build checks while .vscodeignore removes them from the VSIX.
 // Keep the History stylesheet's existing URL valid for pages open during an update.
-const packagedFiles = new Set((await listFiles()).map((file) => file.replaceAll("\\", "/")));
+// Match npm run package: runtime dependencies are bundled or copied to dist.
+const packagedFiles = new Set((await listFiles({ packageManager: PackageManager.None })).map((file) => file.replaceAll("\\", "/")));
 for (const [pkg, file] of structureIndexAssets) {
   for (const name of [file, `${pkg}.LICENSE`]) {
     assert.ok(packagedFiles.has(`dist/structure-index/${name}`), `Missing structure index asset '${name}'.`);
