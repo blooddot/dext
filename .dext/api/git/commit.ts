@@ -105,9 +105,9 @@ export function commit(input?: string | CommitOptions): Promise<AgentResult>;
 /**
  * 将指定 OpenSpec change 对应的工作区改动提交为一个 commit。
  * @param change 原 change 名称或完整归档目录名，例如 `2026-11-20-unify-ui-primitives`。
- * @param options.sweep 确认工作区所有改动都属于该 change：跳过逐 hunk 归属判断，直接提交。
+ * @param sweep 确认工作区所有改动都属于该 change：跳过逐 hunk 归属判断，直接提交。
  */
-export function commit(mode: "spec", change: string): Promise<AgentResult>;
+export function commit(mode: "spec", change: string, sweep?: boolean): Promise<AgentResult>;
 export async function commit(input: string | CommitOptions = "", change?: string, sweep: boolean = true): Promise<AgentResult> {
   if (arguments.length < 2) return await commitChanges(typeof input === "string" ? { input } : input);
 
