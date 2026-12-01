@@ -3,11 +3,74 @@ import { chmod, copyFile, lstat, mkdir, readFile, readlink, symlink, unlink, wri
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { removeGitWorktree, worktreeRemoval } from "../src/platform/node/worktreeCleanup.js";
-import { commitWorktreeSelection, reviewGitWorktree } from "../src/platform/node/worktreeDelivery.js";
+import { changeWorktreeIndex, commitStagedWorktree, commitWorktreeSelection, reviewGitWorktree } from "../src/platform/node/worktreeDelivery.js";
 import { createGitWorktree, identifyGitWorktree, readGitWorktree, runWorktreeGit } from "../src/platform/node/worktreeGit.js";
 import { deliverWorktreeMerge, gitCommitIncluded, localMergeBranches, previewWorktreeMerge, recoverWorktreeMergeResult, sameWorktreeMergePreview } from "../src/platform/node/worktreeMerge.js";
 import { WorktreeJournal } from "../src/features/conversations/host/worktreeJournal.js";
 import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
+
+describe("worktree staging and staged commits", () => {
+  it("stages exact paths, unstages a rename, and commits the index version while retaining newer edits", async () => {
+    const repo = await createWorktreeRepository();
+    try {
+      const identity = await identifyGitWorktree(repo.root);
+      const snapshot = () => reviewGitWorktree(identity, false);
+      const tracked = join(repo.root, "tracked.txt");
+      const authorize = vi.fn();
+      await writeFile(tracked, "to stage\n");
+      await mkdir(join(repo.root, "folder"));
+      await writeFile(join(repo.root, "folder", "literal[1].txt"), "stage me\n");
+      await writeFile(join(repo.root, "folder", "literal1.txt"), "do not stage\n");
+      const binary = Buffer.from([0, 10, 255, 10, 0]);
+      await writeFile(join(repo.root, "binary.bin"), binary);
+      await repo.git("add", "binary.bin");
+      await repo.git("mv", "rename me.txt", "moved.txt");
+      const draft = await snapshot();
+      expect(draft.files.find(({ change }) => change.path === "binary.bin")?.versions[0]?.index?.bytes).toEqual(binary);
+      const unstaged = await changeWorktreeIndex(draft, draft.files.filter(({ change }) => change.path === "moved.txt"), "unstage", authorize);
+      expect(await repo.git("diff", "--cached", "--name-only")).toBe("binary.bin\n");
+      await repo.git("reset", "-q", "--", "binary.bin");
+      const entries = unstaged.files.filter(({ change }) => ["tracked.txt", "folder/literal[1].txt"].includes(change.path));
+      const files = await unstaged.loadFiles(entries, { indexOperation: "stage" });
+      await changeWorktreeIndex({ state: unstaged.state, files }, files, "stage", authorize);
+      const staged = await snapshot();
+      await writeFile(tracked, "newer working copy\n");
+
+      const commit = await commitStagedWorktree(staged, "staged versions only", authorize);
+
+      expect((await repo.git("rev-parse", "HEAD")).trim()).toBe(commit);
+      expect(await repo.git("show", "HEAD:tracked.txt")).toBe("to stage\n");
+      expect(await readFile(tracked, "utf8")).toBe("newer working copy\n");
+      expect(await repo.git("diff", "--cached", "--name-only")).toBe("");
+      expect((await repo.git("show", "--format=", "--name-only", "HEAD")).trim().split("\n")).toEqual(["folder/literal[1].txt", "tracked.txt"]);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it("refuses a staged commit if Git's index changes after review", async () => {
+    const repo = await createWorktreeRepository();
+    try {
+      const identity = await identifyGitWorktree(repo.root);
+      const path = join(repo.root, "tracked.txt");
+      await writeFile(path, "reviewed\n");
+      const review = await reviewGitWorktree(identity, false);
+      const installed = await changeWorktreeIndex(review, review.files, "stage", () => {});
+      expect(installed.files.map(({ change }) => [change.path, change.index, change.worktree])).toEqual([["tracked.txt", "M", "."]]);
+      await writeFile(path, "replaced staged copy\n");
+      await repo.git("add", "tracked.txt");
+
+      const files = await installed.loadFiles(installed.files);
+      expect(files[0]?.versions[0]?.index?.bytes).toEqual(Buffer.from("reviewed\n"));
+      await expect(commitStagedWorktree({ state: installed.state, files }, "stale", () => {})).rejects.toThrow("Staged changes changed after review.");
+
+      expect((await repo.git("rev-parse", "HEAD")).trim()).toBe(repo.head);
+      expect(await repo.git("show", ":tracked.txt")).toBe("replaced staged copy\n");
+    } finally {
+      await repo.cleanup();
+    }
+  });
+});
 
 describe("worktree file review and selected commit", () => {
   it("reviews index and working content and commits only confirmed additions, deletions and renames", async () => {

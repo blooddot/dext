@@ -63,6 +63,26 @@ export function gitWorktreeBlob(root: string, oid: string): Promise<Buffer> {
   return worktreeGit(root, ["cat-file", "blob", oid]);
 }
 
+export async function gitWorktreeBlobs(root: string, oids: readonly string[]): Promise<Map<string, Buffer>> {
+  const blobs = new Map<string, Buffer>();
+  if (!oids.length) return blobs;
+  const batch = await worktreeGit(root, ["cat-file", "--batch"], oids.join("\n") + "\n");
+  let offset = 0;
+  for (const oid of oids) {
+    const newline = batch.indexOf(10, offset);
+    const header = newline === -1 ? undefined : /^([\da-f]+) blob (\d+)$/u.exec(batch.toString("ascii", offset, newline));
+    const size = Number(header?.[2]);
+    const end = newline + 1 + size;
+    if (header?.[1] !== oid || !Number.isSafeInteger(size) || batch[end] !== 10) {
+      throw new Error("Git returned an invalid blob batch.");
+    }
+    blobs.set(oid, batch.subarray(newline + 1, end));
+    offset = end + 1;
+  }
+  if (offset !== batch.length) throw new Error("Git returned extra data in the blob batch.");
+  return blobs;
+}
+
 function outputLine(stdout: string): string {
   return stdout.replace(/\n$/, "");
 }
@@ -268,7 +288,7 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-export async function readGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeState> {
+export async function readGitWorktree(expected: GitWorktreeIdentity, reviewIndex?: string): Promise<GitWorktreeState> {
   const [paths, registered] = await Promise.all([
     gitPaths(expected.root, ...identityQueries, ["--git-path", "index"], ...operationMarkers.map(([marker]) => ["--git-path", marker])),
     registrations(expected.root)
@@ -277,7 +297,7 @@ export async function readGitWorktree(expected: GitWorktreeIdentity): Promise<Gi
   const { root } = identity;
   const [, , , indexPath, ...markers] = paths;
   const [status, operations] = await Promise.all([
-    runWorktreeGit(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"]),
+    runWorktreeGit(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"], undefined, reviewIndex),
     Promise.all(operationMarkers.map(async ([, operation], index) =>
       await pathExists(markers[index]!) ? [operation] : []))
   ]);
