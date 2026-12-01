@@ -168,13 +168,13 @@ export async function listGitWorktrees(cwd: string): Promise<GitWorktreeRegistra
   return registrations(cwd);
 }
 
-async function locateGitWorktree(known: GitWorktreeIdentity, candidate?: string): Promise<{
+async function locateGitWorktree(known: GitWorktreeIdentity, candidate?: string, registered?: GitWorktreeRegistration[]): Promise<{
   identity: GitWorktreeIdentity;
   registration: GitWorktreeRegistration;
   list: GitWorktreeRegistration[];
 }> {
   const root = candidate === undefined ? known.root : (await directory(candidate)).path;
-  const list = await registrations(known.root);
+  const list = registered ?? await registrations(known.root);
   const registration = list.find((item) => samePath(item.root, root));
   if (!registration || registration.bare || registration.prunable !== undefined) {
     throw new Error(`Git worktree "${root}" is not registered as an available working directory in this repository.`);
@@ -197,8 +197,8 @@ export async function identifyGitWorktree(cwd: string, candidate?: string): Prom
   return (await locateGitWorktree(await identityAt(cwd), candidate)).identity;
 }
 
-async function locateExpectedWorktree(expected: GitWorktreeIdentity, known?: GitWorktreeIdentity) {
-  const located = await locateGitWorktree(known ?? await identityAt(expected.root));
+async function locateExpectedWorktree(expected: GitWorktreeIdentity, known?: GitWorktreeIdentity, registered?: GitWorktreeRegistration[]) {
+  const located = await locateGitWorktree(known ?? await identityAt(expected.root), undefined, registered);
   const actual = located.identity;
   if (!samePath(expected.root, actual.root) || !samePath(expected.gitDir, actual.gitDir)
     || !samePath(expected.commonDir, actual.commonDir)
@@ -210,7 +210,8 @@ async function locateExpectedWorktree(expected: GitWorktreeIdentity, known?: Git
 }
 
 export async function revalidateGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeIdentity> {
-  return (await locateExpectedWorktree(expected)).identity;
+  const [known, registered] = await Promise.all([identityAt(expected.root), registrations(expected.root)]);
+  return (await locateExpectedWorktree(expected, known, registered)).identity;
 }
 
 /** Resolve ordinary working files while keeping Git administration paths private. */
@@ -268,9 +269,11 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 export async function readGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeState> {
-  const paths = await gitPaths(expected.root, ...identityQueries,
-    ["--git-path", "index"], ...operationMarkers.map(([marker]) => ["--git-path", marker]));
-  const { identity, registration } = await locateExpectedWorktree(expected, await identityFromPaths(paths));
+  const [paths, registered] = await Promise.all([
+    gitPaths(expected.root, ...identityQueries, ["--git-path", "index"], ...operationMarkers.map(([marker]) => ["--git-path", marker])),
+    registrations(expected.root)
+  ]);
+  const { identity, registration } = await locateExpectedWorktree(expected, await identityFromPaths(paths), registered);
   const { root } = identity;
   const [, , , indexPath, ...markers] = paths;
   const [status, operations] = await Promise.all([
