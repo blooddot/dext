@@ -33,7 +33,11 @@ const temporary: string[] = [];
 async function directory(): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "dext-history-files-")); temporary.push(path); return path;
 }
-afterEach(async () => { for (const path of temporary.splice(0)) await rm(path, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const path of temporary.splice(0)) {
+    await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
 
 function session(id: string, process: AgentStreamEvent[] = []) {
   return { id, createdAt: 1, updatedAt: 2, providerSessions: { pi: "native-thread" }, turns: [
