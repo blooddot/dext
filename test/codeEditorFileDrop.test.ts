@@ -3,6 +3,7 @@ import { DextCodeEditor } from "../src/webview/codeEditor.js";
 import { inputReferenceProjections } from "../src/webview/fileReferenceDecorations.js";
 import { fileReferenceInsertion } from "../src/webview/inputInsertion.js";
 
+vi.mock('../src/webview/monacoTheme.js', () => ({ applyMonacoTheme: vi.fn() }));
 vi.mock('../src/webview/monacoEnvironment.js', () => ({ monaco: {
   Range: { fromPositions: (from: {column:number}, to: {column:number}) => ({ startColumn:from.column,endColumn:to.column }) },
   editor:{EndOfLineSequence:{LF:0}}

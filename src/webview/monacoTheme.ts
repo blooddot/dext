@@ -1,4 +1,4 @@
-import { monaco } from "./monacoEnvironment.js";
+import * as monaco from "monaco-editor/editor/editor.api.js";
 import type { EditorTokenTheme } from "../shared/contracts/theme.js";
 import { MONACO_COLOR_IDS, mixDefaultForeground, monacoColor, monacoThemeRules, paletteTokenTheme } from "./monacoThemeRules.js";
 
