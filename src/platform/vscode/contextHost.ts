@@ -10,7 +10,7 @@ import type { DextStorage } from "./dextStorage.js";
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 
 function localFileLink(value: string): { path: string; range?: Range } | undefined {
-  const absolute = /^[A-Za-z]:[\\/]/.test(value) || (value.startsWith("/") && !value.startsWith("//"));
+  const absolute = /^[A-Za-z]:[\\/]/.test(value) || (value.startsWith("/") && !/^[/\\]{2}/.test(value));
   if (!absolute) return undefined;
   // Dext's output links use `path:line` or `path:line:column`. The final
   // numeric suffix is unambiguous for the paths emitted by the providers.
@@ -156,8 +156,7 @@ function openTabUri(uri: vscode.Uri): vscode.Uri {
 }
 
 export async function openWorkspaceDocument(uri: vscode.Uri, range?: Range, workspaceOnly = true): Promise<void> {
-  // Absolute paths and file: links arrive here directly, bypassing the
-  // relative-reference image check. Let VS Code select its image editor.
+  // Let VS Code select its image editor when no text range was requested.
   if (!range && IMAGE_EXTENSIONS.has(extname(uri.fsPath).toLowerCase())) {
     if (workspaceOnly && !vscode.workspace.getWorkspaceFolder(uri)) {
       throw new Error("Files must stay inside the current workspace.");
@@ -177,6 +176,20 @@ export async function openWorkspaceDocument(uri: vscode.Uri, range?: Range, work
     editor.selection = new vscode.Selection(validated.range.start, validated.range.end);
     editor.revealRange(validated.range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
+}
+
+/** Opens an explicit local destination from a user click, independent of the worktree. */
+export async function openLocalFileLink(reference: string): Promise<boolean> {
+  const parsed = parseFileReference(reference.trim());
+  const local = localFileLink(parsed.path);
+  const uri = local ? vscode.Uri.file(local.path)
+    : /^file:\/\//i.test(parsed.path) ? vscode.Uri.parse(`file${parsed.path.slice(4)}`, true) : undefined;
+  if (!uri || uri.authority || /^[/\\]{2}/.test(uri.path)) return false;
+
+  const range = parsed.range ?? local?.range;
+  if (range) await openWorkspaceDocument(uri, range, false);
+  else await vscode.commands.executeCommand("vscode.open", openTabUri(uri), { preview: false, viewColumn: vscode.ViewColumn.Active });
+  return true;
 }
 
 /** Opens a browser/email link after checking that it is an allowed URI scheme. */
@@ -212,14 +225,12 @@ export async function openWorkspaceFileReference(filePath: string): Promise<void
 /** Plans follow the conversation worktree. Attachments use the window's Dext storage. */
 export async function openDextFileReference(filePath: string, storage: DextStorage, worktree?: WorktreeExecutionScope): Promise<void> {
   filePath = filePath.trim().replace(/^@(?=\.dext(?:-global)?\/)/i, "");
-  const localLink = localFileLink(filePath);
+  if (await openLocalFileLink(filePath)) return;
   if (worktree) {
     const workspace = vscode.Uri.file(worktreeRoot(worktree));
     const stored = storage.uriForReference("plans", filePath, workspace)
       ?? storage.uriForReference("attachments", filePath);
-    const target = stored ? { uri: stored, range: undefined }
-      : localLink ? { uri: vscode.Uri.file(localLink.path), range: localLink.range }
-      : workspaceFileUri(filePath, workspace.fsPath);
+    const target = stored ? { uri: stored, range: undefined } : workspaceFileUri(filePath, workspace.fsPath);
     // VS Code's global storage can use the local user-data provider.
     if (!target || (target.uri.scheme !== "file" && stored?.scheme !== "vscode-userdata")) {
       throw new Error("This file is outside the conversation worktree or Dext storage.");
@@ -236,10 +247,7 @@ export async function openDextFileReference(filePath: string, storage: DextStora
     }
     return openWorkspaceDocument(target.uri, target.range, false);
   }
-  if (localLink) return openWorkspaceDocument(vscode.Uri.file(localLink.path), localLink.range, false);
-  // Markdown output may use a standard file URL instead of a workspace-relative
-  // path. Keep that useful and open explicitly supplied local file references,
-  // including the `#L1,1-L2,5` range a chip carries.
+  // Keep existing support for file URLs with an authority in unbound conversations.
   try {
     const parsed = parseFileReference(filePath);
     if (/^file:\/\//i.test(parsed.path)) {

@@ -1,4 +1,5 @@
 const DEXT_RANGE_FRAGMENT = /#L\d+,\d+-L\d+,\d+$/;
+const ABSOLUTE_PATH = /^[A-Za-z]:[\\/]|^\/(?![\\/])/;
 
 /**
  * Links in a VS Code Webview cannot navigate themselves: the Webview CSP
@@ -16,9 +17,7 @@ export function outputExternalLink(href: string): string | undefined {
 }
 
 /**
- * Converts a Markdown link destination into the workspace-relative reference
- * understood by the extension host. Web links deliberately stay in the
- * browser, while `file:` URLs can be validated by the host before opening.
+ * Converts a Markdown link destination into a file reference understood by the host.
  */
 export function outputLinkReference(href: string): string | undefined {
   // Dext renders attachment tokens as `@.dext-global/...`; Markdown treats
@@ -30,9 +29,11 @@ export function outputLinkReference(href: string): string | undefined {
   // Codex links source files as `C:/workspace/file.ts:42` on Windows or
   // `/Users/name/workspace/file.ts:42` on macOS/Linux. Treat these as local
   // file paths, not as URI schemes or unsafe relative references.
-  if (/^[A-Za-z]:[\\/]/.test(value) || (value.startsWith("/") && !value.startsWith("//"))) {
+  // Markdown encodes Windows path separators as %5C in the rendered href.
+  if (ABSOLUTE_PATH.test(value) || /^[A-Za-z]:%(?:5c|2f)/i.test(value)) {
     try {
-      return decodeURIComponent(value);
+      const decoded = decodeURIComponent(value);
+      return ABSOLUTE_PATH.test(decoded) ? decoded : undefined;
     } catch {
       return undefined;
     }

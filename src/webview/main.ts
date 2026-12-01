@@ -72,7 +72,7 @@ import {
 import { planExecutionLabel } from "../features/conversations/presentation/agentTodoPresentation.js";
 import { terminalSegments } from "../features/conversations/presentation/terminalText.js";
 import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js";
-import { outputExternalLink, outputLinkReference } from "../features/workspace/browser/outputLink.js";
+import { outputExternalLink, outputLinkReference } from "../features/workspace/domain/outputLink.js";
 import {
   contextReferenceLabel, inputReferenceDisplayParts, type ContextReferenceOccurrence, type InputReferenceDisplayPart
 } from "../features/workspace/domain/fileReference.js";

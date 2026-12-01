@@ -42,7 +42,7 @@ selectionAttachment,
 type SelectionTarget
 } from "../platform/vscode/attachments.js";
 import { clipboardFileReferences, copyFilePathKeepingFiles, copyFilePathKeepingLine } from "../platform/vscode/clipboardFiles.js";
-import { openDextFileReference, openExternalLink } from "../platform/vscode/contextHost.js";
+import { openDextFileReference, openExternalLink, openLocalFileLink } from "../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../platform/vscode/appearanceColors.js";
 import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../platform/vscode/gitChanges.js";
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
@@ -1764,7 +1764,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const turn = turnId ? session.turns.find(({ id }) => id === turnId) : undefined;
     if (turnId && !turn && active?.turnId !== turnId) throw new Error("Conversation turn not found.");
     const worktree = turnId ? turn ? turn.worktree : active?.worktree : session.worktree;
-    if (worktree) await this.worktrees.resolve(worktree);
+    if (worktree) {
+      if (await openLocalFileLink(reference)) return;
+      await this.worktrees.resolve(worktree);
+    }
     const normalized = reference.replaceAll("\\", "/");
     const uri = worktree && !normalized.startsWith(".dext-global/")
       ? undefined : this.application.storage.uriForReference("attachments", normalized);

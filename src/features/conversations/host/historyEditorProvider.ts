@@ -5,7 +5,8 @@ import type { ConversationPreferences } from "../contracts/preferences.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import { turnSearchText } from "../domain/historyResponse.js";
 import { historyTokenStyles, historyTurnTitle, renderHistorySession, renderHistorySessionBody } from "../presentation/historyRender.js";
-import { openDextFileReference } from "../../../platform/vscode/contextHost.js";
+import { outputExternalLink, outputLinkReference } from "../../workspace/domain/outputLink.js";
+import { openDextFileReference, openExternalLink } from "../../../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../../../platform/vscode/appearanceColors.js";
 import type { DextStorage } from "../../../platform/vscode/dextStorage.js";
 import type { DextAppearanceController } from "../../../platform/vscode/appearance.js";
@@ -80,9 +81,12 @@ export class DextHistoryPanel implements vscode.Disposable {
           });
         });
       }
-      if (message.type === "openFileReference" && typeof message.reference === "string") {
-        void this.openReference(message.reference, message.sessionId, message.turnId).catch((error: unknown) =>
-          vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)));
+      if ((message.type === "openFileReference" || message.type === "openOutputLink") && typeof message.reference === "string") {
+        const reference = message.type === "openOutputLink" ? outputLinkReference(message.reference) : message.reference;
+        const url = message.type === "openOutputLink" && !reference ? outputExternalLink(message.reference) : undefined;
+        const opening = reference ? this.openReference(reference, message.sessionId, message.turnId) : url ? openExternalLink(url) : undefined;
+        void opening?.catch((error: unknown) => vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)));
+        return;
       }
       if (message.type === "historyCommand"
         && typeof message.command === "string"
@@ -334,7 +338,15 @@ export class DextHistoryPanel implements vscode.Disposable {
           turnId: historyAction.dataset.turnId || '',
           path: historyAction.dataset.turnPath || ''
         });
+        return;
       }
+      const link = target?.closest('.history-record-body a[href]');
+      const turn = link?.closest('.history-record[data-session-id][data-turn-id]');
+      const href = link?.getAttribute('href')?.trim();
+      if (!turn || !href || href.startsWith('#')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      vscode.postMessage({ type: 'openOutputLink', reference: href, sessionId: turn.dataset.sessionId, turnId: turn.dataset.turnId });
     });
     document.addEventListener('toggle', (event) => {
       const target = event.target instanceof HTMLDetailsElement ? event.target : null;

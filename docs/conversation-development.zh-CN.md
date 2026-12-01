@@ -27,7 +27,7 @@
 | `src/webview/apiPanel.ts` | `src/features/resources/presentation/apiPanel.ts` |
 | `src/webview/fileSearchClient.ts` | `src/features/workspace/browser/fileSearchClient.ts` |
 | `src/webview/globalResourcesPanel.ts` | `src/features/resources/presentation/globalResourcesPanel.ts` |
-| `src/webview/outputLink.ts` | `src/features/workspace/browser/outputLink.ts` |
+| `src/webview/outputLink.ts` | `src/features/workspace/domain/outputLink.ts` |
 
 消费者按符号而非文件名拆分：Agent 类型与常量来自契约，只有 `AgentProfileStore`、`codexConfiguredDefaults`、`modelOptionsFromCodexCache` 来自宿主；Resources 分为契约、宿主与展示三部分；编辑器标签统一使用 `src/platform/editor-tabs/*`。Workspace 搜索使用浏览器客户端与宿主控制器两条路径，`scripts/monaco-ref-lab/main.ts` 保留无扩展名的类型引用。
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { outputExternalLink, outputLinkReference } from "../src/features/workspace/browser/outputLink.js";
+import { outputExternalLink, outputLinkReference } from "../src/features/workspace/domain/outputLink.js";
+import { dextMarkdown } from "../src/shared/lib/markdown.js";
 
 describe("output Markdown links", () => {
   it("turns workspace-relative Markdown links into editor references", () => {
@@ -23,7 +24,15 @@ describe("output Markdown links", () => {
     expect(outputLinkReference("../outside.py")).toBeUndefined();
   });
 
-  it("lets the host validate standard file URLs against the workspace", () => {
+  it("decodes Windows separators and spaces from a rendered absolute link", () => {
+    const path = String.raw`C:\Users\TU\design notes.md:42`;
+    const html = dextMarkdown().render(`[notes](<${path}>)`);
+    const href = html.match(/href="([^"]+)"/)?.[1] ?? "";
+
+    expect(outputLinkReference(href)).toBe(path);
+  });
+
+  it("passes standard file URLs through to the host", () => {
     expect(outputLinkReference("file:///C:/workspace/ConfigRule.py"))
       .toBe("file:///C:/workspace/ConfigRule.py");
   });

@@ -596,7 +596,7 @@ describe("sidebar panel layout", () => {
 
   it("opens workspace Markdown links from output in the editor", async () => {
     const main = await source("src/webview/main.ts");
-    const outputLinks = await source("src/features/workspace/browser/outputLink.ts");
+    const outputLinks = await source("src/features/workspace/domain/outputLink.ts");
     expect(main).toMatch(/function openOutputLink[\s\S]*?closest<HTMLAnchorElement>\("a\[href\]"\)[\s\S]*?postFileReference\(reference, browser\.activeId, turnId\)/);
     expect(main).toContain('elements.result.addEventListener("click", openOutputLink);');
     expect(main).toContain('type: "openExternalLink", url: externalUrl');

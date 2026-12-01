@@ -37,7 +37,7 @@ build entry string, a comment, or a restored file.
 | `src/webview/apiPanel.ts` | `src/features/resources/presentation/apiPanel.ts` |
 | `src/webview/fileSearchClient.ts` | `src/features/workspace/browser/fileSearchClient.ts` |
 | `src/webview/globalResourcesPanel.ts` | `src/features/resources/presentation/globalResourcesPanel.ts` |
-| `src/webview/outputLink.ts` | `src/features/workspace/browser/outputLink.ts` |
+| `src/webview/outputLink.ts` | `src/features/workspace/domain/outputLink.ts` |
 
 Consumers were updated in the same commit as each deletion. The important split is by
 symbol, not by filename:

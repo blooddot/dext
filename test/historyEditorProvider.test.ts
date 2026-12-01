@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   execute: vi.fn(),
   update: vi.fn(),
   post: vi.fn(),
+  openReference: vi.fn(async () => {}),
   html: ""
 }));
 vi.mock("vscode", () => ({
@@ -51,11 +52,41 @@ beforeEach(async () => {
   const memory = new MemoryState() as unknown as VSCode.Memento;
   history = new DextHistoryStore(new MemoryHistoryBackend());
   await history.addSuccess("question", [], { kind: "workflow", executions: [] }, "session-1", "ask", "turn-1");
-  panel = new DextHistoryPanel({} as VSCode.Uri, history, new DextConversationPreferences(memory), {} as DextStorage);
+  panel = new DextHistoryPanel({} as VSCode.Uri, history, new DextConversationPreferences(memory), {} as DextStorage, undefined, state.openReference);
   await panel.showInActiveEditor();
 });
 
 describe("History turn action routing", () => {
+  it.each([
+    ["C:/outside/design%20notes.md:14", "C:/outside/design notes.md:14"],
+    ["./docs/workflow.md", "docs/workflow.md"]
+  ])("opens the saved output link %s with its originating turn", (href, reference) => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const turn = { dataset: { sessionId: "session-1", turnId: "turn-1" } };
+    class OutputLink {
+      closest(selector: string) {
+        if (selector === ".history-record-body a[href]") return this;
+        return selector === ".history-record[data-session-id][data-turn-id]" ? turn : null;
+      }
+      getAttribute() { return href; }
+    }
+    const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(state.html)![1]!;
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage: state.receive }), Element: OutputLink,
+      document: {
+        querySelector: () => null,
+        addEventListener: (type: string, callback: (event: unknown) => void) => listeners.set(type, callback)
+      },
+      window: { addEventListener: vi.fn() }
+    });
+
+    const event = { target: new OutputLink(), preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    listeners.get("click")!(event);
+
+    expect(state.openReference).toHaveBeenCalledExactlyOnceWith(reference, "session-1", "turn-1");
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+
   it("reveals the selected file in a stable diff tab and keeps selection on older hosts", async () => {
     const source = { path: "/saved turn" } as VSCode.Uri;
     const first = { path: "tracked.txt", before: {} as VSCode.Uri, after: {} as VSCode.Uri };
