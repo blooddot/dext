@@ -1,16 +1,18 @@
 import { agent, type AgentResult } from "dext";
 import { reviewState } from "./review.ts";
-import { findingList, FIX_DECISIONS, FIX_PATHS, readDecisions, readFixPaths, type ReviewFinding } from "./reviewFindings.ts";
+import { findingList, FIX_DECISIONS, FIX_PATHS, readDecisions, readFixPaths, relatedVerificationChecks, type ReviewFinding } from "./reviewFindings.ts";
 
 const FINDING_ID = /^R-[0-9a-f]{12}$/u;
 
-function composeFindingsTask(findings: readonly ReviewFinding[]): string {
+function composeFindingsTask(targets: readonly ReviewFinding[], findings: readonly ReviewFinding[]): string {
   return [
-    "只修复下面列出的问题。先确认根因，按需修改相关代码和测试。不得扩大成一次新的工作区审查。",
-    findingList(findings),
+    "把下面列出的问题作为一批处理。先核对复现条件、共享根因和受影响的调用路径，再一起修改相关代码和测试。",
+    "提交修复结果前，针对最终差异核对受影响的行为约定和已有测试，验证原问题及修复触及的边界分支。区分会影响结果的输入、状态和平台差异。发现本批改动破坏现有行为时，在同一次修复中纠正并重跑相关检查。",
+    findingList(targets),
+    relatedVerificationChecks(targets, findings),
     `${FIX_PATHS}\n逐行列出你实际编辑的文件，格式为 - \`path\`，包括回归测试。没有改动时写（无）。`,
     `${FIX_DECISIONS}\n每个 ID 恰好一行，格式为 - \`ID\` | \`fixed\` | 验证命令与通过结果，或 - \`ID\` | \`open\` | 未修复的原因。确认问题已不存在且验证通过也可报 fixed。未通过验证、无法验证或需要修改 spec 时保留 open。逐条记录后的说明和表格放在单独的「### 修复摘要」小节。`
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 }
 
 function stopFix(text: string): AgentResult {
@@ -68,7 +70,7 @@ export async function fix(input: string | readonly string[] = ""): Promise<Agent
     }
   }
 
-  const task = managed ? composeFindingsTask(targets) : text;
+  const task = managed ? composeFindingsTask(targets, current?.findings ?? []) : text;
   let report = "";
   try {
     const result = await runFix(task);

@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { agent, skill, terminal, type SkillResult } from "dext";
 import {
   readDecisions, readDeferredFindings, readLegacyFindings, readNewFindings, readSavedFindings, REVIEW_DECISIONS,
-  reviewFindingInstructions, type ReviewFinding
+  relatedVerificationChecks, reviewFindingInstructions, type ReviewFinding
 } from "./reviewFindings.ts";
 import { cleanFile, hasRepairAnchor, readRepairDeltas, repairHunks, REPAIR_FILE_LIMIT, type RepairDelta } from "./reviewRepair.ts";
 
@@ -585,7 +585,7 @@ const COVERAGE_ASK = [
   "报告末尾固定写「### 本轮未审文件」小节：全部审完写 `（无）`；有跳过就逐行写 `- <path> — 原因`（路径用反引号包住）。"
 ].join("\n");
 
-function composeWorkspaceInput(current: Snapshot, plan: WorkspacePlan, round: number, targets: readonly ReviewFinding[]): string {
+function composeWorkspaceInput(current: Snapshot, plan: WorkspacePlan, round: number, targets: readonly ReviewFinding[], prior: readonly ReviewFinding[]): string {
   const verification = plan.verification;
   const repairDiff = verification?.repairs.map(({ path, hunks, coversPath }) =>
     `文件 ${path}（${coversPath === true ? "以上次已审版本为起点" : "还需核对当前 Git 差异"}）\n${hunks}`).join("\n\n");
@@ -599,6 +599,7 @@ function composeWorkspaceInput(current: Snapshot, plan: WorkspacePlan, round: nu
     verification ? "逐条验收列出的 ID。标为「以上次已审版本为起点」的文件，以实际修复差异为本轮覆盖依据，按需读取调用路径和测试，已覆盖的原始差异直接沿用。其余复核文件核对当前 Git 差异，工作区干净时读取现状。范围内未核对的文件列入「本轮未审文件」，无关缺陷写入「另行审查」。候选调用点按需查证。" : "",
     verification?.callers.length ? `## 候选调用点（按需）\n${verification.callers.map((path) => `- ${path}`).join("\n")}` : "",
     verification ? `## 实际修复差异\n${repairDiff || "本轮没有保存修复前后的差异。按复核文件清单核对当前 Git 差异或文件现状。"}` : "",
+    verification ? relatedVerificationChecks(targets, prior) : "",
     reviewFindingInstructions(targets, Boolean(verification)),
     COVERAGE_ASK
   ].filter(Boolean).join("\n\n");
@@ -761,7 +762,7 @@ async function reviewWorkspace(full: boolean): Promise<SkillResult> {
   const targets = prior.filter(({ id, path, status }) => plan.verification
     ? plan.verification.ids.has(id) : scope.has(path) && (status === "open" || status === "pending"));
   console.log(`git.review：${describePlan(plan, round, current)}`);
-  const input = composeWorkspaceInput(current, plan, round, targets);
+  const input = composeWorkspaceInput(current, plan, round, targets, prior);
   const result = await runWorkspaceReview(input);
   const status = await saveRound(current, previous, plan, round, result.text, prior, targets);
   console.log(status);

@@ -129,9 +129,31 @@ export function findingList(findings: readonly ReviewFinding[]): string {
   return findings.map((item) => `- \`${item.id}\` \`${item.location}\` [${item.status}, ${item.severity}/${item.category}] ${item.title}\n  ${item.detail}${item.evidence ? `\n  上次验证：${item.evidence}` : ""}`).join("\n");
 }
 
+export function relatedVerificationChecks(targets: readonly ReviewFinding[], findings: readonly ReviewFinding[]): string {
+  const byId = new Map(findings.map((item) => [item.id, item]));
+  const seen = new Set(targets.map(({ id }) => id));
+  const queue = [...targets];
+  const related: ReviewFinding[] = [];
+  for (const item of queue) {
+    // Verified regressions already store their parent IDs in the evidence text.
+    if (!item.explicitFix) continue;
+    for (const id of item.detail.matchAll(/\bR-[0-9a-f]{12}\b/gu)) {
+      const parent = byId.get(id[0]);
+      if (!parent || seen.has(parent.id)) continue;
+      seen.add(parent.id);
+      queue.push(parent);
+      if (parent.status === "resolved") related.push(parent);
+    }
+  }
+  if (!related.length) return "";
+  return ["## 需保持通过的既有回归检查",
+    "这些问题已经关闭。用各自的触发条件和验证证据检查本批最终差异，确保同一调用链上的既有行为继续通过。逐条结论仍按本轮目标 ID 填写。",
+    findingList(related)].join("\n\n");
+}
+
 export function reviewFindingInstructions(targets: readonly ReviewFinding[], verification = false): string {
   const newFindings = verification
-    ? "只列修复差异直接引入的可复现回归。path:line 必须落在已记录的修复差异中，证据要说明关联的问题 ID、变更和触发条件。缺乏对应差异时写（无），其他观察放在「另行审查」中。"
+    ? "只列修复差异直接引入的可复现回归。path:line 指向引入回归的修复行，证据需给出关联的问题 ID、触发条件和同一条件下修复前后的结果。其余独立观察放在「另行审查」中。没有确认的新回归时写（无）。"
     : "只列本轮范围内有具体证据的新问题。真实的功能、崩溃和逻辑缺陷用 bug 类别。";
   return [
     `${TITLE}\n${newFindings} 每条独占一行，格式为 - \`path:123\` | \`medium\` | \`bug\` | 标题 | 影响、触发条件与证据。没有新问题时只写 ${NONE}。`,
