@@ -1028,12 +1028,12 @@
     "typecheck": "tsc --noEmit",
     "check:ui": "node scripts/checkComposerLayoutUi.mjs && node scripts/checkStreamJumpUi.mjs && node scripts/checkConversationScrollUi.mjs && node scripts/checkQuestionVisibilityUi.mjs && node scripts/checkEditorTabsUi.mjs && node scripts/checkImageAnnotatorUi.mjs",
     "check:ui:conversations": "node scripts/checkConversationTabsUi.mjs && node scripts/checkConversationScrollUi.mjs && node scripts/checkStreamJumpUi.mjs && node scripts/checkQuestionVisibilityUi.mjs && node scripts/checkStructuredOutputUi.mjs && node scripts/checkInteractionUi.mjs && node scripts/checkPatchApplicationUi.mjs",
-    "check:source": "node scripts/checkModuleBoundaries.mjs && npm run lint && npm run typecheck",
-    "check:build": "npm run build && npm run generate:dext-types -- --check && node scripts/generateApiReference.mjs --check && npm run test:build-assets",
+    "check:source": "node scripts/checkPrepublish.mjs --source",
+    "check:build": "node scripts/checkPrepublish.mjs --build",
     "check": "npm run check:source && npm test && npm run check:build",
     "check:workspace-types": "node scripts/generateDextTypes.mjs --workspace . --check",
     "package": "node -e \"require('node:fs').mkdirSync('release', { recursive: true })\" && vsce package --out release/",
-    "vscode:prepublish": "npm run check:source && npm run test:package && npm run check:build"
+    "vscode:prepublish": "node scripts/checkPrepublish.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
