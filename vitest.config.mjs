@@ -24,6 +24,11 @@ class PackageSequencer extends BaseSequencer {
 export default defineConfig(({ mode }) => ({
   test: {
     environment: "node",
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,mjs}"],
+      reporter: ["text-summary", "html"]
+    },
     tags: [
       { name: "worktree-integration", description: "Worktree scenarios that exercise real Git repositories" },
       { name: "worktree-smoke", description: "Worktree integration scenario run during packaging" }
