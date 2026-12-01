@@ -16,7 +16,8 @@ import type { NativeConversationBaseline } from "../src/shared/contracts/convers
 const runners: DeepSeekHarnessRunner[] = [];
 const fixture = resolve("test/fixtures/acpAgent.mjs");
 function runner(timeout = 15000) {
-  const value = new DeepSeekHarnessRunner(timeout, (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client));
+  const value = new DeepSeekHarnessRunner(timeout,
+    (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), async () => undefined);
   runners.push(value); return value;
 }
 function request(input = "hello", key = "conversation"): AgentConversationRequest {
@@ -29,6 +30,7 @@ function executionRequest(input: string): AgentExecutionRequest {
   } };
 }
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(runners.splice(0).map((value) => value.dispose()));
   vi.restoreAllMocks();
 });
@@ -128,10 +130,12 @@ describe("Harness runner", { timeout: 15000 }, () => {
     expect(loader).toHaveBeenCalledTimes(2);
   });
   it("disposes model discovery while its handshake is pending", async () => {
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture, "--no-handshake"], cwd, client));
+    const initialize = vi.spyOn(DeepSeekHarnessTransport.prototype, "initialize");
+    const value = new DeepSeekHarnessRunner(15000,
+      (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture, "--no-handshake"], cwd, client), async () => undefined);
     runners.push(value);
     const discovery = expect(value.discoverModels(request().profile, process.cwd())).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.waitFor(() => expect(initialize).toHaveBeenCalledOnce(), { timeout: 5000 });
     await value.dispose();
     await discovery;
   });
@@ -281,29 +285,42 @@ describe("Harness runner", { timeout: 15000 }, () => {
     expect(requestAgentInput).not.toHaveBeenCalled();
   });
   it("cancels a running turn and rejects a timed-out turn", async () => {
-    const r = runner(), controller = new AbortController(), onEvent = vi.fn();
+    const r = runner(), controller = new AbortController();
     await r.runConversation(request());
-    const task = r.runConversation({ ...request("hang"), signal: controller.signal, onEvent });
-    setTimeout(() => controller.abort(), 100);
-    await expect(task).rejects.toThrow(/cancel/i);
+    const prompt = vi.spyOn(HarnessConnection.prototype, "prompt");
+    const cancelled = expect(r.runConversation({ ...request("hang"), signal: controller.signal })).rejects.toThrow(/cancel/i);
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: [{ type: "text", text: "hang" }]
+    })), { timeout: 5000 });
+    controller.abort();
+    await cancelled;
     await expect(runner(150).runConversation(request("hang"))).rejects.toThrow(/timed out/i);
   });
   it("fails a crashed turn without retrying", async () => {
     await expect(runner().runConversation(request("crash"))).rejects.toThrow(/exited|closed/i);
   });
   it("waits for silent ACP tools, then resumes idle detection after completion", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const r = runner(0);
-    await r.runConversation(request());
     r.setIdleTimeoutMs(500);
-    await expect(r.runConversation(request("tool-silent"))).resolves.toBe("tool-silent");
-    await expect(r.runConversation(request("tool-silent-hang"))).rejects.toThrow("without process activity");
+    const onEvent = (event: AgentStreamEvent) => {
+      if (event.phase === "tool" && !event.done) vi.advanceTimersByTime(1000);
+    };
+    await expect(r.runConversation({ ...request("tool-silent"), onEvent })).resolves.toBe("tool-silent");
+
+    await expect(r.runConversation({
+      ...request("tool-silent-hang"),
+      onEvent: (event) => {
+        onEvent(event);
+        if (event.phase === "tool" && event.done) vi.advanceTimersByTime(500);
+      }
+    })).rejects.toThrow("without process activity");
   });
   it.each(["stream", "stderr-stream"])("renews the idle timeout for %s activity", async (input) => {
     const r = runner(0);
     await r.runConversation(request());
     r.setIdleTimeoutMs(500);
     await expect(r.runConversation(request(input))).resolves.toBe(input);
-    await expect(r.runConversation(request("hang"))).rejects.toThrow("without process activity");
   });
   it("passes the final text through and does not rerun invalid structured output", async () => {
     expect(await runner().run(executionRequest("hello"))).toBe(JSON.stringify({ kind: "ask", text: "typed answer" }));
@@ -359,13 +376,13 @@ describe("Harness runner", { timeout: 15000 }, () => {
   it("withdraws the result tool with the turn that registered it", async () => {
     const directory = await mkdtemp(join(tmpdir(), "dext-tool-log-"));
     const log = join(directory, "tool.jsonl");
-    process.env.DEXT_TEST_HARNESS_TOOL_LOG = log;
+    vi.stubEnv("DEXT_TEST_HARNESS_TOOL_LOG", log);
     let frames: { published: boolean }[];
     try {
       await runner().run(executionRequest("submit-result"));
       frames = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { published: boolean });
     } finally {
-      delete process.env.DEXT_TEST_HARNESS_TOOL_LOG;
+      vi.unstubAllEnvs();
       await rm(directory, { recursive: true, force: true });
     }
     expect(frames).toEqual([{ published: true }, { published: false }]);

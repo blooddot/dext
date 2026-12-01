@@ -11,9 +11,11 @@ import { decodePiSession, encodePiSession } from "../src/features/agents/domain/
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
+import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 
 const roots: string[] = [], runners: PiAgentRunner[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await Promise.all(runners.splice(0).map((runner) => runner.dispose()));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
@@ -140,11 +142,19 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     expect(events.filter((event) => event.usage).at(-1)?.usage).toMatchObject({ totalTokens: 10, contextTokens: 15 });
   });
   it("pauses idle time for a silent tool and clears queues when cancelled", async () => {
-    const h = await setup(), controller = new AbortController(); h.runner.setIdleTimeoutMs(50);
-    const waiting = h.runner.runConversation(h.request("fixture:tool-hang", { signal: controller.signal }));
-    const outcome = waiting.catch((error: unknown) => error);
-    await vi.waitFor(async () => expect((await h.log()).some((entry) => entry.command === "prompt")).toBe(true), { timeout: 10000 });
-    await new Promise((done) => setTimeout(done, 100)); controller.abort(); expect(await outcome).toBeInstanceOf(Error);
+    const h = await setup(), controller = new AbortController();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    h.runner.setIdleTimeoutMs(50);
+    const waiting = h.runner.runConversation(h.request("fixture:tool-hang", {
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.phase !== "tool" || event.done) return;
+        vi.advanceTimersByTime(100);
+        controller.abort();
+      }
+    }));
+    await expect(waiting).rejects.toBeInstanceOf(ExecutionCancelledError);
+    vi.useRealTimers();
     const commands = (await h.log()).map((entry) => entry.command);
     expect(commands.indexOf("clear_queue")).toBeLessThan(commands.indexOf("abort"));
     expect(await h.runner.runConversation(h.request("after stop"))).toBe("after stop");

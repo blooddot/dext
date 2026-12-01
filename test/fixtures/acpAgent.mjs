@@ -116,7 +116,6 @@ lines.on("line", async (line) => {
       ] });
       update(p.sessionId, { sessionUpdate: "agent_message_chunk", messageId: "progress", content: { type: "text", text: "Inspecting" } });
       update(p.sessionId, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Inspect workspace", kind: "read", status: "in_progress" });
-      if (text.startsWith("tool-silent")) await new Promise((resolve) => setTimeout(resolve, 900));
       let answer = text;
       if (text === "permission") {
         const id = randomUUID();
