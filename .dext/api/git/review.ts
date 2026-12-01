@@ -587,7 +587,8 @@ const COVERAGE_ASK = [
 
 function composeWorkspaceInput(current: Snapshot, plan: WorkspacePlan, round: number, targets: readonly ReviewFinding[]): string {
   const verification = plan.verification;
-  const repairDiff = verification?.repairs.map(({ path, hunks }) => `文件 ${path}\n${hunks}`).join("\n\n");
+  const repairDiff = verification?.repairs.map(({ path, hunks, coversPath }) =>
+    `文件 ${path}（${coversPath === true ? "以上次已审版本为起点" : "还需核对当前 Git 差异"}）\n${hunks}`).join("\n\n");
   return [
     "审查当前 Git 工作区变更。以下是 Dext 宿主指定的审查范围和报告格式。",
     ...READ_ONLY,
@@ -595,9 +596,9 @@ function composeWorkspaceInput(current: Snapshot, plan: WorkspacePlan, round: nu
     "审查范围以宿主的文件清单为准。候选调用点不计入覆盖，排除 `.dext/state/`。",
     `## 审查文件（${plan.review.length}）\n${bullets(plan.review, current)}`,
     `## ${verification ? "工作区没有改动的复核文件" : "调用点及定点复核文件"}（${plan.deps.length}）\n${bullets(plan.deps, current)}`,
-    verification ? "逐条验收列出的 ID，并核对复核清单中各文件的当前差异。范围内未核对的文件列入「本轮未审文件」。与本批改动及修复无关的具体缺陷写入「另行审查」。哪怕当前没有 Git diff，也按现状复核。候选调用点供按需查证，无需逐一阅读，也不计入覆盖。" : "",
+    verification ? "逐条验收列出的 ID。标为「以上次已审版本为起点」的文件，以实际修复差异为本轮覆盖依据，按需读取调用路径和测试，已覆盖的原始差异直接沿用。其余复核文件核对当前 Git 差异，工作区干净时读取现状。范围内未核对的文件列入「本轮未审文件」，无关缺陷写入「另行审查」。候选调用点按需查证。" : "",
     verification?.callers.length ? `## 候选调用点（按需）\n${verification.callers.map((path) => `- ${path}`).join("\n")}` : "",
-    verification ? `## 实际修复差异\n${repairDiff || "本轮缺少可对照的前后差异，仅复核既有问题。"}` : "",
+    verification ? `## 实际修复差异\n${repairDiff || "本轮没有保存修复前后的差异。按复核文件清单核对当前 Git 差异或文件现状。"}` : "",
     reviewFindingInstructions(targets, Boolean(verification)),
     COVERAGE_ASK
   ].filter(Boolean).join("\n\n");
@@ -801,7 +802,16 @@ export const reviewState = {
       const hunks = await repairHunks(await capturedFile(before, path), await capturedFile(after, path)).catch(() => "");
       const size = Buffer.byteLength(hunks);
       if (size > 0 && size <= remaining) {
-        repairs.push({ path, after: fileStamp(after, path), hunks });
+        const original = before.files[path];
+        const updated = after.files[path];
+        // A text patch alone cannot cover unreviewed input or Git metadata changes.
+        const alreadyReviewed = baseline.coverageKnown && baseline.findings !== undefined && baseline.followUp !== null
+          && !baseline.skipped.includes(path) && !baseline.followUp.includes(path)
+          && fileStamp(before, path) === fileStamp(baseline, path);
+        const coversPath = alreadyReviewed && original && updated && !original.status.includes("??")
+          && original.status === updated.status && original.index === updated.index && original.worktreeMode === updated.worktreeMode
+          && !original.hash.startsWith("link:") && !updated.hash.startsWith("link:");
+        repairs.push({ path, after: fileStamp(after, path), hunks, ...(coversPath ? { coversPath: true } : {}) });
         remaining -= size;
       }
     }

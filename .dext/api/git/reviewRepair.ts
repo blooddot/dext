@@ -12,6 +12,7 @@ export interface RepairDelta {
   path: string;
   after: string;
   hunks: string;
+  coversPath?: true;
 }
 
 // An absent path in the initial dirty-file snapshot has its HEAD contents.
