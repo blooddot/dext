@@ -59,7 +59,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   ]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#skills-menu > button')].map(row=>[
     row.getAttribute('role'),row.dataset.level,row.querySelector('small')?.textContent??null
-  ])`), [['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/ponytail-review'],['menuitemcheckbox','1',null]]);
+  ])`), [['menuitemradio',null,null],['menuitemradio',null,null],['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/ponytail-review'],['menuitemcheckbox','1',null]]);
   await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').focus()`);
   await key("ArrowDown", 40);
   assert.equal(await evaluate(`document.activeElement?.textContent`), "Ponytail/ponytail-review", 'roving focus reaches a skill row');
@@ -78,7 +78,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     host({type:'state',state:routedSkillsState});document.getElementById('skills-control').click();`);
   assert.match(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').textContent`), /Codex version/);
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), true);
-  assert.equal(await evaluate(`document.activeElement.dataset.value`), "pack:ponytail", "skills initially focus the first enabled row");
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "loading:on-demand", "skills initially focus the first enabled row");
   await key("End", 35);
   assert.equal(await evaluate(`document.activeElement.dataset.value`), "skill:ponytail", "End skips the disabled skill");
   await evaluate(`routedSkillsState.agentSelection={...routedSkillsState.agentSelection,profileId:'claude'};
@@ -164,7 +164,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   ]};host({type:'state',state:menuState});document.getElementById('skills-control').click();`);
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-menu-empty').textContent.startsWith('No skills are installed')`), true);
   // Empty notes are not keyboard options. Close this menu through the trigger.
-  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button').length`), 0);
+  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemcheckbox"]').length`), 0);
+  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemradio"]').length`), 2);
   await evaluate(`document.getElementById('skills-control').click();document.getElementById('model-control').click();`);
   await settle();
   assert.equal(await evaluate(`document.activeElement.matches('#model-menu > button.composer-menu-category')`), true);
