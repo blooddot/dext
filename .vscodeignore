@@ -21,6 +21,7 @@ dist/api-reference.json
 # Keep media/styles.css for History, including pages open during an update.
 node_modules/**
 .npm-cache/**
+.tmp/**
 .tmp-tb/**
 .tmp-*/**
 # Also exclude top-level scratch files (logs, archives), not only `.tmp-*` directories.
