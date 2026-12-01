@@ -149,8 +149,9 @@ async function gitPaths(cwd: string, ...queries: readonly string[][]): Promise<s
   return Promise.all(queries.map((query) => gitPath(cwd, ...query)));
 }
 
-async function identityAt(cwd: string): Promise<GitWorktreeIdentity> {
-  const paths = await gitPaths(cwd, ["--show-toplevel"], ["--git-common-dir"], ["--git-dir"]);
+const identityQueries = [["--show-toplevel"], ["--git-common-dir"], ["--git-dir"]];
+
+async function identityFromPaths(paths: readonly string[]): Promise<GitWorktreeIdentity> {
   const [root, commonDir, gitDir] = await Promise.all([directory(paths[0]!), directory(paths[1]!), directory(paths[2]!)]);
   return {
     root: root.path, commonDir: commonDir.path, gitDir: gitDir.path,
@@ -158,16 +159,23 @@ async function identityAt(cwd: string): Promise<GitWorktreeIdentity> {
   };
 }
 
+async function identityAt(cwd: string): Promise<GitWorktreeIdentity> {
+  return identityFromPaths(await gitPaths(cwd, ...identityQueries));
+}
+
 /** Discover registrations from the host's known workspace, including stale entries. */
 export async function listGitWorktrees(cwd: string): Promise<GitWorktreeRegistration[]> {
   return registrations(cwd);
 }
 
-/** Resolve a candidate only through the known repository's registrations. */
-export async function identifyGitWorktree(cwd: string, candidate?: string): Promise<GitWorktreeIdentity> {
-  const known = await identityAt(cwd);
-  const root = (await directory(candidate ?? known.root)).path;
-  const registration = (await registrations(known.root)).find((item) => samePath(item.root, root));
+async function locateGitWorktree(known: GitWorktreeIdentity, candidate?: string): Promise<{
+  identity: GitWorktreeIdentity;
+  registration: GitWorktreeRegistration;
+  list: GitWorktreeRegistration[];
+}> {
+  const root = candidate === undefined ? known.root : (await directory(candidate)).path;
+  const list = await registrations(known.root);
+  const registration = list.find((item) => samePath(item.root, root));
   if (!registration || registration.bare || registration.prunable !== undefined) {
     throw new Error(`Git worktree "${root}" is not registered as an available working directory in this repository.`);
   }
@@ -181,18 +189,28 @@ export async function identifyGitWorktree(cwd: string, candidate?: string): Prom
       throw new Error(`Git worktree "${root}" does not match its Git registration.`);
     }
   }
-  return actual;
+  return { identity: actual, registration, list };
 }
 
-export async function revalidateGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeIdentity> {
-  const actual = await identifyGitWorktree(expected.root);
+/** Resolve a candidate only through the known repository's registrations. */
+export async function identifyGitWorktree(cwd: string, candidate?: string): Promise<GitWorktreeIdentity> {
+  return (await locateGitWorktree(await identityAt(cwd), candidate)).identity;
+}
+
+async function locateExpectedWorktree(expected: GitWorktreeIdentity, known?: GitWorktreeIdentity) {
+  const located = await locateGitWorktree(known ?? await identityAt(expected.root));
+  const actual = located.identity;
   if (!samePath(expected.root, actual.root) || !samePath(expected.gitDir, actual.gitDir)
     || !samePath(expected.commonDir, actual.commonDir)
     || (expected.rootFileId && expected.rootFileId !== actual.rootFileId)
     || (expected.gitDirFileId && expected.gitDirFileId !== actual.gitDirFileId)) {
     throw new Error(`Git worktree "${expected.root}" has moved or been replaced.`);
   }
-  return actual;
+  return located;
+}
+
+export async function revalidateGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeIdentity> {
+  return (await locateExpectedWorktree(expected)).identity;
 }
 
 /** Resolve ordinary working files while keeping Git administration paths private. */
@@ -250,20 +268,16 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 export async function readGitWorktree(expected: GitWorktreeIdentity): Promise<GitWorktreeState> {
-  const identity = await revalidateGitWorktree(expected);
+  const paths = await gitPaths(expected.root, ...identityQueries,
+    ["--git-path", "index"], ...operationMarkers.map(([marker]) => ["--git-path", marker]));
+  const { identity, registration } = await locateExpectedWorktree(expected, await identityFromPaths(paths));
   const { root } = identity;
-  const [list, status, paths] = await Promise.all([
-    registrations(root),
+  const [, , , indexPath, ...markers] = paths;
+  const [status, operations] = await Promise.all([
     runWorktreeGit(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"]),
-    gitPaths(root, ["--git-path", "index"], ...operationMarkers.map(([marker]) => ["--git-path", marker]))
+    Promise.all(operationMarkers.map(async ([, operation], index) =>
+      await pathExists(markers[index]!) ? [operation] : []))
   ]);
-  const [indexPath, ...markers] = paths;
-  const operations = await Promise.all(operationMarkers.map(async ([, operation], index) =>
-    await pathExists(markers[index]!) ? [operation] : []));
-  const registration = list.find((item) => samePath(root, item.root));
-  if (!registration || registration.bare || registration.prunable !== undefined) {
-    throw new Error(`Git worktree "${root}" is no longer available.`);
-  }
   return { identity, registration, changes: parseChanges(status), indexPath: indexPath!, operations: operations.flat() };
 }
 
@@ -354,10 +368,7 @@ export async function createGitWorktree(
   authorize: () => void
 ): Promise<GitWorktreeOrigin> {
   return withGitWorktreeWrite(source, async () => {
-    const { root } = await revalidateGitWorktree(source);
-    const list = await registrations(root);
-    const current = list.find((item) => samePath(root, item.root));
-    if (!current) throw new Error("The source worktree is no longer registered.");
+    const { identity: { root }, registration: current, list } = await locateExpectedWorktree(source);
     const branchRef = await localBranchRef(root, request.branch);
     const branch = branchRef.slice("refs/heads/".length);
     const destination = await creationDirectory(request.directory, source);
@@ -371,9 +382,8 @@ export async function createGitWorktree(
       "rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`
     ]));
     const inspect = async (): Promise<GitWorktreeOrigin> => {
-      const identity = await identifyGitWorktree(root, destination);
-      const actual = (await registrations(root)).find((item) => samePath(item.root, identity.root));
-      if (actual?.branchRef !== branchRef || actual.head !== sourceHead) {
+      const { identity, registration } = await locateGitWorktree(await identityAt(root), destination);
+      if (registration.branchRef !== branchRef || registration.head !== sourceHead) {
         throw new Error("The worktree does not match the requested branch and starting commit.");
       }
       return { identity, branchRef, sourceHead, sourceBranchRef };
