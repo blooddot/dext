@@ -47,8 +47,8 @@ describe("Dext history rendering", () => {
     expect(display).toContain('title="Copy" disabled');
     expect(display).not.toMatch(/<a\b|href=|data-copy=|file:\/\/|example\.com/);
     expect(html.match(/data-script-view/g)).toHaveLength(2);
-    expect(html.match(/class="output-turn-change-link"/g)).toHaveLength(1);
-    const body = html.slice(html.indexOf('class="turn-output-body"'));
+    const body = html.slice(html.indexOf('class="turn-output-body"'), html.indexOf('<table class="output-turn-changes"'));
+    expect(body.match(/class="output-turn-change-link"/g)).toHaveLength(1);
     expect(body.indexOf("Display #1")).toBeLessThan(body.indexOf("Between displays"));
     expect(body.indexOf("Between displays")).toBeLessThan(body.indexOf("Display #2"));
     expect(historyTurnMarkdown(record)).toContain("Display #1 remote name local name src/view.ts");
@@ -236,20 +236,27 @@ describe("Dext history rendering", () => {
     ]);
   });
 
-  it("lists each changed file with the turn's own reason, closable to its diff", () => {
+  it("renders a file link and a dedicated Diff button for each changed file", () => {
     const turn: DextHistoryRecord = {
       id: "turn-2", createdAt: 2, input: "fix docs", output: "answer", changedFiles: ["docs/workflows.md", "src/a.ts"],
       process: [{ phase: "message", text: "Updated docs/workflows.md and the helper." }]
     };
     const html = renderHistoryRecord(turn, "session-1");
-    const rows = [...html.matchAll(/<tr class="output-turn-change"[^>]*data-turn-path="([^"]+)"[^>]*><td class="output-turn-change-path"><i class="codicon codicon-diff"><\/i><code>([^<]+)<\/code><\/td><td class="output-turn-change-reason">([^<]+)<\/td>/g)];
-    expect(rows.map(([, path, label, reason]) => [path, label, reason])).toEqual([
-      ["docs/workflows.md", "docs/workflows.md", "Updated docs/workflows.md and the helper."],
-      ["src/a.ts", "src/a.ts", "no stated reason"]
-    ]);
+    const rows = [...html.matchAll(/<tr class="output-turn-change">([\s\S]*?)<\/tr>/g)].map((match) => match[1]);
+    const expectedRows = [
+      ["docs/workflows.md", "Updated docs/workflows.md and the helper."],
+      ["src/a.ts", "no stated reason"]
+    ];
+    expect(rows).toHaveLength(expectedRows.length);
+    expectedRows.forEach(([path, reason], index) => {
+      expect(rows[index]).toContain(`<a class="output-turn-change-link" href="#" data-open-file-reference="${path}" title="${path} — ${reason}">${path}</a>`);
+      expect(rows[index]).toContain(`<td class="output-turn-change-reason">${reason}</td>`);
+      expect(rows[index]).toMatch(/<td class="output-turn-change-diff"><button[^>]*data-history-command="dext.history.openTurnDiff"/);
+      expect(rows[index]).toContain(`data-session-id="session-1" data-turn-id="turn-2" data-turn-path="${path}"`);
+    });
     // The table closes the body, after the turn's timeline and output.
-    expect(html).toContain('<table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th></tr></thead><tbody>');
-    // Each row's second action offers its changed lines as an Input reference.
+    expect(html).toContain('<table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th><th>Diff</th><th aria-label="Add to Input"></th></tr></thead><tbody>');
+    // Each row offers its changed lines as an Input reference.
     expect(html).toContain('<td class="output-turn-change-actions"><button class="output-turn-change-add icon-button compact" type="button" title="Add this file\'s lines to Input"');
     expect(html).toContain('data-history-command="dext.history.addTurnChangeToDext"');
     expect(html.indexOf('class="output-turn-changes"')).toBeGreaterThan(html.indexOf('data-turn-section="process"'));
@@ -259,7 +266,7 @@ describe("Dext history rendering", () => {
     expect(historyTurnMarkdown(turn)).not.toContain("no stated reason");
   });
 
-  it("opens the diff from the answer's own inline path mentions", () => {
+  it("links unique inline path mentions to the file and preserves existing links", () => {
     const record: DextHistoryRecord = {
       id: "turn-3", createdAt: 3, input: "agent(input=\"fix\")", output: "", changedFiles: ["docs/workflows.md", "src/features/conversations/presentation/historyRender.ts"], process: [],
       response: {
@@ -267,17 +274,17 @@ describe("Dext history rendering", () => {
         executions: [{
           invocation: { kind: "invocation", method: "agent", source: "code", arguments: [] },
           method: { id: "agent", title: "Agent", kind: "command", source: "builtin" },
-          result: { kind: "agent", text: "Edited `docs/workflows.md`, `presentation/historyRender.ts` and `src/other.ts`." },
+          result: { kind: "agent", text: "Edited `docs/workflows.md`, `presentation/historyRender.ts` and `src/other.ts`.\n\nSee [`docs/workflows.md`](https://example.com/docs)." },
           durationMs: 1
         }]
       }
     };
     const html = renderHistoryRecord(record, "session-1");
-    expect(html).toContain('<a class="output-turn-change-link" href="#" data-history-command="dext.history.openTurnDiff" data-session-id="session-1" data-turn-id="turn-3" data-turn-path="docs/workflows.md" title="docs/workflows.md — Edited `docs/workflows.md`, `presentation/historyRender.ts` and `src/other.ts`."><code>docs/workflows.md</code></a>');
+    expect(html).toMatch(/data-open-file-reference="docs\/workflows.md"[^>]*><code>docs\/workflows.md<\/code><\/a>/);
     // A path the answer abbreviates to its tail still opens the file it changed.
-    expect(html).toContain('data-turn-path="src/features/conversations/presentation/historyRender.ts" title="src/features/conversations/presentation/historyRender.ts — Edited `docs/workflows.md`, `presentation/historyRender.ts` and `src/other.ts`."><code>presentation/historyRender.ts</code></a>');
-    // A path this turn did not change has no diff to open, so it stays plain.
+    expect(html).toMatch(/data-open-file-reference="src\/features\/conversations\/presentation\/historyRender.ts"[^>]*><code>presentation\/historyRender.ts<\/code><\/a>/);
     expect(html).toContain("<code>src/other.ts</code>");
+    expect(html).toMatch(/<a href="https:\/\/example.com\/docs"[^>]*><code>docs\/workflows.md<\/code><\/a>/);
   });
 
   it("renders an escaped custom turn title without renaming the parent or changing the copied input", () => {

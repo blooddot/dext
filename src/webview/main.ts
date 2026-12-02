@@ -435,7 +435,7 @@ const transcript = new TranscriptView({
     vscode.postMessage({ type: "togglePlanAcceptance", planPath, itemId, checked });
   }),
   createQuestions: (turnId, sessionId) => createTurnQuestions(turnId, sessionId),
-  openReference: (reference, turnId, sessionId) => openInputReference(reference, turnId, sessionId),
+  openFileReference: (reference, turnId, sessionId = browser.activeId) => postFileReference(reference, sessionId, turnId),
   colorizeSource: (pre) => colorizeSource(pre)
 });
 
@@ -589,9 +589,9 @@ registerSlashCommandProvider(() => ({
   selectedSkillIds: sidebarState?.agentSelection.skills ?? []
 }));
 
-function openInputReference(reference: ContextReferenceOccurrence, turnId?: string, sessionId = browser.activeId): void {
+function openInputReference(reference: ContextReferenceOccurrence): void {
   if (reference.kind === "file") {
-    postFileReference(reference.payload, sessionId, turnId);
+    postFileReference(reference.payload, browser.activeId);
   }
 }
 

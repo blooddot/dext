@@ -289,17 +289,9 @@ export class DextHistoryPanel implements vscode.Disposable {
     });
     document.addEventListener('keydown', (event) => {
       const input = event.target?.matches?.('[data-history-search]') ? event.target : null;
-      if (input) {
-        if (event.key !== 'Escape') return;
-        input.value = '';
-        filterSessions();
-        return;
-      }
-      // A changed-file row is a table row, so Enter/Space has to open it like a click.
-      const row = event.target?.matches?.('.output-turn-change[data-history-command]') ? event.target : null;
-      if (!row || (event.key !== 'Enter' && event.key !== ' ')) return;
-      event.preventDefault();
-      row.click();
+      if (!input || event.key !== 'Escape') return;
+      input.value = '';
+      filterSessions();
     });
     document.addEventListener('dext-appearance-change', () => {
       rerenderDiagrams(document.querySelector('.history-content'));
@@ -319,7 +311,7 @@ export class DextHistoryPanel implements vscode.Disposable {
         }, 900);
         return;
       }
-      const reference = target?.closest('button[data-open-file-reference]');
+      const reference = target?.closest('[data-open-file-reference]');
       if (reference) {
         event.preventDefault();
         event.stopPropagation();

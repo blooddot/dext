@@ -1055,15 +1055,13 @@ main {
   box-sizing: border-box;
 }
 
-/* One row per changed file: the path, then the turn's own reason for touching
-   it. History and the live conversation share these classes; the table box and
-   type come from .markdown-body, so it matches the answer's own tables. */
+/* History and the live conversation share the Markdown table style. */
 .output-turn-changes {
   margin: 8px 0 0;
 }
 
-.output-turn-change {
-  cursor: pointer;
+.output-turn-changes th {
+  white-space: nowrap;
 }
 
 /* Outranks .markdown-body's zebra rows, which would otherwise eat the hover. */
@@ -1071,16 +1069,10 @@ main {
   background: var(--vscode-list-hoverBackground);
 }
 
-.output-turn-change:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
-
-/* The row's second action, kept out of the way until the row is under the
-   pointer: the path stays the one thing to click. */
+.output-turn-change-diff,
 .output-turn-change-actions {
   width: 1%;
-  text-align: right;
+  text-align: center;
   white-space: nowrap;
 }
 
@@ -1093,33 +1085,14 @@ main {
   opacity: 1;
 }
 
-.output-turn-change .codicon {
-  margin-right: 6px;
-  font-size: 12px;
-}
-
-.output-turn-change-add .codicon {
-  margin-right: 0;
-}
-
-/* The path is the link: it opens that file's diff, so it reads as one. It wraps
-   like the answer's own tables instead of squeezing the reason column. */
 .output-turn-change-path {
   font-family: var(--vscode-editor-font-family, monospace);
 }
 
-.output-turn-change-path code {
-  color: var(--vscode-textLink-foreground);
-  background: none;
-  font: inherit;
+.output-turn-change-path .output-turn-change-link {
+  display: block;
 }
 
-.output-turn-change:hover .output-turn-change-path code {
-  color: var(--vscode-textLink-activeForeground);
-  text-decoration: underline;
-}
-
-/* The same path, mentioned in the answer's own prose. */
 .output-turn-change-link {
   color: var(--vscode-textLink-foreground);
   text-decoration: none;

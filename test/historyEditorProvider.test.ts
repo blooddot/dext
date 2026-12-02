@@ -284,27 +284,4 @@ describe("History turn action routing", () => {
     expect(rows[1]!.hits.hidden).toBe(true);
     expect(empty.hidden).toBe(true);
   });
-
-  it("opens a changed-file row from the keyboard", () => {
-    const listeners = new Map<string, (event: unknown) => void>();
-    const row = { matches: (selector: string) => selector === ".output-turn-change[data-history-command]", click: vi.fn() };
-    const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(state.html)![1]!;
-    runInNewContext(script, {
-      acquireVsCodeApi: () => ({ postMessage: () => undefined }),
-      document: {
-        addEventListener: (type: string, callback: (event: unknown) => void) => listeners.set(type, callback),
-        querySelector: () => null,
-        querySelectorAll: () => []
-      },
-      window: { addEventListener: () => undefined }
-    });
-    const event = { key: "Enter", target: row, preventDefault: vi.fn() };
-    listeners.get("keydown")!(event);
-    expect(event.preventDefault).toHaveBeenCalled();
-    expect(row.click).toHaveBeenCalledTimes(1);
-    listeners.get("keydown")!({ key: " ", target: row, preventDefault: vi.fn() });
-    expect(row.click).toHaveBeenCalledTimes(2);
-    listeners.get("keydown")!({ key: "a", target: row, preventDefault: vi.fn() });
-    expect(row.click).toHaveBeenCalledTimes(2);
-  });
 });

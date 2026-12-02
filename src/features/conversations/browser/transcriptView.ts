@@ -97,12 +97,12 @@ export interface TranscriptHost {
   copyTurn(sessionId: string, turnId: string): void;
   openSpill(sessionId: string, turnId: string): void;
   openTurnDiff(sessionId: string, turnId: string, path?: string): void;
-  /** The changed-file row's second action: its lines as an @ reference. */
+  /** Add a changed file's lines as an @ reference. */
   addTurnChangeToInput(sessionId: string, turnId: string, path: string): void;
   deleteTurn(sessionId: string, turnId: string): void;
   createTodos(): AgentTodoView;
   createQuestions(turnId: string, sessionId: string | undefined): AgentInputView;
-  openReference(reference: ContextReferenceOccurrence, turnId: string, sessionId?: string): void;
+  openFileReference(reference: string, turnId: string, sessionId?: string): void;
   /** Optional composer grammar highlighter, injected by the browser entry so this
    * module never imports the webview implementation. */
   colorizeSource?(element: HTMLElement): void;
@@ -342,7 +342,7 @@ export class TranscriptView {
       ...descriptor,
       modifierClass: "turn-prompt-reference",
       icon: reference.kind === "dir" ? "folder" : reference.kind === "symbol" ? "symbol-method" : "file",
-      ...(reference.kind === "file" ? { onOpen: () => this.host.openReference(reference, turnId, sessionId) } : {})
+      ...(reference.kind === "file" ? { onOpen: () => this.host.openFileReference(reference.payload, turnId, sessionId) } : {})
     });
   }
 
@@ -356,51 +356,41 @@ export class TranscriptView {
     table.className = "output-turn-changes";
     const head = this.host.document.createElement("thead");
     const row = this.host.document.createElement("tr");
-    for (const label of ["File", "Change"]) {
+    for (const label of ["File", "Change", "Diff"]) {
       const cell = this.host.document.createElement("th");
       cell.textContent = label;
       row.append(cell);
     }
+    const actions = this.host.document.createElement("th");
+    actions.setAttribute("aria-label", "Add to Input");
+    row.append(actions);
     head.append(row);
     table.append(head, this.host.document.createElement("tbody"));
     wrapper.append(table);
     return wrapper;
   }
 
-  /** One clickable row per changed file, plus the answer's own inline mentions of
-   * those files opening the same diff. */
+  /** Show the changes and link matching file mentions in the answer. */
   setChanges(turn: OutputTurnElements, sessionId: string | undefined, turnId: string, files: readonly TurnChange[]): void {
     turn.changes.hidden = files.length === 0;
     if (files.length) turn.diffAction.hidden = false;
     const document = this.host.document;
-    const open = (path: string) => {
-      if (sessionId) this.host.openTurnDiff(sessionId, turnId, path);
-    };
     const rows = files.map((file) => {
       const item = document.createElement("tr");
       item.className = "output-turn-change";
-      item.tabIndex = 0;
-      item.title = `${file.path} — ${file.reason}`;
-      item.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        open(file.path);
-      });
-      item.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        open(file.path);
-      });
       const path = document.createElement("td");
       path.className = "output-turn-change-path";
-      const glyph = document.createElement("i");
-      glyph.className = "codicon codicon-diff";
-      const name = document.createElement("code");
-      name.textContent = file.path;
-      path.append(glyph, name);
+      const link = this.changedFileLink(file, turnId, sessionId);
+      link.textContent = file.path;
+      path.append(link);
       const text = document.createElement("td");
       text.className = "output-turn-change-reason";
       text.textContent = file.reason;
+      const diff = document.createElement("td");
+      diff.className = "output-turn-change-diff";
+      diff.append(this.actionButton("diff", `Open diff for ${file.path}`, () => {
+        if (sessionId) this.host.openTurnDiff(sessionId, turnId, file.path);
+      }));
       const actions = document.createElement("td");
       actions.className = "output-turn-change-actions";
       const add = this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, "Add this file's lines to Input", () => {
@@ -408,33 +398,37 @@ export class TranscriptView {
       }, true);
       add.classList.add("output-turn-change-add");
       actions.append(add);
-      item.append(path, text, actions);
+      item.append(path, text, diff, actions);
       return item;
     });
     turn.changes.querySelector("tbody")?.replaceChildren(...rows);
     for (const code of turn.output.querySelectorAll("code")) {
-      if (code.closest("[data-script-view]")) continue;
+      if (code.closest("[data-script-view], a")) continue;
       const path = code.textContent ?? "";
       // A path named by its tail counts too: that is how answers abbreviate it.
       const hits = files.filter((file) => file.path === path || file.path.endsWith(`/${path}`));
       if (hits.length !== 1) continue;
       const [file] = hits as [TurnChange];
-      const link = document.createElement("a");
-      link.href = "#";
-      link.className = "output-turn-change-link";
-      link.title = `${file.path} — ${file.reason}`;
-      link.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (sessionId) this.host.openTurnDiff(sessionId, turnId, file.path);
-      });
+      const link = this.changedFileLink(file, turnId, sessionId);
       code.replaceWith(link);
       link.append(code);
     }
   }
 
-  /** Turn actions live in the summary, which is a click target of its own, so
-   * every one of them has to stop the click from folding the turn. */
+  private changedFileLink(file: TurnChange, turnId: string, sessionId?: string): HTMLAnchorElement {
+    const link = this.host.document.createElement("a");
+    link.href = "#";
+    link.className = "output-turn-change-link";
+    link.title = `${file.path} — ${file.reason}`;
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.host.openFileReference(file.path, turnId, sessionId);
+    });
+    return link;
+  }
+
+  /** Keep a button inside the summary from folding the turn on click. */
   private actionButton(icon: string, label: string, activate: () => void, disableWhileRunning = false): HTMLButtonElement {
     const button = this.host.document.createElement("button");
     button.type = "button";

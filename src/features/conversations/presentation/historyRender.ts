@@ -101,24 +101,34 @@ function turnChangeTarget(command: string, sessionId: string, turnId: string, pa
  * The live Conversation builds the same table from the same class names. */
 function changedFiles(changes: readonly TurnChange[], sessionId: string | undefined, turnId: string): string {
   if (!sessionId || !changes.length) return "";
-  const rows = changes.map((change) => `<tr class="output-turn-change" tabindex="0" title="${escapeHtml(`${change.path} — ${change.reason}`)}" ${turnChangeTarget("dext.history.openTurnDiff", sessionId, turnId, change.path)}><td class="output-turn-change-path"><i class="codicon codicon-diff"></i><code>${escapeHtml(change.path)}</code></td><td class="output-turn-change-reason">${escapeHtml(change.reason)}</td><td class="output-turn-change-actions"><button class="output-turn-change-add icon-button compact" type="button" title="Add this file's lines to Input" aria-label="Add this file's lines to Input" ${turnChangeTarget("dext.history.addTurnChangeToDext", sessionId, turnId, change.path)}><i class="codicon codicon-comment-add"></i></button></td></tr>`).join("");
+  const rows = changes.map((change) => {
+    const path = escapeHtml(change.path);
+    const label = `Open diff for ${path}`;
+    return `<tr class="output-turn-change">
+      <td class="output-turn-change-path">${changedFileLink(change, path)}</td>
+      <td class="output-turn-change-reason">${escapeHtml(change.reason)}</td>
+      <td class="output-turn-change-diff"><button class="icon-button compact" type="button" title="${label}" aria-label="${label}" ${turnChangeTarget("dext.history.openTurnDiff", sessionId, turnId, change.path)}><i class="codicon codicon-diff"></i></button></td>
+      <td class="output-turn-change-actions"><button class="output-turn-change-add icon-button compact" type="button" title="Add this file's lines to Input" aria-label="Add this file's lines to Input" ${turnChangeTarget("dext.history.addTurnChangeToDext", sessionId, turnId, change.path)}><i class="codicon codicon-comment-add"></i></button></td>
+    </tr>`;
+  }).join("");
   // Wrapped in .markdown-body so the box, borders and type come from the same
   // table style the answer's own tables use.
-  return `<div class="markdown-body"><table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="markdown-body"><table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th><th>Diff</th><th aria-label="Add to Input"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-/** Only a changed file has a diff, so the answer's own inline `code` mentions of
- * one become the link that opens it, with the turn's reason on hover. A path
- * named by its tail (`presentation/x.ts`) counts too, because that is how
- * answers abbreviate it.
- * shortcut: answers stored without a response render as plain text and get no links; upgrade if those need them. */
-function linkChangedPaths(html: string, changes: readonly TurnChange[], sessionId: string | undefined, turnId: string): string {
-  if (!sessionId || !changes.length) return html;
-  return html.replace(/<code>([^<]*)<\/code>/g, (span, text: string) => {
+function changedFileLink(change: TurnChange, content: string): string {
+  return `<a class="output-turn-change-link" href="#" data-open-file-reference="${escapeHtml(change.path)}" title="${escapeHtml(`${change.path} — ${change.reason}`)}">${content}</a>`;
+}
+
+/** Link inline file mentions, including paths abbreviated to a unique suffix. */
+function linkChangedPaths(html: string, changes: readonly TurnChange[]): string {
+  if (!changes.length) return html;
+  return html.replace(/<a\b[^>]*>[\s\S]*?<\/a>|<code>([^<]*)<\/code>/g, (span, text: string | undefined) => {
+    if (text === undefined) return span;
     const hits = changes.filter((change) => change.path === text || change.path.endsWith(`/${text}`));
     if (hits.length !== 1) return span;
-    const [{ path, reason }] = hits as [TurnChange];
-    return `<a class="output-turn-change-link" href="#" ${turnChangeTarget("dext.history.openTurnDiff", sessionId, turnId, path)} title="${escapeHtml(`${path} — ${reason}`)}">${span}</a>`;
+    const [change] = hits as [TurnChange];
+    return changedFileLink(change, span);
   });
 }
 
@@ -383,7 +393,7 @@ export function renderHistoryRecord(
   // confirmed state stays visible without offering a control that cannot write.
   const todoHtml = renderAgentTodos(latestAgentTodos(record.process), acceptance) + inputHistory(record.process);
   const changes = sessionId ? turnChanges(record) : [];
-  const decorateOutput = (html: string): string => linkChangedPaths(html, changes, sessionId, record.id);
+  const decorateOutput = (html: string): string => linkChangedPaths(html, changes);
   const outputHtml = response ? output(response, decorateOutput) : record.error ? "" : decorateOutput(
     renderTurnJson(htmlUiAdapter, record.output, { html: copyButton(record.output) })?.html
       ?? `<pre>${escapeHtml(record.output)}</pre>`);

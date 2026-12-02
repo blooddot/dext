@@ -35,7 +35,7 @@ const markdownResponse = { kind: 'workflow', executions: [execution({ kind: 'ask
 const markdownRecord = { ...record, id: 'markdown', input: 'Markdown starting with code', mode: 'ask',
   process: [], output: JSON.stringify(markdownResponse) };
 
-await runWebviewChecks(async ({ evaluate, settle, send, click }) => {
+await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
@@ -64,6 +64,29 @@ await runWebviewChecks(async ({ evaluate, settle, send, click }) => {
       await click(selector);
       assert.equal(await evaluate(`messages.findLast(m => m.type === ${JSON.stringify(messageType)})?.text`), expected);
     }
+  };
+  const checkChangedFileActions = async (turn, sessionId, turnId, diffMessage) => {
+    // Let the turn's pending scroll and layout run before the click helper measures its targets.
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const headers = await evaluate(`[...document.querySelectorAll('${turn} .output-turn-changes th')].map(cell=>cell.textContent)`);
+    assert.deepEqual(headers, ['File', 'Change', 'Diff', '']);
+    const reference = { type: 'openFileReference', sessionId, turnId, reference: 'src/view.ts' };
+    for (const [selector, expected] of [
+      ['.output-turn-change-path a', [reference]],
+      ['.turn-output-body .output-turn-change-link', [reference]],
+      ['.output-turn-change-reason', []]
+    ]) {
+      await evaluate('messages.length = 0');
+      await click(`${turn} ${selector}`);
+      assert.deepEqual(await evaluate('messages'), expected, `${turn} ${selector}`);
+    }
+    const diff = `${turn} .output-turn-change-diff button`;
+    await evaluate('messages.length = 0');
+    await click(diff);
+    assert.deepEqual(await evaluate('messages'), [diffMessage]);
+    await evaluate(`messages.length = 0; document.querySelector('${diff}').focus()`);
+    await key('Enter', 13);
+    assert.deepEqual(await evaluate('messages'), [diffMessage]);
   };
   await evaluate(`window.selection={profileId:'codex',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection}});
@@ -264,11 +287,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click }) => {
     const turn = document.querySelector('[data-turn-id=display-view]');
     return {
       scriptLinks: turn.querySelectorAll('[data-script-view] a').length,
-      answerLinks: [...turn.querySelectorAll('.output-turn-change-link')].map(link=>link.textContent),
-      changes: turn.querySelector('.output-turn-change-path code')?.textContent
+      answerLinks: [...turn.querySelectorAll('.turn-output-body .output-turn-change-link')].map(link=>link.textContent),
+      changes: turn.querySelector('.output-turn-change-path a')?.textContent
     };
   })()`), { scriptLinks: 0, answerLinks: ['src/view.ts'], changes: 'src/view.ts' });
   console.log('PASS two read-only displays stay ordered and their code stays inert after Changes arrive');
+  await checkChangedFileActions('[data-turn-id="display-view"]', 'active', 'display-view', {
+    type: 'openTurnDiff', sessionId: 'active', turnId: 'display-view', path: 'src/view.ts'
+  });
+  console.log('PASS Conversation file links and Diff buttons send distinct requests');
 
   const partialView = { ...viewResponse, executions: [viewOne, viewTwo], steps: [viewResponse.steps[0], viewResponse.steps[2]] };
   const interruptedTurns = [
@@ -332,6 +359,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click }) => {
 
   const savedView = { ...record, id: 'saved-view', output: JSON.stringify(viewResponse), changedFiles: ['src/view.ts'] };
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(savedView, 's1'))};
+    document.querySelector('.history-record').open=true;
     window.dextRenderDiagrams(document.getElementById('history-fixture'));`);
   assert.deepEqual(await evaluate(`({
     trees:document.querySelectorAll('[data-script-view]').length,
@@ -339,6 +367,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click }) => {
     disabled:document.querySelector('[data-script-view] button').disabled,
     path:document.querySelector('[data-script-view] code').textContent
   })`), { trees: 2, inert: 0, disabled: true, path: 'src/view.ts' });
+  await checkChangedFileActions('[data-turn-id="saved-view"]', 's1', 'saved-view', {
+    type: 'historyCommand', command: 'dext.history.openTurnDiff', sessionId: 's1', turnId: 'saved-view', path: 'src/view.ts'
+  });
+  console.log('PASS History file links and Diff buttons send distinct requests');
 
   // A lazily loaded History session arrives as HTML; the provider's inline script
   // must hand it to the shared diagram renderer.

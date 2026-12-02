@@ -759,16 +759,11 @@ describe("sidebar panel layout", () => {
     expect(main).toContain("...(record.changedFiles !== undefined ? { diff: true } : {})");
     expect(main).toMatch(/openTurnDiff: \(sessionId, turnId, path\) =>[\s\S]*?type: "openTurnDiff", sessionId, turnId/);
     expect(sidebar).toMatch(/case "openTurnDiff":[\s\S]*?dext\.history\.openTurnDiff[\s\S]*?sessionId: request\.sessionId, turnId: request\.turnId, \.\.\.\(request\.path/);
-    // The row's second action puts that file's changed lines in the Input instead.
+    // Each row can add that file's changed lines to Input.
     expect(main).toMatch(/addTurnChangeToInput: \(sessionId, turnId, path\) =>[\s\S]*?type: "addTurnChangeToInput"/);
     expect(sidebar).toMatch(/case "addTurnChangeToInput":[\s\S]*?dext\.history\.addTurnChangeToDext[\s\S]*?path: request\.path/);
     expect(await source("src/features/conversations/presentation/historyRender.ts")).toContain("dext.history.addTurnChangeToDext");
-    // The reasons close the turn body too: one row per file, clickable, path as a link.
-    expect(transcript).toMatch(/setChanges\(turn: OutputTurnElements[\s\S]*?openTurnDiff\(sessionId, turnId, path\)[\s\S]*?open\(file\.path\)/);
     expect(transcript).toMatch(/body\.append\(todos\.element, questions\.element, process\.disclosure, output\.section, changes\)/);
-    // The answer's own inline path opens the same diff, reason on hover.
-    expect(transcript).toMatch(/link\.title = `\$\{file\.path\} — \$\{file\.reason\}`/);
-    expect(transcript).toMatch(/openTurnDiff\(sessionId, turnId, file\.path\)[\s\S]*?code\.replaceWith\(link\)/);
     expect(main).toContain("if (record.changedFiles !== undefined) transcript.setChanges(turn, sessionId, record.id, turnChanges(record))");
     // Clicking another file of the same turn switches the shown diff in that tab:
     // VS Code matches multi-diff editors on the source URI, one per turn.
