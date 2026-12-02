@@ -193,13 +193,19 @@ await runWebviewChecks(async ({ evaluate, send, settle, key, artifacts }) => {
     before: "function readConfig() {\n  const file = 'config.json';\n  return load(file);\n}",
     after: "function readConfig() {\n  const file = 'settings.json';\n  return load(file);\n}"
   })})`);
-  const waitForDiff = () => evaluate(`new Promise((resolve, reject) => {
+  const waitForDiff = ({ syntax = false } = {}) => evaluate(`new Promise((resolve, reject) => {
     const container = document.getElementById('worktree-diff-editor');
-    const ready = () => !container.hidden && container.querySelector('.char-insert');
+    const ready = () => {
+      if (container.hidden || !container.querySelector('.char-insert')) return false;
+      if (!${syntax}) return true;
+      const tokens = container.querySelectorAll('.modified .view-line span[class^="mtk"]');
+      return new Set([...tokens].map(span => span.className.split(' ')[0])).size > 1;
+    };
     if (ready()) return resolve();
     const timer = setTimeout(() => {
       observer.disconnect();
-      reject(new Error(document.getElementById('worktree-diff-note').textContent || 'Diff did not render'));
+      reject(new Error(document.getElementById('worktree-diff-note').textContent
+        || (${syntax} ? 'Diff with syntax highlighting did not render' : 'Diff did not render')));
     }, 5000);
     const observer = new MutationObserver(() => {
       if (!ready()) return;
@@ -209,11 +215,10 @@ await runWebviewChecks(async ({ evaluate, send, settle, key, artifacts }) => {
     });
     observer.observe(container, { childList: true, subtree: true, attributes: true });
   })`);
-  await waitForDiff();
+  await waitForDiff({ syntax: true });
   assert.match(await evaluate("document.querySelector('#worktree-diff-editor .original .view-lines').textContent"), /config\.json/u);
   assert.match(await evaluate("document.querySelector('#worktree-diff-editor .modified .view-lines').textContent"), /settings\.json/u);
   assert.equal(await evaluate("document.getElementById('worktree-diff-progress').hidden"), true);
-  assert.equal(await evaluate(`new Set([...document.querySelectorAll('#worktree-diff-editor .modified .view-line span[class^="mtk"]')].map(span => span.className.split(' ')[0])).size > 1`), true);
   assert.equal(await evaluate(`document.querySelector('[data-worktree-action="openFileDiff"]').textContent`), "Open Native Diff");
   await button("openFileDiff");
   assert.deepEqual(await lastAction(), { type: "worktreeAction", action: "openFileDiff", revision: page.revision, view: "changes", id: "0", group: "working" });
