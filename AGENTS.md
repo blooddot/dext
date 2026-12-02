@@ -14,3 +14,16 @@
 - 根据改动风险检查成功、失败和边界分支。用 `npm run test:coverage -- <测试文件>` 查看受影响的 `src/` 分支。报告反映 Vitest 进程内的执行路径，子进程和真实宿主的行为由集成用例验证。优化耗时时，用相同筛选实测改动前后的结果。
 
 [Google 测试范围](https://abseil.io/resources/swe-book/html/ch11.html) · [Google 单元测试实践](https://abseil.io/resources/swe-book/html/ch12.html) · [Vitest 假时钟](https://v4.vitest.dev/guide/mocking/timers) · [Vitest 覆盖率](https://v4.vitest.dev/guide/coverage)
+
+<!-- dext-project-instruction-index:start -->
+## Project instructions
+
+- Before writing or modifying code, read [coding-standards.md](.agents/instructions/coding-standards.md) first.
+- Before modifying framework code, read [framework-conventions.md](.agents/instructions/framework-conventions.md) first.
+- Before writing or running tests, read [test-framework.md](.agents/instructions/test-framework.md) first.
+- Before writing or modifying tests, read [test-writing.md](.agents/instructions/test-writing.md) first.
+- Before deciding what to test, read [test-scope.md](.agents/instructions/test-scope.md) first.
+- Before adding or moving files or changing module boundaries, read [repository-structure.md](.agents/instructions/repository-structure.md) first.
+- Before building, linting, or verifying changes, read [build-and-checks.md](.agents/instructions/build-and-checks.md) first.
+- Before adding, updating, or resolving dependencies, read [dependencies.md](.agents/instructions/dependencies.md) first.
+<!-- dext-project-instruction-index:end -->
