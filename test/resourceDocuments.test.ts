@@ -23,8 +23,9 @@ vi.mock("vscode", () => {
   };
   return {
     FileSystemError, FileType: { File: 1, Directory: 2 },
+    RelativePattern: class RelativePattern {},
     Uri: { file: uri, joinPath: (root: { fsPath: string }, ...parts: string[]) => uri(join(root.fsPath, ...parts)) },
-    workspace: { workspaceFolders: undefined, getConfiguration: () => ({ get: () => undefined }), fs: {
+    workspace: { workspaceFolders: undefined, findFiles: async () => [], getConfiguration: () => ({ get: () => undefined }), fs: {
       readDirectory: async (value: { fsPath: string }) => readdir(value.fsPath, { withFileTypes: true }).then((entries) => entries.map((entry) => [entry.name, entry.isDirectory() ? 2 : 1])).catch(missing),
       readFile: async (value: { fsPath: string }) => readFile(value.fsPath).catch(missing),
       stat: async (value: { fsPath: string }) => stat(value.fsPath).catch(missing),
@@ -52,6 +53,39 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
 
 describe("resource documents", () => {
+  it("reads only changed Node declarations and falls back to the workspace package when the project package disappears", async () => {
+    Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    const projectTypes = join(root, ".dext", "node_modules", "@types", "node");
+    const workspaceTypes = join(root, "node_modules", "@types", "node");
+    await mkdir(projectTypes, { recursive: true });
+    await mkdir(workspaceTypes, { recursive: true });
+    const first = join(projectTypes, "first.d.ts");
+    const second = join(projectTypes, "second.d.ts");
+    await writeFile(first, "declare const first: 1;");
+    await writeFile(second, "declare const second: 2;");
+    await writeFile(join(workspaceTypes, "fallback.d.ts"), "declare const fallback: true;");
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(root));
+    const read = vi.spyOn(vscode.workspace.fs, "readFile");
+
+    try {
+      const initial = await app.composerTypes();
+      expect(initial.nodeTypes.map(({ path }) => path)).toEqual(["first.d.ts", "second.d.ts"]);
+      expect(read).toHaveBeenCalledTimes(2);
+      read.mockClear();
+      expect((await app.composerTypes()).nodeTypes).toEqual(initial.nodeTypes);
+      expect(read).not.toHaveBeenCalled();
+
+      await writeFile(second, "declare const second: string;");
+      expect((await app.composerTypes()).nodeTypes.at(-1)?.content).toContain("second: string");
+      expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fsPath: second }));
+      await rm(first);
+      await rm(second);
+      expect((await app.composerTypes()).nodeTypes.map(({ path }) => path)).toEqual(["fallback.d.ts"]);
+    } finally {
+      await app.dispose();
+    }
+  });
+
   it("discovers unregistered project API files and reads their source without executing them", async () => {
     Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     Object.assign(application, { workspaceTrusted: true });

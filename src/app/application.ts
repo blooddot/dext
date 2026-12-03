@@ -70,6 +70,8 @@ const COMPOSER_MODULE_BYTES = 2 * 1024 * 1024;
 /** `@types/node` is 72 files today; the cap keeps a substituted package from
  * flooding the same channel. */
 const COMPOSER_NODE_TYPES_LIMIT = 200;
+const COMPOSER_NODE_CACHE_LIMIT = 4;
+const COMPOSER_NODE_CACHE_CHARS = 4 * 1024 * 1024;
 
 /** A repository ships its own `.dext/mcp` manifests, and an untrusted workspace still
  * has them read on every activation, so the walk is bounded in file size and count. */
@@ -150,21 +152,44 @@ async function apiSourceFiles(root: vscode.Uri, limit: number, pattern: RegExp =
  * below the package is preserved. A root without the package yields nothing, and the
  * next root is tried.
  */
-async function composerNodeTypes(roots: readonly vscode.Uri[], limit: number): Promise<{ path: string; content: string }[]> {
+async function composerNodeTypes(
+  roots: readonly vscode.Uri[], cache: Map<string, Map<string, ComposerNodeType>>
+): Promise<{ path: string; content: string }[]> {
   for (const root of roots) {
-    const files = await apiSourceFiles(root, limit, /\.d\.ts$/i);
-    const sources: { path: string; content: string }[] = [];
-    for (const uri of files) {
+    const files = await apiSourceFiles(root, COMPOSER_NODE_TYPES_LIMIT, /\.d\.ts$/i);
+    const previous = cache.get(root.fsPath);
+    const sources = await Promise.all(files.map(async (uri): Promise<ComposerNodeType | undefined> => {
       const path = relativePath(root.fsPath, uri.fsPath).replaceAll("\\", "/");
+      let stamp: string | undefined;
       try {
-        sources.push({ path, content: new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)) });
+        const { mtime, ctime, size } = await vscode.workspace.fs.stat(uri);
+        stamp = `${mtime}:${ctime}:${size}`;
+      } catch { /* A provider without file metadata can still supply the source. */ }
+      const saved = previous?.get(path);
+      if (stamp !== undefined && saved?.stamp === stamp) return saved;
+      try {
+        return { path, content: new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)), stamp };
       } catch {
-        continue;
+        return undefined;
       }
+    }));
+    const present = sources.filter((source) => source !== undefined);
+    cache.delete(root.fsPath);
+    if (present.length) {
+      if (present.reduce((size, source) => size + source.content.length, 0) <= COMPOSER_NODE_CACHE_CHARS) {
+        cache.set(root.fsPath, new Map(present.map((source) => [source.path, source])));
+        if (cache.size > COMPOSER_NODE_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+      }
+      return present.map(({ path, content }) => ({ path, content }));
     }
-    if (sources.length) return sources;
   }
   return [];
+}
+
+interface ComposerNodeType {
+  path: string;
+  content: string;
+  stamp: string | undefined;
 }
 
 /** Registry diagnostics name the server they rejected. Keeping the reason lets
@@ -182,6 +207,7 @@ function mcpRejectionReasons(diagnostics: readonly string[]): Map<string, string
 
 export class DextApplication {
   onApiReload: (() => void) | undefined;
+  private readonly composerNodeCache = new Map<string, Map<string, ComposerNodeType>>();
   readonly registry = new MethodRegistry();
   private readonly contextResolver = new ContextResolver(new VsCodeContextHost());
   readonly runtime = new DextRuntime(
@@ -322,10 +348,7 @@ export class DextApplication {
     if (root) {
       const packageRoot = (prefix: string[]): vscode.Uri =>
         vscode.Uri.joinPath(root, ...prefix, "node_modules", "@types", "node");
-      // Sent with every reload, though the files never change while the package stays
-      // installed, so the channel carries 2.5 MB of them each time. `shortcut:` give the
-      // package its own once-per-Webview message if a reload ever feels slow.
-      nodeTypes.push(...await composerNodeTypes([packageRoot([".dext"]), packageRoot([])], COMPOSER_NODE_TYPES_LIMIT));
+      nodeTypes.push(...await composerNodeTypes([packageRoot([".dext"]), packageRoot([])], this.composerNodeCache));
     }
     const declaration = this.isExternalWorktree(worktree) ? dextModuleDeclaration(this.globalMcpMethods.list()) : this.declarationText;
     return { declaration, apiPaths, modules, nodeTypes };
