@@ -116,6 +116,8 @@ export interface DextHistorySummary {
   createdAt: number;
   updatedAt: number;
   turnCount: number;
+  /** Changes when saved turn contents are replaced, even when updatedAt stays the same. */
+  contentVersion?: string;
   worktree?: ConversationWorktreeBinding;
   /** The first turn's input, kept so a conversation has a title without
    * reading its body. */

@@ -220,6 +220,53 @@ describe("History turn action routing", () => {
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({ type: "historySearchResults", query: " r ", matches: {} }));
   });
 
+  it("reuses unchanged search text across refreshes and reads only the changed conversation", async () => {
+    const empty = { kind: "workflow" as const, executions: [] };
+    await history.addSuccess("before refresh", [], empty, "session-2", "ask", "turn-2");
+    const read = vi.spyOn(history, "session");
+    state.receive?.({ type: "searchHistory", query: "before refresh" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historySearchResults", query: "before refresh", matches: { "session-2": 1 }
+    }));
+    expect(read).toHaveBeenCalledTimes(2);
+
+    read.mockClear();
+    await history.addSuccess("after refresh", [], empty, "session-2", "ask", "turn-3");
+    panel.refresh();
+    state.receive?.({ type: "searchHistory", query: "after refresh" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historySearchResults", query: "after refresh", matches: { "session-2": 1 }
+    }));
+    expect(read).toHaveBeenCalledExactlyOnceWith("session-2");
+  });
+
+  it("keeps only the latest query and caps reads while a superseded batch drains", async () => {
+    for (let index = 2; index <= 9; index++) {
+      await history.addSuccess("latest text", [], { kind: "workflow", executions: [] }, `session-${index}`, "ask");
+    }
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const session = history.session.bind(history);
+    const read = vi.spyOn(history, "session").mockImplementation(async (id) => {
+      await gate;
+      return session(id);
+    });
+
+    state.receive?.({ type: "searchHistory", query: "old term" });
+    expect(read).toHaveBeenCalledTimes(4);
+    state.receive?.({ type: "cancelHistorySearch" });
+    state.receive?.({ type: "searchHistory", query: "intermediate term" });
+    state.receive?.({ type: "searchHistory", query: "latest text" });
+    expect(read).toHaveBeenCalledTimes(4);
+    release();
+
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({
+      type: "historySearchResults", query: "latest text"
+    })));
+    expect(state.post).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(4 + 9);
+  });
+
   it("lists only conversations that recorded a turn", async () => {
     await history.updateResourceContext("empty-shell", { type: "rule", scope: "global" });
     panel.refresh();

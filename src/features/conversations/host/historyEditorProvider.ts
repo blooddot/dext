@@ -16,11 +16,18 @@ import { Stack, Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.j
 import { Input } from "../../../shared/lib/ui/input/formComponents.js";
 import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 
+const HISTORY_SEARCH_READS = 4;
+const HISTORY_SEARCH_CACHE_ENTRIES = 256;
+const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
+
 export class DextHistoryPanel implements vscode.Disposable {
   static readonly viewType = "dext.history";
   private panel: vscode.WebviewPanel | undefined;
-  /** Searchable text per conversation, read from disk once per rendered panel. */
-  private readonly searchTexts = new Map<string, string[]>();
+  private readonly searchTexts = new Map<string, { version: string; texts: string[]; chars: number }>();
+  private searchCacheChars = 0;
+  private searchRevision = 0;
+  private pendingSearch: string | undefined;
+  private searching = false;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -57,6 +64,9 @@ export class DextHistoryPanel implements vscode.Disposable {
     );
     this.panel.onDidDispose(() => {
       this.panel = undefined;
+      this.cancelHistorySearch();
+      this.searchTexts.clear();
+      this.searchCacheChars = 0;
     });
     this.panel.webview.onDidReceiveMessage((raw: unknown) => {
       const message = raw as { type?: string; theme?: string; text?: string; reference?: string; command?: string; sessionId?: string; turnId?: string; path?: string; query?: string };
@@ -70,6 +80,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       if (message.type === "searchHistory" && typeof message.query === "string") {
         void this.searchHistory(message.query);
       }
+      if (message.type === "cancelHistorySearch") this.cancelHistorySearch();
       if (message.type === "loadHistorySession" && typeof message.sessionId === "string") {
         const sessionId = message.sessionId;
         void this.history.session(sessionId).then((session) => {
@@ -143,6 +154,7 @@ export class DextHistoryPanel implements vscode.Disposable {
   }
 
   async refreshTurnTitle(sessionId: string, turnId: string): Promise<void> {
+    this.removeCachedSearch(sessionId);
     const turn = (await this.history.session(sessionId))?.turns.find((item) => item.id === turnId);
     if (!turn) return;
     // Update the label in place so renaming never collapses the expanded turn.
@@ -158,31 +170,81 @@ export class DextHistoryPanel implements vscode.Disposable {
 
   private render(): void {
     if (!this.panel) return;
-    this.searchTexts.clear();
+    this.cancelHistorySearch();
     this.panel.webview.html = this.html(this.panel.webview);
+  }
+
+  private cancelHistorySearch(): void {
+    this.searchRevision++;
+    this.pendingSearch = undefined;
   }
 
   /** Replies live only in the saved turns, so History asks the host to match them
    * and reports the number of matching turns per conversation. */
   private async searchHistory(query: string): Promise<void> {
-    const needle = query.trim().toLocaleLowerCase();
-    const matches: Record<string, number> = {};
-    if (needle.length >= 2) {
-      const ids = this.history.summaries(true).filter((summary) => summary.turnCount > 0).map((summary) => summary.id);
-      const texts = await Promise.all(ids.map((id) => this.searchTextsFor(id)));
-      ids.forEach((id, index) => {
-        const hits = texts[index]!.filter((text) => text.includes(needle)).length;
-        if (hits > 0) matches[id] = hits;
-      });
+    this.cancelHistorySearch();
+    this.pendingSearch = query;
+    if (this.searching) return;
+    this.searching = true;
+    try {
+      while (this.pendingSearch !== undefined) {
+        const next = this.pendingSearch;
+        this.pendingSearch = undefined;
+        const revision = this.searchRevision;
+        const matches = await this.collectSearchMatches(next, revision);
+        if (revision === this.searchRevision) {
+          void this.panel?.webview.postMessage({ type: "historySearchResults", query: next, matches });
+        }
+      }
+    } finally {
+      this.searching = false;
     }
-    void this.panel?.webview.postMessage({ type: "historySearchResults", query, matches });
   }
 
-  private async searchTextsFor(sessionId: string): Promise<string[]> {
+  private async collectSearchMatches(query: string, revision: number): Promise<Record<string, number>> {
+    const needle = query.trim().toLocaleLowerCase();
+    const matches: Record<string, number> = {};
+    if (needle.length < 2) return matches;
+    const summaries = this.history.summaries(true).filter(({ turnCount }) => turnCount > 0);
+    let cursor = 0;
+    const scan = async (): Promise<void> => {
+      while (revision === this.searchRevision && cursor < summaries.length) {
+        const { id, updatedAt, turnCount, contentVersion } = summaries[cursor++]!;
+        const texts = await this.searchTextsFor(id, contentVersion ?? `${updatedAt}:${turnCount}`, revision);
+        const hits = texts.filter((text) => text.includes(needle)).length;
+        if (hits > 0) matches[id] = hits;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(HISTORY_SEARCH_READS, summaries.length) }, scan));
+    return matches;
+  }
+
+  private removeCachedSearch(sessionId: string): void {
     const cached = this.searchTexts.get(sessionId);
-    if (cached) return cached;
-    const texts = (await this.history.session(sessionId))?.turns.map((turn) => turnSearchText(turn)) ?? [];
-    this.searchTexts.set(sessionId, texts);
+    if (!cached) return;
+    this.searchCacheChars -= cached.chars;
+    this.searchTexts.delete(sessionId);
+  }
+
+  private async searchTextsFor(sessionId: string, version: string, revision: number): Promise<string[]> {
+    const cached = this.searchTexts.get(sessionId);
+    if (cached?.version === version) {
+      this.searchTexts.delete(sessionId);
+      this.searchTexts.set(sessionId, cached);
+      return cached.texts;
+    }
+    this.removeCachedSearch(sessionId);
+    const session = await this.history.session(sessionId).catch(() => undefined);
+    if (!session || revision !== this.searchRevision) return [];
+    const texts = session.turns.map((turn) => turnSearchText(turn));
+    const chars = texts.reduce((size, text) => size + text.length, 0);
+    if (chars <= HISTORY_SEARCH_CACHE_CHARS) {
+      while (this.searchTexts.size >= HISTORY_SEARCH_CACHE_ENTRIES || this.searchCacheChars + chars > HISTORY_SEARCH_CACHE_CHARS) {
+        this.removeCachedSearch(this.searchTexts.keys().next().value!);
+      }
+      this.searchTexts.set(sessionId, { version, texts, chars });
+      this.searchCacheChars += chars;
+    }
     return texts;
   }
 
@@ -256,6 +318,13 @@ export class DextHistoryPanel implements vscode.Disposable {
     const hostHits = new Map();
     let hostQuery = '';
     let searchTimer = 0;
+    let requestedQuery;
+    const cancelSearch = () => {
+      window.clearTimeout(searchTimer);
+      if (requestedQuery === undefined) return;
+      requestedQuery = undefined;
+      vscode.postMessage({ type: 'cancelHistorySearch' });
+    };
     const filterSessions = () => {
       const input = document.querySelector('[data-history-search]');
       if (!input) return;
@@ -281,16 +350,21 @@ export class DextHistoryPanel implements vscode.Disposable {
     document.addEventListener('input', (event) => {
       if (!event.target?.matches?.('[data-history-search]')) return;
       filterSessions();
-      window.clearTimeout(searchTimer);
       const query = event.target.value.trim();
+      if (query === requestedQuery) return;
+      cancelSearch();
       // Local names and prompts already cover a one-character search.
       if (query.length < 2) return;
-      searchTimer = window.setTimeout(() => vscode.postMessage({ type: 'searchHistory', query }), 250);
+      searchTimer = window.setTimeout(() => {
+        requestedQuery = query;
+        vscode.postMessage({ type: 'searchHistory', query });
+      }, 250);
     });
     document.addEventListener('keydown', (event) => {
       const input = event.target?.matches?.('[data-history-search]') ? event.target : null;
       if (!input || event.key !== 'Escape') return;
       input.value = '';
+      cancelSearch();
       filterSessions();
     });
     document.addEventListener('dext-appearance-change', () => {

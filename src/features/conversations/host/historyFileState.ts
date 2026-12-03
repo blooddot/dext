@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -232,7 +232,7 @@ export class HistoryFiles implements HistoryBackend {
     // index write. Repairing here keeps the next History list honest.
     if (turns.length !== summary.turnCount) {
       this.index.sessions[sessionId] = await this.storedSummary(
-        historySummaryOf(historySessionOf(summary, turns, resource)), resource);
+        { ...historySummaryOf(historySessionOf(summary, turns, resource)), contentVersion: randomUUID() }, resource);
       await this.writeIndex();
     }
     return historySessionOf(summary, turns, resource);
@@ -254,6 +254,7 @@ export class HistoryFiles implements HistoryBackend {
       ...summary,
       updatedAt: turn.createdAt,
       turnCount: summary.turnCount + 1,
+      contentVersion: randomUUID(),
       ...(summary.firstInput === undefined ? { firstInput: turn.input } : {}),
       ...(summary.turnCount === 0 && !summary.initialSkillLoading && initialSkillLoading ? { initialSkillLoading } : {}),
       ...(spills && Object.keys(spills).length ? { spills } : {})
@@ -263,7 +264,7 @@ export class HistoryFiles implements HistoryBackend {
 
   async writeTurns(session: DextHistorySession): Promise<void> {
     await writeBody(this.directory, session);
-    const summary = await this.storedSummary(historySummaryOf(session), session.resource);
+    const summary = await this.storedSummary({ ...historySummaryOf(session), contentVersion: randomUUID() }, session.resource);
     this.put(summary);
     await this.writeIndex();
   }

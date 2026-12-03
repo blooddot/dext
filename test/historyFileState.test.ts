@@ -311,6 +311,23 @@ describe("file history storage", () => {
     expect(after.trimEnd().split("\n")).toHaveLength(2);
   });
 
+  it("records a new content version for a renamed turn even when its timestamp stays the same", async () => {
+    const path = await directory();
+    const store = await openFileHistoryStore(path, new Memento());
+    const turn = await store.addSuccess("first", [], workflow, "session-1");
+    const before = store.summaries()[0]!;
+
+    await store.renameTurn("session-1", turn.id, "Renamed");
+    const reopened = await openFileHistoryStore(path, new Memento());
+
+    expect(before.contentVersion).toBeDefined();
+    expect(reopened.summaries()[0]).toMatchObject({
+      updatedAt: before.updatedAt, turnCount: before.turnCount, contentVersion: expect.any(String)
+    });
+    expect(reopened.summaries()[0]?.contentVersion).not.toBe(before.contentVersion);
+    expect((await reopened.session("session-1"))?.turns[0]?.title).toBe("Renamed");
+  });
+
   it("keeps a resource document out of the index and reads it back", async () => {
     const path = await directory();
     const content = "x".repeat(200_000);
