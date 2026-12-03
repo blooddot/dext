@@ -2,6 +2,7 @@ import {
   boxFromPoints, clampZoom, composeAnnotationText, detectBlocks, displayToImage, fitScale, imageBoxToDisplay,
   keepAnchor, pickBlock, type DisplayRect, type ImageBox, type ImageMark, type ImagePoint
 } from "./imageAnnotation.js";
+import { AnnotationHistory } from "./annotationHistory.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { Alert, Badge, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Textarea } from "../../../shared/lib/ui/input/formComponents.js";
@@ -45,6 +46,7 @@ export class ImageAnnotator {
   readonly element: HTMLElement;
   private readonly adapter = domUiAdapter(document);
   private readonly lifecycle = new AbortController();
+  private readonly history = new AnnotationHistory();
   private readonly image = document.createElement("img");
   private readonly stage = document.createElement("div");
   private readonly layers = document.createElement("div");
@@ -96,6 +98,7 @@ export class ImageAnnotator {
     this.setPlain(false);
     this.element.append(this.stage, this.tools(), this.error, this.list, actions);
     this.marks = [...(options.marks ?? [])];
+    this.history.bindShortcuts(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag);
 
     this.stage.addEventListener("pointerdown", (event) => this.pointerDown(event));
     this.stage.addEventListener("pointermove", (event) => this.pointerMove(event));
@@ -312,26 +315,40 @@ export class ImageAnnotator {
     this.preview.hidden = true;
     if (this.stage.hasPointerCapture(drag.pointerId)) this.stage.releasePointerCapture(drag.pointerId);
     const end = this.imagePoint(event);
+    let mark: ImageMark;
     if (Math.hypot(event.clientX - drag.client.x, event.clientY - drag.client.y) < DRAG_THRESHOLD) {
       // A click: take the block under the cursor, or drop a point on flat space.
       const block = pickBlock(this.blocks, end);
-      this.marks.push(block
+      mark = block
         ? { kind: "region", box: block, note: "" }
-        : { kind: "point", point: end, note: "" });
+        : { kind: "point", point: end, note: "" };
     } else {
       const box = boxFromPoints(drag.from, end);
       if (!box.width || !box.height) return;
-      this.marks.push({ kind: "region", box, note: "" });
+      mark = { kind: "region", box, note: "" };
     }
-    this.renderMarks();
-    this.renderRows();
-    this.save();
+    this.editMark(this.marks.length, mark);
     // Focus the note of the mark that was just added, not the first one.
     this.list.lastElementChild?.querySelector("textarea")?.focus();
   }
 
   private save(): void {
     this.options.onMarks?.([...this.marks]);
+  }
+
+  private editMark(index: number, added?: ImageMark): void {
+    const previous = this.marks[index];
+    this.history.apply({
+      undo: () => { this.marks.splice(index, added ? 1 : 0, ...(previous ? [previous] : [])); },
+      redo: () => { this.marks.splice(index, previous ? 1 : 0, ...(added ? [added] : [])); }
+    });
+    this.updateAnnotations();
+  }
+
+  private updateAnnotations(): void {
+    this.renderMarks();
+    this.renderRows();
+    this.save();
   }
   /** Row and mark share a number; hovering or focusing a row outlines its mark so
    * the two are readable as one item. */
@@ -388,20 +405,14 @@ export class ImageAnnotator {
       // `field-sizing: content` in the stylesheet grows it with the text.
       const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What changes here?",
         "aria-label": `Annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
-      note.addEventListener("input", () => {
-        mark.note = note.value;
-        this.save();
-      });
+      this.history.bindNote(note, mark, () => this.save());
       note.addEventListener("focus", () => this.highlight(index, true));
       note.addEventListener("blur", () => this.highlight(index, false));
       row.addEventListener("pointerenter", () => this.highlight(index, true));
       row.addEventListener("pointerleave", () => this.highlight(index, false));
       const remove = Button(this.adapter, { class: "image-annotator-remove", "aria-label": `Remove annotation ${index + 1}` }, ["\u00d7"]);
       remove.addEventListener("click", () => {
-        this.marks.splice(index, 1);
-        this.renderMarks();
-        this.renderRows();
-        this.save();
+        this.editMark(index);
         // Deleting must not drop the keyboard on the floor.
         this.focusNote(Math.min(index, this.marks.length - 1));
       });

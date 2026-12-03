@@ -71,6 +71,12 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   };
   const close = (actual, expected, tolerance, message) => assert.ok(Math.abs(actual - expected) <= tolerance,
     `${message}: expected ${expected}, got ${actual}`);
+  const annotationShortcut = async (redo = false) => {
+    const keys = { key: redo ? 'Z' : 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: redo ? 10 : 2 };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...keys });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...keys });
+    await settle();
+  };
 
   // Opening a screenshot fits it to the tab; it is the state every mark starts from.
   const fit = await geometry();
@@ -242,6 +248,38 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.image-annotator-index')].map(n=>n.textContent)`), ['1', '1'], 'the surviving mark and its row are renumbered');
   console.log('PASS delete keeps focus and renumbers');
 
+  await evaluate(`window.forwardedUndoKeys=0;window.addEventListener('keydown',event=>{
+    if(event.ctrlKey&&event.key.toLowerCase()==='z')window.forwardedUndoKeys++;
+  });`);
+  await annotationShortcut();
+  assert.equal(await evaluate(`document.querySelector('.image-annotator-list-head').textContent`), 'Annotations (2)');
+  assert.match(await evaluate(`posted.filter(m=>m.type==='saveAnnotations').at(-1).marks[0].note`), /\n/);
+  await annotationShortcut(true);
+  assert.equal(await evaluate(`document.querySelector('.image-annotator-list-head').textContent`), 'Annotations (1)');
+
+  await evaluate(`document.querySelector('.image-annotator-row textarea').focus()`);
+  await send('Input.insertText', { text: 'Note edit' });
+  await annotationShortcut();
+  assert.equal((await noteBox()).value, '');
+  assert.equal(await evaluate(`document.activeElement===document.querySelector('.image-annotator-row textarea')`), true);
+  await annotationShortcut(true);
+  assert.equal((await noteBox()).value, 'Note edit');
+  await annotationShortcut();
+  await send('Input.insertText', { text: 'Replacement' });
+  await annotationShortcut(true);
+  assert.equal((await noteBox()).value, 'Replacement', 'new edits discard the redo branch');
+
+  const currentImage = (await geometry()).image;
+  await press([currentImage[0] + 20, currentImage[1] + 20]);
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.image-annotator-row:last-child textarea')`), true);
+  await annotationShortcut();
+  assert.equal(await evaluate(`document.activeElement === document.body`), true, 'undo of the focused mark does not focus the full image panel');
+  assert.equal(await evaluate(`document.querySelector('.image-annotator-list-head').textContent`), 'Annotations (1)');
+  await annotationShortcut(true);
+  assert.equal(await evaluate(`document.querySelector('.image-annotator-list-head').textContent`), 'Annotations (2)', 'redo remains available without focusing the panel');
+  assert.equal(await evaluate('forwardedUndoKeys'), 0, 'the shortcuts are handled before the Webview window can forward them');
+  console.log('PASS image undo and redo restore marks, persist notes and retain keyboard focus');
+
   await evaluate(`window.closedImage=document.querySelector('.image-annotator-image');window.dispatchEvent(new Event('pagehide'));`);
   assert.deepEqual(await evaluate(`[closedImage.isConnected,closedImage.hasAttribute('src')]`), [false, false]);
 
@@ -289,4 +327,53 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   assert.match(await evaluate('framesMessages[0]?.error'), /codec cannot be decoded/);
   assert.equal(await evaluate('revokedUrls.length'), 2, 'failed capture releases the temporary URL');
   console.log('PASS image and video close release media, and failed frame capture releases its URL');
+
+  // Replace only media decoding so the production annotation page can edit two frames deterministically.
+  await evaluate(`window.dispatchEvent(new Event('pagehide'));document.body.replaceChildren();
+    document.body.classList.add('video-page');window.videoMessages=[];
+    window.acquireVsCodeApi=()=>({postMessage:message=>videoMessages.push(message)});
+    window.fetch=()=>new Promise(resolve=>window.supplyVideo=resolve);`);
+  await evaluate(await readFile('dist/webview/videoAnnotator.js', 'utf8'));
+  await evaluate(`{
+    const video=document.querySelector('.video-annotator-video');
+    Object.defineProperties(video,{
+      videoWidth:{value:400},videoHeight:{value:300},duration:{value:2},currentTime:{value:0,writable:true},
+      src:{set(){queueMicrotask(()=>video.dispatchEvent(new Event('loadedmetadata')));}}
+    });
+    video.style.width='400px';video.style.height='300px';
+    supplyVideo(new Response(new Uint8Array([0]),{headers:{'Content-Type':'video/mp4'}}));
+  }`);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (await evaluate(`Boolean(document.querySelector('.video-annotator .image-annotator-list-head'))`)) break;
+    await settle();
+  }
+  assert.equal(await evaluate(`document.querySelector('.video-annotator .image-annotator-list-head')?.textContent`), 'Annotations (0)');
+  const videoPoint = await evaluate(`{
+    const rect=document.querySelector('.video-annotator-video').getBoundingClientRect();
+    [rect.left+rect.width/2,rect.top+rect.height/2]
+  }`);
+  const setTime = (seconds) => evaluate(`{
+    const video=document.querySelector('.video-annotator-video');
+    video.currentTime=${seconds};video.dispatchEvent(new Event('timeupdate'));
+  }`);
+  const savedFrameTimes = () => evaluate(`videoMessages.filter(m=>m.type==='saveVideoFrames').at(-1)?.frames.map(f=>f.timeMs)`);
+  await press(videoPoint);
+  assert.equal(await evaluate("document.activeElement instanceof HTMLTextAreaElement"), true);
+  await annotationShortcut();
+  assert.deepEqual(await savedFrameTimes(), [], 'undo removes a just-created mark even with its note focused');
+  assert.equal(await evaluate(`document.activeElement === document.body`), true, 'undo of the last video mark does not focus the full video panel');
+  await annotationShortcut(true);
+  assert.deepEqual(await savedFrameTimes(), [0]);
+  await setTime(1);
+  await press(videoPoint);
+  assert.deepEqual(await savedFrameTimes(), [0, 1000]);
+  await setTime(0);
+  await annotationShortcut();
+  assert.deepEqual(await savedFrameTimes(), [0], 'undo affects the last edit on the other frame');
+  assert.equal(await evaluate(`document.querySelector('.video-annotator-video').currentTime`), 0);
+  await annotationShortcut(true);
+  assert.deepEqual(await savedFrameTimes(), [0, 1000]);
+  assert.equal(await evaluate('forwardedUndoKeys'), 0);
+  await evaluate(`window.dispatchEvent(new Event('pagehide'))`);
+  console.log('PASS video undo and redo restore annotations across frames and keep the playback position');
 }, false);

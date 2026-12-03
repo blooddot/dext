@@ -7,6 +7,7 @@ import {
   type AnnotationFrame, type FrameMarks
 } from "./videoAnnotation.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { AnnotationHistory } from "./annotationHistory.js";
 import { Alert, Badge, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Input, Textarea } from "../../../shared/lib/ui/input/formComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
@@ -58,6 +59,7 @@ export class VideoAnnotator {
   readonly element: HTMLElement;
   private readonly adapter = domUiAdapter(document);
   private readonly lifecycle = new AbortController();
+  private readonly history = new AnnotationHistory();
   private readonly resize = new ResizeObserver(() => this.renderMarks());
   private objectUrl: string | undefined;
   private readonly video = document.createElement("video");
@@ -112,6 +114,7 @@ export class VideoAnnotator {
     this.video.addEventListener("play", () => this.renderTransport());
     this.video.addEventListener("pause", () => this.renderTransport());
     this.resize.observe(this.stage);
+    this.history.bindShortcuts(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag && !this.busy);
     document.addEventListener("keydown", (event) => this.keydown(event), { signal: this.lifecycle.signal });
 
     this.element.append(this.stage, this.transport(), this.error, this.list, this.actions());
@@ -370,19 +373,38 @@ export class VideoAnnotator {
     this.drag = undefined;
     this.preview.hidden = true;
     if (this.stage.hasPointerCapture(drag.pointerId)) this.stage.releasePointerCapture(drag.pointerId);
+    if (this.key === undefined) return;
     const end = this.imagePoint(event);
+    let mark: ImageMark;
     if (Math.hypot(event.clientX - drag.client.x, event.clientY - drag.client.y) < DRAG_THRESHOLD) {
-      this.marks.push({ kind: "point", point: end, note: "" });
+      mark = { kind: "point", point: end, note: "" };
     } else {
       const box = boxFromPoints(drag.from, end);
       if (!box.width || !box.height) return;
-      this.marks.push({ kind: "region", box, note: "" });
+      mark = { kind: "region", box, note: "" };
     }
+    this.editMark(this.key, this.marks.length, mark);
+    // The row just added is the last one of the frame being edited.
+    [...this.list.querySelectorAll<HTMLTextAreaElement>(".video-annotator-frame.is-active ~ .image-annotator-row textarea")].pop()?.focus();
+  }
+
+  private editMark(timeMs: number, index: number, added?: ImageMark): void {
+    const marksAt = () => timeMs === this.key ? this.marks : this.frames.get(timeMs) ?? [];
+    const previous = marksAt()[index];
+    const splice = (removed: ImageMark | undefined, inserted: ImageMark | undefined): void => {
+      const marks = marksAt();
+      marks.splice(index, removed ? 1 : 0, ...(inserted ? [inserted] : []));
+      if (marks.length) this.frames.set(timeMs, marks);
+      else this.frames.delete(timeMs);
+    };
+    this.history.apply({ undo: () => splice(added, previous), redo: () => splice(previous, added) });
+    this.updateAnnotations();
+  }
+
+  private updateAnnotations(): void {
     this.renderMarks();
     this.save();
     this.renderRows();
-    // The row just added is the last one of the frame being edited.
-    [...this.list.querySelectorAll<HTMLTextAreaElement>(".video-annotator-frame-group.is-active textarea")].pop()?.focus();
   }
 
   private highlight(index: number, active: boolean): void {
@@ -453,10 +475,7 @@ export class VideoAnnotator {
       : `point ${mark.point.x},${mark.point.y}`;
     const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What happens here?",
       "aria-label": `${formatTimecode(group.timeMs)} annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
-    note.addEventListener("input", () => {
-      mark.note = note.value;
-      this.save();
-    });
+    this.history.bindNote(note, mark, () => this.save());
     // Only the current frame's marks are on the picture, so only they can light up.
     if (group.timeMs === this.key) {
       note.addEventListener("focus", () => this.highlight(index, true));
@@ -466,12 +485,7 @@ export class VideoAnnotator {
     }
     const remove = Button(this.adapter, { class: "image-annotator-remove", "aria-label": `Remove annotation ${index + 1}` }, ["\u00d7"]);
     remove.addEventListener("click", () => {
-      group.marks.splice(index, 1);
-      // A group this change emptied is not this frame's to commit.
-      if (!group.marks.length) this.frames.delete(group.timeMs);
-      this.save();
-      this.renderMarks();
-      this.renderRows();
+      this.editMark(group.timeMs, index);
       const inputs = this.list.querySelectorAll<HTMLTextAreaElement>(".image-annotator-row textarea");
       inputs[Math.min(index, inputs.length - 1)]?.focus();
     });
