@@ -9,6 +9,7 @@ import { PiAgentRunner, prunePiSessions, type PiRunnerOptions } from "../src/fea
 import { PiRpcTransport } from "../src/features/agents/host/piRpcTransport.js";
 import { decodePiSession, encodePiSession } from "../src/features/agents/domain/piModels.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
+import type { PiPlugin } from "../src/features/agents/host/piPlugins.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
@@ -20,11 +21,11 @@ afterEach(async () => {
   await Promise.all(runners.splice(0).map((runner) => runner.dispose()));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
-async function setup(flags: string[] = [], version?: string) {
+async function setup(flags: string[] = [], version?: string, plugins: () => readonly PiPlugin[] = () => []) {
   const root = await mkdtemp(join(tmpdir(), "dext-pi-runner-")); roots.push(root);
   const logPath = join(root, "commands.jsonl");
   const options: PiRunnerOptions = { extensionPath: resolve("media/pi-extension.mjs"), sessionDirectory: join(root, "sessions"), versionProbe: async () => version,
-    ...(version ? { plugins: () => [] } : {}),
+    ...(version ? { plugins } : {}),
     transportFactory: (_command, args, cwd, env) => new PiRpcTransport(process.execPath, [resolve("test/fixtures/piAgent.mjs"), ...flags, ...args], cwd, { ...env, PI_FIXTURE_LOG: logPath }) };
   const create = () => { const runner = new PiAgentRunner(options); runners.push(runner); return runner; };
   const request = (input: string, fields: Partial<AgentConversationRequest> = {}): AgentConversationRequest => ({
@@ -70,6 +71,23 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     expect(prompts[3]).toContain("Fork context");
     expect(prompts.slice(1).every((prompt) => !prompt.includes("current turn's conversation Skill manifest"))).toBe(true);
     expect(launches.at(-1)?.[3]).toContain("Japanese (ja)");
+  });
+
+  it("installs the fixed rules natively when Pi packages are selected", async () => {
+    const plugin: PiPlugin = { id: "pi-subagents", label: "Subagents", path: resolve("test/fixtures/piAgent.mjs") };
+    const h = await setup([], "1.5.2", () => [plugin]);
+    vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
+
+    await h.runner.runConversation(h.request("first", { conversationInstructions: { outputLanguage: "zh-CN" } }));
+
+    const log = await h.log();
+    const startup = log.find((entry) => Array.isArray(entry.startup))?.startup as string[];
+    expect(startup.filter((_argument, index) => startup[index - 1] === "--extension")).toEqual([resolve("media/pi-extension.mjs"), plugin.path]);
+    // The fixed rules travel as one appended system prompt, so the user message
+    // carries only the user's own text.
+    expect(startup.slice(0, 1)).toEqual(["--append-system-prompt"]);
+    expect(startup[1]).toContain("Simplified Chinese (zh-CN)");
+    expect(log.find((entry) => entry.command === "prompt")?.message).toBe("first");
   });
 
   it("keeps automatic discovery and sends inline rules when its file cannot be preserved", async () => {

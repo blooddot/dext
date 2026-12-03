@@ -1065,7 +1065,7 @@ describe("Dext runtime", () => {
     expect(requests[1]?.input).toBe(translation);
     const message = inlineConversationInput(requests[1]!.input, requests[1]!.conversationInstructions);
     expect(message).toContain("If the user explicitly asks for another language or a translation in this turn, follow that request instead.");
-    expect(message).toContain("Never translate machine-readable output");
+    expect(message).toContain("untranslated and verbatim");
     expect(inlineConversationInput(requests[2]!.input, requests[2]!.conversationInstructions)).not.toContain("English (en)");
   });
 
@@ -1182,7 +1182,7 @@ describe("Dext runtime", () => {
       expect(seen[1]?.request.allowWorkspaceWrite).toBe(false);
       expect(seen[2]?.delivery.input).toMatch(/Dext instruction source for this turn: inline\.[\s\S]*COMMAND_SKILL_BODY[\s\S]*Review cache\.ts/);
       expect(seen[2]?.request.allowWorkspaceWrite).toBe(true);
-      expect(seen[3]?.delivery.input).toContain(`${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`);
+      expect(seen[3]?.delivery.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
       expect(seen[4]?.request.metadata).toMatchObject({
         conversationProviderSessionId: "codex-native", conversationInstructionBaseline: { sessionId: "codex-native", outputLanguage: "zh-CN" }
       });
@@ -1350,7 +1350,7 @@ describe("Dext runtime", () => {
     expect(request.input).toContain("Do not use nested lists");
     // The document body follows the setting; when none is configured the model
     // follows the user's own language. Headings keep their protocol language.
-    expect(request.input).toContain("Section headings stay in English");
+    expect(request.input).toContain("Keep the section headings in English");
     expect(request.input).toContain("configured interaction language");
     expect(request.input).toContain("when no language is configured");
     // The response envelope is appended after the whole template, so the
@@ -1359,6 +1359,34 @@ describe("Dext runtime", () => {
     expect(request.input.indexOf("## Tasks")).toBeLessThan(request.input.indexOf("dext-plan:start"));
     // The user's own words stay verbatim below the instruction.
     expect(request.input.endsWith("Goal:\n\nAdd a cache")).toBe(true);
+  });
+
+  it("sends only the Plan protocol once the conversation already produced a plan", async () => {
+    const { runtime } = setup();
+    runtime.setWorkspaceTrusted(true);
+    runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
+    runtime.setAgentSelection({ profileId: "codex" });
+    runtime.setRuleLoader(async () => undefined);
+    const requests: { input: string }[] = [];
+    runtime.setAgentRunner({
+      run: async () => ({ kind: "ask", text: "unused" }),
+      runConversation: async (request) => {
+        requests.push(request);
+        return "# Plan\n\n## Goal\nShip it.";
+      }
+    });
+
+    await runtime.executeConversation("plan", "Revise the cache plan", { planRuleDelivered: true });
+    const input = requests[0]!.input;
+    // The section guide was sent with the first Plan turn of the conversation.
+    expect(input).not.toContain("How to fill each section");
+    for (const section of ["## Files", "## Tasks", "## Verification", "## Acceptance", "## Risks"]) {
+      expect(input).toContain(section);
+    }
+    expect(input).toContain("Do not use nested lists");
+    expect(input).toContain("`mermaid`");
+    expect(input).toContain("Keep the existing document's structure and wording");
+    expect(input.endsWith("Goal:\n\nRevise the cache plan")).toBe(true);
   });
 
   it("loads Skill variants for the actual turn and explicit API CLI instead of the active selection", async () => {
@@ -1551,8 +1579,8 @@ describe("Dext runtime", () => {
     for (const request of requests.slice(1)) {
       expect(request.input).not.toContain("authorized file tools");
       const message = inlineConversationInput(request.input, request.conversationInstructions);
-      expect(message).toContain("unless the full text for the same path and revision is in context");
-      expect(message).toContain("If the text or revision cannot be confirmed after recovery or compaction, read the current file.");
+      expect(message).toContain("Read listed paths with authorized file tools");
+      expect(message).toContain("if a path or revision cannot be confirmed after compaction, read the file");
     }
 
     const resumed = { ...selection, conversationProviderSessionId: "native", skills: [] };
@@ -1560,7 +1588,7 @@ describe("Dext runtime", () => {
     await runtime.executeConversation("ask", "Switched mode", { ...resumed, skillLoading: "every-turn" }, {});
     for (const request of requests.slice(3)) {
       expect(request.metadata.conversationProviderSessionId).toBe("native");
-      expect(request.input).toContain(`${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`);
+      expect(request.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
     }
     expect(lookup).toHaveBeenCalledTimes(4);
   });
@@ -1770,6 +1798,13 @@ describe("Dext runtime", () => {
     expect(sent).toContain("Japanese (ja)");
     expect(sent).toContain("dext-plan:start");
     expect(sent.endsWith("Goal:\n\nAdd a cache")).toBe(true);
+    // A later Plan turn keeps the project's own instruction instead of the
+    // built-in follow-up reduced rules.
+    await runtime.executeConversation("plan", "Revise the cache", { planRuleDelivered: true });
+    expect(requestedPaths).toHaveLength(2);
+    expect(sent).toContain("Project planning instruction.");
+    expect(sent).not.toContain("You are in Dext Plan mode.");
+    expect(sent.endsWith("Goal:\n\nRevise the cache")).toBe(true);
   });
 
   it("keeps the built-in Plan instruction when the workspace is untrusted", async () => {

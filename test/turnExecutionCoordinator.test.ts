@@ -83,6 +83,23 @@ describe("TurnExecutionCoordinator", () => {
     });
   });
 
+  it("sends the full Plan rules to the first Plan turn and the protocol only to a later one", async () => {
+    const seen: Readonly<ExecutionMetadata>[] = [];
+    const h = createConversationHarness({
+      executeConversation: async (_mode, _source, metadata): Promise<InputExecutionResponse> => {
+        seen.push(metadata);
+        return { kind: "workflow", executions: [] };
+      }
+    });
+    const planned = { id: "t1", createdAt: 1, input: "Plan it", process: [], output: "", mode: "plan" as const };
+    await h.seed([conversation("fresh"), conversation("revising", [planned])]);
+
+    await h.coordinator.execute(h.controller.session("fresh")!, "plan", "Plan it");
+    await h.coordinator.execute(h.controller.session("revising")!, "plan", "Revise it");
+    expect(seen[0]?.planRuleDelivered).toBeUndefined();
+    expect(seen[1]?.planRuleDelivered).toBe(true);
+  });
+
   it("records a provider run that starts after the turn settled as its own turn", async () => {
     let wake: ((report: AgentWakeReport) => void) | undefined;
     const h = createConversationHarness({

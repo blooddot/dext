@@ -397,7 +397,10 @@ export class PiAgentRunner implements AgentRunner {
           finally { await this.close(clean); }
         }
         const launch: PiLaunch = resume ? { resume } : {};
-        const canAppend = version === PI_NATIVE_INSTRUCTION_VERSION && !this.pluginPaths(request).length;
+        // Installed Pi packages are passed as extra `--extension` arguments, so
+        // they do not replace `--append-system-prompt` and the fixed rules can
+        // still be installed once instead of travelling with every message.
+        const canAppend = version === PI_NATIVE_INSTRUCTION_VERSION;
         if (canAppend && request.structuredInstruction) {
           const extra = await piAppendArguments(request.cliArguments ?? [], nativeStructuredApiInstructions(request.structuredInstruction));
           if (extra) { launch.extra = extra; launch.nativeStructured = true; }

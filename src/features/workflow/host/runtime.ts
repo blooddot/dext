@@ -29,7 +29,7 @@ import {
 } from "../../agents/domain/conversationInstructions.js";
 import { guardPlanDocumentEvents } from "../../conversations/domain/planDocumentStream.js";
 import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START } from "../../conversations/domain/planResponse.js";
-import { DEFAULT_PLAN_INSTRUCTION } from "../../conversations/domain/planTemplate.js";
+import { DEFAULT_PLAN_INSTRUCTION, PLAN_FOLLOW_UP_INSTRUCTION } from "../../conversations/domain/planTemplate.js";
 import type {
   AgentStreamEvent,
   ApplyResult,
@@ -1010,7 +1010,7 @@ export class DextRuntime implements WorkflowRuntime {
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         conversationInstruction,
-        await this.planInstruction(root, metadata.worktree !== undefined),
+        await this.planInstruction(root, metadata.worktree !== undefined, metadata.planRuleDelivered === true),
         languageInstruction,
         PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
@@ -1143,9 +1143,12 @@ export class DextRuntime implements WorkflowRuntime {
       }
     }
 
+    // What reaches this branch is already in a session that carries the lazy
+    // Skill rule, and an absent manifest means no on-demand Skills, so an empty
+    // list would only repeat the current turn's scope.
+    if (separateFixedRules) return instruction;
     // A runner can resume by its in-memory session key even without a saved provider ID.
     if (!metadata.agentSessionId && !metadata.conversationProviderSessionId && !metadata.conversationForkFrom) return instruction;
-    if (separateFixedRules) return combineInstructions(`${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`, instruction);
     const scope = instruction
       ? "Follow the conversation Skill scope supplied for this turn. Use Skill instructions from earlier turns only when this turn explicitly allows their reuse."
       : "No conversation Skills are available for this turn. Ignore conversation Skill instructions from earlier turns.";
@@ -1198,17 +1201,20 @@ export class DextRuntime implements WorkflowRuntime {
   /** Plan mode owns the plan document's shape, so the instruction is part of
    * the prompt rather than the user's message. A project can replace that
    * document instruction through `.dext/rules/plan.md`; Dext's response
-   * envelope is appended separately so the chat/file boundary remains valid. */
-  private async planInstruction(root: string, scoped: boolean): Promise<string> {
-    if (!this.workspaceTrusted) return DEFAULT_PLAN_INSTRUCTION;
+   * envelope is appended separately so the chat/file boundary remains valid.
+   * A conversation that already produced a plan keeps the full guide in its
+   * history, so later turns only repeat the protocol. */
+  private async planInstruction(root: string, scoped: boolean, followUp: boolean): Promise<string> {
+    const fallback = followUp ? PLAN_FOLLOW_UP_INSTRUCTION : DEFAULT_PLAN_INSTRUCTION;
+    if (!this.workspaceTrusted) return fallback;
     const path = join(root, ".dext", "rules", "plan.md");
     try {
-      if (scoped && !await insideRealRoot(root, path)) return DEFAULT_PLAN_INSTRUCTION;
+      if (scoped && !await insideRealRoot(root, path)) return fallback;
       const content = this.ruleLoader ? await this.ruleLoader(path, root) : await readFile(path, "utf8");
       if (content && content.trim()) return content.trim();
     } catch {
       // No project instruction is the normal case, not a failure.
     }
-    return DEFAULT_PLAN_INSTRUCTION;
+    return fallback;
   }
 }

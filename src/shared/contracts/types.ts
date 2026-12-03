@@ -323,6 +323,9 @@ export interface ExecutionMetadata {
   planPath?: string;
   /** Build an existing plan while keeping the turn in Plan mode. */
   executePlan?: boolean;
+  /** This conversation already carries Dext's full Plan rules from an earlier
+   * Plan turn, so this turn can send the shorter follow-up rules. */
+  planRuleDelivered?: boolean;
   /** The conversation host can launch a queued Plan after this Code turn. */
   canQueuePlanExecution?: boolean;
   agent?: string;

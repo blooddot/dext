@@ -456,6 +456,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(mode === "code" ? { agentPermission: "full-access" as const } : {}),
         ...(mode === "code" ? { canQueuePlanExecution: true } : {}),
         ...(priorConversation ? { conversationContext: priorConversation } : {}),
+        // The full section guide was already sent with the first Plan turn of
+        // this conversation, so a later Plan turn only repeats the protocol.
+        ...(mode === "plan" && session.turns.some((turn) => turn.mode === "plan") ? { planRuleDelivered: true } : {}),
         signal: controller.signal,
         ui: this.uiInteraction(sessionId, turnId, events),
         requestAgentInput: (request: AgentInputRequest, signal: AbortSignal) =>

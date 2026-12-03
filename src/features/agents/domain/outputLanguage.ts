@@ -68,8 +68,7 @@ export function outputLanguageInstruction(language: ResolvedOutputLanguage | und
 export function conversationLanguageInstruction(language: ResolvedOutputLanguage | null): string {
   return [
     language ? `Use ${LANGUAGE_NAMES[language]} for replies, progress, visible reasoning summaries, and Plan prose.` : undefined,
-    "Preserve Plan headings, task numbers and status markers, code, commands, paths, identifiers, quoted text, file contents, and Dext delimiters.",
-    "Never translate machine-readable output. Keep JSON keys, schema fields, enum values, type names, and contract values verbatim.",
+    "Keep Dext delimiters, Plan headings, task numbers and status markers, code, commands, paths, identifiers, quoted text, file contents, JSON keys, schema fields, enum values, type names and contract values untranslated and verbatim.",
     EXPLICIT_LANGUAGE_PRIORITY
   ].filter(Boolean).join(" ");
 }
