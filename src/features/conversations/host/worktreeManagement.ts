@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 import { z } from "zod";
 import { describeEditorTab, type EditorTabManager } from "../../../platform/editor-tabs/editorTabManager.js";
 import { editorTabKey, EDITOR_TAB_VIEW_TYPES } from "../../../platform/editor-tabs/editorTabTypes.js";
-import { gitWorktreeFile, gitWorktreeTreeFile, identifyGitWorktree, listGitWorktrees, readGitWorktree, WorktreeCreationError, type GitWorktreeState } from "../../../platform/node/worktreeGit.js";
+import { gitWorktreeFile, gitWorktreeTreeFile, identifyGitWorktree, listGitWorktrees, readGitWorktree, WorktreeCreationError, type GitWorktreeRegistration, type GitWorktreeState } from "../../../platform/node/worktreeGit.js";
 import { changeWorktreeIndex, commitStagedWorktree, isStagedWorktreeChange, reviewGitWorktree, type WorktreeIndexReview, type WorktreeReviewEntry } from "../../../platform/node/worktreeDelivery.js";
 import { worktreeDiffSides, worktreeFileText } from "../../../platform/node/worktreeFileDiff.js";
 import { deliverWorktreeMerge, gitCommitIncluded, localMergeBranches, previewWorktreeMerge, recoverWorktreeMergeResult, worktreeBranchCommits, worktreeBranchDistance, worktreeCommitDelta, type LocalMergeBranch, type WorktreeMergePreview } from "../../../platform/node/worktreeMerge.js";
@@ -89,6 +89,13 @@ function sameIdentity(a: GitWorktreeIdentity | undefined, b: GitWorktreeIdentity
     && relative(a.gitDir, b.gitDir) === "" && a.gitDirFileId === b.gitDirFileId && a.rootFileId === b.rootFileId);
 }
 
+function worktreeRegistrationRow(registration: GitWorktreeRegistration, index: number): WorktreeManagementRow {
+  return {
+    id: String(index), path: registration.root, branch: registration.branchRef?.replace(/^refs\/heads\//u, "") ?? "Detached HEAD",
+    source: "External", status: "Clean", conversations: [], changedFiles: 0
+  };
+}
+
 function worktreeRowStatus(state: GitWorktreeState, delivery: string | undefined): string {
   const count = state.changes.length;
   const conflicts = state.changes.filter(({ kind }) => kind === "unmerged").length;
@@ -126,10 +133,10 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     const opening: WorktreeOpening = { workspace, revision: randomUUID(), resolve, repairSession, visible: false };
     this.openings.set(key, opening);
     const isCurrent = () => this.openings.get(key) === opening && this.editors.has(key);
-    const renderOpening = (error?: string) => {
+    const renderOpening = (rows: readonly WorktreeManagementRow[] = [], error?: string) => {
       opening.visible = true;
       panel.setHtml?.(renderWorktreeManagement({
-        revision: opening.revision, repository: workspace, rows: [],
+        revision: opening.revision, repository: workspace, rows,
         initialLoad: error === undefined ? "loading" : "failed", ...(error !== undefined ? { error } : {})
       }));
     };
@@ -150,12 +157,14 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
         selected: sourceRoot ?? anchor.identity.root, repairSession, view: "changes"
       };
       this.pages.set(key, page);
-      await this.refresh(key, page, false);
+      await this.refresh(key, page, false, (rows) => {
+        if (isCurrent() && !opening.failed && rows.length) renderOpening(rows);
+      });
     } catch (error) {
       if (!isCurrent() || current?.busy) return;
       opening.failed = true;
       this.pages.delete(key);
-      renderOpening(this.errorMessage(error));
+      renderOpening([], this.errorMessage(error));
     } finally {
       if (page) page.busy = false;
       if (!opening.failed && this.openings.get(key) === opening) this.openings.delete(key);
@@ -173,17 +182,22 @@ export class WorktreeManagement implements vscode.TextDocumentContentProvider {
     }
   }
 
-  private async refresh(key: string, page: WorktreePage, reveal = true): Promise<void> {
+  private async refresh(
+    key: string, page: WorktreePage, reveal = true, showRegistrations?: (rows: readonly WorktreeManagementRow[]) => void
+  ): Promise<void> {
     await this.host.validate(page.anchor);
     const { root } = page.anchor.identity;
     const summaries = this.host.summaries();
-    const [registrations, branches] = await Promise.all([listGitWorktrees(root), localMergeBranches(page.anchor.identity)]);
+    const [registrations, branches] = await Promise.all([
+      listGitWorktrees(root).then((items) => {
+        showRegistrations?.(items.filter((item) => !item.bare).map(worktreeRegistrationRow));
+        return items;
+      }),
+      localMergeBranches(page.anchor.identity)
+    ]);
     const anchorBranch = registrations.find((registration) => relative(registration.root, root) === "")?.branchRef;
     const data = await Promise.all(registrations.filter((item) => !item.bare).map(async (registration, index) => {
-      const row: WorktreeManagementRow = {
-        id: String(index), path: registration.root, branch: registration.branchRef?.replace(/^refs\/heads\//u, "") ?? "Detached HEAD",
-          source: "External", status: "Clean", conversations: [], changedFiles: 0
-      };
+      const row = worktreeRegistrationRow(registration, index);
       try {
         const identity = await identifyGitWorktree(root, registration.root);
         const state = await readGitWorktree(identity);

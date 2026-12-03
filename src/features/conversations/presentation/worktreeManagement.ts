@@ -351,18 +351,19 @@ export function renderWorktreeManagement(input: {
     }, [label]);
   };
   const view = input.review?.conflict ? "merge" : input.view ?? "changes";
+  const loading = input.initialLoad === "loading";
   const rows = input.rows.map((row) => ui.element("li", {
     class: "worktree-list-item", "data-worktree-row": row.id, "data-selected": String(row.id === input.selected)
   }, [
     Button(ui, {
       class: "worktree-select", "data-worktree-action": "review", "data-worktree-id": row.id, "aria-pressed": String(row.id === input.selected),
-      disabled: Boolean(row.unavailable), ...(row.unavailable ? { title: row.unavailable } : {})
+      disabled: loading || Boolean(row.unavailable), ...(row.unavailable ? { title: row.unavailable } : {})
     }, [
       ui.element("strong", { title: row.branch }, [row.branch]),
       ui.element("span", { class: "worktree-path", title: row.path }, [row.path]),
-      ...(row.unavailable ? [] : [ui.element("span", { class: "worktree-row-status", title: row.status }, [row.status])])
+      ...(loading || row.unavailable ? [] : [ui.element("span", { class: "worktree-row-status", title: row.status }, [row.status])])
     ]),
-    ui.element("details", { class: "worktree-row-actions" }, [
+    ...(loading ? [] : [ui.element("details", { class: "worktree-row-actions" }, [
       ui.element("summary", { title: `Actions for ${row.branch}`, "aria-label": `Actions for ${row.branch}` }, ["⋯"]),
       ui.element("div", { class: "worktree-menu" }, [
         action("folder", "Open Folder", row.id, row.unavailable),
@@ -380,7 +381,7 @@ export function renderWorktreeManagement(input: {
       ...(row.distance ? [ui.element("span", { "data-target-result": true }, [`↑ ${row.distance.ahead} ahead · ↓ ${row.distance.behind} behind`])] : []),
       ...(row.source === "Created by Dext" ? [Badge(ui, row.source)] : [ui.element("span", {}, [row.source])]),
       ...(row.conversations.length ? [ui.element("span", {}, [`${row.conversations.length} ${row.conversations.length === 1 ? "conversation" : "conversations"}`])] : [])
-    ])
+    ])])
   ]));
   const scope = input.review?.source.scope ?? input.review?.source.path;
   return ui.element("main", {
@@ -401,8 +402,8 @@ export function renderWorktreeManagement(input: {
     worktreeProgress("worktree-action-status"),
     ui.element("div", { id: "worktree-error", role: "alert", hidden: !input.error }, input.error ? [input.error] : []),
     ...(input.notice ? [ui.element("p", { role: "status", class: "worktree-notice" }, [input.notice])] : []),
-    ...(input.initialLoad === "loading" ? [worktreeProgress("worktree-initial-load", "Loading worktrees…", false, "worktree-initial-load")] : []),
-    ...(!input.initialLoad ? [ui.element("div", { class: "worktree-layout" }, [
+    ...(loading ? [worktreeProgress("worktree-initial-load", rows.length ? "Loading worktree status…" : "Loading worktrees…", false, "worktree-initial-load")] : []),
+    ...(!input.initialLoad || (loading && rows.length) ? [ui.element("div", { class: "worktree-layout" }, [
       ui.element("nav", { class: "worktree-nav", "aria-label": "Worktrees" }, [
         ui.element("h2", {}, ["Worktrees"]),
         ...(input.comparisonBase ? [ui.element("p", { class: "worktree-muted", "data-target-result": true }, [`Compared with ${input.comparisonBase}`])] : []),
@@ -416,7 +417,7 @@ export function renderWorktreeManagement(input: {
         ])] : [])
       ]),
       input.review ? renderReview(input.review, action, view)
-        : ui.element("section", { class: "worktree-review worktree-start" }, [Empty(ui, "Select a worktree to review its changes.")])
+        : ui.element("section", { class: "worktree-review worktree-start" }, loading ? [] : [Empty(ui, "Select a worktree to review its changes.")])
     ])] : []),
     { html: `<script>${worktreeManagementScript}</script>` }
   ]).html;

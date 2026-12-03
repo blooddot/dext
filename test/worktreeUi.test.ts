@@ -156,6 +156,11 @@ describe("Manage Worktrees host", () => {
       expect(html()).toContain("Loading worktrees…");
       await retry;
 
+      const provisional = setHtml.mock.calls.map(([markup]) => String(markup))
+        .find((markup) => markup.includes("Loading worktree status…"));
+      expect(provisional).toContain('data-worktree-row="1"');
+      expect(provisional).toContain('>task</strong>');
+      expect(provisional).not.toContain(">Remove Worktree</button>");
       expect(html()).not.toContain("Loading worktrees…");
       expect(html()).toContain("Created by Dext");
       expect(html()).toContain("External");

@@ -112,6 +112,10 @@ await runWebviewChecks(async ({ evaluate, send, settle, key, artifacts }) => {
   assert.match(await evaluate("document.querySelector('.worktree-initial-load[role=status]').textContent"), /Loading worktrees/u);
   assert.equal(await evaluate(`document.querySelector('[data-worktree-action="refresh"]').disabled`), true);
   assert.equal(await evaluate("Boolean(document.querySelector('.worktree-nav'))"), false);
+  await showPage({ ...page, review: undefined, initialLoad: "loading" });
+  assert.match(await evaluate("document.querySelector('.worktree-initial-load[role=status]').textContent"), /Loading worktree status/u);
+  assert.equal(await evaluate("document.querySelectorAll('.worktree-select:disabled').length"), page.rows.length);
+  assert.equal(await evaluate("Boolean(document.querySelector('.worktree-row-actions, .worktree-row-status'))"), false);
   await showPage({ ...page, rows: [], initialLoad: "failed", error: "Git repository could not be resolved." });
   assert.equal(await evaluate("document.getElementById('worktree-error').textContent"), "Git repository could not be resolved.");
   assert.equal(await evaluate(`document.querySelector('[data-worktree-action="refresh"]').textContent`), "Retry");
