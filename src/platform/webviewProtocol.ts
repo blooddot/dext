@@ -52,7 +52,8 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("composerTypesApplied"),
     builtins: z.number().int().min(0).max(10000),
-    modules: z.number().int().min(0).max(10000)
+    modules: z.number().int().min(0).max(10000),
+    nodeTypesVersion: z.number().int().positive().optional()
   }),
   z.object({
     type: z.literal("clipboardWrite"),
@@ -169,6 +170,8 @@ export type WebviewResponse =
     apiPaths: string[];
     modules: { path: string; specifier: string; content: string }[];
     nodeTypes?: { path: string; content: string }[];
+    /** With nodeTypes omitted, retain only the Node declarations acknowledged for this version. */
+    nodeTypesVersion?: number;
   }
   | { type: "mcpAssistant" }
   | { type: "mcpProgress"; requestId: string; event: AgentStreamEvent }

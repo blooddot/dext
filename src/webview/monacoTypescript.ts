@@ -81,7 +81,7 @@ export interface DextTypescriptOptions {
   requestTypes?(): void;
   /** The types were applied: the editor clears its "unavailable" signal and the host
    * can log what the composer now knows. */
-  onTypesApplied?(counts: { builtins: number; modules: number }): void;
+  onTypesApplied?(counts: { builtins: number; modules: number; nodeTypesVersion?: number }): void;
   /** Asking twice produced nothing: the editor says so instead of staying silent. */
   onTypesMissing?(): void;
 }
@@ -203,7 +203,10 @@ function configure(defaults: LanguageServiceDefaults, module: TypescriptContribu
  */
 export function installDextTypescript(options: DextTypescriptOptions = {}): { dispose(): void } {
   const routing = options.workerUri ? routeTypeScriptWorker(options.workerUri) : { dispose() {} };
-  let libraries: { dispose(): void }[] = [];
+  const libraries = new Map<string, { content: string; disposable: { dispose(): void } }>();
+  let nodeTypes: NonNullable<DextComposerTypes["nodeTypes"]> = [];
+  let nodeTypesVersion: number | undefined;
+  let configuredPaths: string[] | undefined;
   let hasTypes = false;
   let builtins = 0;
   let modules = 0;
@@ -213,23 +216,28 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
   let retry: ReturnType<typeof setTimeout> | undefined;
   let missing: ReturnType<typeof setTimeout> | undefined;
 
-  const applyTypes = (defaults: LanguageServiceDefaults, module: TypescriptContribution, types: DextComposerTypes): void => {
+  const applyTypes = (defaults: LanguageServiceDefaults, module: TypescriptContribution, types: DextComposerTypes, version?: number): void => {
     if (disposed) return;
     applied = true;
     if (retry !== undefined) clearTimeout(retry);
     if (missing !== undefined) clearTimeout(missing);
     retry = undefined;
     missing = undefined;
-    for (const library of libraries) library.dispose();
-    libraries = [
-      defaults.addExtraLib(types.declaration, DEXT_DECLARATION_PATH),
-      // The workspace's own APIs, so `import { commit } from "dext/api/git/commit"`
-      // resolves and completes here the way it does in `.dext/api/*.ts`.
-      ...types.modules.map((source) => defaults.addExtraLib(source.content, `${DEXT_WORKSPACE_PATH}/${source.path}`)),
-      // The Node built-ins an API imports. Without them a correct
-      // `import fs from "node:fs/promises"` was `Cannot find module` here.
-      ...(types.nodeTypes ?? []).map((source) => defaults.addExtraLib(source.content, `${DEXT_NODE_TYPES_PATH}/${source.path}`))
-    ];
+    nodeTypes = types.nodeTypes ?? nodeTypes;
+    nodeTypesVersion = version;
+    const sources = new Map<string, string>([
+      [DEXT_DECLARATION_PATH, types.declaration],
+      ...types.modules.map(({ path, content }): [string, string] => [`${DEXT_WORKSPACE_PATH}/${path}`, content]),
+      ...nodeTypes.map(({ path, content }): [string, string] => [`${DEXT_NODE_TYPES_PATH}/${path}`, content])
+    ]);
+    for (const [path, library] of libraries) {
+      if (sources.get(path) === library.content) continue;
+      library.disposable.dispose();
+      libraries.delete(path);
+    }
+    for (const [path, content] of sources) {
+      if (!libraries.has(path)) libraries.set(path, { content, disposable: defaults.addExtraLib(content, path) });
+    }
     hasTypes = true;
     builtins = dextBuiltinNames(types.declaration).length;
     modules = types.modules.length;
@@ -238,16 +246,20 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
     symbols = dextApiSymbols(types.declaration, types.modules);
     // The composer's view of the workspace is otherwise invisible, and the Webview
     // console is where a missing API module gets diagnosed.
-    console.debug(`[dext] composer types: ${builtins} built-in name(s), ${modules} API module(s), ${types.nodeTypes?.length ?? 0} Node type file(s)`);
-    configure(defaults, module, types.apiPaths);
-    options.onTypesApplied?.({ builtins, modules });
+    console.debug(`[dext] composer types: ${builtins} built-in name(s), ${modules} API module(s), ${nodeTypes.length} Node type file(s)`);
+    if (configuredPaths?.length !== types.apiPaths.length || !configuredPaths.every((path, index) => path === types.apiPaths[index])) {
+      configure(defaults, module, types.apiPaths);
+      configuredPaths = types.apiPaths;
+    }
+    options.onTypesApplied?.({ builtins, modules, ...(version === undefined ? {} : { nodeTypesVersion: version }) });
   };
 
   const onMessage = (event: MessageEvent): void => {
     const data: unknown = event.data;
     if (!data || typeof data !== "object") return;
-    const message = data as Partial<DextComposerTypes> & { type?: unknown };
+    const message = data as Partial<DextComposerTypes> & { type?: unknown; nodeTypesVersion?: unknown };
     if (message.type !== "dextTypes" || typeof message.declaration !== "string") return;
+    const version = typeof message.nodeTypesVersion === "number" ? message.nodeTypesVersion : undefined;
     const types: DextComposerTypes = {
       declaration: message.declaration,
       apiPaths: Array.isArray(message.apiPaths) ? message.apiPaths.filter((entry): entry is string => typeof entry === "string") : [],
@@ -255,12 +267,19 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
         ? message.modules.filter((module): module is DextComposerTypes["modules"][number] =>
           !!module && typeof module.path === "string" && typeof module.specifier === "string" && typeof module.content === "string")
         : [],
-      nodeTypes: Array.isArray(message.nodeTypes)
-        ? message.nodeTypes.filter((file): file is NonNullable<DextComposerTypes["nodeTypes"]>[number] =>
+      ...(Array.isArray(message.nodeTypes) ? { nodeTypes:
+        message.nodeTypes.filter((file): file is NonNullable<DextComposerTypes["nodeTypes"]>[number] =>
           !!file && typeof file.path === "string" && typeof file.content === "string")
-        : []
+      } : version === undefined ? { nodeTypes: [] } : {})
     };
-    void contribution().then((module) => applyTypes(module.typescriptDefaults, module, types));
+    void contribution().then((module) => {
+      if (disposed) return;
+      if (types.nodeTypes === undefined && version !== nodeTypesVersion) {
+        options.requestTypes?.();
+        return;
+      }
+      applyTypes(module.typescriptDefaults, module, types, version);
+    });
   };
   window.addEventListener("message", onMessage);
 
@@ -307,8 +326,12 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
   });
 
   void contribution().then((module) => {
-    configure(module.typescriptDefaults, module, options.types?.apiPaths ?? []);
+    if (disposed) return;
     if (options.types) applyTypes(module.typescriptDefaults, module, options.types);
+    else {
+      configure(module.typescriptDefaults, module);
+      configuredPaths = [];
+    }
   });
 
   // Ask now, ask once more, and then say so. A pushed message that never arrives leaves
@@ -326,8 +349,8 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
     if (missing !== undefined) clearTimeout(missing);
     window.removeEventListener("message", onMessage);
     completion.dispose();
-    for (const library of libraries) library.dispose();
-    libraries = [];
+    for (const library of libraries.values()) library.disposable.dispose();
+    libraries.clear();
     routing.dispose();
   } };
 }

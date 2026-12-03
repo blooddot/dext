@@ -49,27 +49,27 @@ class MemoryState {
   async update(key: string, value: unknown): Promise<void> { this.values.set(key, value); }
 }
 
-function sidebarHarness(): { sidebar: DextSidebarProvider; posted: WebviewResponse[] } {
+function sidebarHarness() {
   const posted: WebviewResponse[] = [];
+  const application = {
+    composerTypes: vi.fn(async () => types),
+    state: () => ({ agentSelection: selection }),
+    setAgentSelection: vi.fn(),
+    endAgentSession: vi.fn(),
+    agentProfiles: () => [],
+    storage: { globalStorageUri: { fsPath: "/global-storage" } },
+    onApiReload: undefined as (() => void) | undefined
+  };
   const sidebar = new DextSidebarProvider(
     {} as never,
-    {
-      composerTypes: async () => types,
-      state: () => ({ agentSelection: selection }),
-      setAgentSelection: vi.fn(),
-      endAgentSession: vi.fn(),
-      agentProfiles: () => [],
-      storage: { globalStorageUri: { fsPath: "/global-storage" } }
-    } as never,
+    application as never,
     new DextHistoryStore(new MemoryState() as never),
     new DextConversationPreferences(new MemoryState() as never)
   );
-  vi.spyOn(sidebar as unknown as { postWhenReady(message: WebviewResponse): void }, "postWhenReady")
-    .mockImplementation((message) => { posted.push(message); });
   const internals = sidebar as unknown as { view: unknown; messageQueue: { markReady(): WebviewResponse[] } };
-  internals.view = { webview: { postMessage: async () => undefined } };
+  internals.view = { webview: { postMessage: async (message: WebviewResponse) => { posted.push(message); return true; } } };
   internals.messageQueue.markReady();
-  return { sidebar, posted };
+  return { sidebar, posted, application };
 }
 
 function receive(sidebar: DextSidebarProvider, request: unknown): Promise<void> {
@@ -115,6 +115,65 @@ describe("the composer's TypeScript support", () => {
     const { sidebar } = sidebarHarness();
     await receive(sidebar, { type: "composerTypesApplied", builtins: 24, modules: 3 });
     expect(output.lines).toContain("[composer] applied by the input: 24 built-in name(s), 3 API module(s)");
+  });
+
+  it("shares file discovery between simultaneous requests for the same composer", async () => {
+    const { sidebar, posted, application } = sidebarHarness();
+    let release!: (snapshot: typeof types) => void;
+    application.composerTypes.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+
+    const first = receive(sidebar, { type: "composerTypes" });
+    const second = receive(sidebar, { type: "composerTypes" });
+    expect(application.composerTypes).toHaveBeenCalledTimes(1);
+    release(types);
+    await Promise.all([first, second]);
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ type: "dextTypes", nodeTypes: types.nodeTypes });
+  });
+
+  it("omits acknowledged declarations on reload and resends them when contents or the document change", async () => {
+    const { sidebar, posted, application } = sidebarHarness();
+    await receive(sidebar, { type: "composerTypes" });
+    const first = posted[0];
+    expect(first).toMatchObject({ type: "dextTypes", nodeTypes: types.nodeTypes });
+    if (first?.type !== "dextTypes") throw new Error("Missing composer types");
+    await receive(sidebar, { type: "composerTypesApplied", builtins: 1, modules: 1, nodeTypesVersion: first.nodeTypesVersion });
+
+    application.onApiReload?.();
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toMatchObject({ nodeTypesVersion: first.nodeTypesVersion });
+    expect(posted[1]).not.toHaveProperty("nodeTypes");
+
+    const changed = { ...types, nodeTypes: [{ ...types.nodeTypes[0]!, content: "new declaration" }] };
+    application.composerTypes.mockResolvedValue(changed);
+    application.onApiReload?.();
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    const replacement = posted[2];
+    expect(replacement).toMatchObject({ type: "dextTypes", nodeTypes: changed.nodeTypes });
+    if (replacement?.type !== "dextTypes") throw new Error("Missing composer types");
+    expect(replacement.nodeTypesVersion).not.toBe(first.nodeTypesVersion);
+    await receive(sidebar, { type: "composerTypesApplied", builtins: 1, modules: 1, nodeTypesVersion: replacement.nodeTypesVersion });
+
+    await receive(sidebar, { type: "ready" });
+    expect(posted.filter((message) => message.type === "dextTypes").at(-1)).toMatchObject({ nodeTypes: changed.nodeTypes });
+  });
+
+  it("keeps the reload result when an older type request finishes afterward", async () => {
+    const { sidebar, posted, application } = sidebarHarness();
+    let release!: (snapshot: typeof types) => void;
+    application.composerTypes.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const first = receive(sidebar, { type: "composerTypes" });
+
+    const reloaded = { ...types, declaration: "updated declaration" };
+    application.composerTypes.mockResolvedValue(reloaded);
+    application.onApiReload?.();
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    release(types);
+    await first;
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ declaration: reloaded.declaration });
   });
 
   it("restarts file search ownership when a browser document sends ready again", async () => {

@@ -506,6 +506,17 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
       window.addEventListener('securitypolicyviolation',event=>vscode.postMessage({error:'CSP: '+event.violatedDirective+' '+event.blockedURI}));
       (async()=>{
         let workerReplies=0;
+        let typesApplied;
+        const applyComposerTypes = (payload) => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out waiting for composer types')), 5000);
+          typesApplied = (counts) => {
+            if (counts.nodeTypesVersion !== payload.nodeTypesVersion) return;
+            clearTimeout(timer);
+            typesApplied = undefined;
+            resolve();
+          };
+          window.postMessage({ type: 'dextTypes', ...payload }, '*');
+        });
         // Capture the providers the editor registers, so the completion a user sees can
         // be asked for directly instead of inferred from a rendered widget.
         const completionProviders=[];
@@ -521,7 +532,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         const editor=new DextCodeEditor({parent:document.getElementById('editor'),
           broker:{request:async()=>({diagnostics:[],completions:[],inputKind:'workflow'}),definition:async()=>undefined},
           clipboard:{write:async()=>true,read:async()=>({text:'',contextAttached:false})},files:{search:async()=>[]},resolveDroppedFiles:async()=>['@scripts/','@src/dropped.ts'],
-          requestComposerTypes:()=>{typeRequests++;},
+          requestComposerTypes:()=>{typeRequests++;},reportComposerTypes:(counts)=>typesApplied?.(counts),
           onRun(){},onOpenReference(){},onDiagnosticsChanged(){},onInputKindChanged(){},onError(error){throw error;}});
         check(typeRequests>0,'the composer asks the host for its types: '+typeRequests);
         const getWorker=globalThis.MonacoEnvironment.getWorker;
@@ -632,8 +643,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         // The same payload the sidebar sends, decoded from base64 so nothing in the real
         // declaration or API sources can break this script.
         const realTypes=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payloadBase64),character=>character.charCodeAt(0))));
-        window.postMessage({type:'dextTypes',declaration:realTypes.declaration,apiPaths:realTypes.apiPaths,modules:realTypes.modules,nodeTypes:realTypes.nodeTypes},'*');
-        await new Promise(r=>setTimeout(r,400));
+        await applyComposerTypes({ ...realTypes, nodeTypesVersion: 1 });
         const realModel=editor.view.getModel();
         // An export the declaration really has is offered with the import that binds it:
         // Monaco's worker completes without includeCompletionsForModuleExports, so
@@ -676,15 +686,19 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         // The composer resolves the workspace's own API modules: the host sends the
         // sources as virtual files plus the project's own 'dext/api/*' mapping, and the
         // completion for those modules is Monaco's own TypeScript service.
-        window.postMessage({type:'dextTypes',declaration:'declare module "dext" { export const ask: (options: { input: string }) => Promise<unknown>; }',
+        await applyComposerTypes({declaration:'declare module "dext" { export const ask: (options: { input: string }) => Promise<unknown>; }',
+          nodeTypesVersion: 1,
           apiPaths:['./api/*.ts','./api/*.mts','./api/*/index.ts'],
-          modules:[{path:'api/git/commit.ts',specifier:'dext/api/git/commit',content:'export async function commit(input?: string): Promise<string> { return input ?? ""; }'}]},'*');
-        await new Promise(r=>setTimeout(r,300));
-        editor.setValue('import { commit } from "dext/api/git/commit";\\nvoid commit;\\n');
+          modules:[{path:'api/git/commit.ts',specifier:'dext/api/git/commit',content:'export async function commit(input?: string): Promise<string> { return input ?? ""; }'}]});
+        editor.setValue([
+          'import { commit } from "dext/api/git/commit";',
+          'import { readFile } from "node:fs/promises";',
+          'void commit; void readFile;'
+        ].join(String.fromCharCode(10)));
         const typeScriptWorker=await (await composerTypescript.getTypeScriptWorker())(editor.view.getModel().uri.toString());
         const unresolved=await typeScriptWorker.getSemanticDiagnostics(editor.view.getModel().uri.toString());
         check(!unresolved.some(diagnostic=>/Cannot find module/.test(String(diagnostic.messageText))),
-          'composer resolves dext/api modules: '+JSON.stringify(unresolved.map(diagnostic=>diagnostic.messageText)));
+          'composer resolves updated APIs and retained Node types: '+JSON.stringify(unresolved.map(diagnostic=>diagnostic.messageText)));
         // The import's own completion is TypeScript's: the module's export is offered
         // while the braces are open, which is what "code mode is plain TypeScript" means.
         const importModel=editor.view.getModel();

@@ -33,7 +33,7 @@ export interface CodeEditorOptions {
    * message — or was created before it — still gets a working editor. */
   requestComposerTypes?(): void;
   /** What the editor ended up with, so the host can say so in its Output channel. */
-  reportComposerTypes?(counts: { builtins: number; modules: number }): void;
+  reportComposerTypes?(counts: { builtins: number; modules: number; nodeTypesVersion?: number }): void;
 }
 export function pasteEventText(event: Pick<ClipboardEvent, "clipboardData">): string | undefined {
   const data = event.clipboardData;

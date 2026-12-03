@@ -94,6 +94,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly inputNotificationActions = new Map<string, (accepted: boolean) => void>();
   /** The Output channel that says whether the composer's types were sent. */
   private composerLog: vscode.OutputChannel | undefined;
+  private composerTypesRequest: { worktree: ConversationWorktreeBinding | undefined; view: vscode.WebviewView; pending: Promise<void> } | undefined;
+  private composerNodeTypes: {
+    version: number; files: Awaited<ReturnType<DextApplication["composerTypes"]>>["nodeTypes"]; applied: boolean;
+  } | undefined;
+  private composerNodeTypesVersion = 0;
   private readonly attachments = new AttachmentStore();
   private readonly conversation: ConversationServices;
   private readonly worktrees: ConversationWorktrees;
@@ -225,17 +230,39 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
    * that completes nothing and no way to tell whether the input asked, the host
    * answered, or the Webview applied it.
    */
-  private async postDextTypes(reason: "ready" | "requested" | "reload" | "conversation"): Promise<void> {
-    const session = this.activeSession;
-    const worktree = session.worktree;
+  private postDextTypes(reason: "ready" | "requested" | "reload" | "conversation"): Promise<void> {
+    const view = this.view;
+    if (!view || !this.messageQueue.isReady) return Promise.resolve();
+    const worktree = this.activeSession.worktree;
+    const current = this.composerTypesRequest;
+    if (reason !== "reload" && current?.view === view && current.worktree === worktree) return current.pending;
+    const pending: Promise<void> = this.sendDextTypes(view, worktree, reason, () => this.composerTypesRequest?.pending === pending)
+      .finally(() => { if (this.composerTypesRequest?.pending === pending) this.composerTypesRequest = undefined; });
+    this.composerTypesRequest = { view, worktree, pending };
+    return pending;
+  }
+
+  private async sendDextTypes(
+    view: vscode.WebviewView, worktree: ConversationWorktreeBinding | undefined,
+    reason: "ready" | "requested" | "reload" | "conversation", isCurrent: () => boolean
+  ): Promise<void> {
     if (worktree) {
       try { await this.worktrees.resolve(worktree); }
       catch { return; }
     }
-    const types = await this.application.composerTypes(worktree);
-    if (session !== this.activeSession || session.worktree !== worktree) return;
-    this.logComposer(`types ${reason}: ${dextBuiltinNames(types.declaration).length} built-in name(s), ${types.modules.length} API module(s), ${types.nodeTypes.length} Node type file(s)`);
-    this.postWhenReady({ type: "dextTypes", ...types });
+    const { nodeTypes = [], ...types } = await this.application.composerTypes(worktree);
+    if (!isCurrent() || view !== this.view || worktree !== this.activeSession.worktree || !this.messageQueue.isReady) return;
+    if (!this.composerNodeTypes || this.composerNodeTypes.files.length !== nodeTypes.length
+      || !this.composerNodeTypes.files.every((file, index) => file.path === nodeTypes[index]?.path && file.content === nodeTypes[index].content)) {
+      this.composerNodeTypes = { version: ++this.composerNodeTypesVersion, files: nodeTypes, applied: false };
+    }
+    const { version, applied } = this.composerNodeTypes;
+    const sendNodeTypes = !applied || reason === "requested";
+    this.logComposer(`types ${reason}: ${dextBuiltinNames(types.declaration).length} built-in name(s), ${types.modules.length} API module(s), ${sendNodeTypes ? nodeTypes.length : 0} Node type file(s) sent`);
+    // The next ready document requests a fresh snapshot. Never queue a delta intended for this document.
+    await view.webview.postMessage({
+      type: "dextTypes", ...types, nodeTypesVersion: version, ...(sendNodeTypes ? { nodeTypes } : {})
+    } satisfies WebviewResponse);
   }
 
   /** The one line a broken composer can be diagnosed from, in the Output panel. */
@@ -282,6 +309,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       if (this.view === view) {
         this.fileSearch.dispose();
         this.view = undefined;
+        this.composerNodeTypes = undefined;
         this.messageQueue.markNotReady();
       }
     });
@@ -956,6 +984,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // A reloaded document starts request ids at one; invalidate the previous document's work.
           this.fileSearch?.dispose();
           this.fileSearch = new FileSearchController(response => this.post(response));
+          this.composerNodeTypes = undefined;
           const pendingMessages = this.messageQueue.markReady();
           await this.conversation.controller.hydrate();
           this.updateRunningContext();
@@ -981,6 +1010,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case "composerTypesApplied": {
+          if (this.composerNodeTypes && request.nodeTypesVersion === this.composerNodeTypes.version) {
+            this.composerNodeTypes.applied = true;
+          }
           this.logComposer(`applied by the input: ${request.builtins} built-in name(s), ${request.modules} API module(s)`);
           break;
         }
