@@ -64,12 +64,13 @@ describe("associating an installed Pi command", () => {
     expect(piTools("read-only", false)).not.toContain("bash");
     expect(piTools("full-access", true, "win32")).toContain("powershell");
   });
-  it("offers web reading to read-only turns without widening their tools", () => {
+  it("offers web reading to every trusted turn without widening a read-only one", () => {
     const readOnly = piTools("read-only", false, "linux", true);
     expect(readOnly).toContain("dext_fetch");
     for (const tool of ["write", "edit", "bash", "powershell", "mcp__*"]) expect(readOnly).not.toContain(tool);
     expect(piTools("read-only", false, "linux", false)).not.toContain("dext_fetch");
-    expect(piTools("full-access", false, "linux", true)).toEqual(["read", "grep", "find", "ls", "dext_request_user_input", "dext_update_todos", "write", "edit", "bash", "mcp__*"]);
+    expect(piTools("full-access", false, "linux", true)).toEqual(["read", "grep", "find", "ls", "dext_request_user_input", "dext_update_todos", "dext_fetch", "write", "edit", "bash", "mcp__*"]);
+    expect(piTools("full-access", false, "linux", false)).not.toContain("dext_fetch");
   });
   it("keeps trusted text context but disables executable project resources", () => {
     const base = { extensionPath: "C:/extension path/pi.mjs", sessionDirectory: "C:/sessions", permission: "read-only" as const };
@@ -82,6 +83,8 @@ describe("associating an installed Pi command", () => {
     expect(args[args.indexOf("--tools") + 1]).toContain("dext_fetch");
     const untrusted = piArguments({ ...base, trusted: false });
     expect(untrusted[untrusted.indexOf("--tools") + 1]).not.toContain("dext_fetch");
+    const full = piArguments({ ...base, trusted: true, permission: "full-access" });
+    expect(full[full.indexOf("--tools") + 1]).toContain("dext_fetch");
   });
   it("loads selected Pi packages without letting a read-only turn write", () => {
     const base = { extensionPath: "pi.mjs", sessionDirectory: "sessions", trusted: true };

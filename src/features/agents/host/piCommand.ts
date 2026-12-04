@@ -89,7 +89,7 @@ export function piPermission(allowWrite: boolean, permission?: AgentPermission, 
 export function piTools(permission: AgentPermission, result: boolean, platform: NodeJS.Platform = process.platform, trusted = false): string[] {
   return ["read", "grep", "find", "ls", "dext_request_user_input", "dext_update_todos",
     ...(result ? ["dext_submit_result"] : []),
-    ...(permission === "read-only" && trusted ? ["dext_fetch"] : []),
+    ...(trusted ? ["dext_fetch"] : []),
     ...(permission === "full-access" ? ["write", "edit", platform === "win32" ? "powershell" : "bash", "mcp__*"] : [])];
 }
 /** Tools that write files or run commands. A plugin turn declares every tool
