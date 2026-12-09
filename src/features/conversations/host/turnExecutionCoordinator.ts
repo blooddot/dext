@@ -431,6 +431,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         this.options.events.append(sessionId, events, initial);
       }
       const priorConversation = conversationContext(session.turns);
+      // The turn this one follows decides whether the provider session still
+      // holds Skill instructions that the current empty scope must withdraw.
+      const priorSkills = Boolean(session.turns.at(-1)?.skills?.length);
       const metadata = {
         agentSessionId: sessionId,
         ...(worktree ? { worktree, validateWorktree: async () => {
@@ -449,6 +452,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selection.permission ? { agentPermission: selection.permission } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(useConversationSkills ? { skillLoading: selection.skillLoading ?? "every-turn" } as const : {}),
+        ...(priorSkills ? { conversationPriorSkills: true } : {}),
         ...(selectedPlugins ? { piPlugins: selectedPlugins } : {}),
         ...(command && commandInstruction ? { commandInstruction, commandSkillId: command.skillId } : {}),
         ...(session.resource ? { resourceSource } : {}),

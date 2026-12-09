@@ -333,6 +333,33 @@ describe("TurnExecutionCoordinator", () => {
     expect(invalid.executeConversation).not.toHaveBeenCalled();
   });
 
+  it("tells later turns that an earlier turn loaded Skills", async () => {
+    const seen: Readonly<ExecutionMetadata>[] = [];
+    const h = createConversationHarness({
+      profiles: [{ id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] }],
+      executeConversation: async (_mode, _source, metadata) => {
+        seen.push(metadata);
+        return { kind: "workflow", executions: [] };
+      }
+    });
+    await h.seed([conversation("session"), conversation("fresh")]);
+    h.controller.activate(h.controller.session("session")!);
+    h.controller.setSelection("session", { ...defaultSelection, skills: ["reviewer"], skillLoading: "on-demand" });
+    await h.coordinator.execute(h.controller.session("session")!, "ask", "Review this");
+    h.controller.setSelection("session", { ...defaultSelection, skills: [], skillLoading: "on-demand" });
+    await h.coordinator.execute(h.controller.session("session")!, "ask", "Continue without it");
+    await h.coordinator.execute(h.controller.session("session")!, "ask", "Still without it");
+    h.controller.activate(h.controller.session("fresh")!);
+    await h.coordinator.execute(h.controller.session("fresh")!, "ask", "Unrelated");
+
+    expect(seen[0]?.conversationPriorSkills).toBeUndefined();
+    expect(seen[1]?.conversationPriorSkills).toBe(true);
+    // Only the turn right after the Skill turn restates the empty scope.
+    expect(seen[2]?.conversationPriorSkills).toBeUndefined();
+    // A conversation that never loaded a Skill has nothing to withdraw.
+    expect(seen[3]?.conversationPriorSkills).toBeUndefined();
+  });
+
   it("suppresses skills and commands for Code and resource turns", async () => {
     const resolveSkillCommand = vi.fn();
     const executeInput = vi.fn(async (_source: string, _metadata: Readonly<ExecutionMetadata>): Promise<InputExecutionResponse> => {
