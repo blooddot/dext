@@ -34,6 +34,8 @@ import type {
 } from "../src/shared/contracts/types.js";
 import { conversation, createConversationHarness, defaultSelection } from "./conversationHarness.js";
 
+const EMPTY_SKILL_MANIFEST = `${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`;
+
 const host: ContextHost = {
   selection: async () => ({ uri: "file:///x.ts", content: "const x = 1;", version: 1 }),
   activeFile: async () => ({ uri: "file:///x.ts", content: "const x = 1;", version: 1 }),
@@ -1182,7 +1184,9 @@ describe("Dext runtime", () => {
       expect(seen[1]?.request.allowWorkspaceWrite).toBe(false);
       expect(seen[2]?.delivery.input).toMatch(/Dext instruction source for this turn: inline\.[\s\S]*COMMAND_SKILL_BODY[\s\S]*Review cache\.ts/);
       expect(seen[2]?.request.allowWorkspaceWrite).toBe(true);
-      expect(seen[3]?.delivery.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
+      // Earlier turns loaded Skills, so the empty selection is stated with an empty manifest.
+      expect(seen[3]?.delivery.input).toContain(`${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`);
+      expect(seen[3]?.delivery.input).not.toMatch(/"name":/);
       expect(seen[4]?.request.metadata).toMatchObject({
         conversationProviderSessionId: "codex-native", conversationInstructionBaseline: { sessionId: "codex-native", outputLanguage: "zh-CN" }
       });
@@ -1590,8 +1594,40 @@ describe("Dext runtime", () => {
       expect(request.metadata.conversationProviderSessionId).toBe("native");
       expect(request.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
     }
+    expect(requests[3]?.input).toBe("Deselected");
+    expect(requests[4]?.input).toBe("Switched mode");
     expect(lookup).toHaveBeenCalledTimes(4);
   });
+
+  it.each(["on-demand", "every-turn"] as const)(
+    "withdraws earlier %s Skills with an empty manifest only on the turn that follows one",
+    async (skillLoading) => {
+      const { runtime } = setup();
+      runtime.setWorkspaceTrusted(true);
+      runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
+      runtime.setAgentSelection({ profileId: "codex" });
+      runtime.setConversationSkillLookup(async (id) => ({
+        id, title: id, description: "Review changes", path: `.dext/skills/${id}/SKILL.md`, revision: "v1", changed: false
+      }));
+      runtime.setSkillLoader(async (id) => ({ sourcePath: `/skills/${id}/SKILL.md`, instructions: `BODY_${id}` }));
+      const requests: AgentConversationRequest[] = [];
+      runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async (request) => {
+        requests.push(request);
+        return "reply";
+      } });
+      const turn = { skillLoading, agentSessionId: "conversation", conversationProviderSessionId: "native" } as const;
+
+      await runtime.executeConversation("ask", "Apply the review", { ...turn, skills: ["review"] }, {});
+      await runtime.executeConversation("ask", "Summarize", { ...turn, conversationPriorSkills: true }, {});
+      await runtime.executeConversation("ask", "Never selected", turn, {});
+
+      expect(requests[0]?.input).toContain(skillLoading === "on-demand" ? CONVERSATION_SKILL_MANIFEST_HEADER : "BODY_review");
+      expect(requests[0]?.input).not.toContain(EMPTY_SKILL_MANIFEST);
+      expect(requests[1]?.input).toBe(`${EMPTY_SKILL_MANIFEST}\n\nSummarize`);
+      // A conversation that never loaded a Skill has nothing to withdraw.
+      expect(requests[2]?.input).toBe("Never selected");
+    }
+  );
 
   it("keeps the configured host tools and requests native file reading for on-demand Skills", async () => {
     const { runtime } = setup();

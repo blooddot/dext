@@ -1143,16 +1143,20 @@ export class DextRuntime implements WorkflowRuntime {
       }
     }
 
-    // What reaches this branch is already in a session that carries the lazy
-    // Skill rule, and an absent manifest means no on-demand Skills, so an empty
-    // list would only repeat the current turn's scope.
-    if (separateFixedRules) return instruction;
     // A runner can resume by its in-memory session key even without a saved provider ID.
-    if (!metadata.agentSessionId && !metadata.conversationProviderSessionId && !metadata.conversationForkFrom) return instruction;
-    const scope = instruction
-      ? "Follow the conversation Skill scope supplied for this turn. Use Skill instructions from earlier turns only when this turn explicitly allows their reuse."
-      : "No conversation Skills are available for this turn. Ignore conversation Skill instructions from earlier turns.";
-    return combineInstructions(scope, instruction);
+    const resumed = Boolean(metadata.agentSessionId || metadata.conversationProviderSessionId || metadata.conversationForkFrom);
+    if (instruction) {
+      // A natively installed manifest or Skill body already scopes this turn.
+      if (separateFixedRules || !resumed) return instruction;
+      return combineInstructions("Follow the conversation Skill scope supplied for this turn. Use Skill instructions from earlier turns only when this turn explicitly allows their reuse.", instruction);
+    }
+    // Only a conversation turn declares a loading mode, and only the turn that
+    // follows a Skill-loading turn has instructions to withdraw. Script calls,
+    // resource drafts and Skill-free conversations pay nothing here.
+    if (metadata.skillLoading === undefined || !resumed || metadata.conversationPriorSkills !== true) return undefined;
+    // The fixed lazy rule already reads an empty manifest as "no on-demand
+    // Skills for this turn", so the manifest alone withdraws an unchecked Skill.
+    return `${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`;
   }
 
   private async conversationSkillList(ids: readonly string[], agent: string, metadata: Readonly<ExecutionMetadata>, root: string): Promise<string | undefined> {
