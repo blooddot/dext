@@ -967,6 +967,12 @@ export class DextRuntime implements WorkflowRuntime {
     return this.failAgentResult(context.kind, rawText, diagnostics);
   }
 
+  supportsConversationSchema(metadata: Readonly<ExecutionMetadata>): boolean {
+    const id = metadata.agent ?? this.agentSelection.profileId ?? this.agents.keys().next().value;
+    const profile = id ? this.agents.get(id) : undefined;
+    return !!profile && this.agentRunner.supportsConversationSchema?.(profile.provider) === true;
+  }
+
   /** Runs a normal Agent, Ask, or Plan turn without compiling it as Dext code
    * or imposing a typed API response on the selected provider. */
   async executeConversation(
@@ -1007,6 +1013,7 @@ export class DextRuntime implements WorkflowRuntime {
       throw new Error("Commands require a trusted local workspace.");
     }
     const conversationInstruction = combineInstructions(skillInstruction, commandInstruction);
+    const outputSchema = context?.outputSchema;
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         conversationInstruction,
@@ -1032,6 +1039,7 @@ export class DextRuntime implements WorkflowRuntime {
     const selectedPreset = metadata.agentPreset ?? (sameSelectedAgent ? this.agentSelection.agentPreset : undefined);
     const onEvent = metadata.onAgentEvent ? guardPlanDocumentEvents(metadata.onAgentEvent) : undefined;
     const response = await this.agentRunner.runConversation({
+      ...(outputSchema ? { outputSchema } : {}),
       ...(metadata.planTodo ? { planTodo: metadata.planTodo } : {}),
       profile,
       workspaceTrusted: this.workspaceTrusted,
@@ -1077,7 +1085,7 @@ export class DextRuntime implements WorkflowRuntime {
   /**
    * One read-only, single-turn call that carries its JSON schema through the
    * provider's own structured-output channel instead of a conversation: Codex
-   * `--output-schema`, Claude `--json-schema`, applied by the provider rather
+   * `outputSchema` (CLI fallback `--output-schema`), Claude `--json-schema`, applied by the provider rather
    * than merely described in the prompt. The returned text is the
    * schema-conforming message, not a parsed Dext result, so the caller keeps its
    * own contract validation, evidence checks and repair loop.

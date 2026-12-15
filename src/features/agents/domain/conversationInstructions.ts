@@ -4,6 +4,7 @@ import type { NativeConversationBaseline } from "../../../shared/contracts/conve
 /** Marks a normal conversation. Omission of the snapshot lets the runtime
  * capture it at entry, while null records an explicitly unresolved setting. */
 export interface ConversationTurnContext {
+  outputSchema?: object;
   outputLanguage?: ResolvedOutputLanguage | null;
 }
 

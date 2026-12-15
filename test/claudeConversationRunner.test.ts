@@ -32,6 +32,19 @@ function setup(overrides: Partial<AgentConversationRequest> = {}, answer: string
 }
 
 describe("Claude control-protocol arguments", () => {
+  it("preserves a long schema result separately from diagnostics and records the assistant fork boundary", async () => {
+    const { request, run, events } = setup({ outputSchema: { type: "object" } });
+    const record = vi.fn();
+    request.metadata.onAgentTurnId = record;
+    const text = await run("structured");
+    expect(JSON.parse(text)).toEqual({ conversation: "Summary", document: "X".repeat(20000) });
+    expect(events.some((event) => event.phase === "message")).toBe(false);
+    expect(JSON.stringify(events)).not.toContain("hidden draft");
+    expect(record).toHaveBeenCalledWith("claude", expect.any(String), "assistant-boundary");
+    expect(claudeControlArguments({ permission: "read-only", resumeId: "original", forkSession: true, forkAt: "assistant-boundary" }))
+      .toEqual(expect.arrayContaining(["--fork-session", "--resume-session-at", "assistant-boundary"]));
+  });
+
   it("opens the reverse channel and routes every prompt to the host", () => {
     expect(claudeControlArguments({ permission: "read-only" })).toEqual([
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",

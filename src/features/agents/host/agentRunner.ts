@@ -18,7 +18,7 @@ import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS }
 import { trackCliToolActivity } from "../domain/agentToolActivity.js";
 import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
 import { CodexConversationConnection } from "./codexConversationConnection.js";
-import { codexAppServerArguments, runCodexConversation } from "./codexConversationRunner.js";
+import { codexAppServerArguments, runCodexConversation, supportsCodexAppServer } from "./codexConversationRunner.js";
 import { approveToolCall } from "./toolApproval.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery, type ConversationInstructions } from "../domain/conversationInstructions.js";
@@ -53,9 +53,9 @@ export interface AgentExecutionRequest {
   signal?: AbortSignal;
 }
 
-/** An unstructured user conversation. Unlike Dext APIs, it has no JSON
- * envelope or output schema and its result is ordinary assistant text. */
+/** A chat turn can carry a host-owned document schema while retaining session state. */
 export interface AgentConversationRequest {
+  outputSchema?: object;
   /** Plan task reports from a provider tool; absent outside plan execution. */
   planTodo?: (report: unknown) => void;
   workspaceTrusted?: boolean;
@@ -84,7 +84,7 @@ export interface AgentConversationRequest {
 
 /**
  * One read-only turn whose answer is constrained by the provider's own
- * structured-output channel (`codex --output-schema`, `claude --json-schema`).
+ * structured-output channel (Codex App Server or CLI, Claude `--json-schema`).
  * Unlike `run`, the caller owns the contract, so the result is the raw
  * schema-conforming message text rather than a value parsed as a Dext result.
  * A provider without such a channel cannot serve this request.
@@ -107,6 +107,7 @@ export interface AgentStructuredRequest {
 }
 
 export interface AgentRunner {
+  supportsConversationSchema?(provider: AgentProfile["provider"]): boolean;
   run(request: AgentExecutionRequest): Promise<unknown>;
   runConversation?(request: AgentConversationRequest): Promise<string>;
   runStructured?(request: AgentStructuredRequest): Promise<string>;
@@ -857,6 +858,8 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   let stderr = "";
   let buffer = "";
   let finished = false;
+  let structured: string | undefined;
+  const outputCalls = new Set<string>();
   let resultSeen = false;
   let lateReported = false;
   let resultError: string | undefined;
@@ -912,7 +915,11 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     finished = true;
     closeInputs();
     if (settle) clearTimeout(settle);
-    resolveTurn(extractConversationText(stdout, "claude"));
+    if (request.outputSchema && !structured) {
+      rejectTurn(new Error("Claude did not return the required structured output."));
+      return;
+    }
+    resolveTurn(structured ?? extractConversationText(stdout, "claude"));
   };
 
   /** Answer one control request through the same Dext surfaces the other
@@ -1013,6 +1020,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       return;
     }
     if (frame.type === "result") {
+      if (request.outputSchema && record(frame.structured_output)) structured = JSON.stringify(frame.structured_output);
       resultSeen = true;
       resultError = claudeFailure(line);
       // This frame carries the turn's only billed usage report, and the shared
@@ -1025,7 +1033,16 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       if (!resultError) settle = setTimeout(() => { void terminate().finally(complete); }, 3000);
       return;
     }
-    for (const event of parseClaudeStreamEvents(line, claudeTodos, claudeMessageIds)) request.onEvent?.(event);
+    for (const event of parseClaudeStreamEvents(line, claudeTodos, claudeMessageIds)) {
+      if (request.outputSchema) {
+        if (event.title === "StructuredOutput") {
+          if (event.id) outputCalls.add(event.id);
+          continue;
+        }
+        if (event.phase === "message" || (event.id && outputCalls.has(event.id))) continue;
+      }
+      request.onEvent?.(event);
+    }
   };
 
   child.stdout.on("data", (chunk: string) => {
@@ -1306,6 +1323,10 @@ export async function runSingleTurnCli(request: SingleTurnCliRequest): Promise<{
 }
 
 export class CliAgentRunner implements AgentRunner {
+  supportsConversationSchema(provider: AgentProfile["provider"]): boolean {
+    return provider === "codex" || provider === "claude";
+  }
+
   private codexUsesChatGpt: boolean | undefined;
   /** Dext owns the stable UI conversation key; Codex owns the resumable thread
    * UUID. This map joins them while the extension host is alive. */
@@ -1418,12 +1439,9 @@ export class CliAgentRunner implements AgentRunner {
     if (!command) {
       throw new Error(`CLI '${configuredCommand}' is not installed or not available on PATH. Install ${request.profile.label}.`);
     }
-    const directory = await mkdtemp(join(tmpdir(), "dext-agent-"));
-    const schemaPath = join(directory, "output-schema.json");
     const outputSchema = request.profile.provider === "codex"
       ? codexOutputSchema(request.contract.outputJsonSchema)
       : request.contract.outputJsonSchema;
-    await writeFile(schemaPath, JSON.stringify(outputSchema), "utf8");
     const input = agentPayload(request);
     const progressInstruction = "While working, emit concise progress updates that summarize what you are inspecting and why, without exposing hidden chain-of-thought. The final agent message must contain only JSON matching the native structured-output schema.";
     const includePatch = request.includePatch !== false;
@@ -1443,18 +1461,32 @@ export class CliAgentRunner implements AgentRunner {
     const serviceTier = request.speed === "fast" ? "priority" : request.speed === "standard" ? "default" : request.serviceTier || undefined;
     const processEnv = await this.processEnvironment(command, request);
     const extraArguments = request.cliArguments ?? [];
+    let directory: string | undefined;
     try {
       const fixed = request.structuredApi ? structuredApiInstructions("provider-schema") : undefined;
       const appended = fixed && request.profile.provider === "claude" &&
         !extraArguments.some((arg) => /^--(?:json-schema|output-format|input-format|session-id)(?:=|$)/.test(arg))
         ? claudeAppendArguments(extraArguments, nativeStructuredApiInstructions(fixed)) : undefined;
       const native = appended && await this.claudeSupportsNativeInstructions(command, request.cwd, request.signal);
-      const args = request.profile.provider === "codex"
-        ? codexCliArguments(request, schemaPath, permission, serviceTier, extraArguments)
-        : claudeCliArguments({ ...request, permission }, outputSchema, native ? appended : extraArguments);
       const stdin = request.structuredApi
         ? structuredApiInput(`${instruction}\n\nDext JSON payload:\n${input}`, native ? undefined : fixed)
         : `Read the Dext JSON payload from stdin. ${["agent", "template"].includes(request.method.id) ? "" : "Values tagged kind=dext-result are prior typed API results; inspect their value field. "}${instruction} ${progressInstruction}\n\n${request.profile.provider === "codex" ? "" : "Dext JSON payload:\n"}${input}`;
+      if (request.profile.provider === "codex" && supportsCodexAppServer(extraArguments)) {
+        const text = await runCodexConversation({
+          ...request, input: stdin, mode: "ask", metadata: {}, permission, allowWorkspaceWrite: Boolean(request.allowWorkspaceWrite)
+        }, { command, env: processEnv, timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
+          serviceTier, outputSchema, onThread: () => {} });
+        return stripNullProperties(text);
+      }
+      let args: string[];
+      if (request.profile.provider === "codex") {
+        directory = await mkdtemp(join(tmpdir(), "dext-agent-"));
+        const schemaPath = join(directory, "output-schema.json");
+        await writeFile(schemaPath, JSON.stringify(outputSchema), "utf8");
+        args = codexCliArguments(request, schemaPath, permission, serviceTier, extraArguments);
+      } else {
+        args = claudeCliArguments({ ...request, permission }, outputSchema, native ? appended : extraArguments);
+      }
       const result = await this.runStreamingCli({
         provider: request.profile.provider,
         label: request.profile.label,
@@ -1470,7 +1502,7 @@ export class CliAgentRunner implements AgentRunner {
       if (value === undefined || value === "") throw new Error(`${request.profile.label} returned no structured result.`);
       return value;
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true });
     }
   }
 
@@ -1555,12 +1587,18 @@ export class CliAgentRunner implements AgentRunner {
     }
     const serviceTier = request.speed === "fast" ? "priority" : request.speed === "standard" ? "default" : request.serviceTier || undefined;
     const extraArguments = request.cliArguments ?? [];
-    const directory = await mkdtemp(join(tmpdir(), "dext-structured-"));
-    const schemaPath = join(directory, "output-schema.json");
     // Codex strict structured output requires every object property to be
     // required, so the two providers do not receive the same document.
     const outputSchema = provider === "codex" ? codexOutputSchema(request.outputSchema) : request.outputSchema;
-    await writeFile(schemaPath, JSON.stringify(outputSchema), "utf8");
+    const processEnv = await this.processEnvironment(command, request);
+    if (provider === "codex" && supportsCodexAppServer(extraArguments)) {
+      const result = await runCodexConversation({ ...request, metadata: {}, mode: "ask", allowWorkspaceWrite: false },
+        { command, env: processEnv, timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
+          serviceTier, outputSchema, onThread: () => {} });
+      return normalizeStructuredAnswer(result);
+    }
+    const directory = provider === "codex" ? await mkdtemp(join(tmpdir(), "dext-structured-")) : undefined;
+    const schemaPath = directory ? join(directory, "output-schema.json") : "";
     const cliOptions = {
       ...(request.model ? { model: request.model } : {}),
       ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {})
@@ -1568,8 +1606,8 @@ export class CliAgentRunner implements AgentRunner {
     const args = provider === "codex"
       ? codexCliArguments(cliOptions, schemaPath, "read-only", serviceTier, extraArguments)
       : claudeCliArguments({ ...cliOptions, permission: "read-only" }, outputSchema, extraArguments);
-    const processEnv = await this.processEnvironment(command, request);
     try {
+      if (directory) await writeFile(schemaPath, JSON.stringify(outputSchema), "utf8");
       const result = await this.runStreamingCli({
         provider,
         label: request.profile.label,
@@ -1585,7 +1623,7 @@ export class CliAgentRunner implements AgentRunner {
       if (!text) throw new Error(`${request.profile.label} returned no structured result.`);
       return normalizeStructuredAnswer(text);
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true });
     }
   }
 
@@ -1633,10 +1671,11 @@ export class CliAgentRunner implements AgentRunner {
       : request.metadata.conversationProviderSessionId;
     if (conversationKey && resumeId) providerSessions.set(conversationKey, resumeId);
     const forkFromId = !resumeId ? request.metadata.conversationForkFrom : undefined;
-    if (request.profile.provider === "codex" && (request.metadata.requestAgentInput || request.metadata.conversationForkAt)) {
+    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.metadata.conversationForkAt)) {
       return runCodexConversation(request, {
         command, env: await this.processEnvironment(command, request), resumeId, forkFromId, serviceTier,
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
+        ...(request.outputSchema ? { outputSchema: codexOutputSchema(request.outputSchema) } : {}),
         onThread: (id, baseline) => {
           if (conversationKey) providerSessions.set(conversationKey, id);
           if (baseline) request.metadata.onAgentSessionId?.("codex", id, baseline);
@@ -1665,10 +1704,10 @@ export class CliAgentRunner implements AgentRunner {
     };
     // The control protocol needs a Dext surface to answer with; without one the
     // CLI keeps its own print-mode behaviour rather than being denied everything.
-    if (request.profile.provider === "claude" && request.metadata.requestAgentInput && request.metadata.ui) {
+    if (request.profile.provider === "claude" && ((request.metadata.requestAgentInput && request.metadata.ui) || request.outputSchema)) {
       return runClaudeConversation({ ...request, input }, {
         command,
-        args: claudeControlArguments(claudeOptions, cliArguments),
+        args: claudeControlArguments(claudeOptions, request.outputSchema ? [...cliArguments, "--json-schema", JSON.stringify(request.outputSchema)] : cliArguments),
         env: await this.processEnvironment(command, request),
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
         onSession: reportSession

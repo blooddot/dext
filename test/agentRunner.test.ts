@@ -265,6 +265,7 @@ describe("CLI command resolution", () => {
       return { stdout, stderr: "", code: 0 };
     });
     const apiRequest = request();
+    apiRequest.cliArguments = ["--color", "never"];
     apiRequest.profile.command = process.execPath;
     apiRequest.cwd = process.cwd();
     const staleTier = speed === "fast" ? "default" : "priority";
@@ -293,7 +294,7 @@ describe("CLI command resolution", () => {
       source: "builtin"
     };
     const base: AgentExecutionRequest = {
-      ...request(),
+      ...request(), cliArguments: ["--color", "never"],
       profile: { id: "codex", label: "Codex", provider: "codex", command: process.execPath, models: [] },
       cwd: process.cwd(),
       method,
@@ -468,6 +469,23 @@ describe("CLI command resolution", () => {
     expect(inputs[0]).toContain("Write once");
   });
 
+  it("routes a standard structured API through an ephemeral App Server turn even without Skills", async () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const start = CodexConversationConnection.prototype.start;
+    const launch = vi.spyOn(CodexConversationConnection.prototype, "start").mockImplementation(function (this: CodexConversationConnection, _command, _args, cwd) {
+      return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
+    });
+    try {
+      const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const base = request();
+      const common = { profile: { ...base.profile, command: process.execPath }, cwd: process.cwd() };
+      const outputSchema = base.contract.outputJsonSchema;
+      for (const result of [await runner.run({ ...base, ...common }), await runner.runStructured({ ...common, input: "Task", outputSchema })]) {
+        expect(JSON.parse(String(result).slice("Received: ".length))).toMatchObject({ ephemeral: true, outputSchema: codexOutputSchema(outputSchema) });
+      }
+    } finally { launch.mockRestore(); }
+  });
+
   it("bootstraps Claude conversations from Dext context", async () => {
     const inputs: string[] = [];
     const request = conversationRequest("continue", "claude-session");
@@ -564,7 +582,7 @@ describe("CLI command resolution", () => {
     const calls = [extra, provider === "claude" ? ["--append-system-prompt-file", "existing.txt"] : []];
     for (const [index, cliArguments] of calls.entries()) {
       await runner.run({
-        ...base, cwd: process.cwd(), structuredApi: true, cliArguments, metadata: { instruction: `Call-only rule ${index}` },
+        ...base, cwd: process.cwd(), structuredApi: true, cliArguments: provider === "codex" ? [...cliArguments, "--color", "never"] : cliArguments, metadata: { instruction: `Call-only rule ${index}` },
         profile: { ...base.profile, provider, command: process.execPath }
       });
     }
@@ -779,7 +797,7 @@ describe("CLI command resolution", () => {
       const req = request();
       req.profile.command = process.execPath;
       req.cwd = process.cwd();
-      const result = kind === "api" ? runner.run(req) : runner.runConversation(conversationRequest("hello", "timeout-test"));
+      const result = kind === "api" ? runner.run({ ...req, cliArguments: ["--color", "never"] }) : runner.runConversation(conversationRequest("hello", "timeout-test"));
       await ready;
       for (let index = 0; index < 6; index++) {
         vi.advanceTimersByTime(750);
@@ -818,6 +836,7 @@ describe("native structured output", () => {
       cwd: process.cwd(),
       input: "Generate the outline.",
       outputSchema: outlineSchema,
+      cliArguments: ["--color", "never"],
       ...overrides
     };
   }

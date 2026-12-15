@@ -14,6 +14,10 @@ const stringValue = (value: unknown): string => typeof value === "string" ? valu
 // Verified against the first model request, compaction, cold resume and fork.
 const CODEX_NATIVE_INSTRUCTION_VERSION = "0.169.1";
 
+export function supportsCodexAppServer(extra: readonly string[]): boolean {
+  try { codexAppServerArguments(extra); return true; } catch { return false; }
+}
+
 export function codexAppServerArguments(extra: readonly string[], mcpServers: readonly AgentMcpServer[] = []): string[] {
   const args = ["app-server"];
   for (const server of mcpServers) {
@@ -33,6 +37,7 @@ export function codexAppServerArguments(extra: readonly string[], mcpServers: re
 }
 
 export async function runCodexConversation(request: AgentConversationRequest, options: {
+  outputSchema?: object;
   command: string; env?: NodeJS.ProcessEnv | undefined; resumeId?: string | undefined; forkFromId?: string | undefined;
   timeoutMs: number; idleTimeoutMs: number; serviceTier?: string | undefined;
   onThread: (id: string, baseline?: NativeConversationBaseline) => void;
@@ -195,7 +200,9 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       }
     }
     const event = codexConversationEvent(method, params);
-    if (event) {
+    // Structured results go through the API result boundary, never the chat trace.
+    const commentary = method === "item/completed" && item.phase === "commentary";
+    if (event && (!options.outputSchema || event.phase !== "message" || commentary)) {
       if (event.phase === "tool" && event.id) {
         if (event.done) timeout.toolFinished(event.id);
         else timeout.toolStarted(event.id);
@@ -258,6 +265,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;
     const input = prior ? `${prior}\n\nNew user message:\n${delivery.input}` : delivery.input;
     const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }],
+      ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
     turnId ||= stringValue(object(turn.turn).id);
     timeout.toolFinished("connection-startup");

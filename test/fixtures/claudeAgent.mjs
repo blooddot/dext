@@ -101,8 +101,13 @@ lines.on("line", (line) => {
     }
     catch (error) { answer = `failed: ${String(error?.message ?? error)}`; }
     if (answer === undefined) return; // The scenario emitted its own terminal frame.
+    if (input === "structured") {
+      send(message("assistant", [{ type: "tool_use", name: "StructuredOutput", id: "output", input: { document: "hidden draft" } }]));
+      send(message("user", [{ type: "tool_result", tool_use_id: "output", content: "hidden draft" }]));
+    }
     send({ ...message("assistant", [{ type: "text", text: answer }]), uuid: "assistant-boundary" });
     send({ type: "result", subtype: "success", session_id: sessionId, is_error: false, result: answer,
+      ...(input === "structured" ? { structured_output: { conversation: "Summary", document: "X".repeat(20000) } } : {}),
       usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 800, cache_creation_input_tokens: 20 } });
   })();
 });

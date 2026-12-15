@@ -39,6 +39,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "turn/start") {
     notify("turn/started", { turn: { id: "turn-1", status: "inProgress" } });
     send({ id, result: { turn: { id: "turn-1" } } });
+    if (scenario === "skills") { finish(JSON.stringify({ ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
     if (scenario.startsWith("approval-")) {
       const kind = scenario.slice(9);
       if (kind === "fileChange") notify("item/started", { item: { type: "fileChange", id: "call-1",
