@@ -56,6 +56,7 @@ export interface AgentModelOption {
   group?: string;
   defaultReasoningEffort?: string;
   isDefault?: boolean;
+  supportsImages?: boolean;
   reasoningEfforts: string[];
   speedTiers: string[];
   serviceTiers: string[];

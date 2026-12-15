@@ -16,7 +16,7 @@ Claude 对话改用 CLI 的双向控制协议，它原本要问自己终端的�
 
 ## 通用配置
 
-Agent 配置保存在 VS Code 扩展全局存储中。输入区域根据后端能力提供 Agent、Model、Reasoning 和 Speed 选项。Codex 配置优先读取本地模型缓存中的模型、推理级别和速度选项；Claude Code 使用 `opus` / `sonnet` 别名及已配置的推理级别。
+Agent 配置保存在 VS Code 扩展全局存储中。输入区域根据后端能力提供 Agent、Model、Reasoning 和 Speed 选项。在受信任的本地工作区，Codex 通过 `model/list` 和 `config/read` 提供模型、推理级别、速度选项和默认配置。Claude Code 通过 `initialize` 和 `get_settings` 提供模型及生效配置。Dext 将发现结果保存在内存中，并保留手动配置的自定义模型。
 
 API 调用可以用自身的 `cli` 和 `model` 参数覆盖这次调用的 Agent 和模型，否则使用输入区域的选择。**Dext: Configure Agent** 用于编辑可执行命令和自定义模型名称，不处理登录凭据。
 

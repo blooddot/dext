@@ -2,7 +2,7 @@ import { CliAgentRunner, type AgentConversationRequest, type AgentExecutionReque
 import { DeepSeekHarnessRunner } from "./deepseekHarnessRunner.js";
 import { PiAgentRunner } from "./piAgentRunner.js";
 export class DefaultAgentRunner implements AgentRunner {
-  constructor(private readonly cli = new CliAgentRunner(), readonly harness = new DeepSeekHarnessRunner(), readonly pi = new PiAgentRunner()) {}
+  constructor(readonly cli = new CliAgentRunner(), readonly harness = new DeepSeekHarnessRunner(), readonly pi = new PiAgentRunner()) {}
   setTimeouts(timeouts: { agentTimeoutMs?: number; agentIdleTimeoutMs?: number }): void {
     if (timeouts.agentTimeoutMs !== undefined) {
       this.cli.setTimeoutMs(timeouts.agentTimeoutMs);

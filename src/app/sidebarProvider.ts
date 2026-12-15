@@ -326,6 +326,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const catalog = await this.conversationSkillCatalog(worktree);
     if (session !== this.activeSession || worktree !== session.worktree) return;
     const state = this.application.state(catalog, worktree);
+    const selected = this.conversation.controller.selection(session.id)?.profileId ?? state.agentSelection.profileId;
+    const profile = state.agentProfiles?.find((item) => item.id === selected) ?? state.agentProfiles?.[0];
+    if (profile) this.discoverCliModels(profile.id);
     if (worktree && !catalog) {
       state.skills = [];
       state.skillCommands = [];
@@ -769,6 +772,13 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   async renameConversation(sessionId: string, title: string): Promise<void> {
     await this.conversation.controller.rename(sessionId, title);
+  }
+
+  private discoverCliModels(id?: string): void {
+    if (id !== "codex" && id !== "claude") return;
+    void this.application.discoverCliModels(id).then((changed) => {
+      if (changed && !this.disposed) return this.refresh();
+    }).catch(() => undefined);
   }
 
   private discoverHarnessModelsOnce(): Promise<void> {

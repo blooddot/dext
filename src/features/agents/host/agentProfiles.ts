@@ -1,167 +1,20 @@
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type * as vscode from "vscode";
-import type { AgentModelOption, AgentProfile, AgentProvider, AgentSelection, StoredAgentProfile } from "../contracts/agent.js";
+import type { AgentModelOption, AgentProfile, AgentSelection, StoredAgentProfile } from "../contracts/agent.js";
 import { SUPPORTED_AGENT_PROFILE_IDS } from "../contracts/agent.js";
-import { parseToml, tomlString } from "./toml.js";
+import type { CliDiscovery } from "./cliDiscovery.js";
 export { AGENT_PERMISSIONS, SUPPORTED_AGENT_PROFILE_IDS } from "../contracts/agent.js";
 export type { AgentModelOption, AgentPermission, AgentProfile, AgentProvider, AgentSelection, HarnessPresetOption, StoredAgentProfile, WritableAgentPermission } from "../contracts/agent.js";
 
 const STORAGE_KEY = "dext.agentProfiles";
 const SELECTION_KEY = "dext.agentSelection";
 
-const CODEX_CONFIG_KEYS = ["model", "model_reasoning_effort", "service_tier", "profile"] as const;
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
-function stringFields(value: unknown): Record<string, string> {
-  const table = record(value);
-  if (!table) return {};
-  return Object.fromEntries(CODEX_CONFIG_KEYS.flatMap((key) => {
-    const item = table[key];
-    return typeof item === "string" && item ? [[key, item]] : [];
-  }));
-}
-
-/** Read only the quoted scalar settings used by the composer. Section values
- * must not leak into root defaults (for example a different Codex profile). */
-export function codexConfiguredDefaults(sources: readonly string[]): NonNullable<AgentProfile["defaults"]> {
-  let root: Record<string, string> = {};
-  const profiles: Record<string, Record<string, string>> = {};
-  for (const source of sources) {
-    const parsed = parseToml(source);
-    if (!parsed) continue;
-    root = { ...root, ...stringFields(parsed) };
-    const parsedProfiles = record(parsed.profiles);
-    if (!parsedProfiles) continue;
-    for (const [name, value] of Object.entries(parsedProfiles)) {
-      profiles[name] = { ...profiles[name], ...stringFields(value) };
-    }
-  }
-  const values = { ...root, ...(root.profile ? profiles[root.profile] : undefined) };
-  return {
-    ...(values.model ? { model: values.model } : {}),
-    ...(values.model_reasoning_effort ? { reasoningEffort: values.model_reasoning_effort } : {}),
-    speed: values.service_tier === "priority" || values.service_tier === "fast" ? "fast" : "standard"
-  };
-}
-
-function optionalText(path: string): string {
-  try { return readFileSync(path, "utf8"); } catch { return ""; }
-}
-
-function configuredDefaults(provider: AgentProvider, workspaceRoot?: string): AgentProfile["defaults"] {
-  if (provider === "codex") {
-    return codexConfiguredDefaults([
-      optionalText(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml")),
-      ...(workspaceRoot ? [optionalText(join(workspaceRoot, ".codex", "config.toml"))] : [])
-    ]);
-  }
-  if (provider !== "claude") return undefined;
-  let settings: Record<string, unknown> = {};
-  let settingsEnv: Record<string, unknown> = {};
-  const paths = [join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json"),
-    ...(workspaceRoot ? [join(workspaceRoot, ".claude", "settings.json"), join(workspaceRoot, ".claude", "settings.local.json")] : [])];
-  for (const path of paths) {
-    try {
-      const parsed = JSON.parse(optionalText(path)) as Record<string, unknown>;
-      settings = { ...settings, ...parsed };
-      // Merge `env` key by key so a workspace file can override one variable
-      // without discarding the rest of the global block.
-      if (parsed.env && typeof parsed.env === "object") settingsEnv = { ...settingsEnv, ...parsed.env as Record<string, unknown> };
-    } catch { /* Optional settings. */ }
-  }
-  // Claude Code exports settings `env` into the CLI process, so ANTHROPIC_MODEL
-  // declared there is the default model just as much as a top-level `model` is.
-  const model = process.env.ANTHROPIC_MODEL || settings.model || settingsEnv.ANTHROPIC_MODEL;
-  const effort = process.env.CLAUDE_CODE_EFFORT_LEVEL || settings.effortLevel || settingsEnv.CLAUDE_CODE_EFFORT_LEVEL;
-  return {
-    ...(typeof model === "string" && model ? { model: claudeModelAlias(model) } : {}),
-    ...(typeof effort === "string" && effort ? { reasoningEffort: effort } : {})
-  };
-}
-
-/** Configured ids are full model slugs ("claude-opus-5"); the composer lists the
- * aliases the CLI accepts, so fold a slug onto its alias when one matches. */
-function claudeModelAlias(model: string): string {
-  const segments = new Set(model.toLowerCase().split(/[-_.]/));
-  return CLAUDE_MODELS.find((option) => segments.has(option.id))?.id ?? model;
-}
-
-function configuredCodexModel(): string | undefined {
-  const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
-  return tomlString(parseToml(optionalText(join(codexHome, "config.toml"))), "model");
-}
-
-export function modelOptionsFromCodexCache(models: unknown): AgentModelOption[] {
-  if (!Array.isArray(models)) return [];
-  return models.flatMap((candidate) => {
-    if (!candidate || typeof candidate !== "object") return [];
-    const value = candidate as {
-      slug?: unknown;
-      display_name?: unknown;
-      visibility?: unknown;
-      default_reasoning_level?: unknown;
-      supported_reasoning_levels?: unknown;
-      additional_speed_tiers?: unknown;
-      service_tiers?: unknown;
-    };
-    // Codex keeps internal fallback models in its cache, but marks them
-    // hidden. They are not choices that clients should expose.
-    if (typeof value.slug !== "string" || value.visibility === "hide") return [];
-    const reasoningEfforts = Array.isArray(value.supported_reasoning_levels)
-      ? value.supported_reasoning_levels.flatMap((item) =>
-        item && typeof item === "object" && typeof (item as { effort?: unknown }).effort === "string"
-          ? [(item as { effort: string }).effort]
-          : [])
-      : [];
-    const speedTiers = ["standard", ...(Array.isArray(value.additional_speed_tiers)
-      ? value.additional_speed_tiers.filter((item): item is string => typeof item === "string")
-      : [])];
-    const serviceTiers = ["default", ...(Array.isArray(value.service_tiers)
-      ? value.service_tiers.flatMap((item) =>
-        item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string"
-          ? [(item as { id: string }).id]
-          : [])
-      : [])];
-    return [{
-      id: value.slug,
-      label: typeof value.display_name === "string" ? value.display_name : value.slug,
-      ...(typeof value.default_reasoning_level === "string" ? { defaultReasoningEffort: value.default_reasoning_level } : {}),
-      reasoningEfforts: [...new Set(reasoningEfforts)],
-      speedTiers: [...new Set(speedTiers)],
-      serviceTiers: [...new Set(serviceTiers)]
-    }];
-  });
-}
-
-function codexModelOptions(): AgentModelOption[] {
-  const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
-  const cachePath = join(codexHome, "models_cache.json");
-  try {
-    const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as { models?: unknown };
-    const options = modelOptionsFromCodexCache(parsed.models);
-    if (options.length) return options;
-  } catch {
-    // The cache is optional; the CLI default remains usable without it.
-  }
-  const configured = configuredCodexModel();
-  return configured ? [{ id: configured, label: configured, reasoningEfforts: [], speedTiers: [], serviceTiers: [] }] : [];
-}
-
-const CODEX_MODELS = codexModelOptions();
 const CLAUDE_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODELS: AgentModelOption[] = [
   { id: "opus", label: "Opus", reasoningEfforts: CLAUDE_REASONING_EFFORTS, speedTiers: [], serviceTiers: [] },
   { id: "sonnet", label: "Sonnet", reasoningEfforts: CLAUDE_REASONING_EFFORTS, speedTiers: [], serviceTiers: [] }
 ];
 const DEFAULT_PROFILES: readonly AgentProfile[] = [
-  { id: "codex", label: "Codex CLI", provider: "codex", command: "codex", models: CODEX_MODELS.map((model) => model.id), modelOptions: CODEX_MODELS },
+  { id: "codex", label: "Codex CLI", provider: "codex", command: "codex", models: [] },
   { id: "claude", label: "Claude CLI", provider: "claude", command: "claude", models: CLAUDE_MODELS.map((model) => model.id), modelOptions: CLAUDE_MODELS },
   { id: "deepseek-harness", label: "DeepSeek Harness", provider: "deepseek-harness", command: "dsh", models: [] },
   { id: "pi", label: "Pi CLI", provider: "pi", command: "pi", models: [], writablePermissions: ["full-access"] }
@@ -191,6 +44,7 @@ function mergeProfiles(stored: readonly StoredAgentProfile[] | undefined): Agent
 }
 
 export class AgentProfileStore {
+  private readonly discoveries = new Map<string, CliDiscovery>();
   private profiles: AgentProfile[];
   private selection: AgentSelection = {};
 
@@ -206,13 +60,35 @@ export class AgentProfileStore {
       : globalSelection;
   }
 
-  list(enabledIds?: readonly string[], workspaceRoot?: string): AgentProfile[] {
+  setDiscovery(id: string, discovery: CliDiscovery): void {
+    if (discovery.options.length) this.discoveries.set(id, discovery);
+  }
+
+  clearDiscovery(): void {
+    this.discoveries.clear();
+  }
+
+  configured(id: string): AgentProfile | undefined {
+    const profile = this.profiles.find((item) => item.id === id);
+    return profile && structuredClone(profile);
+  }
+
+  list(enabledIds?: readonly string[]): AgentProfile[] {
     const enabled = enabledIds ? new Set(enabledIds) : undefined;
     return this.profiles
       .filter((profile) => !enabled || enabled.has(profile.id))
+      .map((saved) => {
+        const discovery = this.discoveries.get(saved.id);
+        if (!discovery) return saved;
+        const custom = saved.models.filter((id) => !discovery.options.some((item) => item.id === id)
+          && !CLAUDE_MODELS.some((item) => item.id === id && saved.provider === "claude"));
+        return { ...saved, defaults: discovery.defaults,
+          models: [...discovery.options.map((item) => item.id), ...custom],
+          modelOptions: [...discovery.options, ...(saved.modelOptions ?? []).filter((item) => custom.includes(item.id))] };
+      })
       .map((profile) => ({
         ...profile,
-        defaults: { ...profile.defaults, ...configuredDefaults(profile.provider, workspaceRoot) },
+        defaults: { ...profile.defaults },
         models: [...profile.models],
         ...(profile.writablePermissions ? { writablePermissions: [...profile.writablePermissions] } : {}),
         ...(profile.presets ? { presets: profile.presets.map((preset) => ({ ...preset })) } : {}),

@@ -671,6 +671,7 @@ export class DextApplication {
     const folder = vscode.workspace.workspaceFolders?.[0];
     this.workspaceUri = folder?.uri;
     const root = folder?.uri.fsPath ?? process.cwd();
+    this.resetCliDiscovery();
     this.workspaceRoot = folder?.uri.scheme === "file" ? await realpath(root).catch(() => root) : root;
     this.workspaceTrusted = vscode.workspace.isTrusted && folder?.uri.scheme === "file";
     this.runtime.setWorkspaceRoot(this.workspaceRoot);
@@ -1922,7 +1923,7 @@ export class DextApplication {
       : [];
     const enabledIds = ids.filter((id) => (SUPPORTED_AGENT_PROFILE_IDS as readonly string[]).includes(id));
     const selectedIds = enabledIds.length ? enabledIds : DEFAULT_AGENT_PROFILE_IDS;
-    return this.agents.list(selectedIds, this.workspaceTrusted ? this.workspaceRoot : undefined);
+    return this.agents.list(selectedIds);
   }
 
   /** Returns non-empty profile IDs that cannot be used by `dext.agentCli`. */
@@ -1950,6 +1951,7 @@ export class DextApplication {
   }
 
   updateAgentProfile(profile: AgentProfile): void {
+    if (profile.provider === "codex" || profile.provider === "claude") this.resetCliDiscovery();
     this.agents.update(profile);
     this.refreshAgentProfiles();
   }
@@ -1981,6 +1983,34 @@ export class DextApplication {
     const videoFrames = new VideoFrames({ extensionUri, storage: this.storage });
     this.frames = new FramesBridge(script, (path, times) => videoFrames.capture(path, times));
     this.runtime.setHostMcpServers([this.frames.mcpServer]);
+  }
+
+  private readonly cliDiscoveryKeys = new Map<string, string>();
+
+  resetCliDiscovery(): void {
+    this.cliDiscoveryKeys.clear();
+    this.agents.clearDiscovery();
+  }
+
+  async discoverCliModels(id: string): Promise<boolean> {
+    if (!this.isTrustedLocalWorkspace() || (id !== "codex" && id !== "claude")) return false;
+    const profile = this.agentProfiles().find((item) => item.id === id);
+    if (!profile) return false;
+    const root = this.workspaceRoot;
+    const args = vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {})[id] ?? [];
+    const key = JSON.stringify([root, profile.command, args]);
+    if (this.cliDiscoveryKeys.get(id) === key) return false;
+    this.cliDiscoveryKeys.set(id, key);
+    try {
+      const result = await this.agentRunner.cli.discoverModels(profile, root, args);
+      if (this.cliDiscoveryKeys.get(id) !== key || !this.workspaceTrusted || this.workspaceRoot !== root) return false;
+      this.agents.setDiscovery(id, result);
+      this.refreshAgentProfiles();
+      return true;
+    } catch {
+      if (this.cliDiscoveryKeys.get(id) === key) this.cliDiscoveryKeys.delete(id);
+      return false;
+    }
   }
 
   piDiscoveryKey(): string {

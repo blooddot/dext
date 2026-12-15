@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
-import { codexConfiguredDefaults } from "../src/features/agents/host/agentProfiles.js";
 import { presentAgentSelection } from "../src/features/agents/presentation/agentSelectionDefaults.js";
 
 const profile: AgentProfile = {
@@ -52,22 +51,5 @@ describe("displaying inherited CLI settings", () => {
     const view = presentAgentSelection({ ...profile, provider: "deepseek-harness", defaults: {},
       modelOptions: profile.modelOptions!.map((item) => ({ ...item, isDefault: item.id === "configured" })) }, {});
     expect(view).toMatchObject({ model: "configured", reasoningEffort: "medium" });
-  });
-
-  it("reads Codex root defaults without accidentally using an inactive profile or provider", () => {
-    expect(codexConfiguredDefaults([`model = "configured" # comment
-model_reasoning_effort = 'high'
-service_tier = "priority"
-[profiles.unused]
-model = "wrong-profile"
-[model_providers.custom]
-model = "wrong-provider"`])).toEqual({ model: "configured", reasoningEffort: "high", speed: "fast" });
-  });
-
-  it("layers workspace values and honors the selected Codex profile", () => {
-    expect(codexConfiguredDefaults([
-      `model = "global"\n[profiles.work]\nmodel = "profile-model"\nmodel_reasoning_effort = "high"`,
-      `profile = "work"\nservice_tier = "default"`
-    ])).toEqual({ model: "profile-model", reasoningEffort: "high", speed: "standard" });
   });
 });

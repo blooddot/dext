@@ -1,39 +1,38 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as vscode from "vscode";
-import { AgentProfileStore, modelOptionsFromCodexCache } from "../src/features/agents/host/agentProfiles.js";
+import { AgentProfileStore } from "../src/features/agents/host/agentProfiles.js";
+import { codexDiscovery, claudeDiscovery } from "../src/features/agents/host/cliDiscovery.js";
 
 describe("Agent profile defaults", () => {
-  const temporaryDirectories: string[] = [];
-  const restoreEnv: { configDir?: string | undefined; model?: string | undefined } = {};
+  afterEach(() => vi.unstubAllEnvs());
 
-  afterEach(async () => {
-    if (restoreEnv.configDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = restoreEnv.configDir;
-    if (restoreEnv.model === undefined) delete process.env.ANTHROPIC_MODEL;
-    else process.env.ANTHROPIC_MODEL = restoreEnv.model;
-    await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+  it("uses the effective Codex config and pages through visible models without persisting them", async () => {
+    const request = vi.fn().mockResolvedValueOnce({ config: { model: "selected", model_reasoning_effort: "high", service_tier: "priority" } })
+      .mockResolvedValueOnce({ data: [{ id: "hidden", hidden: true }], nextCursor: "next" })
+      .mockResolvedValueOnce({ data: [{ model: "selected", supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+        additionalSpeedTiers: ["fast"], serviceTiers: [{ id: "priority" }], inputModalities: ["image"] }] });
+    const store = new AgentProfileStore();
+    const discovery = await codexDiscovery({ request }, "root");
+    store.setDiscovery("codex", discovery);
+    expect(request).toHaveBeenNthCalledWith(3, "model/list", { limit: 100, cursor: "next" });
+    expect(store.list(["codex"])[0]).toMatchObject({ models: ["selected"], defaults: { model: "selected", reasoningEffort: "high", speed: "fast" },
+      modelOptions: [{ supportsImages: true, reasoningEfforts: ["high"], speedTiers: ["standard", "fast"], serviceTiers: ["default", "priority"] }] });
   });
 
-  async function claudeSettings(settings: unknown): Promise<void> {
-    restoreEnv.configDir = process.env.CLAUDE_CONFIG_DIR;
-    restoreEnv.model = process.env.ANTHROPIC_MODEL;
-    const directory = await mkdtemp(join(tmpdir(), "dext-claude-settings-"));
-    temporaryDirectories.push(directory);
-    await writeFile(join(directory, "settings.json"), JSON.stringify(settings), "utf8");
-    process.env.CLAUDE_CONFIG_DIR = directory;
-    delete process.env.ANTHROPIC_MODEL;
-  }
+  it("rejects a repeated model cursor", async () => {
+    const request = vi.fn().mockResolvedValue({ data: [], nextCursor: "loop" });
+    await expect(codexDiscovery({ request }, "root")).rejects.toThrow("Repeated Codex model cursor.");
+  });
 
-  it("does not expose Codex models marked hidden in the local cache", () => {
-    const options = modelOptionsFromCodexCache([
-      { slug: "gpt-reserve", display_name: "GPT-Reserve", visibility: "hide" },
-      { slug: "gpt-5.6-sol", display_name: "GPT-5.6-Sol", visibility: "show" }
-    ]);
-
-    expect(options.map((option) => option.id)).toEqual(["gpt-5.6-sol"]);
+  it("uses Claude control responses for model aliases, efforts and configured defaults", () => {
+    vi.stubEnv("ANTHROPIC_MODEL", undefined);
+    vi.stubEnv("CLAUDE_CODE_EFFORT_LEVEL", undefined);
+    const response = (request_id: string, value: unknown) => JSON.stringify({ type: "control_response", response: {
+      subtype: "success", request_id, response: value } });
+    const result = claudeDiscovery([response("initialize", { models: [{ value: "default" }, { value: "opus", supportedEffortLevels: ["high"] },
+      { value: "haiku" }] }), response("get_settings", { effective: { env: { ANTHROPIC_MODEL: "claude-opus-5" }, effortLevel: "high" } })].join("\n"));
+    expect(result).toMatchObject({ defaults: { model: "opus", reasoningEffort: "high" },
+      options: [{ id: "opus", reasoningEfforts: ["high"] }, { id: "haiku", reasoningEfforts: [] }] });
   });
 
   it("exposes Claude Code models and supported effort levels", () => {
@@ -41,19 +40,6 @@ describe("Agent profile defaults", () => {
     expect(claude).toMatchObject({ label: "Claude CLI", provider: "claude", command: "claude" });
     expect(claude?.modelOptions?.map((model) => model.id)).toEqual(["opus", "sonnet"]);
     expect(claude?.modelOptions?.[0]?.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("shows the Claude default model configured through settings env", async () => {
-    await claudeSettings({ env: { ANTHROPIC_MODEL: "claude-opus-5" }, effortLevel: "high" });
-
-    expect(new AgentProfileStore().list().find((profile) => profile.id === "claude")?.defaults)
-      .toEqual({ model: "opus", reasoningEffort: "high" });
-  });
-
-  it("keeps a configured Claude model that matches no composer alias", async () => {
-    await claudeSettings({ model: "opusplan" });
-
-    expect(new AgentProfileStore().list().find((profile) => profile.id === "claude")?.defaults?.model).toBe("opusplan");
   });
 
   it("exposes every built-in backend, with Pi limited to full access", () => {

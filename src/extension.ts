@@ -1028,14 +1028,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.refresh();
         return;
       }
+      const configured = application.agents.configured(picked.profile.id) ?? picked.profile;
       const models = await vscode.window.showInputBox({
         prompt: "Supported models, separated by commas; leave empty for CLI default",
-        value: picked.profile.models.join(", "),
+        value: configured.models.join(", "),
         ignoreFocusOut: true
       });
       if (models === undefined) return;
       application.updateAgentProfile({
-        ...picked.profile,
+        ...configured,
+        modelOptions: [],
         command: command.trim(),
         models: models.split(",").map((model) => model.trim()).filter(Boolean)
       });
@@ -1083,6 +1085,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         || event.affectsConfiguration("dext.agentCli")
       ) {
         application.applyAgentPermissionSettings();
+        if (event.affectsConfiguration("dext.agentCliArgs")) application.resetCliDiscovery();
         application.refreshAgentProfiles();
         if (event.affectsConfiguration("dext.agentCli")) {
           await reportInvalidAgentCliConfiguration();

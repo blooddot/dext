@@ -43,7 +43,7 @@ Consumers were updated in the same commit as each deletion. The important split 
 symbol, not by filename:
 
 - Agent types and constants come from `features/agents/contracts/agent.ts`; only
-  `AgentProfileStore`, `codexConfiguredDefaults` and `modelOptionsFromCodexCache` come
+  `AgentProfileStore` comes
   from the host module. Consumers: `app/application.ts`,
   `features/agents/host/*`, `features/workflow/domain|host/*`,
   `shared/contracts/types.ts`, `platform/webviewProtocol.ts`, `webview/main.ts`,

@@ -16,7 +16,9 @@ import { uiCallForm } from "../../../shared/contracts/uiForm.js";
 import { cliCompletion } from "../domain/cliCompletion.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { trackCliToolActivity } from "../domain/agentToolActivity.js";
-import { runCodexConversation } from "./codexConversationRunner.js";
+import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
+import { CodexConversationConnection } from "./codexConversationConnection.js";
+import { codexAppServerArguments, runCodexConversation } from "./codexConversationRunner.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery, type ConversationInstructions } from "../domain/conversationInstructions.js";
 import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
@@ -1323,6 +1325,41 @@ export class CliAgentRunner implements AgentRunner {
       }
     }
     return agentProcessEnvironment(request.profile.provider, this.codexUsesChatGpt);
+  }
+
+  async discoverModels(profile: AgentProfile, cwd: string, args: readonly string[]): Promise<CliDiscovery> {
+    const command = resolveCliCommand(profile.command ?? "", profile.provider);
+    if (!command) throw new Error("Agent CLI is unavailable.");
+    const signal = AbortSignal.timeout(15_000);
+    const env = await this.processEnvironment(command, { profile, cwd, signal });
+    signal.throwIfAborted();
+    if (profile.provider === "codex") {
+      const connection = new CodexConversationConnection(() => {}, () => {});
+      const close = () => connection.close();
+      signal.addEventListener("abort", close, { once: true });
+      try {
+        await connection.start(command, codexAppServerArguments(args), cwd, env);
+        return await codexDiscovery(connection, cwd);
+      } finally {
+        signal.removeEventListener("abort", close);
+        close();
+      }
+    }
+    if (profile.provider !== "claude") throw new Error("Unsupported CLI discovery.");
+    const input = ["initialize", "get_settings"].map((subtype) =>
+      JSON.stringify({ type: "control_request", request_id: subtype, request: { subtype } })).join("\n") + "\n";
+    // Carry only settings flags into a metadata-only handshake. Positional
+    // arguments would make discovery submit an unsolicited prompt.
+    const settings: string[] = [];
+    for (let index = 0; index < args.length; index++) {
+      const arg = args[index]!;
+      if (/^--(?:settings|setting-sources)=/.test(arg)) settings.push(arg);
+      else if ((arg === "--settings" || arg === "--setting-sources") && args[index + 1]) settings.push(arg, args[++index]!);
+    }
+    const result = await this.processRunner(command, ["-p", "--input-format", "stream-json", "--output-format",
+      "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", ...settings], input, cwd, signal, undefined, env);
+    if (result.code !== 0) throw new Error("Claude model discovery failed.");
+    return claudeDiscovery(result.stdout);
   }
 
   private async claudeSupportsNativeInstructions(command: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
