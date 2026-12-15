@@ -8,7 +8,7 @@ import { delimiter, extname, isAbsolute, join } from "node:path";
 import { isDextResult, serializeResultForAgent } from "../../../shared/protocol/resultSerialization.js";
 import { jsonCandidates, stripNullProperties } from "../../../shared/protocol/resultBoundary.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
-import type { AgentMcpServer, AgentPermission, AgentProfile } from "../contracts/agent.js";
+import type { AgentMcpServer, AgentPermission, AgentProfile, AgentSkill } from "../contracts/agent.js";
 import type { AxMethodContract } from "../domain/axAdapter.js";
 import type { AgentStreamEvent, AgentStreamPhase, AgentTokenUsage, AgentInputAnswers, AgentInputQuestion, ExecutionMetadata, RegisteredCallable, ResolvedInvocation } from "../../../shared/contracts/types.js";
 import { ClaudeTodoTracker, isClaudeTodoTool } from "../domain/agentTodoTracking.js";
@@ -17,6 +17,7 @@ import { uiCallForm } from "../../../shared/contracts/uiForm.js";
 import { cliCompletion } from "../domain/cliCompletion.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { trackCliToolActivity } from "../domain/agentToolActivity.js";
+import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
 import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
 import { CodexConversationConnection } from "./codexConversationConnection.js";
 import { codexAppServerArguments, runCodexConversation, supportsCodexAppServer } from "./codexConversationRunner.js";
@@ -26,6 +27,7 @@ import { conversationInstructionDelivery, type ConversationInstructions } from "
 import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 
 export interface AgentExecutionRequest {
+  skills?: readonly AgentSkill[];
   workspaceTrusted?: boolean;
   agentPreset?: string;
   profile: AgentProfile;
@@ -59,6 +61,7 @@ export interface AgentConversationRequest {
   outputSchema?: object;
   /** Plan task reports from a provider tool; absent outside plan execution. */
   planTodo?: (report: unknown) => void;
+  skills?: readonly AgentSkill[];
   workspaceTrusted?: boolean;
   agentPreset?: string;
   profile: AgentProfile;
@@ -1465,7 +1468,11 @@ export class CliAgentRunner implements AgentRunner {
     const processEnv = await this.processEnvironment(command, request);
     const extraArguments = request.cliArguments ?? [];
     let directory: string | undefined;
+    let skills: NativeSkills | undefined;
     try {
+      if (request.profile.provider === "claude" && request.skills?.length) {
+        skills = await prepareNativeSkills("claude", request.skills);
+      }
       const fixed = request.structuredApi ? structuredApiInstructions("provider-schema") : undefined;
       const appended = fixed && request.profile.provider === "claude" &&
         !extraArguments.some((arg) => /^--(?:json-schema|output-format|input-format|session-id)(?:=|$)/.test(arg))
@@ -1474,7 +1481,7 @@ export class CliAgentRunner implements AgentRunner {
       const stdin = request.structuredApi
         ? structuredApiInput(`${instruction}\n\nDext JSON payload:\n${input}`, native ? undefined : fixed)
         : `Read the Dext JSON payload from stdin. ${["agent", "template"].includes(request.method.id) ? "" : "Values tagged kind=dext-result are prior typed API results; inspect their value field. "}${instruction} ${progressInstruction}\n\n${request.profile.provider === "codex" ? "" : "Dext JSON payload:\n"}${input}`;
-      if (request.profile.provider === "codex" && supportsCodexAppServer(extraArguments)) {
+      if (request.profile.provider === "codex" && (request.skills?.length || supportsCodexAppServer(extraArguments))) {
         const text = await runCodexConversation({
           ...request, input: stdin, mode: "ask", metadata: {}, permission, allowWorkspaceWrite: Boolean(request.allowWorkspaceWrite)
         }, { command, env: processEnv, timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
@@ -1489,13 +1496,14 @@ export class CliAgentRunner implements AgentRunner {
         args = codexCliArguments(request, schemaPath, permission, serviceTier, extraArguments);
       } else {
         args = claudeCliArguments({ ...request, permission }, outputSchema, native ? appended : extraArguments);
+        if (skills?.plugin) args.push("--plugin-dir", skills.plugin);
       }
       const result = await this.runStreamingCli({
         provider: request.profile.provider,
         label: request.profile.label,
         command,
         args,
-        stdin,
+        stdin: skillInput(skills, stdin),
         cwd: request.cwd,
         ...(processEnv ? { env: processEnv } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
@@ -1505,6 +1513,7 @@ export class CliAgentRunner implements AgentRunner {
       if (value === undefined || value === "") throw new Error(`${request.profile.label} returned no structured result.`);
       return value;
     } finally {
+      await skills?.dispose();
       if (directory) await rm(directory, { recursive: true, force: true });
     }
   }
@@ -1631,6 +1640,11 @@ export class CliAgentRunner implements AgentRunner {
   }
 
   async runConversation(request: AgentConversationRequest): Promise<string> {
+    if (request.profile.provider === "claude" && request.skills?.length) {
+      const skills = await prepareNativeSkills("claude", request.skills);
+      try { return await this.runConversationNow(request, skills); }
+      finally { await skills.dispose(); }
+    }
     if (request.profile.provider !== "codex") return this.runConversationNow(request);
     const queueKey = request.metadata.agentSessionId ?? request.metadata.conversationProviderSessionId;
     if (!queueKey) return this.runConversationNow(request);
@@ -1648,7 +1662,7 @@ export class CliAgentRunner implements AgentRunner {
     }
   }
 
-  private async runConversationNow(request: AgentConversationRequest): Promise<string> {
+  private async runConversationNow(request: AgentConversationRequest, skills?: NativeSkills): Promise<string> {
     if (request.profile.provider !== "codex" && request.profile.provider !== "claude") {
       throw new Error("This provider requires its own Agent runner.");
     }
@@ -1674,7 +1688,7 @@ export class CliAgentRunner implements AgentRunner {
       : request.metadata.conversationProviderSessionId;
     if (conversationKey && resumeId) providerSessions.set(conversationKey, resumeId);
     const forkFromId = !resumeId ? request.metadata.conversationForkFrom : undefined;
-    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.metadata.imagePaths?.length || request.metadata.conversationForkAt)) {
+    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.skills?.length || request.metadata.imagePaths?.length || request.metadata.conversationForkAt)) {
       return runCodexConversation(request, {
         command, env: await this.processEnvironment(command, request), resumeId, forkFromId, serviceTier,
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
@@ -1694,13 +1708,14 @@ export class CliAgentRunner implements AgentRunner {
       : undefined;
     const native = appended && await this.claudeSupportsNativeInstructions(command, request.cwd, request.signal);
     const delivery = native ? proposed : conversationInstructionDelivery(request.input, request.conversationInstructions);
-    const cliArguments = native ? appended : extraArguments;
+    const cliArguments = skills?.plugin ? [...(native ? appended : extraArguments), "--plugin-dir", skills.plugin]
+      : native ? appended : extraArguments;
     const reportSession = (id: string): void => {
       if (conversationKey) providerSessions.set(conversationKey, id);
       if (delivery.baseline) request.metadata.onAgentSessionId?.(request.profile.provider, id, delivery.baseline);
       else request.metadata.onAgentSessionId?.(request.profile.provider, id);
     };
-    const input = sourceId ? delivery.input : bootstrappedConversationInput(request.metadata.conversationContext, delivery.input);
+    const input = skillInput(skills, sourceId ? delivery.input : bootstrappedConversationInput(request.metadata.conversationContext, delivery.input));
     const claudeOptions = {
       ...request, permission, ...(sourceId ? { resumeId: sourceId } : {}),
       forkSession: Boolean(forkFromId), ...(forkFromId && request.metadata.conversationForkAt ? { forkAt: request.metadata.conversationForkAt } : {})

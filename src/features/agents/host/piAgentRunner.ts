@@ -14,6 +14,7 @@ import { formatDiagnostics, stripNullProperties } from "../../../shared/protocol
 import { insideRoot } from "../../../platform/node/insideRoot.js";
 import { resultToolParameters } from "../domain/harnessResultTool.js";
 import { agentPayload, bootstrappedConversationInput, type AgentConversationRequest, type AgentExecutionRequest, type AgentRunner } from "./agentRunner.js";
+import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
 import { piAppendArguments, piArguments, piCommand, piPermission, piTools, checkPiVersion } from "./piCommand.js";
 import { installedPiPlugins, type PiPlugin } from "./piPlugins.js";
 import { piFetch } from "./piFetch.js";
@@ -44,7 +45,7 @@ interface Active {
   submitted?: string; resolve(): void; reject(error: Error): void; done: boolean; retryError?: string;
   uiIds: Set<string>;
 }
-interface Session { binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
+interface Session { skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
   baseline?: NativeConversationBaseline;
   nativeStructured?: boolean;
   worktreeGuard?: (() => Promise<void>) | undefined;
@@ -170,14 +171,16 @@ export class PiAgentRunner implements AgentRunner {
       ...(request.metadata.worktree ? { validateWorktree: true } : {}),
       ...(request.contract ? { resultSchema: resultToolParameters(request.contract.outputJsonSchema) } : {}) }, (frame) => this.bridgeRequest(session, frame));
     let transport: PiRpcTransport | undefined;
+    let skills: NativeSkills | undefined;
     try {
+      skills = await prepareNativeSkills("pi", request.skills ?? []);
       const extra = launch.extra ?? request.cliArguments;
-      const args = piArguments({ ...resources, trusted: request.workspaceTrusted === true, permission, result: Boolean(request.contract), ephemeral: Boolean(launch.ephemeral), plugins,
+      const args = piArguments({ ...resources, skills: skills.files.map((item) => item.path), trusted: request.workspaceTrusted === true, permission, result: Boolean(request.contract), ephemeral: Boolean(launch.ephemeral), plugins,
         mcpServers: request.mcpServers ?? [], sandbox: !!launch.sandbox,
         ...(launch.resume ? { sessionPath: launch.resume } : {}), ...(extra ? { extra } : {}) });
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
-      session = { binding, transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
+      session = { binding, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
         ...(request.metadata.worktree ? { worktreeGuard: request.metadata.validateWorktree } : {}),
         ...(launch.nativeStructured ? { nativeStructured: true } : {}) };
       const current = session;
@@ -185,8 +188,15 @@ export class PiAgentRunner implements AgentRunner {
       transport.onFailure = (error) => current.active?.reject(error);
       const [state] = await Promise.all([transport.request("get_state", {}, 30000, signal), bridge.ready(signal)]);
       session.state = stateFrom(state);
+      if (skills.files.length) {
+        const { commands } = piObject(await transport.request("get_commands", {}, 30000, signal));
+        const names = new Set((Array.isArray(commands) ? commands : []).map((item) => piObject(item).name));
+        for (const file of skills.files) {
+          if (!names.has(`skill:${file.name}`)) throw new Error(`Pi did not register Skill '${file.id}' from ${file.path}.`);
+        }
+      }
       return session;
-    } catch (error) { bridge.dispose(); await transport?.close(); throw error; }
+    } catch (error) { bridge.dispose(); await transport?.close(); await skills?.dispose(); throw error; }
   }
   private async bridgeRequest(session: Session | undefined, frame: PiBridgeRequest): Promise<unknown> {
     if (frame.kind === "validate_worktree") {
@@ -283,7 +293,11 @@ export class PiAgentRunner implements AgentRunner {
     }
     await this.close(session);
   }
-  private async close(session: Session): Promise<void> { session.bridge.dispose(); await session.transport.close(); }
+  private async close(session: Session): Promise<void> {
+    session.bridge.dispose();
+    try { await session.transport.close(); }
+    finally { await session.skills.dispose(); }
+  }
   private release(key: string, session: Session): void {
     this.forgetRecycle(key); this.sessions.delete(key);
     const cleanup = this.stop(session); this.cleanups.add(cleanup);
@@ -397,8 +411,15 @@ export class PiAgentRunner implements AgentRunner {
       const binding = await this.binding(request, command, sandbox);
       session = this.sessions.get(key);
       if (session) this.forgetRecycle(key);
-      if (session && (session.binding !== binding || !session.transport.alive)) { await this.close(session); this.sessions.delete(key); session = undefined; }
       let resume: string | undefined;
+      if (session && session.binding === binding && session.skillKey !== JSON.stringify(request.skills ?? [])) {
+        if (session.state.sessionFile && !request.metadata.conversationForkFrom) {
+          resume = await this.validateSession(session.state.sessionFile);
+          await validatePiSessionCwd(resume, request.metadata.worktree ? request.cwd : undefined);
+        }
+        await this.close(session); this.sessions.delete(key); session = undefined;
+      }
+      if (session && (session.binding !== binding || !session.transport.alive)) { await this.close(session); this.sessions.delete(key); session = undefined; }
       const revision = request.metadata.conversationForkAt;
       const fork = revision && request.metadata.conversationForkFrom;
       const source = fork || (!request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId);
@@ -473,7 +494,7 @@ export class PiAgentRunner implements AgentRunner {
       const input = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, message) : message;
       if (sandbox) active.sandbox = sandbox;
       session.fresh = false; timeout.toolFinished("startup");
-      const accepted = piObject(await session.transport.request("prompt", { message: input, ...(media.images.length ? { images: media.images } : {}) }, 30000, controller.signal));
+      const accepted = piObject(await session.transport.request("prompt", { message: skillInput(session.skills, input), ...(media.images.length ? { images: media.images } : {}) }, 30000, controller.signal));
       if (accepted.disposition === "handled") { active.done = true; throw new Error("Pi handled this input without starting a Dext conversation turn."); }
       if (accepted.disposition !== "started") throw new Error("Pi unexpectedly queued this Dext turn.");
       await completed;

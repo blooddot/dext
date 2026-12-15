@@ -554,7 +554,6 @@ export class DextApplication {
     this.refreshAgentProfiles();
     this.runtime.setAgentSelection(this.agents.currentSelection());
     this.runtime.setScopedContextResolver((scope) => new ContextResolver(new VsCodeContextHost(scope)));
-    this.runtime.setSkillLoader(async (skill, workspace, agent, root) => (await this.skillCatalog(root)).load(skill, root, workspace.path, agent));
     this.runtime.setConversationSkillLookup(async (id, root, agent) => (await this.skillCatalog(root)).describeForConversation(id, root, agent));
     this.runtime.setRuleLoader(async (path, root) => {
       try {

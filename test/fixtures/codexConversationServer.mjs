@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 const scenario = process.env.DEXT_QUESTION_TEST ?? "blocking";
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -12,6 +13,7 @@ const finish = (answer) => {
   notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
 };
 let config;
+let extraRoots;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result, error } = JSON.parse(line);
   if (id === "approval" && !method) {
@@ -26,6 +28,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === "initialize") send({ id, result: {
     userAgent: `${params.clientInfo.name}/${scenario === "old-native-config" ? "0.168.0" : "0.169.1"} (fixture)`
   } });
+  else if (method === "skills/extraRoots/set") {
+    extraRoots = params.extraRoots;
+    send({ id, result: {} });
+  } else if (method === "skills/list") {
+    const skills = extraRoots.map((path, index) => ({ path: join(path, "SKILL.md"), name: `native-${index}`, enabled: scenario !== "disabled-skill" }));
+    send({ id, result: { data: [{ skills }] } });
+  }
   else if (method === "config/read") {
     if (scenario === "unreadable-native-config") send({ id, error: { code: -32601, message: "Config unavailable" } });
     else send({ id, result: { config: { developer_instructions: scenario === "user-native-config" ? "Configured developer prompt" : null } } });
@@ -39,7 +48,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "turn/start") {
     notify("turn/started", { turn: { id: "turn-1", status: "inProgress" } });
     send({ id, result: { turn: { id: "turn-1" } } });
-    if (scenario === "skills") { finish(JSON.stringify({ ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
+    if (scenario === "skills") { finish(JSON.stringify({ extraRoots, ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
     if (scenario.startsWith("approval-")) {
       const kind = scenario.slice(9);
       if (kind === "fileChange") notify("item/started", { item: { type: "fileChange", id: "call-1",

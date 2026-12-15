@@ -337,12 +337,9 @@ export interface ExecutionMetadata {
   /** Skills enabled for this ordinary conversation turn. */
   skills?: string[];
   skillLoading?: ConversationSkillLoading;
-  /** The turn before this one loaded Skills, so a resumed provider session may
-   * still carry their instructions into this turn. */
-  conversationPriorSkills?: boolean;
   /** Pi packages this turn runs with. Absent means every installed package. */
   piPlugins?: string[];
-  /** An expanded `/command` prompt template. Injected after the skills and
+  /** An expanded `/command` prompt template. Inserted
    * before Plan's own instructions. */
   commandInstruction?: string;
   commandSkillId?: string;

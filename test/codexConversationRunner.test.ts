@@ -179,8 +179,27 @@ describe("Codex interactive conversations over stdio", () => {
     const { run, events } = setup("secret"); await run();
     expect(events.find((e) => e.userInput?.status === "answered")?.userInput?.answers).toEqual({});
   });
+  it("registers selected roots before resume and passes only explicit Skills with the result schema", async () => {
+    const skills = ["first", "second"].map((id, index) => ({
+      id, name: id, path: resolve(id, "SKILL.md"), revision: "1", explicit: index === 1
+    }));
+    const { run } = setup("skills", { input: "Review", skills });
+    const outputSchema = { type: "object" };
+    const response = await run({ resumeId: "source", outputSchema });
+    expect(JSON.parse(response.slice("Received: ".length))).toEqual({
+      extraRoots: [resolve("first"), resolve("second")], outputSchema,
+      input: [{ type: "text", text: "Review", text_elements: [] }, { type: "skill", name: "native-1", path: resolve("second", "SKILL.md") }]
+    });
+  });
+  it("fails before dispatch if Codex disables a selected Skill", async () => {
+    const { run, onThread } = setup("disabled-skill", { skills: [
+      { id: "review", name: "review", path: resolve("review", "SKILL.md"), revision: "1", explicit: true }
+    ] });
+    await expect(run()).rejects.toThrow("Codex did not register Skill 'review'");
+    expect(onThread).not.toHaveBeenCalled();
+  });
   it("preserves model, permission gate, native resume/fork and context", async () => {
-    const input = 'Available conversation Skills (JSON metadata):\n[{"path":".dext/skills/review/SKILL.md"}]\nRead the Skill.';
+    const input = "Review the current change.";
     const { run } = setup("config", { input, mode: "ask", allowWorkspaceWrite: false, permission: "full-access", model: "configured-model", reasoningEffort: "high" });
     const threadId = "01a15ec5-32fe-70d1-bc3a-9d2f481f51ed";
     const reply = configReply(await run({ resumeId: threadId, serviceTier: "priority" }));

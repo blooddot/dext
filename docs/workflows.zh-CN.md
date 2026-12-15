@@ -373,15 +373,17 @@ History 子对话的悬浮操作栏和右键菜单依次提供重命名、分叉
 
 内置 API 从 `dext` 模块导入，始终可用；`import` 就是普通 ESM，因此也可以引入 Node 内置模块、工作区文件、以 `dext/api/<id>` 导入的自定义 API 和 npm 包。只有工作区被 VS Code 标记为受信任后，才会读取外部文件。
 
-Skill 是显式的包。`skill({ skill: "name", input })` 加载指定的 `SKILL.md` 并注入当前 Agent 任务。查找顺序为 `<workspace>/.dext/skills`、`<workspace>/.dext/third-party`、`dext.skillDirectories` 设置中的工作区相对目录、Dext 全局存储；同名时靠前的位置优先。`.dext/third-party` 与配置的目录会被递归查找，因此自行生成 Skill 布局的库（`<vendor>/.agents/skills/<id>/SKILL.md`）写在哪个子目录都能被发现；包含 `SKILL.md` 的目录名就是它的 id。`create` 可以在项目或全局范围创建 Skill。
+Skill 是显式的包。`skill({ skill: "name", input })` 通过当前 Agent 的原生机制显式调用指定 Skill。查找顺序为 `<workspace>/.dext/skills`、`<workspace>/.dext/third-party`、`dext.skillDirectories` 设置中的工作区相对目录、Dext 全局存储；同名时靠前的位置优先。`.dext/third-party` 与配置的目录会被递归查找，因此自行生成 Skill 布局的库（`<vendor>/.agents/skills/<id>/SKILL.md`）写在哪个子目录都能被发现；包含 `SKILL.md` 的目录名就是它的 id。`create` 可以在项目或全局范围创建 Skill。
 
 ### 会话级 Skills 与命令
 
-输入框底部的 **Skills** 菜单管理当前会话。勾选包可选中该包内所有可用 Skill，也可以单独勾选。新会话默认选中 **Lazy**（按需加载），初始没有勾选项。Dext 将已选 Skill 的名称、简短描述和当前 `SKILL.md` 路径发给 Agent。任务需要某个 Skill 且当前上下文缺少其正文时，Agent 使用已有的文件工具读取。不可用的项会提示原因并从清单中省略。
+输入框底部的 **Skills** 菜单管理当前会话。勾选包可选中该包内所有可用 Skill，也可以单独勾选。新会话默认选中 **Lazy**（按需加载），初始没有勾选项。Dext 在每轮开始时按当前 Agent 解析已选版本，交给后端注册。后端根据任务决定是否使用。取消勾选后，下一轮不再注册该项。历史消息里已加载的内容仍会保留，后端独立安装的 Skill 也可能继续可用。
 
-希望所选 Skill 在每轮持续生效时，可切换到 **Always**（每轮应用），每次请求都会包含勾选项的正文。没有保存加载策略的旧会话沿用此选项。切换保留勾选项并按会话保存。Skill 和提示词命令要求受信任的本地工作区。Plan 沿用文档格式，Ask 保持只读，Code 普通输入和资源草稿沿用各自的流程。脚本 API 仍可显式加载 Skill。
+切换到 **Always**（每轮应用）会在每一轮显式调用所选 Skill。切换保留勾选项并按会话保存。Skill 和提示词命令要求受信任的本地工作区。Plan 沿用文档格式，Ask 保持只读，Code 普通输入和资源草稿沿用各自的流程。脚本 API 仍可显式加载 Skill。
 
-包清单还可以安装只读的 `/command` 提示词模板。在聊天输入开头输入 `/`，补全列表显示所属 Skill 已勾选的命令。命令替换 `$ARGUMENTS`（没有占位符时把剩余文本追加到末尾），命令正文放在 Skill 指令之后、Plan 指令之前。在按需模式下，命令所属 Skill 会直接加载全文，其他勾选项只出现在清单中。命令只是提示词文本。Dext 拒绝提示词模板中的 shell 命令、hook 和位置参数，并在导入时报告不受支持的语法。
+Codex 通过 App Server 的 `skills/extraRoots/set` 注册目录，显式调用使用 `turn/start` 的 `skill` 输入。Claude Code 加载只包含选中项的临时 `--plugin-dir`，Pi 使用 `--no-skills` 和逐项 `--skill`，DeepSeek Harness 使用 `customSkillDirs`。Pi 和 Harness 在选择变化后重启进程并尝试恢复会话。Claude Code 和 Pi 一次只能展开一个命令，同时显式调用多项时，Dext 会按选择顺序生成一个临时 `SKILL.md` 供后端加载。临时资源随进程清理，无需修改用户的 Skill 目录。
+
+包清单还可以安装只读的 `/command` 提示词模板。在聊天输入开头输入 `/`，补全列表显示所属 Skill 已勾选的命令。命令替换 `$ARGUMENTS`（没有占位符时把剩余文本追加到末尾），命令正文放在 Plan 指令之前。在按需模式下，Dext 显式调用命令所属的 Skill，其他勾选项由后端按需使用。命令只是提示词文本。Dext 拒绝提示词模板中的 shell 命令、hook 和位置参数，并在导入时报告不受支持的语法。
 
 ### 从 GitHub 导入 Skill 包
 
@@ -405,7 +407,7 @@ API、Rule、MCP 的删除按钮只移除对应文件；内置和只读参考资
 
 Import 不支持私有仓库、凭据、端口、查询串、GitLab/Bitbucket、npm 包、二进制附带文件（会跳过并警告）、可执行 hook。只有命令、没有 Skill 的仓库，或直接指向命令文件的 URL，都不是 Skill，会被拒绝。
 
-规则是 `.dext/rules/` 下的有序策略文件，规则路径只会在该目录下解析。`.dext/rules/plan.md` 会替换 Plan 模式默认的计划文档指令。`agent`、`ask`、`plan`、`template` 也可以为单次调用指定 `skills` 和 `rules`——`await agent({ input: "…", rules: ["review.md"] })`。它们是 `internal`，因为从不作为控制字段转发给提供方；而生成的声明恰好会在这四个 API 上列出它们，因为这是调用方自己写的选项。Dext 先加载所选 Skills，再按顺序加载规则，因此调用的窄规则会约束通用的 Skill 流程；这些内容注入 Agent 指令。交互式 UI 调用等待用户回答后继续同一个工作流。
+规则是 `.dext/rules/` 下的有序策略文件，规则路径只会在该目录下解析。`.dext/rules/plan.md` 会替换 Plan 模式默认的计划文档指令。`agent`、`ask`、`plan`、`template` 也可以为单次调用指定 `skills` 和 `rules`——`await agent({ input: "…", rules: ["review.md"] })`。它们是 `internal`，因为从不作为控制字段转发给提供方；而生成的声明恰好会在这四个 API 上列出它们，因为这是调用方自己写的选项。Dext 通过后端原生机制显式调用本次指定的 Skills，按声明顺序把规则放进本次调用的指令。交互式 UI 调用等待用户回答后继续同一个工作流。
 
 ## 自定义结果类型
 

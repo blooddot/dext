@@ -93,9 +93,9 @@ describe("Provider token usage", () => {
 });
 
 describe("Claude interactive conversations", () => {
-  it("forwards on-demand Ask text and uses the selected workspace", async () => {
+  it("forwards Ask text and uses the selected workspace", async () => {
     const cwd = resolve("test");
-    const input = 'Available conversation Skills (JSON metadata):\n[{"path":".dext/skills/review/SKILL.md"}]\nRead the Skill.';
+    const input = "Review the current change.";
     const { request } = setup({ input, mode: "ask", cwd, permission: "read-only" });
     const args = claudeControlArguments({ permission: "read-only", resumeId: "source", forkSession: true },
       ["--append-system-prompt", "User appendix\n\nDext native baseline"]);

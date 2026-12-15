@@ -102,7 +102,7 @@ export function piArguments(options: {
   extensionPath: string; sessionDirectory: string; sessionPath?: string; trusted: boolean;
   permission: AgentPermission; result?: boolean; ephemeral?: boolean; extra?: readonly string[];
   sandbox?: boolean;
-  plugins?: readonly string[]; mcpServers?: readonly AgentMcpServer[];
+  skills?: readonly string[]; plugins?: readonly string[]; mcpServers?: readonly AgentMcpServer[];
 }): string[] {
   const plugins = options.plugins ?? [];
   const readOnly = options.permission === "read-only";
@@ -112,6 +112,7 @@ export function piArguments(options: {
   // mcp.json, which Pi would otherwise connect too.
   const hostMcp = (options.mcpServers ?? []).map((server) => `mcp__dext_${server.name.replace(/[^A-Za-z0-9_]/g, "_")}__*`);
   return [...piExtraArguments(options.extra ?? []), "--mode", "rpc", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve", "--offline",
+    ...(options.skills ?? []).flatMap((file) => ["--skill", file]),
     ...(!options.trusted ? ["--no-context-files"] : []),
     "--extension", options.extensionPath,
     ...plugins.flatMap((path) => ["--extension", path]),

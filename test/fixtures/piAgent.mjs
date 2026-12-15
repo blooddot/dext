@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 const args = process.argv.slice(2), option = (key) => args[args.indexOf(key) + 1];
@@ -61,6 +61,10 @@ async function receive(request) {
       for (const byte of bytes) process.stdout.write(Buffer.from([byte])); return;
     }
     setTimeout(() => reply(request.value), Number(request.delay ?? 0)); return;
+  }
+  if (request.type === "get_commands") {
+    const commands = args.flatMap((arg, index) => arg === "--skill" ? [{ name: `skill:${basename(dirname(args[index + 1]))}` }] : []);
+    return reply({ commands });
   }
   if (request.type === "clone") {
     sessionFile = join(dirname(sessionFile), randomUUID() + ".jsonl");

@@ -365,7 +365,7 @@ describe("TurnExecutionCoordinator", () => {
     expect(invalid.executeConversation).not.toHaveBeenCalled();
   });
 
-  it("tells later turns that an earlier turn loaded Skills", async () => {
+  it("passes only the current selection after clearing Skills", async () => {
     const seen: Readonly<ExecutionMetadata>[] = [];
     const h = createConversationHarness({
       profiles: [{ id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] }],
@@ -384,12 +384,7 @@ describe("TurnExecutionCoordinator", () => {
     h.controller.activate(h.controller.session("fresh")!);
     await h.coordinator.execute(h.controller.session("fresh")!, "ask", "Unrelated");
 
-    expect(seen[0]?.conversationPriorSkills).toBeUndefined();
-    expect(seen[1]?.conversationPriorSkills).toBe(true);
-    // Only the turn right after the Skill turn restates the empty scope.
-    expect(seen[2]?.conversationPriorSkills).toBeUndefined();
-    // A conversation that never loaded a Skill has nothing to withdraw.
-    expect(seen[3]?.conversationPriorSkills).toBeUndefined();
+    expect(seen.map((turn) => turn.skills)).toEqual([["reviewer"], undefined, undefined, undefined]);
   });
 
   it("suppresses skills and commands for Code and resource turns", async () => {

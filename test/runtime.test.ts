@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
-import { CONVERSATION_SKILL_MANIFEST_HEADER, conversationInstructionDelivery, inlineConversationInput } from "../src/features/agents/domain/conversationInstructions.js";
+import { conversationInstructionDelivery, inlineConversationInput } from "../src/features/agents/domain/conversationInstructions.js";
 import { DefaultAgentRunner } from "../src/features/agents/host/agentRouter.js";
 import { PiAgentRunner } from "../src/features/agents/host/piAgentRunner.js";
 import { DeepSeekHarnessRunner } from "../src/features/agents/host/deepseekHarnessRunner.js";
@@ -34,7 +34,9 @@ import type {
 } from "../src/shared/contracts/types.js";
 import { conversation, createConversationHarness, defaultSelection } from "./conversationHarness.js";
 
-const EMPTY_SKILL_MANIFEST = `${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`;
+function skillEntry(id: string) {
+  return { id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false };
+}
 
 const host: ContextHost = {
   selection: async () => ({ uri: "file:///x.ts", content: "const x = 1;", version: 1 }),
@@ -839,10 +841,7 @@ describe("Dext runtime", () => {
     runtime.setWorkspaceTrusted(true);
     runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
     runtime.setAgentSelection({ profileId: "codex" });
-    runtime.setSkillLoader(async (skill) => ({
-      sourcePath: `${skill}/SKILL.md`,
-      instructions: `skill ${skill}`
-    }));
+    runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setRuleLoader(async (path) => {
       if (path.endsWith("base.md")) return "base rule";
       if (path.endsWith("phase.md")) return "phase rule";
@@ -852,6 +851,7 @@ describe("Dext runtime", () => {
     runtime.setAgentRunner({
       run: async (request) => {
         instruction = request.metadata.instruction ?? "";
+        expect(request.skills).toMatchObject([{ id: "project", explicit: true }, { id: "testing", explicit: true }]);
         return { kind: "agent", text: "done" };
       }
     });
@@ -864,8 +864,6 @@ describe("Dext runtime", () => {
     ]));
 
     expect(instruction).toBe([
-      "Follow the skill 'project' from project/SKILL.md for this agent call.\n\nskill project",
-      "Follow the skill 'testing' from testing/SKILL.md for this agent call.\n\nskill testing",
       "Apply rule 'dev/base.md':\n\nbase rule",
       "Apply rule 'dev/phase.md':\n\nphase rule"
     ].join("\n\n"));
@@ -881,7 +879,7 @@ describe("Dext runtime", () => {
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
     runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["conversation-only"] });
-    runtime.setSkillLoader(async (skill) => ({ sourcePath: `${skill}/SKILL.md`, instructions: `BODY_${skill}` }));
+    runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setRuleLoader(async () => "SCRIPT_RULE");
     const runner = vi.fn<(request: AgentExecutionRequest) => Promise<{ kind: typeof mode; text: string }>>(
       async () => ({ kind: mode, text: "Typed result" })
@@ -889,7 +887,8 @@ describe("Dext runtime", () => {
     runtime.setAgentRunner({ run: runner });
     const response = await runtime.execute(invoke(mode, [arg("input", "work"), arg("skills", ["first", "second"]), arg("rules", ["script.md"])]));
     expect(response.result).toMatchObject({ kind: mode, text: "Typed result" });
-    expect(runner.mock.lastCall?.[0].metadata.instruction).toMatch(/BODY_first[\s\S]*BODY_second[\s\S]*SCRIPT_RULE/);
+    expect(runner.mock.lastCall?.[0].skills).toMatchObject([{ id: "first", explicit: true }, { id: "second", explicit: true }]);
+    expect(runner.mock.lastCall?.[0].metadata.instruction).toContain("SCRIPT_RULE");
     expect(runner.mock.lastCall?.[0].metadata.instruction).not.toContain("conversation-only");
   });
 
@@ -899,9 +898,9 @@ describe("Dext runtime", () => {
     runtime.setWorkspaceTrusted(true);
     selectFakeAgent(runtime);
     runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["composer-only"] });
-    runtime.setSkillLoader(async (skill) => {
+    runtime.setConversationSkillLookup(async (skill) => {
       if (skill === "missing") throw new Error("SKILL.md unavailable");
-      return { sourcePath: `skills/${skill}/SKILL.md`, instructions: `# ${skill}\n\nRead the full ${skill} body.` };
+      return skillEntry(skill);
     });
     runtime.setRuleLoader(async (path) => path.endsWith("missing.md") ? undefined : `Full rule ${path.split(/[\\/]/).at(-1)}.\nSecond line.`);
     const run = vi.fn(async (request: AgentExecutionRequest) => ({ kind: request.method.id, text: "done" }));
@@ -917,8 +916,9 @@ describe("Dext runtime", () => {
       expect(JSON.stringify(data)).not.toMatch(/Read the labeled Dext JSON payload|composer-only/);
       return data;
     });
-    expect(one?.instruction).toMatch(/^Caller instruction\.[\s\S]*# one\n\nRead the full one body\.[\s\S]*Full rule one\.md\.\nSecond line\.$/);
-    expect(two?.instruction).toMatch(/# two\n\nRead the full two body\.[\s\S]*Full rule two\.md\.\nSecond line\.$/);
+    expect(run.mock.calls.map(([request]) => request.skills?.map((item) => item.id))).toEqual([["one"], ["two"], undefined]);
+    expect(one?.instruction).toMatch(/^Caller instruction\.[\s\S]*Full rule one\.md\.\nSecond line\.$/);
+    expect(two?.instruction).toMatch(/Full rule two\.md\.\nSecond line\.$/);
     expect(two?.instruction).not.toMatch(/Caller instruction|one body|one\.md/);
     expect(plan).not.toHaveProperty("instruction");
     await expect(runtime.execute(call("missing", "one.md"))).rejects.toThrow("SKILL.md unavailable");
@@ -938,7 +938,7 @@ describe("Dext runtime", () => {
     runtime.setWorkspaceTrusted(true);
     runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
     runtime.setAgentSelection({ profileId: "codex", permission: "workspace-write" });
-    runtime.setSkillLoader(async (skill) => ({ sourcePath: `${skill}/SKILL.md`, instructions: `skill ${skill}` }));
+    runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setOutputLanguage("zh-CN");
     const requests: { id: string; allowWorkspaceWrite?: boolean | undefined; permission?: string | undefined; instruction: string }[] = [];
     runtime.setAgentRunner({
@@ -949,6 +949,7 @@ describe("Dext runtime", () => {
           permission: request.permission,
           instruction: request.metadata.instruction ?? ""
         });
+        expect(request.skills).toMatchObject([{ id: "openspec-propose", explicit: true }]);
         return request.method.id === "skill" ? { kind: "skill", text: "read" } : { kind: "agent", text: "wrote" };
       }
     });
@@ -963,7 +964,7 @@ describe("Dext runtime", () => {
         id: "agent",
         allowWorkspaceWrite: true,
         permission: "workspace-write",
-        instruction: expect.stringContaining("Follow the skill 'openspec-propose'")
+        instruction: expect.not.stringContaining("openspec-propose")
       }),
       expect.objectContaining({ id: "skill", allowWorkspaceWrite: true, permission: "workspace-write" })
     ]);
@@ -1068,11 +1069,11 @@ describe("Dext runtime", () => {
     runtime.setAgentSelection({ profileId: "codex" });
     runtime.setOutputLanguage("zh-CN");
     const requests: AgentConversationRequest[] = [];
-    runtime.setSkillLoader(async () => {
+    runtime.setConversationSkillLookup(async () => {
       // A hot configuration update while this turn is loading must not split
       // the prompt across two preferences.
       runtime.setOutputLanguage("en");
-      return { sourcePath: "/skills/review/SKILL.md", instructions: "Review carefully." };
+      return skillEntry("review");
     });
     runtime.setAgentRunner({
       run: async () => ({ kind: "ask", text: "typed" }),
@@ -1154,7 +1155,6 @@ describe("Dext runtime", () => {
     runtime.setConversationSkillLookup(async (id, _root, provider) => ({
       id, title: id, description: `Review with ${provider}`, revision, path: `skills/${provider}/${id}/SKILL.md`, changed: false
     }));
-    runtime.setSkillLoader(async (id) => ({ sourcePath: `skills/${id}/SKILL.md`, instructions: "COMMAND_SKILL_BODY" }));
     const cli = new CliAgentRunner(), pi = new PiAgentRunner(), harness = new DeepSeekHarnessRunner();
     const router = new DefaultAgentRunner(cli, harness, pi);
     const seen: { request: AgentConversationRequest; delivery: ReturnType<typeof conversationInstructionDelivery> }[] = [];
@@ -1202,18 +1202,19 @@ describe("Dext runtime", () => {
       expect(seen.map(({ request }) => request.profile.provider)).toEqual([...providers, "codex"]);
       expect(seen.slice(0, 4).every(({ request }) => !request.metadata.conversationProviderSessionId)).toBe(true);
       expect(seen[0]?.delivery.nativeInstructions).toContain("Simplified Chinese (zh-CN)");
-      expect(seen[0]?.delivery.input).toContain('"name":"old"');
-      expect(seen[1]?.delivery.input).toMatch(/skills\/pi\/review\/SKILL\.md[\s\S]*dext-plan:start/);
+      expect(seen[0]?.request.skills).toMatchObject([{ id: "review" }, { id: "old" }]);
+      expect(seen[1]?.request.skills).toMatchObject([{ id: "review", explicit: false }]);
+      expect(seen[1]?.delivery.input).toContain("dext-plan:start");
       expect(seen[1]?.request.allowWorkspaceWrite).toBe(false);
-      expect(seen[2]?.delivery.input).toMatch(/Dext instruction source for this turn: inline\.[\s\S]*COMMAND_SKILL_BODY[\s\S]*Review cache\.ts/);
+      expect(seen[2]?.delivery.input).toMatch(/Dext instruction source for this turn: inline\.[\s\S]*Review cache\.ts/);
       expect(seen[2]?.request.allowWorkspaceWrite).toBe(true);
-      // Earlier turns loaded Skills, so the empty selection is stated with an empty manifest.
-      expect(seen[3]?.delivery.input).toContain(`${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`);
-      expect(seen[3]?.delivery.input).not.toMatch(/"name":/);
+      expect(seen[2]?.request.skills?.find((file) => file.id === "command")?.explicit).toBe(true);
+      expect(seen[3]?.request.skills).toBeUndefined();
       expect(seen[4]?.request.metadata).toMatchObject({
         conversationProviderSessionId: "codex-native", conversationInstructionBaseline: { sessionId: "codex-native", outputLanguage: "zh-CN" }
       });
-      expect(seen[4]?.delivery.input).toMatch(/Clear Dext's language preference[\s\S]*skills\/codex\/review\/SKILL\.md[\s\S]*"revision":"v3"/);
+      expect(seen[4]?.delivery.input).toMatch(/Clear Dext's language preference/);
+      expect(seen[4]?.request.skills).toMatchObject([{ id: "review", revision: "v3" }]);
       expect(seen[4]?.delivery.input).not.toMatch(/"name":"old"|Never translate/);
       const stored = (await h.history.session(session.id))!;
       expect(stored.providerSessions).toEqual(Object.fromEntries(providers.map((provider) => [provider, `${provider}-native`])));
@@ -1425,9 +1426,9 @@ describe("Dext runtime", () => {
     ]);
     runtime.setAgentSelection({ profileId: "codex" });
     const loaded: Array<string | undefined> = [];
-    runtime.setSkillLoader(async (_id, _workspace, agent) => {
+    runtime.setConversationSkillLookup(async (_id, _workspace, agent) => {
       loaded.push(agent);
-      return { instructions: `${agent} instructions`, sourcePath: `/skills/${agent}/SKILL.md` };
+      return skillEntry(_id);
     });
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "reply" }), runConversation: async () => "reply" });
     await runtime.executeConversation("ask", "explain", { agent: "claude", skills: ["review"] });
@@ -1435,13 +1436,13 @@ describe("Dext runtime", () => {
     expect(loaded).toEqual(["claude", "claude"]);
   });
 
-  it("injects session skills and a command before the Plan contract", async () => {
+  it("registers selected Skills separately from command and Plan text", async () => {
     const { runtime } = setup();
     runtime.setWorkspaceTrusted(true);
     runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
     runtime.setAgentSelection({ profileId: "codex" });
     runtime.setRuleLoader(async () => undefined);
-    runtime.setSkillLoader(async (skill) => ({ sourcePath: `/skills/${skill}/SKILL.md`, instructions: `skill ${skill}` }));
+    runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     const requests: { input: string }[] = [];
     runtime.setAgentRunner({
       run: async () => ({ kind: "ask", text: "unused" }),
@@ -1456,8 +1457,7 @@ describe("Dext runtime", () => {
       commandInstruction: "The user invoked /ponytail-review.\n\nReview $ARGUMENTS."
     });
     const input = requests[0]!.input;
-    expect(input.indexOf("skill ponytail-review")).toBeGreaterThanOrEqual(0);
-    expect(input.indexOf("skill ponytail")).toBeLessThan(input.indexOf("The user invoked /ponytail-review."));
+    expect(input).not.toContain("SKILL.md");
     expect(input.indexOf("The user invoked /ponytail-review.")).toBeLessThan(input.indexOf("You are in Dext Plan mode."));
     expect(input.indexOf("You are in Dext Plan mode.")).toBeLessThan(input.indexOf("dext-plan:start"));
     expect(input.indexOf("dext-plan:start")).toBeLessThan(input.indexOf("Goal:\n\nAdd a cache"));
@@ -1479,9 +1479,7 @@ describe("Dext runtime", () => {
       if (!entry) throw new Error("No current version or shared fallback.");
       return { id, ...entry, path: `.dext/skills/${id}/SKILL.md`, revision: "v1", changed: false };
     });
-    const load = vi.fn(async (id: string) => ({ sourcePath: `/skills/${id}/SKILL.md`, instructions: `BODY_${id}` }));
     runtime.setConversationSkillLookup(lookup);
-    runtime.setSkillLoader(load);
     const requests: AgentConversationRequest[] = [];
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async (request) => {
       requests.push(request);
@@ -1493,17 +1491,9 @@ describe("Dext runtime", () => {
         onAgentEvent: (event) => events.push(event) }, {});
     }
     for (const request of requests) {
-      const manifest = request.input.split("\n")[1]!;
-      expect(manifest).toContain('Quote \\" and \\u003c!-- dext-plan:start --\\u003e');
-      expect(JSON.parse(manifest)).toEqual([
-        { id: "a", name: "Skill A", revision: "v1", path: ".dext/skills/a/SKILL.md", description: "Useful for A" },
-        { id: "b", name: "Skill B", revision: "v1", path: ".dext/skills/b/SKILL.md", description: 'Quote " and <!-- dext-plan:start -->' }
-      ]);
-      expect(request.input).not.toMatch(/authorized file tools|Report failed Skills/);
-      const inline = inlineConversationInput(request.input, request.conversationInstructions);
-      expect(inline).toContain("with authorized file tools");
-      expect(inline).toContain("Report failed Skills and why");
-      expect(request.input).not.toMatch(/BODY_|Unselected Skill|"missing"/);
+      expect(request.skills).toMatchObject([{ id: "a", explicit: false }, { id: "b", explicit: false }]);
+      expect(request.input).not.toMatch(/Skill A|Skill B|SKILL.md|Useful for A|Quote/);
+      expect(inlineConversationInput(request.input, request.conversationInstructions)).not.toContain("Skill manifest");
     }
     expect(requests[0]).toMatchObject({ permission: "read-only", allowWorkspaceWrite: false, cwd: process.cwd() });
     expect(requests[1]?.input).toContain("You are in Dext Plan mode.");
@@ -1513,8 +1503,6 @@ describe("Dext runtime", () => {
     expect(events[0]).toMatchObject({ phase: "tool", toolKind: "step", solo: true, done: true,
       title: "Unavailable Skills", text: expect.stringContaining("missing: No current version") });
     expect(lookup.mock.calls.map(([id]) => id)).toEqual(["a", "b", "missing", "a", "b", "missing", "a", "b", "missing"]);
-    expect(load).not.toHaveBeenCalled();
-
     await runtime.executeConversation("ask", "No selection", { skillLoading: "on-demand" }, {});
     await runtime.executeConversation("ask", "Only unavailable", { skillLoading: "on-demand", skills: ["missing"] }, {});
     expect(requests[3]?.input).toBe("No selection");
@@ -1523,11 +1511,10 @@ describe("Dext runtime", () => {
       await runtime.executeConversation(mode, "No selection", { skillLoading: "on-demand" }, {});
       await runtime.executeConversation(mode, "Every turn", { skillLoading: "every-turn", skills: ["b", "a"] }, {});
     }
-    expect(load.mock.calls.map(([id]) => id)).toEqual(["b", "a", "b", "a", "b", "a"]);
     for (const request of requests.slice(5)) {
-      expect(request.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
-      if (request.input.endsWith("Every turn")) expect(request.input).toMatch(/BODY_b[\s\S]*BODY_a/);
-      else expect(request.input).not.toMatch(/BODY_/);
+      expect(request.input).not.toContain("SKILL.md");
+      if (request.input.endsWith("Every turn")) expect(request.skills).toMatchObject([{ id: "b", explicit: true }, { id: "a", explicit: true }]);
+      else expect(request.skills).toBeUndefined();
     }
   });
 
@@ -1597,60 +1584,13 @@ describe("Dext runtime", () => {
     expect(lookup.mock.calls.map(([id, , agent]) => [id, agent])).toEqual([
       ["review", "codex"], ["deploy", "codex"], ["review", "codex"], ["review", "claude"]
     ]);
-    expect(requests[0]?.input).toContain('"id":"deploy"');
-    expect(requests[1]?.input).toContain('"revision":"v1"');
-    expect(requests[1]?.input).not.toContain('"id":"deploy"');
-    expect(requests[2]?.input).toContain('"path":"variants/claude/SKILL.md"');
-    expect(requests[2]?.input).toContain('"revision":"v2"');
-    expect(requests[2]?.input).not.toContain('"changed"');
-    for (const request of requests.slice(1)) {
-      expect(request.input).not.toContain("authorized file tools");
-      const message = inlineConversationInput(request.input, request.conversationInstructions);
-      expect(message).toContain("Read listed paths with authorized file tools");
-      expect(message).toContain("if a path or revision cannot be confirmed after compaction, read the file");
-    }
-
-    const resumed = { ...selection, conversationProviderSessionId: "native", skills: [] };
-    await runtime.executeConversation("ask", "Deselected", resumed, {});
-    await runtime.executeConversation("ask", "Switched mode", { ...resumed, skillLoading: "every-turn" }, {});
-    for (const request of requests.slice(3)) {
-      expect(request.metadata.conversationProviderSessionId).toBe("native");
-      expect(request.input).not.toContain(CONVERSATION_SKILL_MANIFEST_HEADER);
-    }
-    expect(requests[3]?.input).toBe("Deselected");
-    expect(requests[4]?.input).toBe("Switched mode");
-    expect(lookup).toHaveBeenCalledTimes(4);
+    expect(requests[0]?.skills?.map((file) => file.id)).toEqual(["review", "deploy"]);
+    expect(requests[1]?.skills).toMatchObject([{ id: "review", revision: "v1" }]);
+    expect(requests[2]?.skills).toMatchObject([{ name: "claude title", revision: "v2" }]);
+    await runtime.executeConversation("ask", "Cleared", { ...selection, skills: [], conversationProviderSessionId: "native" }, {});
+    expect(requests[3]?.skills).toBeUndefined();
+    expect(requests[3]?.input).toBe("Cleared");
   });
-
-  it.each(["on-demand", "every-turn"] as const)(
-    "withdraws earlier %s Skills with an empty manifest only on the turn that follows one",
-    async (skillLoading) => {
-      const { runtime } = setup();
-      runtime.setWorkspaceTrusted(true);
-      runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
-      runtime.setAgentSelection({ profileId: "codex" });
-      runtime.setConversationSkillLookup(async (id) => ({
-        id, title: id, description: "Review changes", path: `.dext/skills/${id}/SKILL.md`, revision: "v1", changed: false
-      }));
-      runtime.setSkillLoader(async (id) => ({ sourcePath: `/skills/${id}/SKILL.md`, instructions: `BODY_${id}` }));
-      const requests: AgentConversationRequest[] = [];
-      runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async (request) => {
-        requests.push(request);
-        return "reply";
-      } });
-      const turn = { skillLoading, agentSessionId: "conversation", conversationProviderSessionId: "native" } as const;
-
-      await runtime.executeConversation("ask", "Apply the review", { ...turn, skills: ["review"] }, {});
-      await runtime.executeConversation("ask", "Summarize", { ...turn, conversationPriorSkills: true }, {});
-      await runtime.executeConversation("ask", "Never selected", turn, {});
-
-      expect(requests[0]?.input).toContain(skillLoading === "on-demand" ? CONVERSATION_SKILL_MANIFEST_HEADER : "BODY_review");
-      expect(requests[0]?.input).not.toContain(EMPTY_SKILL_MANIFEST);
-      expect(requests[1]?.input).toBe(`${EMPTY_SKILL_MANIFEST}\n\nSummarize`);
-      // A conversation that never loaded a Skill has nothing to withdraw.
-      expect(requests[2]?.input).toBe("Never selected");
-    }
-  );
 
   it("keeps the configured host tools and requests native file reading for on-demand Skills", async () => {
     const { runtime } = setup();
@@ -1665,7 +1605,7 @@ describe("Dext runtime", () => {
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
     await runtime.executeConversation("ask", "Review", { skillLoading: "on-demand", skills: ["review"] }, {});
     expect(runner.mock.lastCall?.[0]).toMatchObject({
-      input: expect.stringContaining(".dext/skills/review/SKILL.md"), mcpServers: hostTools, permission: "read-only"
+      input: "Review", skills: [{ id: "review", explicit: false }], mcpServers: hostTools, permission: "read-only"
     });
   });
 
@@ -1673,15 +1613,10 @@ describe("Dext runtime", () => {
     const { runtime } = setup();
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
-    const load = vi.fn(async (id: string) => {
+    runtime.setConversationSkillLookup(async (id) => {
       if (id === "gone") throw new Error("Command Skill file is missing.");
-      return { sourcePath: `/skills/${id}/SKILL.md`, instructions: `BODY_${id}` };
+      return skillEntry(id);
     });
-    const lookup = vi.fn(async (id: string) => ({
-      id, title: id, description: `${id} description`, path: `${id}/SKILL.md`, revision: "v1", changed: false
-    }));
-    runtime.setSkillLoader(load);
-    runtime.setConversationSkillLookup(lookup);
     const runner = vi.fn<(request: AgentConversationRequest) => Promise<string>>(async () => "reply");
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
     const choice = { skillLoading: "on-demand" as const, skills: ["other", "command-owner"], agentSessionId: "conversation" };
@@ -1689,17 +1624,12 @@ describe("Dext runtime", () => {
     await runtime.executeConversation("plan", "Do work", { ...command, executePlan: true }, {});
     await runtime.executeConversation("plan", "Verify work", { ...command, executePlan: true }, {});
     for (const [request] of runner.mock.calls) {
-      expect(request.input.match(/BODY_command-owner/g)).toHaveLength(1);
-      expect(request.input).toMatch(/BODY_command-owner[\s\S]*"name":"other"[\s\S]*EXPANDED_COMMAND/);
-      expect(request.input).not.toMatch(/BODY_other|"name":"command-owner"|"id"/);
+      expect(request.skills).toMatchObject([{ id: "other", explicit: false }, { id: "command-owner", explicit: true }]);
+      expect(request.input).toContain("EXPANDED_COMMAND");
     }
-    expect(load.mock.calls.map(([id]) => id)).toEqual(["command-owner", "command-owner"]);
-    expect(lookup.mock.calls.map(([id]) => id)).toEqual(["other", "other"]);
-
     await runtime.executeConversation("ask", "Next user message", choice, {});
-    expect(runner.mock.lastCall?.[0].input).toContain('"name":"command-owner"');
-    expect(runner.mock.lastCall?.[0].input).not.toMatch(/BODY_|EXPANDED_COMMAND/);
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(runner.mock.lastCall?.[0].input).toBe("Next user message");
+    expect(runner.mock.lastCall?.[0].skills?.every((file) => !file.explicit)).toBe(true);
     await expect(runtime.executeConversation("ask", "Run", { ...command, skills: ["other"] })).rejects.toThrow("Select the command's Skill");
     await expect(runtime.executeConversation("ask", "Run", { ...command, commandSkillId: "gone", skills: ["gone"] }))
       .rejects.toThrow("Command Skill file is missing");
@@ -1710,7 +1640,7 @@ describe("Dext runtime", () => {
     const { runtime } = setup();
     runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
     runtime.setAgentSelection({ profileId: "codex" });
-    runtime.setSkillLoader(async (skill) => ({ sourcePath: `/skills/${skill}/SKILL.md`, instructions: `skill ${skill}` }));
+    runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async () => "reply" });
 
     await expect(runtime.executeConversation("ask", "explain", { skills: ["ponytail"] }))
@@ -1728,7 +1658,7 @@ describe("Dext runtime", () => {
     failing.setWorkspaceTrusted(true);
     failing.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
     failing.setAgentSelection({ profileId: "codex" });
-    failing.setSkillLoader(async () => { throw new Error("Unknown skill 'gone'."); });
+    failing.setConversationSkillLookup(async () => { throw new Error("Unknown skill 'gone'."); });
     failing.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async () => "reply" });
     await expect(failing.executeConversation("ask", "explain", { skills: ["gone"] }))
       .rejects.toThrow("Unknown skill 'gone'.");

@@ -6,6 +6,8 @@ import type { CreateElicitationRequest, CreateElicitationResponse, SessionConfig
 import type { AgentMcpServer, AgentModelOption, AgentPermission, AgentProfile } from "../contracts/agent.js";
 import { agentPayload, bootstrappedConversationInput, type AgentRunner, type AgentConversationRequest, type AgentExecutionRequest } from "./agentRunner.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
+import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
+import { join } from "node:path";
 import { createHarnessPolicy, decodeHarnessSession, encodeHarnessSession, harnessBinding, readHarnessLaunchSettings, type HarnessLaunchSettings } from "./deepseekHarnessPolicy.js";
 import { DeepSeekHarnessTransport } from "./deepseekHarnessTransport.js";
 import { agentTodoEvent, normalizeAgentTodos } from "../domain/agentTodoTracking.js";
@@ -41,6 +43,7 @@ const shellEscalation = z.looseObject({
 type Request = TurnRequest;
 interface Session {
   id: string; binding: string; mcpKey: string; transport: DeepSeekHarnessTransport;
+  skills: NativeSkills; skillKey: string;
   policy: Awaited<ReturnType<typeof createHarnessPolicy>>;
   options: SessionConfigOption[]; defaults: Map<string, string>;
   request?: Request | undefined; messages: Map<string, string>; tools: Map<string, ToolCallUpdate>; fresh: boolean;
@@ -138,12 +141,17 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     // as a launcher layer before Dext's policy overlay.
     const presetLayer = request.agentPreset
       ? harnessPresetLayer(harnessInstallation(request.profile.command, request.cwd), request.agentPreset) : undefined;
-    const policy = await createHarnessPolicy(permission, request.cwd, settings, presetPatch, toolApproval(request) === "manual");
+    const skills = await prepareNativeSkills("deepseek-harness", request.skills ?? []);
+    let policy: Session["policy"] | undefined;
     let session: Session | undefined;
     let transport: DeepSeekHarnessTransport | undefined;
     const onAbort = (): void => { void transport?.close(); };
     request.signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      const patch = skills.plugin
+        ? [...presetPatch, { id: "skill-filesystem", config: { customSkillDirs: [join(skills.plugin, "skills")] } }]
+        : presetPatch;
+      policy = await createHarnessPolicy(permission, request.cwd, settings, patch, toolApproval(request) === "manual");
       transport = this.transportFactory(request.profile.command, this.arguments(request.cliArguments ?? [], policy.path, presetLayer), request.cwd, {
         sessionUpdate: (event) => { if (session && event.sessionId === session.id) this.update(session, event); },
         requestPermission: (event) => session ? this.permission(session, event, permission) : Promise.resolve({ outcome: { outcome: "cancelled" } }),
@@ -156,7 +164,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const resume = saved?.binding === binding && !request.metadata.conversationForkFrom ? saved.id : undefined;
       if (request.signal?.aborted) throw new ExecutionCancelledError();
       const opened = await this.openSession(transport, request, resume);
-      session = { ...opened, binding, mcpKey: JSON.stringify(request.mcpServers ?? []), transport, policy, defaults: new Map(), messages: new Map(), tools: new Map(),
+      session = { ...opened, binding, skills, skillKey: JSON.stringify(request.skills ?? []), mcpKey: JSON.stringify(request.mcpServers ?? []), transport, policy, defaults: new Map(), messages: new Map(), tools: new Map(),
         ...(agentModule ? { nativePersona: true } : {}) };
       if (agentModule && request.conversationInstructions) {
         const recorded = request.metadata.conversationInstructionBaseline;
@@ -170,7 +178,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       }
       for (const option of session.options) if (option.type === "select") session.defaults.set(option.id, option.currentValue);
       return session;
-    } catch (error) { await transport?.close(); await policy.dispose(); throw error; }
+    } catch (error) { await transport?.close(); await policy?.dispose(); await skills.dispose(); throw error; }
     finally { request.signal?.removeEventListener("abort", onAbort); }
   }
 
@@ -482,7 +490,11 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const binding = await harnessBinding(request.cwd, permission, request.profile.command, request.cliArguments ?? [], settings, request.agentPreset, toolApproval(request) === "manual");
       const mcpKey = JSON.stringify(request.mcpServers ?? []);
       session = this.sessions.get(key);
-      if (session && (session.binding !== binding || session.mcpKey !== mcpKey || !session.transport.alive)) {
+      const skillsChanged = session && session.skillKey !== JSON.stringify(request.skills ?? []);
+      if (session && skillsChanged && session.binding === binding && !active.metadata.conversationProviderSessionId && !active.metadata.conversationForkFrom) {
+        active.metadata = { ...active.metadata, conversationProviderSessionId: encodeHarnessSession(session.id, binding) };
+      }
+      if (session && (session.binding !== binding || session.mcpKey !== mcpKey || skillsChanged || !session.transport.alive)) {
         await this.close(session); this.sessions.delete(key); session = undefined;
       }
       session ??= await this.open(active, binding, settings);
@@ -518,7 +530,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
         const result = await Promise.race([
           // The turn watchdog handles total and idle limits. A fixed RPC timer
           // here would still terminate a long turn that is actively streaming.
-          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: input }, ...media.images] }), 0),
+          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: skillInput(session.skills, input) }, ...media.images] }), 0),
           new Promise<never>((_, reject) => {
             abortListener = () => {
               void current.transport.connection.cancel({ sessionId: current.id }).catch(() => undefined);
@@ -557,7 +569,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
   private async close(session: Session): Promise<void> {
     try { if (session.transport.alive) await session.transport.wait(session.transport.connection.closeSession({ sessionId: session.id }), 1500); }
     catch { /* Shutdown also cancels work owned by this connection. */ }
-    finally { await session.transport.close(); await session.policy.dispose(); }
+    finally { await session.transport.close(); await session.policy.dispose(); await session.skills.dispose(); }
   }
   endSession(key: string): void {
     const session = this.sessions.get(key);

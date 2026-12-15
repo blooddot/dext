@@ -55,7 +55,7 @@ export interface SkillSummary {
   commandIds: string[];
 }
 
-/** The current installed file a conversation can offer to native read tools. */
+/** Current validated source for a native Skill registration. */
 export interface ConversationSkillEntry {
   id: string;
   title: string;
@@ -63,6 +63,7 @@ export interface ConversationSkillEntry {
   path: string;
   revision: string;
   changed: boolean;
+  needsMetadata?: boolean;
 }
 
 /** A command the composer may offer once its skill is selected. */

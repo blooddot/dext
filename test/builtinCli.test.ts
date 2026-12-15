@@ -22,9 +22,10 @@ function setup() {
     selection: async () => undefined, activeFile: async () => undefined,
     file: async () => undefined, symbol: async () => undefined, dir: async () => undefined
   }));
+  runtime.setWorkspaceTrusted(true);
   runtime.setAgentProfiles(profiles);
   runtime.setAgentSelection({ profileId: "codex", model: "gpt-test", reasoningEffort: "high", speed: "fast", serviceTier: "priority" });
-  runtime.setSkillLoader(async () => ({ instructions: "Follow the skill", sourcePath: "/skill/SKILL.md" }));
+  runtime.setConversationSkillLookup(async (id) => ({ id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false }));
   const requests: AgentExecutionRequest[] = [];
   runtime.setAgentRunner({ run: async (request) => {
     requests.push(request);

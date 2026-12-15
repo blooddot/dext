@@ -1,4 +1,6 @@
 import { imageInput } from "./imageInput.js";
+import { dirname, resolve } from "node:path";
+import { prepareNativeSkills, type NativeSkills } from "./nativeSkills.js";
 import { randomUUID } from "node:crypto";
 import type { AgentConversationRequest } from "./agentRunner.js";
 import type { AgentMcpServer } from "../contracts/agent.js";
@@ -211,6 +213,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       request.onEvent?.(event);
     }
   };
+  let skills: NativeSkills | undefined;
   const connection = new CodexConversationConnection(message, fail);
   const abort = (): void => {
     const error = controller.signal.reason instanceof Error ? controller.signal.reason : new ExecutionCancelledError();
@@ -223,6 +226,25 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     if (request.signal?.aborted) cancel();
     if (controller.signal.aborted) throw controller.signal.reason;
     await connection.start(options.command, codexAppServerArguments(request.cliArguments ?? [], request.mcpServers ?? []), request.cwd, options.env);
+    if (request.skills?.length) {
+      skills = await prepareNativeSkills("codex", request.skills);
+      await connection.request("skills/extraRoots/set", { extraRoots: skills.files.map((file) => dirname(file.path)) });
+      const { data } = await connection.request("skills/list", { cwds: [request.cwd], forceReload: true });
+      const found = new Map<string, string>();
+      for (const entry of Array.isArray(data) ? data : []) {
+        const list = object(entry).skills;
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const { name, path, enabled } = object(item);
+          if (typeof name === "string" && typeof path === "string" && enabled !== false) found.set(resolve(path), name);
+        }
+      }
+      for (const file of skills.files) {
+        const name = found.get(resolve(file.path));
+        if (!name) throw new Error(`Codex did not register Skill '${file.id}' from ${file.path}.`);
+        file.name = name;
+      }
+    }
     const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
     const config = { cwd: request.cwd, approvalPolicy: manualReview ? "on-request" : "never",
       ...(manualReview ? { approvalsReviewer: "user" } : {}),
@@ -269,7 +291,8 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     else options.onThread(threadId);
     const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;
     const input = prior ? `${prior}\n\nNew user message:\n${delivery.input}` : delivery.input;
-    const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths],
+    const explicit = skills?.files.filter((file) => file.explicit).map(({ name, path }) => ({ type: "skill", name, path })) ?? [];
+    const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths, ...explicit],
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
     turnId ||= stringValue(object(turn.turn).id);
@@ -283,5 +306,6 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     request.signal?.removeEventListener("abort", cancel);
     controller.signal.removeEventListener("abort", abort);
     connection.close();
+    await skills?.dispose();
   }
 }

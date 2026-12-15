@@ -37,7 +37,7 @@ describe("Agent routing", () => {
       return "ok";
     });
     const router = new DefaultAgentRunner(cli);
-    const input = 'Available conversation Skills (JSON metadata):\n[{"name":"Review"}]\n\nTask';
+    const input = "Review the current change.";
     const request: AgentConversationRequest = {
       profile: { id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] },
       mode: "ask", cwd: process.cwd(), allowWorkspaceWrite: false, input,

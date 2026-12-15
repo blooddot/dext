@@ -210,9 +210,12 @@ it("keeps Code kernels, Skills, and rules in their captured worktrees", { tags: 
     const windowAsk = requests.find(({ cwd, mode }) => cwd === windowRun.worktree!.identity.root && mode === "ask");
     const externalAsk = requests.find(({ cwd, mode }) => cwd === externalRun.worktree!.identity.root && mode === "ask");
     expect(windowAsk).toMatchObject({ permission: "read-only", allowWorkspaceWrite: false });
-    expect(windowAsk?.input).toContain("Review Window code.");
+    expect(windowAsk?.skills).toMatchObject([{ name: "Window review", explicit: false,
+      path: join(windowRun.worktree!.identity.root, ".dext", "skills", "review", "SKILL.md") }]);
     expect(externalAsk).toMatchObject({ permission: "read-only", allowWorkspaceWrite: false });
-    expect(externalAsk?.input).toContain("External skill body.");
+    expect(externalAsk?.skills).toMatchObject([{ name: "External review", explicit: true,
+      path: join(externalRun.worktree!.identity.root, ".dext", "skills", "review", "SKILL.md") }]);
+    expect(externalAsk?.input).not.toContain("External skill body.");
     expect(externalAsk?.input).not.toContain("Window skill body.");
     expect(requests.find(({ mode }) => mode === "plan")?.input).toContain("External plan rule.");
     const command = (await app.skillCatalog(externalRun.worktree!.identity.root)).resolveCommand("review", ["review"]);

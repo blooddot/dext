@@ -169,7 +169,7 @@ export function parseSkillMetadata(source: string, fallback: string): SkillMetad
   let declaredDescription = scalar(frontMatter.data, "description", diagnostics);
   let described = declaredDescription;
   const license = scalar(frontMatter.data, "license", diagnostics);
-  // Preserve the resource catalog's legacy fallback. The conversation manifest
+  // Preserve the resource catalog's legacy fallback. Native Skill packaging
   // accepts bare metadata only from the opening, unindented header.
   if (!frontMatter.present) {
     name ??= /^\s*name\s*:\s*["']?(.+?)["']?\s*$/mi.exec(source)?.[1]?.trim() || undefined;

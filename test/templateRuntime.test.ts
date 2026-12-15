@@ -354,12 +354,13 @@ describe("template formats at runtime", () => {
   it("renders valid JSON, keeps the option out of the contract and states the format in the instruction", async () => {
     await withTemplate(async (_root, runtime) => {
       runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["conversation-only"] });
-      runtime.setSkillLoader(async (skill) => ({ sourcePath: `${skill}/SKILL.md`, instructions: `BODY_${skill}` }));
+      runtime.setConversationSkillLookup(async (id) => ({ id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false }));
       runtime.setRuleLoader(async (path) => path.endsWith("first.md") ? "RULE_FIRST" : "RULE_SECOND");
       let instruction: string | undefined;
       let schema: { properties: Record<string, unknown> } | undefined;
       runtime.setAgentRunner({
         run: async (request) => {
+          expect(request.skills).toMatchObject([{ id: "first", explicit: true }, { id: "second", explicit: true }]);
           instruction = request.metadata?.instruction;
           schema = request.contract.outputJsonSchema as typeof schema;
           return { kind: "template", name: "pkg", version: "0.1.0", keywords: '"a"\n"b"' };
@@ -381,7 +382,7 @@ describe("template formats at runtime", () => {
       // The format requirement reaches the model as its own instruction.
       expect(instruction).toContain("as JSON");
       expect(instruction).toContain("must parse as valid JSON");
-      expect(instruction).toMatch(/BODY_first[\s\S]*BODY_second[\s\S]*RULE_FIRST[\s\S]*RULE_SECOND[\s\S]*as JSON/);
+      expect(instruction).toMatch(/RULE_FIRST[\s\S]*RULE_SECOND[\s\S]*as JSON/);
       expect(instruction).not.toContain("conversation-only");
     });
   });

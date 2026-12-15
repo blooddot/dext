@@ -102,3 +102,14 @@ export interface AgentSelection {
 
 
 export type StoredAgentProfile = AgentProfile;
+
+/** A validated SKILL.md chosen for this request. Paths are absolute even for a scoped API cwd. */
+export interface AgentSkill {
+  id: string;
+  name: string;
+  path: string;
+  revision: string;
+  explicit: boolean;
+  description?: string;
+  needsMetadata?: boolean;
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -99,10 +99,34 @@ describe("Harness runner", { timeout: 15000 }, () => {
     await expect(value.run(execution)).rejects.toThrow("transport failed after prompt");
     expect(send).toHaveBeenCalledTimes(2);
   });
-  it("uses ACP text for on-demand Ask and keeps the host tool declaration", async () => {
+  it("mounts only selected Harness packages and resumes without the mount when cleared", async () => {
+    const source = await mkdtemp(join(tmpdir(), "dext-acp-skill-"));
+    const path = join(source, "SKILL.md");
+    const patches: string[] = [];
+    const instance = new DeepSeekHarnessRunner(15000, (_command, args, cwd, client) => {
+      patches.push(readFileSync(args.at(-1)!, "utf8"));
+      return new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client);
+    }, async () => undefined);
+    runners.push(instance);
+    const resume = vi.spyOn(HarnessConnection.prototype, "resumeSession");
+    try {
+      await writeFile(path, "---\nname: review\ndescription: Review changes\n---\nBODY");
+      const file = { id: "review", name: "review", path, revision: "1", explicit: true };
+      expect(await instance.runConversation({ ...request("Task"), skills: [file] })).toBe("/review Task");
+      const patch = JSON.parse(patches[0]!) as Array<{ id: string; config: { customSkillDirs: string[] } }>;
+      const root = patch.find((entry) => entry.id === "skill-filesystem")!.config.customSkillDirs[0]!;
+      expect(readFileSync(join(root, "review", "SKILL.md"), "utf8")).toContain("BODY");
+      expect(await instance.runConversation(request("Continue"))).toBe("Continue");
+      expect(resume).toHaveBeenCalledOnce();
+      expect(patches[1]).not.toContain("customSkillDirs");
+      expect(() => readFileSync(join(root, "review", "SKILL.md"))).toThrow(/ENOENT/);
+    } finally { await rm(source, { recursive: true, force: true }); }
+  });
+
+  it("uses ACP text for Ask and keeps the host tool declaration", async () => {
     const create = vi.spyOn(HarnessConnection.prototype, "newSession");
     const send = vi.spyOn(HarnessConnection.prototype, "prompt");
-    const input = 'Available conversation Skills (JSON metadata):\n[{"path":".dext/skills/review/SKILL.md"}]\nRead the Skill.';
+    const input = "Review the current change.";
     const mcpServers = [{ name: "existing-host", command: process.execPath, args: ["host.js"], env: {} }];
     try {
       await expect(runner().runConversation({ ...request(input), permission: "read-only", mcpServers })).resolves.toBe(input);

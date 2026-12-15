@@ -37,11 +37,11 @@ async function setup() {
 }
 
 describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
-  it("forwards the on-demand catalog through Pi's native read-only request", async () => {
+  it("registers only selected Pi Skill files and leaves read-only input clean", async () => {
     const h = await setup();
     const directory = join(h.root, ".dext", "skills", "review");
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "SKILL.md"), "---\nname: Review\ndescription: Review changes\n---\nPI_SKILL_BODY");
+    await writeFile(join(directory, "SKILL.md"), "---\nname: review\ndescription: Review changes\n---\nPI_SKILL_BODY");
     const catalog = new SkillCatalog();
     await catalog.reload(h.root);
     h.runtime.setConversationSkillLookup((id, cwd, agent) => catalog.describeForConversation(id, cwd, agent));
@@ -55,8 +55,9 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
     expect(startup[startup.indexOf("--tools") + 1]?.split(",")).not.toContain("write");
     expect(startup).toContain("--no-skills");
     expect(startup).toContain("--no-mcp");
-    expect(startup[startup.lastIndexOf("--append-system-prompt") + 1]).toContain("current turn's conversation Skill manifest");
-    expect(prompt?.message).toContain(".dext/skills/review/SKILL.md");
+    expect(startup[startup.lastIndexOf("--append-system-prompt") + 1]).not.toContain("current turn's conversation Skill manifest");
+    expect(startup[startup.indexOf("--skill") + 1]).toBe(join(directory, "SKILL.md"));
+    expect(prompt?.message).not.toContain("SKILL.md");
     expect(prompt?.message).not.toContain("PI_SKILL_BODY");
     expect(prompt?.message).not.toContain("current turn's conversation Skill manifest");
     expect(result.result).toMatchObject({ kind: "ask", text: prompt?.message });
@@ -79,7 +80,7 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
   it("runs Code UI, MCP, Rule/Skill, preview and result cleanup through the real kernel", { timeout: 30000 }, async () => {
     const h = await setup();
     h.runtime.setRuleLoader(async () => "PI_RULE_SENTINEL");
-    h.runtime.setSkillLoader(async (id) => ({ sourcePath: `/skills/${id}/SKILL.md`, instructions: "PI_SKILL_SENTINEL" }));
+    h.runtime.setConversationSkillLookup(async (id) => ({ id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false }));
     const mcp = parseMcpManifest(JSON.stringify({ name: "team", transport: "stdio", command: "not-started-by-this-test", tools: [{ name: "query", inputSchema: { type: "object", properties: {} } }] }), "team.jsonc");
     expect(mcp.diagnostics).toEqual([]); h.registry.registerMany(mcp.methods, "project");
     let mcpCalls = 0, forms = 0;
@@ -100,8 +101,9 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
     expect(stdout).toContain("MCP_SENTINEL"); expect(stdout).toContain("fixture answer"); expect(stdout).toContain("unchanged");
     const log = await h.log(), prompts = log.filter((record) => record.command === "prompt");
     expect(prompts).toHaveLength(3);
-    expect(String(prompts[0]?.message)).toContain("PI_RULE_SENTINEL"); expect(String(prompts[0]?.message)).toContain("PI_SKILL_SENTINEL");
+    expect(String(prompts[0]?.message)).toContain("PI_RULE_SENTINEL"); expect(String(prompts[0]?.message)).toMatch(/^\/skill:review /);
     expect(String(prompts[1]?.message)).toContain("Do not include a patch");
+    expect(String(prompts[2]?.message)).toMatch(/^\/skill:review /);
     expect(log.filter((record) => record.startup).every((record) => (record.startup as string[]).includes("--no-session"))).toBe(true);
     expect(log.filter((record) => record.accepted)).toHaveLength(3);
   });

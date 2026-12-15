@@ -58,6 +58,23 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     }));
     expect(JSON.parse(result)).toEqual({ declared: false, status: "unavailable" });
   });
+  it("reopens the same Pi session on Skill changes and drops cleared registrations", async () => {
+    const h = await setup();
+    const file = { id: "review", name: "review", path: join(h.root, "review", "SKILL.md"), revision: "1", explicit: false };
+    await h.runner.runConversation(h.request("first", { skills: [file] }));
+    await h.runner.runConversation(h.request("second", { skills: [file] }));
+    await h.runner.runConversation(h.request("third", { skills: [{ ...file, explicit: true }] }));
+    await h.runner.runConversation(h.request("fourth"));
+    const log = await h.log();
+    const launches = log.filter((item) => item.startup).map((item) => item.startup as string[]);
+    expect(launches).toHaveLength(3);
+    expect(launches[0]).toContain("--no-skills");
+    expect(launches[0]![launches[0]!.indexOf("--skill") + 1]).toBe(file.path);
+    expect(launches[1]).toContain("--session");
+    expect(launches[2]).toContain(launches[1]![launches[1]!.indexOf("--session") + 1]);
+    expect(launches[2]).not.toContain("--skill");
+    expect(log.filter((item) => item.command === "prompt").map((item) => item.message)).toEqual(["first", "second", "/skill:review third", "fourth"]);
+  });
   it("reuses the live baseline and reinstalls it after process restart against the same persisted session", async () => {
     const h = await setup([], "1.5.2");
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);

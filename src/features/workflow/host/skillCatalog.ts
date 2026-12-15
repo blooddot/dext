@@ -50,6 +50,7 @@ interface SkillSource {
   global: boolean;
   title: string;
   conversationTitle: string;
+  needsMetadata: boolean;
   description: string;
   declaredDescription: string | undefined;
   revision: string;
@@ -87,12 +88,18 @@ function isSkillFile(path: string): boolean {
   return process.platform === "win32" ? name.toLowerCase() === "skill.md" : name === "SKILL.md";
 }
 
+function skillFields(content: Buffer, id: string) {
+  const metadata = parseSkillMetadata(content.toString("utf8"), id);
+  const { title, conversationTitle, description, declaredDescription, diagnostics } = metadata;
+  const needsMetadata = !metadata.hasFrontMatter || !metadata.name || !declaredDescription || diagnostics.length > 0;
+  return { title, conversationTitle, description, declaredDescription, diagnostics, needsMetadata };
+}
+
 async function readSkillSource(sourcePath: string, id: string) {
   const handle = await open(sourcePath, SKILL_READ_FLAGS);
   try {
     const { content, revision } = await readSkillFile(handle);
-    const { title, conversationTitle, description, declaredDescription, diagnostics } = parseSkillMetadata(content.toString("utf8"), id);
-    return { title, conversationTitle, description, declaredDescription, diagnostics, revision };
+    return { ...skillFields(content, id), revision };
   } finally {
     await handle.close();
   }
@@ -182,18 +189,7 @@ export class SkillCatalog {
     return [...this.notes];
   }
 
-  async load(id: string, workspaceRoot: string, workspacePath = ".", agent = "shared"): Promise<{ instructions: string; sourcePath: string }> {
-    const base = resolve(workspaceRoot, workspacePath);
-    if (!insideRoot(workspaceRoot, base)) throw new Error("skill workspace must stay inside the current project.");
-    const { sourcePath, root, scope } = this.sourceFor(id, agent);
-    if (!await insideRealRoot(root, sourcePath) || !await insideRealRoot(scope, sourcePath)) {
-      throw new Error("SKILL.md resolves outside its registered root.");
-    }
-    const source = await readFile(sourcePath, "utf8");
-    return { instructions: source, sourcePath };
-  }
-
-  /** Ordinary turns resolve validated paths and only refresh metadata if a file changed. */
+  /** Conversations and API calls resolve validated paths and only refresh metadata if a file changed. */
   async describeForConversation(id: string, workspaceRoot: string, agent: string): Promise<ConversationSkillEntry> {
     const source = this.sourceFor(id, agent);
     try {
@@ -228,12 +224,13 @@ export class SkillCatalog {
       const { content, revision } = await readSkillFile(handle);
       const changed = revision !== source.revision;
       if (changed) {
-        const metadata = parseSkillMetadata(content.toString("utf8"), id);
-        const { title, conversationTitle, description, declaredDescription } = metadata;
-        Object.assign(source, { title, conversationTitle, description, declaredDescription, revision });
+        const { diagnostics: _diagnostics, ...fields } = skillFields(content, id);
+        void _diagnostics;
+        Object.assign(source, fields, { revision });
       }
       return {
         id, path, revision, changed,
+        ...(source.needsMetadata ? { needsMetadata: true } : {}),
         title: shortSkillLabel(source.conversationTitle, 120) || id,
         description: shortSkillLabel(source.declaredDescription ?? "", 300) || "No description provided."
       };

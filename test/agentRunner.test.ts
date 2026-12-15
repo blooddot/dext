@@ -524,6 +524,56 @@ describe("CLI command resolution", () => {
     } finally { launch.mockRestore(); }
   });
 
+  it("uses an ephemeral App Server turn for a typed Codex Skill call and keeps its result out of the trace", async () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const start = CodexConversationConnection.prototype.start;
+    const launch = vi.spyOn(CodexConversationConnection.prototype, "start").mockImplementation(function (this: CodexConversationConnection, _command, _args, cwd) {
+      return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
+    });
+    try {
+      const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const base = request();
+      const events: AgentStreamEvent[] = [];
+      const path = join(process.cwd(), "review", "SKILL.md");
+      const answer = await runner.run({
+        ...base, profile: { ...base.profile, command: process.execPath }, cwd: process.cwd(), structuredApi: true,
+        skills: [{ id: "review", name: "review", path, revision: "1", explicit: true }],
+        metadata: { agentSessionId: "must-not-resume" }, onEvent: (event) => events.push(event)
+      });
+      expect(JSON.parse(String(answer).slice("Received: ".length))).toMatchObject({
+        ephemeral: true, outputSchema: codexOutputSchema(base.contract.outputJsonSchema),
+        input: [{ type: "text", text: expect.stringContaining("Hello") }, { type: "skill", path, name: "native-0" }]
+      });
+      expect(events.some((event) => event.phase === "message")).toBe(false);
+    } finally { launch.mockRestore(); }
+  });
+
+  it("exposes one isolated Claude plugin per call and removes it on completion", async () => {
+    const source = await mkdtemp(join(tmpdir(), "dext-claude-package-"));
+    temporaryDirectories.push(source);
+    const path = join(source, "SKILL.md");
+    await writeFile(path, "---\nname: review\ndescription: Review changes\n---\nBODY");
+    await writeFile(join(source, "notes.md"), "SUPPORT");
+    const plugins: string[] = [];
+    const messages: string[] = [];
+    const runner = new CliAgentRunner(5_000, async (_command, args, input) => {
+      const plugin = args[args.indexOf("--plugin-dir") + 1]!;
+      plugins.push(plugin);
+      messages.push(input);
+      expect(await readFile(join(plugin, "skills", "review", "notes.md"), "utf8")).toBe("SUPPORT");
+      expect(await readFile(join(plugin, "skills", "review", "SKILL.md"), "utf8")).toContain("BODY");
+      return { stdout: JSON.stringify({ type: "result", result: "ok" }), stderr: "", code: 0 };
+    });
+    const request = conversationRequest("Task", "claude");
+    request.profile = { ...request.profile, provider: "claude", id: "claude" };
+    for (const explicit of [false, true]) {
+      await runner.runConversation({ ...request, skills: [{ id: "review", name: "review", path, revision: "1", explicit }] });
+    }
+    expect(messages).toEqual(["Task", "/dext:review Task"]);
+    expect(new Set(plugins).size).toBe(2);
+    for (const plugin of plugins) await expect(readFile(join(plugin, "skills", "review", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("bootstraps Claude conversations from Dext context", async () => {
     const inputs: string[] = [];
     const request = conversationRequest("continue", "claude-session");

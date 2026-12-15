@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, open, rename, unlink, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, open, rename, unlink, writeFile, rm } from "node:fs/promises";
 import type * as FsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -35,6 +35,12 @@ async function install(contents: Record<string, string>) {
   return { ...result, root, catalog };
 }
 
+async function installedFile(catalog: SkillCatalog, id: string, root: string, agent: string) {
+  const entry = await catalog.describeForConversation(id, root, agent);
+  const sourcePath = join(root, entry.path);
+  return { sourcePath, instructions: await readFile(sourcePath, "utf8") };
+}
+
 describe("import all Skill versions and resolve per Agent", () => {
   it.each([
     ["SKILL.md", "pack"],
@@ -44,7 +50,7 @@ describe("import all Skill versions and resolve per Agent", () => {
     expect(result.manifest.skills).toMatchObject([{ id, agent: "shared" }]);
     for (const agent of ["codex", "claude", "pi"]) {
       expect(result.catalog.list(agent)).toMatchObject([{ id, available: true, variant: "shared" }]);
-      await expect(result.catalog.load(id, result.root, ".", agent)).resolves.toMatchObject({ instructions: skill(id) });
+      await expect(installedFile(result.catalog, id, result.root, agent)).resolves.toMatchObject({ instructions: skill(id) });
     }
   });
 
@@ -64,7 +70,7 @@ describe("import all Skill versions and resolve per Agent", () => {
     expect(result.catalog.list("codex").find((entry) => entry.id === "review")?.variant).toBe("codex");
     expect(result.catalog.list("claude").find((entry) => entry.id === "review")?.variant).toBe("claude");
     expect(result.catalog.list("pi").find((entry) => entry.id === "review")?.variant).toBe("shared");
-    const codex = await result.catalog.load("review", result.root, ".", "codex");
+    const codex = await installedFile(result.catalog, "review", result.root, "codex");
     expect(codex.instructions).toContain("Codex review");
     expect(codex.sourcePath).toContain(join("variants", "codex", "skills", "review", "SKILL.md"));
     await expect(result.catalog.describeForConversation("review", result.root, "codex")).resolves.toMatchObject({
@@ -73,9 +79,9 @@ describe("import all Skill versions and resolve per Agent", () => {
     await expect(result.catalog.describeForConversation("review", result.root, "pi")).resolves.toMatchObject({
       title: "review", description: "Work on review.", path: ".dext/skills/review/SKILL.md"
     });
-    expect(await result.catalog.load("review", result.root, ".", "claude")).toMatchObject({ instructions: expect.stringContaining("Claude review") });
-    expect(await result.catalog.load("review", result.root, ".", "pi")).toMatchObject({ instructions: expect.stringContaining("Shared review") });
-    expect(await result.catalog.load("deploy", result.root, ".", "codex")).toMatchObject({ instructions: expect.stringContaining("Shared deploy") });
+    expect(await installedFile(result.catalog, "review", result.root, "claude")).toMatchObject({ instructions: expect.stringContaining("Claude review") });
+    expect(await installedFile(result.catalog, "review", result.root, "pi")).toMatchObject({ instructions: expect.stringContaining("Shared review") });
+    expect(await installedFile(result.catalog, "deploy", result.root, "codex")).toMatchObject({ instructions: expect.stringContaining("Shared deploy") });
     expect(result.report).toContain("all imported");
     expect(result.report).toContain(".codex/skills/review (codex)");
   });
@@ -84,9 +90,9 @@ describe("import all Skill versions and resolve per Agent", () => {
     const result = await install({ ".claude/skills/review/SKILL.md": skill("review", "Claude only") });
     expect(result.catalog.list("codex")[0]?.available).toBe(false);
     expect(result.catalog.list("claude")[0]?.available).toBe(true);
-    await expect(result.catalog.load("review", result.root, ".", "codex")).rejects.toThrow("no 'codex' version or shared fallback");
+    await expect(installedFile(result.catalog, "review", result.root, "codex")).rejects.toThrow("no 'codex' version or shared fallback");
     await expect(result.catalog.describeForConversation("review", result.root, "codex")).rejects.toThrow("no 'codex' version or shared fallback");
-    await expect(result.catalog.load("review", result.root, ".", "claude")).resolves.toMatchObject({ instructions: expect.stringContaining("Claude only") });
+    await expect(installedFile(result.catalog, "review", result.root, "claude")).resolves.toMatchObject({ instructions: expect.stringContaining("Claude only") });
   });
 
   it("falls back to the shared version when the indexed Agent file is deleted without reloading", async () => {
@@ -210,7 +216,7 @@ describe("import all Skill versions and resolve per Agent", () => {
   it("records unknown sources without treating them as shared fallback", async () => {
     const result = await install({ "prompts/review/SKILL.md": skill("review") });
     expect(result.manifest.skills[0]?.agent).toBe("unknown");
-    await expect(result.catalog.load("review", result.root, ".", "codex")).rejects.toThrow("shared fallback");
+    await expect(installedFile(result.catalog, "review", result.root, "codex")).rejects.toThrow("shared fallback");
   });
 
   it("retains all variants of a logical skill chosen by ambiguous-pack analysis", async () => {
@@ -232,7 +238,7 @@ describe("import all Skill versions and resolve per Agent", () => {
       skills: result.manifest.skills.map((entry) => ({ ...entry, agent: "claude" }))
     }));
     await result.catalog.reload(result.root);
-    await expect(result.catalog.load("review", result.root, ".", "codex")).resolves.toMatchObject({ instructions: expect.stringContaining("Legacy instructions") });
+    await expect(installedFile(result.catalog, "review", result.root, "codex")).resolves.toMatchObject({ instructions: expect.stringContaining("Legacy instructions") });
     expect(result.catalog.list("codex")[0]?.available).toBeUndefined();
   });
 });

@@ -95,7 +95,7 @@ lines.on("line", (line) => {
     send({ type: "system", subtype: "init", session_id: sessionId, tools: ["AskUserQuestion", "Write"] });
     let answer;
     try {
-      answer = input.startsWith("Available conversation Skills (JSON metadata):")
+      answer = input === "Review the current change."
         ? JSON.stringify({ input, cwd: process.cwd(), args: process.argv.slice(2) })
         : await (scenarios[input] ?? scenarios.plain)();
     }

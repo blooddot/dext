@@ -52,10 +52,6 @@ describe("SkillCatalog", () => {
     const catalog = new SkillCatalog();
     await catalog.reload(root);
     expect(catalog.list()).toMatchObject([{ id: "dev-feat", title: "Feature" }]);
-    await expect(catalog.load("dev-feat", root)).resolves.toMatchObject({
-      instructions: "# Feature\nPrimary skill\n",
-      sourcePath: join(root, ".dext", "skills", "dev-feat", "SKILL.md")
-    });
     expect(catalog.list().map((skill) => skill.id)).toEqual(["dev-feat"]);
     await expect(catalog.describeForConversation("dev-feat", root, "codex")).resolves.toMatchObject({
       title: "Feature", description: "No description provided.", path: ".dext/skills/dev-feat/SKILL.md", changed: false
@@ -75,7 +71,7 @@ describe("SkillCatalog", () => {
   });
 
   it.each(["```yaml\ndescription: Configuration example\n```", "    description: Configuration example"])(
-    "keeps a code example's description out of the conversation manifest",
+    "keeps a code example's description out of native registration metadata",
     async (example) => {
       const root = await tempRoot();
       const skill = join(root, ".dext", "skills", "example");
@@ -98,7 +94,7 @@ describe("SkillCatalog", () => {
     ["#\n\n# Real title\n", "Real title"],
     ["---\nname: Declared name\n---\n# Other title\n", "Declared name"],
     ["\nname: 'Legacy name'\ndescription: Legacy description\n# Other title\n", "Legacy name"]
-  ])("uses a declared Skill title for %j in the conversation manifest", async (source, title) => {
+  ])("uses a declared Skill title for %j in native registration metadata", async (source, title) => {
     const root = await tempRoot();
     const skill = join(root, ".dext", "skills", "example");
     const file = join(skill, "SKILL.md");
@@ -165,8 +161,8 @@ describe("SkillCatalog", () => {
     const catalog = new SkillCatalog();
     await catalog.reload(root);
     expect(catalog.list()).toMatchObject([{ id: "openspec-propose", title: "Propose" }]);
-    await expect(catalog.load("openspec-propose", root)).resolves.toMatchObject({
-      sourcePath: join(root, ".dext", "third-party", "openspec", ".agents", "skills", "openspec-propose", "SKILL.md")
+    await expect(catalog.describeForConversation("openspec-propose", root, "codex")).resolves.toMatchObject({
+      path: ".dext/third-party/openspec/.agents/skills/openspec-propose/SKILL.md"
     });
   });
 
@@ -236,7 +232,6 @@ describe("SkillCatalog", () => {
     const catalog = new SkillCatalog();
     await catalog.reload(root, [], global);
     expect(catalog.list()).toMatchObject([{ id: "same", title: "Local" }]);
-    await expect(catalog.load("same", root)).resolves.toMatchObject({ sourcePath: join(root, ".dext", "skills", "same", "SKILL.md") });
     await expect(catalog.describeForConversation("same", root, "codex")).resolves.toMatchObject({
       title: "Local", path: ".dext/skills/same/SKILL.md"
     });

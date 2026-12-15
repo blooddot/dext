@@ -17,16 +17,12 @@ import { ExecutionCancelledError } from "../../../shared/protocol/executionError
 import { patchResultFrom } from "../../../shared/protocol/patch.js";
 import { insideRealRoot } from "../../../platform/node/insideRoot.js";
 import { CONVERSATION_METHODS } from "../domain/methodSignature.js";
-import type { AgentMcpServer, AgentPermission, AgentProfile, AgentProvider, AgentSelection, WritableAgentPermission } from "../../agents/contracts/agent.js";
+import type { AgentMcpServer, AgentPermission, AgentProfile, AgentProvider, AgentSelection, AgentSkill, WritableAgentPermission } from "../../agents/contracts/agent.js";
 import { DefaultAgentRunner } from "../../agents/host/agentRouter.js";
 import type { AgentRunner } from "../../agents/host/agentRunner.js";
 import { DEFAULT_HARNESS_PRESET, harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault.js";
 import { outputLanguageInstruction, type ResolvedOutputLanguage } from "../../agents/domain/outputLanguage.js";
-import {
-  CONVERSATION_SKILL_MANIFEST_HEADER,
-  LAZY_SKILL_INSTRUCTION,
-  type ConversationTurnContext
-} from "../../agents/domain/conversationInstructions.js";
+import type { ConversationTurnContext } from "../../agents/domain/conversationInstructions.js";
 import { PLAN_REPORT_SCHEMA } from "../../conversations/domain/planTodoProgress.js";
 import { guardPlanDocumentEvents } from "../../conversations/domain/planDocumentStream.js";
 import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_RESPONSE_SCHEMA } from "../../conversations/domain/planResponse.js";
@@ -200,19 +196,6 @@ function workspaceCwd(root: string, workspace: unknown): Promise<string> {
   });
 }
 
-function workspaceDirectory(workspace: unknown, root: string): DirRef {
-  return workspace
-    && typeof workspace === "object"
-    && "kind" in workspace
-    && workspace.kind === "dirRef"
-    && "uri" in workspace
-    && typeof workspace.uri === "string"
-    && "path" in workspace
-    && typeof workspace.path === "string"
-    ? { kind: "dirRef", uri: workspace.uri, path: workspace.path }
-    : defaultWorkspace(root);
-}
-
 function combineInstructions(...values: readonly (string | undefined)[]): string | undefined {
   const parts = values.map((value) => value?.trim()).filter((value): value is string => Boolean(value));
   return parts.length ? parts.join("\n\n") : undefined;
@@ -339,7 +322,6 @@ export class DextRuntime implements WorkflowRuntime {
   /** Resolved once by the host; `undefined` means no language instruction is
    * injected and the provider keeps deciding from the user's message. */
   private outputLanguage: ResolvedOutputLanguage | undefined;
-  private skillLoader: ((skill: string, workspace: DirRef, agent: string, root: string) => Promise<{ instructions: string; sourcePath: string }>) | undefined;
   private conversationSkillLookup: ((id: string, root: string, agent: string) => Promise<ConversationSkillEntry>) | undefined;
   private ruleLoader: ((path: string, root: string) => Promise<string | undefined>) | undefined;
   /** Dext's global resource root: a template a global API keeps beside its
@@ -491,10 +473,6 @@ export class DextRuntime implements WorkflowRuntime {
     this.workspaceTrusted = trusted;
   }
 
-  setSkillLoader(loader: (skill: string, workspace: DirRef, agent: string, root: string) => Promise<{ instructions: string; sourcePath: string }>): void {
-    this.skillLoader = loader;
-  }
-
   setConversationSkillLookup(lookup: (id: string, root: string, agent: string) => Promise<ConversationSkillEntry>): void {
     this.conversationSkillLookup = lookup;
   }
@@ -618,23 +596,10 @@ export class DextRuntime implements WorkflowRuntime {
           throw new Error(`${method.id}(apply=true) requires a trusted local workspace.`);
         }
         let runnerMetadata = metadata;
+        let skills: AgentSkill[] = [];
         if (CONVERSATION_METHODS.has(method.id)) {
-          const directory = workspaceDirectory(resolved.arguments.workspace, root);
-          const skills = stringListArgument(resolved.arguments.skills, "skills");
-          const skillInstructions: string[] = [];
-          if (skills.length) {
-            if (!this.workspaceTrusted) {
-              throw new Error("Skills require a trusted local workspace.");
-            }
-            if (!this.skillLoader) throw new Error("Agent call skill loading is not configured.");
-            for (const skill of skills) {
-              const loaded = await this.skillLoader(skill, directory, profile.provider, root);
-              skillInstructions.push([
-                `Follow the skill '${skill}' from ${loaded.sourcePath} for this ${method.id} call.`,
-                loaded.instructions
-              ].join("\n\n"));
-            }
-          }
+          const ids = stringListArgument(resolved.arguments.skills, "skills");
+          skills = await this.resolveSkills(ids, profile.provider, root, metadata);
           const rules = stringListArgument(resolved.arguments.rules, "rules");
           const ruleInstructions: string[] = [];
           if (rules.length) {
@@ -664,7 +629,6 @@ export class DextRuntime implements WorkflowRuntime {
           // The template's own format requirement goes last: it is the API's
           // hard output contract, so a project rule cannot restate it away.
           const callInstruction = combineInstructions(
-            combineInstructions(undefined, ...skillInstructions),
             ...ruleInstructions,
             languageInstruction,
             template ? templateInstruction(template.spec) : undefined
@@ -673,37 +637,12 @@ export class DextRuntime implements WorkflowRuntime {
           if (instruction) runnerMetadata = { ...metadata, instruction };
         }
         if (method.id === "skill") {
-          if (!this.skillLoader) throw new Error("Skill discovery is not configured.");
-          const workspace = resolved.arguments.workspace;
-          const directory: DirRef = workspace
-            && typeof workspace === "object"
-            && "kind" in workspace
-            && workspace.kind === "dirRef"
-            && "uri" in workspace
-            && typeof workspace.uri === "string"
-            && "path" in workspace
-            && typeof workspace.path === "string"
-            ? { kind: "dirRef", uri: workspace.uri, path: workspace.path }
-            : defaultWorkspace(root);
-          const skill = resolved.arguments.skill;
-          if (typeof skill !== "string") throw new Error("skill requires a skill name.");
-          if (metadata.worktree) await workspaceCwd(root, directory);
-          const loaded = await this.skillLoader(skill, directory, profile.provider, root);
-          runnerMetadata = {
-            ...metadata,
-            // Skill calls are not conversation methods, so the language
-            // instruction has to be prepended here or a skill replies in
-            // whatever language its own template uses.
-            instruction: combineInstructions(
-              languageInstruction,
-              [
-                `Execute the standard skill '${skill}' from ${loaded.sourcePath}.`,
-                "Follow its instructions for the direct input below. Do not expose private reasoning.",
-                "SKILL.md:",
-                loaded.instructions
-              ].join("\n\n")
-            )!
-          };
+          const id = resolved.arguments.skill;
+          if (typeof id !== "string" || !id.trim()) throw new Error("skill requires a skill name.");
+          if (resolved.arguments.workspace) await workspaceCwd(root, resolved.arguments.workspace);
+          skills = await this.resolveSkills([id], profile.provider, root, metadata);
+          const instruction = combineInstructions(metadata.instruction, languageInstruction);
+          if (instruction) runnerMetadata = { ...metadata, instruction };
         }
         const onEvent = runnerMetadata.onAgentEvent ? guardPlanDocumentEvents(runnerMetadata.onAgentEvent) : undefined;
         const cwd = CONVERSATION_METHODS.has(method.id)
@@ -712,6 +651,7 @@ export class DextRuntime implements WorkflowRuntime {
         const includePatch = method.id !== "template" && resolved.arguments.patch !== false;
         const raw = await this.agentRunner.run({
           profile,
+          ...(skills.length ? { skills } : {}),
           ...(CONVERSATION_METHODS.has(method.id) ? { structuredApi: true } : {}),
           workspaceTrusted: this.workspaceTrusted,
           ...(profile.provider === "deepseek-harness" ? { agentPreset: this.harnessPreset(profile, metadata.agentPreset ?? this.agentSelection.agentPreset ?? "", !agentWriteEnabled) } : {}),
@@ -1008,25 +948,25 @@ export class DextRuntime implements WorkflowRuntime {
     // trust boundary. The command body already contains its arguments; the
     // remaining input is the task that follows it.
     const root = metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot;
-    const skillInstruction = await this.conversationSkillInstruction(metadata, profile.provider, context !== undefined, root);
+    const ids = [...new Set((metadata.skills ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 64);
+    const skills = await this.resolveSkills(ids, profile.provider, root, metadata, metadata.skillLoading === "on-demand", metadata.commandSkillId);
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
       throw new Error("Commands require a trusted local workspace.");
     }
-    const conversationInstruction = combineInstructions(skillInstruction, commandInstruction);
     const schemaPlan = mode === "plan" && this.supportsConversationSchema(metadata);
     const structuredReport = schemaPlan && metadata.executePlan && metadata.planTodo;
     const outputSchema = structuredReport ? PLAN_REPORT_SCHEMA
       : schemaPlan && !metadata.executePlan ? PLAN_RESPONSE_SCHEMA : context?.outputSchema;
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
-        conversationInstruction,
+        commandInstruction,
         await this.planInstruction(root, metadata.worktree !== undefined, metadata.planRuleDelivered === true),
         languageInstruction,
         outputSchema ? undefined : PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
       )!
-      : combineInstructions(conversationInstruction, languageInstruction, text)!;
+      : combineInstructions(commandInstruction, languageInstruction, text)!;
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     const started = performance.now();
     const sessionId = metadata.agentSessionId
@@ -1054,6 +994,7 @@ export class DextRuntime implements WorkflowRuntime {
       ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
       cwd: root,
       input: conversationInput,
+      ...(skills.length ? { skills } : {}),
       ...(context ? { conversationInstructions: { outputLanguage } } : {}),
       mode,
       metadata: {
@@ -1139,87 +1080,37 @@ export class DextRuntime implements WorkflowRuntime {
     return { text: response, ...(selectedModel ? { model: selectedModel } : {}) };
   }
 
-  private async conversationSkillInstruction(
-    metadata: Readonly<ExecutionMetadata>,
-    agent: string,
-    separateFixedRules: boolean,
-    root: string
-  ): Promise<string | undefined> {
-    const ids = [...new Set((metadata.skills ?? []).map((skill) => skill.trim()).filter(Boolean))].slice(0, 64);
-    const commandSkill = metadata.commandSkillId;
+  private async resolveSkills(
+    ids: readonly string[], agent: string, root: string, metadata: Readonly<ExecutionMetadata>,
+    onDemand = false, commandSkill?: string
+  ): Promise<AgentSkill[]> {
     if (commandSkill && !ids.includes(commandSkill)) throw new Error(`Select the command's Skill '${commandSkill}' before running it.`);
-    let instruction: string | undefined;
-    if (ids.length) {
-      if (!this.workspaceTrusted) throw new Error("Skills require a trusted local workspace.");
-      if (metadata.skillLoading === "on-demand") {
-        const explicit = commandSkill ? await this.loadConversationSkills([commandSkill], agent, root) : undefined;
-        const available = ids.filter((id) => id !== commandSkill);
-        const list = available.length ? await this.conversationSkillList(available, agent, metadata, root) : undefined;
-        // The Lazy list already defines the scope for this turn, including resumed conversations.
-        if (list) return combineInstructions(explicit, list, separateFixedRules ? undefined : LAZY_SKILL_INSTRUCTION);
-        instruction = explicit;
-      } else {
-        instruction = await this.loadConversationSkills(ids, agent, root);
-      }
-    }
-
-    // A runner can resume by its in-memory session key even without a saved provider ID.
-    const resumed = Boolean(metadata.agentSessionId || metadata.conversationProviderSessionId || metadata.conversationForkFrom);
-    if (instruction) {
-      // A natively installed manifest or Skill body already scopes this turn.
-      if (separateFixedRules || !resumed) return instruction;
-      return combineInstructions("Follow the conversation Skill scope supplied for this turn. Use Skill instructions from earlier turns only when this turn explicitly allows their reuse.", instruction);
-    }
-    // Only a conversation turn declares a loading mode, and only the turn that
-    // follows a Skill-loading turn has instructions to withdraw. Script calls,
-    // resource drafts and Skill-free conversations pay nothing here.
-    if (metadata.skillLoading === undefined || !resumed || metadata.conversationPriorSkills !== true) return undefined;
-    // The fixed lazy rule already reads an empty manifest as "no on-demand
-    // Skills for this turn", so the manifest alone withdraws an unchecked Skill.
-    return `${CONVERSATION_SKILL_MANIFEST_HEADER}\n[]`;
-  }
-
-  private async conversationSkillList(ids: readonly string[], agent: string, metadata: Readonly<ExecutionMetadata>, root: string): Promise<string | undefined> {
+    if (!ids.length) return [];
+    if (!this.workspaceTrusted) throw new Error("Skills require a trusted local workspace.");
     const lookup = this.conversationSkillLookup;
-    if (!lookup) throw new Error("Conversation Skill lookup is not configured.");
+    if (!lookup) throw new Error("Skill discovery is not configured.");
     const entries = await Promise.allSettled(ids.map((id) => lookup(id, root, agent)));
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
-    const list: Array<{ name: string; path: string; revision: string; description: string; id?: string }> = [];
+    const skills: AgentSkill[] = [];
     const unavailable: string[] = [];
     for (const [index, entry] of entries.entries()) {
-      if (entry.status === "fulfilled") {
-        const { id, title, path, revision, description } = entry.value;
-        list.push({ name: title, path, revision, description, ...(id === title ? {} : { id }) });
-      } else {
+      const id = ids[index]!;
+      const explicit = !onDemand || id === commandSkill;
+      if (entry.status === "rejected") {
+        if (explicit) throw entry.reason;
         const reason = entry.reason instanceof Error ? entry.reason.message : String(entry.reason);
-        unavailable.push(`${ids[index]}: ${reason}`);
+        unavailable.push(`${id}: ${reason}`);
+        continue;
       }
+      const { title, path, revision, description, needsMetadata } = entry.value;
+      skills.push({ id, name: needsMetadata ? id : title, path: resolve(root, path), revision, explicit, description,
+        ...(needsMetadata ? { needsMetadata } : {}) });
     }
-    if (unavailable.length) {
-      metadata.onAgentEvent?.({
-        phase: "tool", toolKind: "step", solo: true, done: true,
-        title: "Unavailable Skills", text: unavailable.join("\n")
-      });
-    }
-    if (!list.length) return undefined;
-    const serialized = JSON.stringify(list).replace(/[<>&\u2028\u2029]/g,
-      (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
-    return `${CONVERSATION_SKILL_MANIFEST_HEADER}\n${serialized}`;
-  }
-
-  private async loadConversationSkills(ids: readonly string[], agent: string, root: string): Promise<string> {
-    if (!this.skillLoader) throw new Error("Skill loading is not configured.");
-    const workspace = defaultWorkspace(root);
-    const instructions: string[] = [];
-    for (const id of ids) {
-      const loaded = await this.skillLoader(id, workspace, agent, root);
-      instructions.push([
-        `Follow the skill '${id}' from ${loaded.sourcePath}.`,
-        "Read any files the skill references relative to that directory.",
-        loaded.instructions
-      ].join("\n\n"));
-    }
-    return instructions.join("\n\n");
+    if (unavailable.length) metadata.onAgentEvent?.({
+      phase: "tool", toolKind: "step", solo: true, done: true,
+      title: "Unavailable Skills", text: unavailable.join("\n")
+    });
+    return skills;
   }
 
   /** Plan mode owns the plan document's shape, so the instruction is part of
