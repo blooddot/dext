@@ -180,7 +180,7 @@ describe("TurnExecutionCoordinator", () => {
     expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ conversationForkAt: "provider-turn", conversationForkFrom: "thread" });
   });
 
-  it("keeps a provider's own task list out of an Agent turn", async () => {
+  it("keeps the provider task list in an Agent turn", async () => {
     const h = createConversationHarness({
       executeConversation: async (_mode, _source, metadata): Promise<InputExecutionResponse> => {
         metadata.onAgentEvent?.({ phase: "todo", text: "", todos: [{ id: "1", text: "Build", status: "in_progress" }] });
@@ -191,7 +191,7 @@ describe("TurnExecutionCoordinator", () => {
     await h.seed([conversation("session")]);
     h.controller.activate(h.controller.session("session")!);
     await h.coordinator.execute(h.controller.session("session")!, "agent", "prompt");
-    expect((await h.history.sessions())[0]?.turns[0]?.process.map((event) => event.phase)).toEqual(["message"]);
+    expect((await h.history.sessions())[0]?.turns[0]?.process.map((event) => event.phase)).toEqual(["todo", "message"]);
   });
 
   it("buffers a finished turn's events and never reuses them for the next turn", async () => {
