@@ -1,3 +1,4 @@
+import { imageInput } from "./imageInput.js";
 import { z } from "zod";
 import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { randomUUID } from "node:crypto";
@@ -507,7 +508,8 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const message = request.structuredInstruction
         ? structuredApiInput(request.input, nativeStructured ? undefined : request.structuredInstruction)
         : conversationInstructionDelivery(request.input, request.conversationInstructions, session.baseline).input;
-      const turnInput = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, message) : message;
+      const media = await imageInput({ ...request, input: message }, session.transport.capabilities?.agentCapabilities?.promptCapabilities?.image === true);
+      const turnInput = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, media.text) : media.text;
       session.fresh = false;
       const input = registered ? `${harnessResultInstruction()}\n\n${turnInput}` : turnInput;
       let abortListener: (() => void) | undefined;
@@ -516,7 +518,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
         const result = await Promise.race([
           // The turn watchdog handles total and idle limits. A fixed RPC timer
           // here would still terminate a long turn that is actively streaming.
-          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: input }] }), 0),
+          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: input }, ...media.images] }), 0),
           new Promise<never>((_, reject) => {
             abortListener = () => {
               void current.transport.connection.cancel({ sessionId: current.id }).catch(() => undefined);

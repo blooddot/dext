@@ -1,3 +1,5 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { displayName, name, version } from "../package.json";
@@ -47,6 +49,21 @@ describe("Codex interactive conversations over stdio", () => {
       : { method: "thread/start" });
     expect(result.input[0]!.text.includes("visible history")).toBe(!supported);
     expect(record).toHaveBeenCalledWith("codex", "thread-1", "turn-1");
+  });
+
+  it.each([true, false])("uses a localImage only for a visual model (%s)", async (supportsImages) => {
+    const dir = await mkdtemp(resolve(tmpdir(), "dext-test-image-"));
+    try {
+      const path = resolve(dir, "image.png");
+      await writeFile(path, Buffer.from("89504e470d0a1a0a", "hex"));
+      const { request, run } = setup("config", { workspaceTrusted: true, model: "selected" });
+      request.profile.modelOptions = [{ id: "selected", label: "Selected", supportsImages, reasoningEfforts: [], serviceTiers: [], speedTiers: [] }];
+      request.metadata.imagePaths = [path];
+      const result = configReply(await run());
+      if (supportsImages) expect(result.input[1]).toEqual({ type: "localImage", path });
+      else expect(result.input).toHaveLength(1);
+      expect(result.input[0]!.text.includes(path)).toBe(!supportsImages);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   it.each([

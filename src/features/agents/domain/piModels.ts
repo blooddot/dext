@@ -15,6 +15,7 @@ export function piModels(value: unknown): PiModel[] {
     return { provider: model.provider, id: model.id,
       ...(typeof model.name === "string" ? { name: model.name } : {}),
       ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
+      ...(Array.isArray(model.input) ? { supportsImages: model.input.includes("image") } : {}),
       ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}) };
   });
 }
@@ -22,7 +23,7 @@ export function piModelOptions(models: readonly PiModel[], defaults: PiState, le
   const defaultId = defaults.model ? piModelId(defaults.model) : undefined;
   return models.map((model) => {
     const id = piModelId(model);
-    return { id, label: model.name || model.id, group: model.provider, isDefault: id === defaultId,
+    return { id, label: model.name || model.id, group: model.provider, ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}), isDefault: id === defaultId,
       ...(id === defaultId && defaults.thinkingLevel ? { defaultReasoningEffort: defaults.thinkingLevel } : {}),
       reasoningEfforts: [...(levels.get(id) ?? (model.reasoning === false ? ["off"] : []))], speedTiers: [], serviceTiers: [] };
   });

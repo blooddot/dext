@@ -1,3 +1,4 @@
+import { imageInput } from "./imageInput.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -844,6 +845,8 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   timeoutMs: number; idleTimeoutMs: number; onSession: (id: string) => void;
 }): Promise<string> {
   const controller = new AbortController();
+  const media = await imageInput(request, true);
+  if (request.signal?.aborted) throw new ExecutionCancelledError();
   const timeout = agentTimeout(controller, options.timeoutMs, options.idleTimeoutMs);
   const cancel = (): void => controller.abort(new ExecutionCancelledError());
   request.signal?.addEventListener("abort", cancel, { once: true });
@@ -1077,7 +1080,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   if (controller.signal.aborted) abort();
 
   try {
-    write({ type: "user", message: { role: "user", content: [{ type: "text", text: request.input }] }, parent_tool_use_id: null });
+    write({ type: "user", message: { role: "user", content: [{ type: "text", text: media.text }, ...media.images.map(({ data, mimeType }) => ({ type: "image", source: { type: "base64", media_type: mimeType, data } }))] }, parent_tool_use_id: null });
     return await completed;
   } finally {
     if (settle) clearTimeout(settle);
@@ -1671,7 +1674,7 @@ export class CliAgentRunner implements AgentRunner {
       : request.metadata.conversationProviderSessionId;
     if (conversationKey && resumeId) providerSessions.set(conversationKey, resumeId);
     const forkFromId = !resumeId ? request.metadata.conversationForkFrom : undefined;
-    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.metadata.conversationForkAt)) {
+    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.metadata.imagePaths?.length || request.metadata.conversationForkAt)) {
       return runCodexConversation(request, {
         command, env: await this.processEnvironment(command, request), resumeId, forkFromId, serviceTier,
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
@@ -1704,7 +1707,7 @@ export class CliAgentRunner implements AgentRunner {
     };
     // The control protocol needs a Dext surface to answer with; without one the
     // CLI keeps its own print-mode behaviour rather than being denied everything.
-    if (request.profile.provider === "claude" && ((request.metadata.requestAgentInput && request.metadata.ui) || request.outputSchema)) {
+    if (request.profile.provider === "claude" && ((request.metadata.requestAgentInput && request.metadata.ui) || request.metadata.imagePaths?.length || request.outputSchema)) {
       return runClaudeConversation({ ...request, input }, {
         command,
         args: claudeControlArguments(claudeOptions, request.outputSchema ? [...cliArguments, "--json-schema", JSON.stringify(request.outputSchema)] : cliArguments),

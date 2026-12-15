@@ -30,6 +30,7 @@ import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { serializeResultForAgent } from "../src/shared/protocol/resultSerialization.js";
 import { CodexConversationConnection } from "../src/features/agents/host/codexConversationConnection.js";
+import { imageInput } from "../src/features/agents/host/imageInput.js";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../src/shared/contracts/types.js";
 
@@ -83,6 +84,43 @@ function conversationRequest(input: string, agentSessionId: string): AgentConver
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+describe("native image input", () => {
+  it.each([
+    { workspaceTrusted: false, header: "GIF89a", reason: "untrusted workspace" },
+    { workspaceTrusted: true, header: "invalid", reason: "invalid header" }
+  ])("keeps only the attachment path for an $reason", async ({ workspaceTrusted, header }) => {
+    const directory = await mkdtemp(join(tmpdir(), "dext-image-"));
+    temporaryDirectories.push(directory);
+    const path = join(directory, "image.gif");
+    await writeFile(path, header);
+    const request = { ...conversationRequest("Describe", "chat"), workspaceTrusted, metadata: { imagePaths: [path] } };
+
+    const media = await imageInput(request, true);
+
+    expect(media).toEqual({ images: [], paths: [], text: `Describe\n\nDext attachment files (read-only):\n- ${path}` });
+  });
+
+  it.each([
+    { count: 9, size: 6 },
+    { count: 1, size: 4 * 1024 * 1024 + 1 }
+  ])("sends all $count distinct images of $size bytes through both native channels", async ({ count, size }) => {
+    const directory = await mkdtemp(join(tmpdir(), "dext-image-"));
+    temporaryDirectories.push(directory);
+    const files = Array.from({ length: count }, (_, i) => join(directory, `${i}.gif`));
+    const bytes = Buffer.alloc(size);
+    bytes.write("GIF89a");
+    await Promise.all(files.map(path => writeFile(path, bytes)));
+    const request = { ...conversationRequest("Describe", "chat"), workspaceTrusted: true, metadata: { imagePaths: [...files, ...files] } };
+
+    const local = await imageInput(request, true, true);
+    const inline = await imageInput(request, true);
+
+    expect(local).toEqual({ text: "Describe", paths: files.map(path => ({ type: "localImage", path })), images: [] });
+    const image = { type: "image", mimeType: "image/gif", data: bytes.toString("base64") };
+    expect(inline).toEqual({ text: "Describe", paths: [], images: files.map(() => image) });
+  });
 });
 
 describe("CLI command resolution", () => {

@@ -55,6 +55,8 @@ Set either value to `0` to disable that limit. An explicitly configured positive
 
 Codex and Claude use native schemas for resource drafts, Plan documents and Plan execution reports. Ordinary chats display the provider's task list. When executing a saved Plan, Dext accepts status updates for matching task IDs and still requires separate final verification. Acceptance checks remain user-controlled.
 
+In trusted local workspaces, vision-capable backends can receive PNG, JPEG, GIF or WebP attachments. Codex receives local paths via `localImage`. Claude, Pi and DeepSeek Harness receive Base64 data in their image fields. Each backend sets its own per-turn image count and total size limits. `dext.attachments.maxBytes` still controls the size of each pasted attachment at storage time. Unsupported attachments and external file references keep their file paths. Video inspection still uses the frame tool.
+
 ## Claude Code
 
 Claude conversations run the CLI's bidirectional control protocol: `--input-format stream-json` opens the reverse channel and `--permission-prompt-tool stdio` routes every decision the CLI would have asked its own terminal for to Dext. Typed API calls keep using the CLI's one-shot print mode with `--json-schema`, because a typed call has no human in the loop.

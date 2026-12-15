@@ -1,0 +1,56 @@
+import { open, realpath } from "node:fs/promises";
+import { extname, relative } from "node:path";
+import type { AgentConversationRequest } from "./agentRunner.js";
+
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"
+};
+
+interface ImageInput {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+function imageHeader(bytes: Buffer, mime: string): boolean {
+  if (mime === "image/png") return bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+  if (mime === "image/jpeg") return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+  if (mime === "image/gif") return /^GIF8[79]a/.test(bytes.toString("ascii", 0, 6));
+  return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+}
+
+async function readImage(path: string, mimeType: string, local: boolean) {
+  if (relative(path, await realpath(path))) return;
+  const handle = await open(path, "r");
+  try {
+    if (!(await handle.stat()).isFile()) return;
+    // WebP has the longest signature. A positional read leaves the cursor at
+    // zero for backends that need the full image instead of a local path.
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    if (!imageHeader(header.subarray(0, bytesRead), mimeType)) return;
+    if (local) return { type: "localImage" as const, path };
+    return { type: "image" as const, mimeType, data: await handle.readFile("base64") };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Only explicit Dext attachments are eligible. The backend sets input limits. */
+export async function imageInput(request: AgentConversationRequest, enabled: boolean, local = false) {
+  const images: ImageInput[] = [];
+  const paths: { type: "localImage"; path: string }[] = [];
+  const fallback: string[] = [];
+  for (const path of new Set(request.metadata.imagePaths)) {
+    const mimeType = IMAGE_TYPES[extname(path).toLowerCase()];
+    // An attachment can expire between composition and dispatch.
+    const image = enabled && request.workspaceTrusted && mimeType
+      ? await readImage(path, mimeType, local).catch(() => undefined)
+      : undefined;
+    if (image?.type === "localImage") paths.push(image);
+    else if (image) images.push(image);
+    else fallback.push(path);
+  }
+  const text = fallback.length ? request.input + "\n\nDext attachment files (read-only):\n- " + fallback.join("\n- ") : request.input;
+  return { text, images, paths };
+}

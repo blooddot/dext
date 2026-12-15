@@ -68,6 +68,8 @@ Dext 默认使用 `dext.agent.timeoutMs: 0`（不限制总时长）和 `dext.age
 
 Codex 和 Claude 使用原生 Schema 生成资源草稿、Plan 文档和执行报告。普通对话展示后端任务列表。执行已保存的 Plan 时，Dext 按任务 ID 接收进度，单独检查最终验证结果，验收项仍由用户确认。
 
+在受信任的本地工作区，支持图片的后端可直接接收 PNG、JPEG、GIF 或 WebP 附件。Codex 通过 `localImage` 接收本地路径，Claude、Pi 和 DeepSeek Harness 通过各自的图片字段接收 Base64 数据。每轮图片数量和总大小由后端决定。`dext.attachments.maxBytes` 仍控制粘贴时单个附件的存储大小。不支持的附件和外部文件引用沿用文件路径。视频仍通过取帧工具查看。
+
 ## Claude Code
 
 Claude 对话使用 CLI 的双向控制协议：`--input-format stream-json` 打开反向通道，`--permission-prompt-tool stdio` 把 CLI 原本要问自己终端的每个决定转交给 Dext。类型化 API 调用仍使用 CLI 的一次性 print 模式加 `--json-schema`，因为类型化调用没有人在回路中。

@@ -140,6 +140,17 @@ describe("Dext storage attachments", () => {
     expect(storage.attachmentPrompt("@.dext-global/attachments/notes.md")).not.toContain("Dext attachment files");
   });
 
+  it("separates explicit image attachments from video paths and external references", () => {
+    const images: string[] = [];
+    const clip = "a".repeat(24) + ".mp4";
+    const still = "d".repeat(24) + ".png";
+    const input = "@.dext-global/attachments/" + still + " @.dext-global/attachments/" + clip + " @file:///outside.png";
+    const prompt = storage.attachmentPrompt(input, images);
+    expect(images).toEqual(["/store/attachments/" + still]);
+    expect(prompt).toContain("dext_video_frames");
+    expect(prompt).not.toContain("- /store/attachments/" + still);
+  });
+
   it("hands an agent the path of a pasted video attachment", () => {
     const clip = `${"b".repeat(24)}.mp4`;
     expect(storage.attachmentPrompt(`What goes wrong in @.dext-global/attachments/${clip}?`))

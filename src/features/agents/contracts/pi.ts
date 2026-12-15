@@ -3,7 +3,7 @@ import type { AgentInputQuestion } from "../../../shared/contracts/types.js";
 
 /** The deliberately small wire surface Dext requires from an installed Pi CLI. */
 export interface PiRecord { type: string; [key: string]: unknown }
-export interface PiModel { provider: string; id: string; name?: string; reasoning?: boolean; contextWindow?: number }
+export interface PiModel { provider: string; id: string; name?: string; reasoning?: boolean; supportsImages?: boolean; contextWindow?: number }
 export interface PiState { model?: PiModel; thinkingLevel?: string; sessionFile?: string; sessionId?: string }
 export interface PiSessionBinding { path: string; binding: string }
 export interface PiBridgeConfig {

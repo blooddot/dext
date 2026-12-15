@@ -1,3 +1,4 @@
+import { imageInput } from "./imageInput.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -465,13 +466,14 @@ export class PiAgentRunner implements AgentRunner {
       if (!request.allowWorkspaceWrite && request.mcpServers?.length) request.onEvent?.({ phase: "status", text: "The configured MCP servers stay off for this read-only turn; Dext's own MCP tools remain available. Code MCP calls remain available through Dext." });
       try { active.events.setBaseline(await session.transport.request("get_session_stats", {}, 1000, controller.signal)); } catch { /* Message-level usage remains available. */ }
       if (controller.signal.aborted) throw controller.signal.reason;
+      const media = await imageInput(request, session.state.model?.supportsImages === true);
       const message = request.structuredInstruction
         ? structuredApiInput(request.input, session.nativeStructured ? undefined : request.structuredInstruction)
-        : conversationInstructionDelivery(request.input, request.conversationInstructions, session.baseline).input;
+        : conversationInstructionDelivery(media.text, request.conversationInstructions, session.baseline).input;
       const input = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, message) : message;
       if (sandbox) active.sandbox = sandbox;
       session.fresh = false; timeout.toolFinished("startup");
-      const accepted = piObject(await session.transport.request("prompt", { message: input }, 30000, controller.signal));
+      const accepted = piObject(await session.transport.request("prompt", { message: input, ...(media.images.length ? { images: media.images } : {}) }, 30000, controller.signal));
       if (accepted.disposition === "handled") { active.done = true; throw new Error("Pi handled this input without starting a Dext conversation turn."); }
       if (accepted.disposition !== "started") throw new Error("Pi unexpectedly queued this Dext turn.");
       await completed;

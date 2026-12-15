@@ -89,7 +89,7 @@ export class DextStorage {
 
   /** The original user text remains a compact token in history, while an agent
    * receives the on-disk path it needs to inspect an image or terminal log. */
-  attachmentPrompt(input: string): string {
+  attachmentPrompt(input: string, images?: string[]): string {
     const ownedPaths = [...input.matchAll(ATTACHMENT_REFERENCE)]
       .map((match) => this.uriForReference("attachments", match[1] ?? "")?.fsPath)
       .filter((path): path is string => Boolean(path));
@@ -103,7 +103,12 @@ export class DextStorage {
         }
       })
       .filter((path): path is string => Boolean(path));
-    const paths = [...new Set([...ownedPaths, ...externalPaths])];
+    const files = [...new Set(ownedPaths)].filter((path) => {
+      if (!images || !/\.(png|jpg|gif|webp)$/i.test(path)) return true;
+      images.push(path);
+      return false;
+    });
+    const paths = [...new Set([...files, ...externalPaths])];
     if (!paths.length) return input;
     const listing = `Dext attachment files (read-only):\n${paths.map((path) => `- ${path}`).join("\n")}`;
     const video = paths.some((path) => VIDEO_FILE.test(path))

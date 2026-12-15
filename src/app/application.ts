@@ -1807,9 +1807,10 @@ export class DextApplication {
       throw new Error("This is a GitHub URL. Switch to Import to install a Skill from it.");
     }
     if (resource.type === "skill" && !resource.target) resource.origin = "describe";
+    const images: string[] = [];
     const structured = this.runtime.supportsConversationSchema?.(metadata) === true;
-    const prompt = resourcePrompt(resource, this.storage.attachmentPrompt(input), structured);
-    const draftMetadata = { ...metadata, resourceSource };
+    const prompt = resourcePrompt(resource, this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined), structured);
+    const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
     const response = structured
       ? await this.runtime.executeConversation("ask", prompt, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
       : await this.runtime.executeConversation("ask", prompt, draftMetadata);
@@ -2121,7 +2122,8 @@ export class DextApplication {
     context: Readonly<ConversationTurnContext> = { outputLanguage: this.outputLanguage() ?? null }
   ): Promise<InputExecutionResponse> {
     await this.assertCurrentWorktree(metadata);
-    let prompt = this.storage.attachmentPrompt(input);
+    const images: string[] = [];
+    let prompt = this.storage.attachmentPrompt(input, this.workspaceTrusted && !metadata.executePlan ? images : undefined);
     let expectedPlanHash: string | undefined;
     if (mode === "plan" && metadata.planPath && !metadata.executePlan) {
       const target = this.planUri(metadata.planPath, metadata.worktree);
@@ -2140,7 +2142,7 @@ export class DextApplication {
         prompt
       ].join("\n");
     }
-    const response = await this.runtime.executeConversation(mode, prompt, metadata, context);
+    const response = await this.runtime.executeConversation(mode, prompt, images.length ? { ...metadata, imagePaths: images } : metadata, context);
     const save = mode === "plan" && !metadata.executePlan;
     if (save) await this.assertCurrentWorktree(metadata);
     const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash, metadata.worktree) : response;

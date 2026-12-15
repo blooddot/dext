@@ -1,3 +1,4 @@
+import { imageInput } from "./imageInput.js";
 import { randomUUID } from "node:crypto";
 import type { AgentConversationRequest } from "./agentRunner.js";
 import type { AgentMcpServer } from "../contracts/agent.js";
@@ -247,7 +248,11 @@ export async function runCodexConversation(request: AgentConversationRequest, op
         if (object(effective?.config).developer_instructions === null) native = "install";
       }
     }
-    const delivery = conversationInstructionDelivery(request.input, request.conversationInstructions, native);
+    const optionsList = request.profile.modelOptions ?? [];
+    const modelId = request.model || request.profile.defaults?.model;
+    const selected = optionsList.find((item) => modelId ? item.id === modelId : item.isDefault);
+    const media = await imageInput(request, selected?.supportsImages === true, true);
+    const delivery = conversationInstructionDelivery(media.text, request.conversationInstructions, native);
     const thread = await connection.request(options.resumeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start", {
       ...config,
       ...(delivery.nativeInstructions ? { developerInstructions: delivery.nativeInstructions } : {}),
@@ -264,7 +269,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     else options.onThread(threadId);
     const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;
     const input = prior ? `${prior}\n\nNew user message:\n${delivery.input}` : delivery.input;
-    const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }],
+    const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths],
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
     turnId ||= stringValue(object(turn.turn).id);
