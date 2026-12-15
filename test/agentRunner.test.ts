@@ -688,6 +688,7 @@ describe("CLI command resolution", () => {
       expect(second?.args).toEqual(expect.arrayContaining(["--append-system-prompt-file", "existing.txt", "--no-session-persistence"]));
     } else expect(first?.stdin.split(fixed)).toHaveLength(2);
     expect(second?.stdin.split(fixed)).toHaveLength(2);
+    expect(JSON.stringify(launched)).not.toMatch(/Dext instruction source|inline Dext instruction source/);
   });
 
   it("maps each permission tier onto the flag its provider understands", () => {

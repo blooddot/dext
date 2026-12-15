@@ -20,7 +20,7 @@ import type { AxMethodContract } from "../domain/axAdapter.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
-import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
+import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 import type { AgentInputAnswers, AgentInputQuestion, AgentInputRequest, AgentInputState } from "../../../shared/contracts/types.js";
 
 /** A Harness turn plus the Dext contract its answer must satisfy. `run()` knows
@@ -503,7 +503,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       offeredResultTool = tool !== undefined;
       const visible = tool !== undefined && await session.transport.publishResultTool(tool, controller.signal, session.id);
       const nativeStructured = session.nativePersona && request.structuredInstruction &&
-        await session.transport.appendPersona(session.id, nativeStructuredApiInstructions(request.structuredInstruction), controller.signal);
+        await session.transport.appendPersona(session.id, request.structuredInstruction, controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
       let message = request.structuredInstruction
         ? structuredApiInput(request.input, nativeStructured ? undefined : request.structuredInstruction)

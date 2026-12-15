@@ -24,7 +24,7 @@ import { codexAppServerArguments, runCodexConversation, supportsCodexAppServer }
 import { approveToolCall } from "./toolApproval.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery, type ConversationInstructions } from "../domain/conversationInstructions.js";
-import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
+import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 
 export interface AgentExecutionRequest {
   skills?: readonly AgentSkill[];
@@ -1476,7 +1476,7 @@ export class CliAgentRunner implements AgentRunner {
       const fixed = request.structuredApi ? structuredApiInstructions("provider-schema") : undefined;
       const appended = fixed && request.profile.provider === "claude" &&
         !extraArguments.some((arg) => /^--(?:json-schema|output-format|input-format|session-id)(?:=|$)/.test(arg))
-        ? claudeAppendArguments(extraArguments, nativeStructuredApiInstructions(fixed)) : undefined;
+        ? claudeAppendArguments(extraArguments, fixed) : undefined;
       const native = appended && await this.claudeSupportsNativeInstructions(command, request.cwd, request.signal);
       const stdin = request.structuredApi
         ? structuredApiInput(`${instruction}\n\nDext JSON payload:\n${input}`, native ? undefined : fixed)

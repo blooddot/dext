@@ -26,7 +26,7 @@ import { PiRpcTransport } from "./piRpcTransport.js";
 import { validatePiSessionCwd } from "./piSessionHeader.js";
 import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
-import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
+import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 
 const PI_NATIVE_INSTRUCTION_VERSION = "1.5.2";
 
@@ -444,7 +444,7 @@ export class PiAgentRunner implements AgentRunner {
         // still be installed once instead of travelling with every message.
         const canAppend = version === PI_NATIVE_INSTRUCTION_VERSION;
         if (canAppend && request.structuredInstruction) {
-          const extra = await piAppendArguments(request.cliArguments ?? [], nativeStructuredApiInstructions(request.structuredInstruction));
+          const extra = await piAppendArguments(request.cliArguments ?? [], request.structuredInstruction);
           if (extra) { launch.extra = extra; launch.nativeStructured = true; }
         } else if (canAppend && request.conversationInstructions) {
           const recorded = request.metadata.conversationInstructionBaseline;
