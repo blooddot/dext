@@ -1,5 +1,5 @@
-import { open, realpath } from "node:fs/promises";
-import { extname, relative } from "node:path";
+import { open } from "node:fs/promises";
+import { extname } from "node:path";
 import type { AgentConversationRequest } from "./agentRunner.js";
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
@@ -20,7 +20,6 @@ function imageHeader(bytes: Buffer, mime: string): boolean {
 }
 
 async function readImage(path: string, mimeType: string, local: boolean) {
-  if (relative(path, await realpath(path))) return;
   const handle = await open(path, "r");
   try {
     if (!(await handle.stat()).isFile()) return;

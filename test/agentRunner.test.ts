@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -120,6 +120,27 @@ describe("native image input", () => {
     expect(local).toEqual({ text: "Describe", paths: files.map(path => ({ type: "localImage", path })), images: [] });
     const image = { type: "image", mimeType: "image/gif", data: bytes.toString("base64") };
     expect(inline).toEqual({ text: "Describe", paths: [], images: files.map(() => image) });
+  });
+
+  it("sends an attachment whose directory is reached through a symlink", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "dext-image-real-"));
+    const aliasParent = await mkdtemp(join(tmpdir(), "dext-image-link-"));
+    temporaryDirectories.push(directory, aliasParent);
+    const alias = join(aliasParent, "attachments");
+    await symlink(directory, alias, process.platform === "win32" ? "junction" : "dir");
+    const path = join(alias, "0.gif");
+    await writeFile(path, Buffer.from("GIF89a"));
+    const request = { ...conversationRequest("Describe", "chat"), workspaceTrusted: true, metadata: { imagePaths: [path] } };
+
+    const local = await imageInput(request, true, true);
+    const inline = await imageInput(request, true);
+
+    expect(local).toEqual({ text: "Describe", paths: [{ type: "localImage", path }], images: [] });
+    expect(inline).toEqual({
+      text: "Describe",
+      paths: [],
+      images: [{ type: "image", mimeType: "image/gif", data: Buffer.from("GIF89a").toString("base64") }]
+    });
   });
 });
 
