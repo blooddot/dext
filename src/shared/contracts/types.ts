@@ -350,6 +350,8 @@ export interface ExecutionMetadata {
   resourceSource?: "describe" | "import";
   /** Provider-native session to fork before the next turn, when available. */
   conversationForkFrom?: string;
+  conversationForkAt?: string;
+  onAgentTurnId?: (provider: string, sessionId: string, id: string) => void;
   /** Persisted provider session to resume after the extension restarts. */
   conversationProviderSessionId?: string;
   /** Native instruction state associated with the resume or fork source. */

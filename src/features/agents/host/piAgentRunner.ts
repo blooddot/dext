@@ -79,6 +79,11 @@ export async function prunePiSessions(directory: string, keepBytes = PI_SESSION_
     if (total > keepBytes) await rm(file.path, { force: true }).catch(() => {});
   }
 }
+async function piRevision(path: string): Promise<string> {
+  const file = await stat(path);
+  return [file.size, file.mtimeMs].join(":");
+}
+
 const stateFrom = (value: unknown): PiState => {
   const raw = piObject(value);
   return { ...(raw.model ? { model: piModels([raw.model])[0]! } : {}),
@@ -381,12 +386,15 @@ export class PiAgentRunner implements AgentRunner {
       if (session) this.forgetRecycle(key);
       if (session && (session.binding !== binding || !session.transport.alive)) { await this.close(session); this.sessions.delete(key); session = undefined; }
       let resume: string | undefined;
-      if (!session && !request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId) {
-        const stored = decodePiSession(request.metadata.conversationProviderSessionId);
+      const revision = request.metadata.conversationForkAt;
+      const fork = revision && request.metadata.conversationForkFrom;
+      const source = fork || (!request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId);
+      if (!session && !resume && source) {
+        const stored = decodePiSession(source);
         if (stored.binding === binding || request.metadata.worktree) {
           const path = await this.validateSession(stored.path);
           await validatePiSessionCwd(path, request.metadata.worktree ? request.cwd : undefined);
-          if (stored.binding === binding) resume = path;
+          if (stored.binding === binding && (!fork || await piRevision(path) === revision)) resume = path;
         }
       }
       if (!session) {
@@ -417,6 +425,21 @@ export class PiAgentRunner implements AgentRunner {
           }
         }
         session = await this.open(request, command, binding, controller.signal, launch);
+        if (fork && resume) {
+          // clone copies the current leaf. A changed session must use the
+          // selected visible history instead of silently inheriting later turns.
+          const result = piObject(await session.transport.request("clone", {}, 30000, controller.signal).catch((error: unknown) => {
+            if (error instanceof Error && /unknown command|unsupported command|not supported/i.test(error.message)) return { cancelled: true };
+            throw error;
+          }));
+          const state = stateFrom(await session.transport.request("get_state", {}, 30000, controller.signal));
+          if (result.cancelled !== false || !state.sessionFile || await this.validateSession(state.sessionFile) === resume
+            || await piRevision(resume) !== revision) {
+            await this.close(session);
+            delete launch.resume;
+            session = await this.open(request, command, binding, controller.signal, launch);
+          } else session.state = state;
+        }
       }
       this.sessions.set(key, session);
       const defaults = this.defaults.get(binding) ?? session.state; this.defaults.set(binding, defaults);
@@ -444,7 +467,9 @@ export class PiAgentRunner implements AgentRunner {
       const text = active.submitted ?? active.events.finalText;
       if (!text.trim()) throw new Error("Pi returned no final response.");
       if (session.state.sessionFile && request.metadata.agentSessionId) {
-        const id = encodePiSession({ path: await this.validateSession(session.state.sessionFile), binding });
+        const path = await this.validateSession(session.state.sessionFile);
+        const id = encodePiSession({ path, binding });
+        request.metadata.onAgentTurnId?.("pi", id, await piRevision(path));
         if (session.baseline) request.metadata.onAgentSessionId?.("pi", id, session.baseline);
         else request.metadata.onAgentSessionId?.("pi", id);
       }

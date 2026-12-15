@@ -39,6 +39,8 @@ export interface TurnCommandSnapshot {
 export type ResourceSourceKind = "describe" | "import";
 
 export interface DextHistoryRecord {
+  /** Completed provider boundary for an exact branch, independent of Dext's row ID. */
+  providerTurn?: { provider: string; sessionId: string; id: string };
   id: string;
   /** Optional display name; the original input remains unchanged. */
   title?: string;
@@ -73,7 +75,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "worktree">
+  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "worktree" | "providerTurn">
   & Pick<DextHistorySession, "initialSkillLoading">;
 
 export interface DextHistorySession {
@@ -88,6 +90,7 @@ export interface DextHistorySession {
   /** Provider session ids from the source conversation. A child consumes the
    * matching entry when its first turn is sent. */
   forkProviderSessions?: Record<string, string>;
+  forkBoundary?: DextHistoryRecord["providerTurn"];
   /** Verified native instruction state, tied to the current or fork session ID. */
   providerInstructionBaselines?: Record<string, ProviderInstructionBaseline>;
   /** A new conversation's fallback when its composer preferences are unavailable. */
@@ -129,6 +132,7 @@ export interface DextHistorySummary {
   planProgress?: PlanProgress;
   providerSessions?: Record<string, string>;
   forkProviderSessions?: Record<string, string>;
+  forkBoundary?: DextHistoryRecord["providerTurn"];
   providerInstructionBaselines?: Record<string, ProviderInstructionBaseline>;
   initialSkillLoading?: ConversationSkillLoading;
   /** Where each turn's truncated text was spilled, keyed by turn id. Kept in
@@ -194,6 +198,7 @@ export function historySummaryOf(session: DextHistorySession): DextHistorySummar
     ...(session.planStatus !== undefined ? { planStatus: session.planStatus } : {}),
     ...(session.planProgress ? { planProgress: session.planProgress } : {}),
     ...(session.providerSessions ? { providerSessions: session.providerSessions } : {}),
+    ...(session.forkBoundary ? { forkBoundary: session.forkBoundary } : {}),
     ...(session.forkProviderSessions ? { forkProviderSessions: session.forkProviderSessions } : {}),
     ...(session.providerInstructionBaselines ? { providerInstructionBaselines: session.providerInstructionBaselines } : {}),
     ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
@@ -216,6 +221,7 @@ export function historySessionOf(summary: DextHistorySummary, turns: readonly De
     ...(summary.planStatus !== undefined ? { planStatus: summary.planStatus } : {}),
     ...(summary.planProgress ? { planProgress: summary.planProgress } : {}),
     ...(summary.providerSessions ? { providerSessions: summary.providerSessions } : {}),
+    ...(summary.forkBoundary ? { forkBoundary: summary.forkBoundary } : {}),
     ...(summary.forkProviderSessions ? { forkProviderSessions: summary.forkProviderSessions } : {}),
     ...(summary.providerInstructionBaselines ? { providerInstructionBaselines: summary.providerInstructionBaselines } : {}),
     ...(summary.initialSkillLoading ? { initialSkillLoading: summary.initialSkillLoading } : {}),

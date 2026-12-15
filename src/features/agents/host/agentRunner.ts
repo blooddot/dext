@@ -711,7 +711,7 @@ export function claudeCliArguments(
 
 /** Claude's stream mode without a Dext output contract. */
 export function claudeConversationArguments(
-  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; resumeId?: string; forkSession?: boolean; mcpServers?: readonly AgentMcpServer[] },
+  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; resumeId?: string; forkSession?: boolean; forkAt?: string; mcpServers?: readonly AgentMcpServer[] },
   extraArguments: readonly string[] = []
 ): string[] {
   return [
@@ -720,7 +720,7 @@ export function claudeConversationArguments(
     "--verbose",
     "--include-partial-messages",
     ...(options.resumeId ? ["--resume", options.resumeId] : []),
-    ...(options.forkSession ? ["--fork-session"] : []),
+    ...(options.forkSession ? ["--fork-session", ...(options.forkAt ? ["--resume-session-at", options.forkAt] : [])] : []),
     "--permission-mode", claudePermissionMode(options.permission),
     ...claudeMcpArguments(options.mcpServers ?? []),
     ...(options.model ? ["--model", options.model] : []),
@@ -735,7 +735,7 @@ export function claudeConversationArguments(
  * routes every tool that needs a human — `AskUserQuestion` included — to the
  * caller as a `can_use_tool` control request. */
 export function claudeControlArguments(
-  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; resumeId?: string; forkSession?: boolean; mcpServers?: readonly AgentMcpServer[] },
+  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; resumeId?: string; forkSession?: boolean; forkAt?: string; mcpServers?: readonly AgentMcpServer[] },
   extraArguments: readonly string[] = []
 ): string[] {
   return [
@@ -746,7 +746,7 @@ export function claudeControlArguments(
     "--include-partial-messages",
     "--permission-prompt-tool", "stdio",
     ...(options.resumeId ? ["--resume", options.resumeId] : []),
-    ...(options.forkSession ? ["--fork-session"] : []),
+    ...(options.forkSession ? ["--fork-session", ...(options.forkAt ? ["--resume-session-at", options.forkAt] : [])] : []),
     "--permission-mode", claudePermissionMode(options.permission),
     ...claudeMcpArguments(options.mcpServers ?? []),
     ...(options.model ? ["--model", options.model] : []),
@@ -965,6 +965,9 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     const sessionId = typeof frame.session_id === "string" ? frame.session_id : undefined;
     // Claude repeats the id on every frame; a fork is the one time it changes.
     if (sessionId && sessionId !== reportedSession) { reportedSession = sessionId; options.onSession(sessionId); }
+    if (frame.type === "assistant" && !frame.parent_tool_use_id && sessionId && typeof frame.uuid === "string") {
+      request.metadata.onAgentTurnId?.("claude", sessionId, frame.uuid);
+    }
     if (frame.type === "control_request") {
       const requestId = typeof frame.request_id === "string" ? frame.request_id : undefined;
       const control = record(frame.request);
@@ -1608,7 +1611,7 @@ export class CliAgentRunner implements AgentRunner {
       : request.metadata.conversationProviderSessionId;
     if (conversationKey && resumeId) providerSessions.set(conversationKey, resumeId);
     const forkFromId = !resumeId ? request.metadata.conversationForkFrom : undefined;
-    if (request.profile.provider === "codex" && request.metadata.requestAgentInput) {
+    if (request.profile.provider === "codex" && (request.metadata.requestAgentInput || request.metadata.conversationForkAt)) {
       return runCodexConversation(request, {
         command, env: await this.processEnvironment(command, request), resumeId, forkFromId, serviceTier,
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
@@ -1636,7 +1639,7 @@ export class CliAgentRunner implements AgentRunner {
     const input = sourceId ? delivery.input : bootstrappedConversationInput(request.metadata.conversationContext, delivery.input);
     const claudeOptions = {
       ...request, permission, ...(sourceId ? { resumeId: sourceId } : {}),
-      forkSession: Boolean(forkFromId)
+      forkSession: Boolean(forkFromId), ...(forkFromId && request.metadata.conversationForkAt ? { forkAt: request.metadata.conversationForkAt } : {})
     };
     // The control protocol needs a Dext surface to answer with; without one the
     // CLI keeps its own print-mode behaviour rather than being denied everything.

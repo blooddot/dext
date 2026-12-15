@@ -62,6 +62,11 @@ async function receive(request) {
     }
     setTimeout(() => reply(request.value), Number(request.delay ?? 0)); return;
   }
+  if (request.type === "clone") {
+    sessionFile = join(dirname(sessionFile), randomUUID() + ".jsonl");
+    persist();
+    return reply({ cancelled: false });
+  }
   if (request.type === "get_state") { if (args.includes("--no-handshake")) return; return reply({ model, thinkingLevel, sessionId: "fixture", sessionFile, isStreaming: false }); }
   if (request.type === "get_available_models") return reply({ models });
   if (request.type === "get_available_thinking_levels") return reply({ levels: model.reasoning ? ["off", "high"] : ["off"] });

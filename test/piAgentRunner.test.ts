@@ -207,6 +207,20 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     const log = await h.log(); expect(log.some((entry) => entry.command === "prompt")).toBe(false);
     expect(log[0]?.startup).toContain("--no-session");
   });
+  it("clones the matching Pi leaf into a new file and falls back when the source advances", async () => {
+    const h = await setup();
+    let source = "", revision = "", branch = "";
+    await h.runner.runConversation(h.request("original", { metadata: { agentSessionId: "chat",
+      onAgentTurnId: (_, id, position) => { source = id; revision = position; } } }));
+    const metadata = { conversationForkFrom: source, conversationForkAt: revision, conversationContext: "prior" };
+    const text = await h.runner.runConversation(h.request("branch", { metadata: { ...metadata, agentSessionId: "branch",
+      onAgentSessionId: (_, id) => { branch = id; } } }));
+    expect(text).toBe("branch");
+    expect(decodePiSession(branch).path).not.toBe(decodePiSession(source).path);
+    await h.runner.runConversation(h.request("next prompt"));
+    const old = await h.runner.runConversation(h.request("older", { metadata: { ...metadata, agentSessionId: "old" } }));
+    expect(old).toContain("prior");
+  });
   it("restores a validated native session and bootstraps forks separately", async () => {
     const h = await setup(); let stored = "";
     await h.runner.runConversation(h.request("original", { metadata: { agentSessionId: "chat", onAgentSessionId: (_provider, value) => { stored = value; } } }));

@@ -154,7 +154,7 @@ it.each([
     expect(sessions).toHaveLength(2);
     const fork = sessions.find((session) => session.id !== "source")!;
     expect(fork.turns.map((turn) => turn.input)).toEqual(inputs);
-    expect(fork.forkProviderSessions).toEqual({ codex: "provider-session" });
+    expect(fork.forkProviderSessions).toEqual(inputs.length === 1 ? undefined : { codex: "provider-session" });
     expect(host.showErrorMessage).not.toHaveBeenCalled();
     expect(host.executeCommand).toHaveBeenCalledWith("dext.sidebar.focus");
     expect(post).toHaveBeenCalledWith(expect.objectContaining({

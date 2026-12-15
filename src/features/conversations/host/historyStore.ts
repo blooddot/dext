@@ -256,7 +256,9 @@ export class DextHistoryStore implements ConversationHistoryStore {
   ): Promise<DextHistorySession> {
     return this.mutate(async () => {
       const createdAt = Date.now();
+      const boundary = turns.at(-1)?.providerTurn;
       const session: DextHistorySession = {
+        ...(boundary && providerSessions?.[boundary.provider] === boundary.sessionId ? { forkBoundary: { ...boundary } } : {}),
         id: `fork-${createdAt}-${Math.random().toString(36).slice(2, 8)}`,
         createdAt,
         updatedAt: createdAt,

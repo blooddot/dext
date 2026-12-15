@@ -412,10 +412,12 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     // Handed to `finished` so the live row can show its changed files.
     let saved: DextHistoryRecord | undefined;
     let outcome: PlanExecutionOutcome | undefined = planExecution?.planOutcome;
+    let providerTurn: DextHistoryRecord["providerTurn"];
     const recordContext = async (): Promise<TurnRecordContext> => {
       const changed = await this.options.changedFiles?.(startedAt, sessionId, turnId, writtenPaths(events), worktree);
       return {
         ...planExecution,
+        ...(providerTurn ? { providerTurn } : {}),
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
         ...(worktree ? { worktree } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
@@ -510,6 +512,11 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         planRun?.beginRound();
         const providerSession = profile ? session.providerSessions?.[profile.provider] : undefined;
         const forkFrom = providerSession ? undefined : profile ? session.forkProviderSessions?.[profile.provider] : undefined;
+        // A branch may run on another backend or lose a displayed row before
+        // its first native fork. Its original cut must stay fixed.
+        const boundary = session.forkBoundary;
+        const forkAt = forkFrom && boundary?.provider === profile?.provider && boundary?.sessionId === forkFrom ? boundary.id : undefined;
+        providerTurn = undefined;
         const baseline = profile ? session.providerInstructionBaselines?.[profile.provider] : undefined;
         let acceptingEvents = true;
         const roundMetadata = { ...metadata,
@@ -521,6 +528,10 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           ...(useConversationSkills && baseline && baseline.sessionId === (providerSession ?? forkFrom)
             ? { conversationInstructionBaseline: baseline } : {}),
           ...(providerSession ? { conversationProviderSessionId: providerSession } : {}),
+          onAgentTurnId: (provider: string, nativeSessionId: string, id: string) => {
+            if (acceptingEvents && id && provider === profile?.provider) providerTurn = { provider, sessionId: nativeSessionId, id };
+          },
+          ...(forkAt ? { conversationForkAt: forkAt } : {}),
           ...(forkFrom ? { conversationForkFrom: forkFrom } : {}) };
         if (planRun?.verifying) roundSource = planRun.prompt(taskSource);
         try {

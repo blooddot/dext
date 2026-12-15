@@ -160,6 +160,26 @@ describe("TurnExecutionCoordinator", () => {
     });
   });
 
+  it("persists the completed provider boundary and uses it when a saved branch is restored", async () => {
+    const h = createConversationHarness({
+      profiles: [{ id: "codex", provider: "codex", command: "codex", label: "Codex", models: [] }],
+      executeConversation: async (_mode, _input, metadata): Promise<InputExecutionResponse> => {
+        metadata.onAgentSessionId?.("codex", "thread");
+        metadata.onAgentTurnId?.("codex", "thread", "provider-turn");
+        return { kind: "workflow", executions: [] };
+      }
+    });
+    await h.seed([conversation("source")]);
+    await h.coordinator.execute(h.controller.active(), "agent", "first");
+    const source = (await h.history.session("source"))!;
+    expect(source.turns[0]?.providerTurn).toEqual({ provider: "codex", sessionId: "thread", id: "provider-turn" });
+    const branch = await h.history.fork(source.turns, source.providerSessions);
+    await h.history.addSuccess("another backend", [], { kind: "workflow", executions: [] }, branch.id, "ask", "other");
+    await h.controller.open((await h.history.session(branch.id))!);
+    await h.coordinator.execute(h.controller.active(), "agent", "branch");
+    expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ conversationForkAt: "provider-turn", conversationForkFrom: "thread" });
+  });
+
   it("keeps a provider's own task list out of an Agent turn", async () => {
     const h = createConversationHarness({
       executeConversation: async (_mode, _source, metadata): Promise<InputExecutionResponse> => {

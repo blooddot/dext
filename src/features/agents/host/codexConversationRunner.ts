@@ -73,13 +73,13 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     finished = true; clearInputs(); rejectTurn(error);
   };
   const ask = async (key: string, input: AgentInputRequest, rpcId?: string | number): Promise<void> => {
-    if (!input.questions.length) { if (rpcId !== undefined) connection.reject(rpcId); return; }
+    if (!request.metadata.requestAgentInput || !input.questions.length) { if (rpcId !== undefined) connection.reject(rpcId); return; }
     const pending = { controller: new AbortController(), request: input };
     inputs.set(key, pending);
     if (input.blocking) timeout.toolStarted(`input:${key}`);
     try {
       // Register the host callback before publishing the card, so fast replies are safe.
-      const reply = request.metadata.requestAgentInput!(input, pending.controller.signal);
+      const reply = request.metadata.requestAgentInput(input, pending.controller.signal);
       emitInput(input, "waiting");
       const answers = await reply;
       if (finished || pending.controller.signal.aborted) return;
@@ -168,7 +168,10 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       ...(request.model ? { model: request.model } : {}),
       ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
       config: { model_reasoning_summary: "detailed", ...(request.reasoningEffort ? { model_reasoning_effort: request.reasoningEffort } : {}) } };
-    const sourceId = options.resumeId ?? options.forkFromId;
+    const lastTurnId = options.forkFromId && !options.resumeId ? request.metadata.conversationForkAt : undefined;
+    const forkFrom = lastTurnId && !await connection.supportsField("lastTurnId", options.command, request.cwd, options.env, controller.signal)
+      ? undefined : options.forkFromId;
+    const sourceId = options.resumeId ?? forkFrom;
     let native: "install" | NativeConversationBaseline | undefined;
     if (request.conversationInstructions && connection.version === CODEX_NATIVE_INSTRUCTION_VERSION) {
       if (sourceId) {
@@ -184,16 +187,16 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       }
     }
     const delivery = conversationInstructionDelivery(request.input, request.conversationInstructions, native);
-    const thread = await connection.request(options.resumeId ? "thread/resume" : options.forkFromId ? "thread/fork" : "thread/start", {
+    const thread = await connection.request(options.resumeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start", {
       ...config,
       ...(delivery.nativeInstructions ? { developerInstructions: delivery.nativeInstructions } : {}),
-      ...(sourceId ? { threadId: sourceId } : { ephemeral: !request.metadata.agentSessionId })
+      ...(sourceId ? { threadId: sourceId, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) } : { ephemeral: !request.metadata.agentSessionId })
     });
     threadId = stringValue(object(thread.thread).id);
     if (!threadId) throw new Error("Codex did not return a conversation ID.");
     if (delivery.baseline) options.onThread(threadId, delivery.baseline);
     else options.onThread(threadId);
-    const prior = !options.resumeId && !options.forkFromId ? request.metadata.conversationContext?.trim() : undefined;
+    const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;
     const input = prior ? `${prior}\n\nNew user message:\n${delivery.input}` : delivery.input;
     const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }],
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
@@ -201,6 +204,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     timeout.toolFinished("connection-startup");
     const result = await completed;
     if (!result) throw new Error("Codex returned no response.");
+    if (turnId) request.metadata.onAgentTurnId?.("codex", threadId, turnId);
     return result;
   } finally {
     finished = true; clearInputs(); timeout.dispose();

@@ -483,9 +483,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return undefined;
     }
   };
-  const forkConversation = async (source: DextHistorySession, turns: readonly DextHistoryRecord[]): Promise<void> => {
+  const forkConversation = async (source: DextHistorySession, turns: readonly DextHistoryRecord[], exact = false): Promise<void> => {
     const selection = defaultConversationSelection(application.agents.currentSelection());
-    const forked = await history.fork(turns, source.providerSessions, selection.skillLoading, source.providerInstructionBaselines, source.worktree);
+    // A session ID alone always branches at the live tip. Never use it for a
+    // historical cut, including when an old record has no provider position.
+    const boundary = turns.at(-1)?.providerTurn;
+    const sessions = boundary ? { [boundary.provider]: boundary.sessionId }
+      : exact ? undefined : source.providerSessions;
+    const forked = await history.fork(turns, sessions, selection.skillLoading, sessions ? source.providerInstructionBaselines : undefined, source.worktree);
     // A fork of a conversation the user took the trouble to name would be hard
     // to recognize under a name derived from its first message.
     const name = preferences.title(source.id);
@@ -662,7 +667,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         const session = await historySession(context);
         const index = session.turns.findIndex((turn) => turn.id === context?.turnId);
         if (index === -1) throw new Error("Conversation turn not found.");
-        return forkConversation(session, session.turns.slice(0, index + 1));
+        return forkConversation(session, session.turns.slice(0, index + 1), true);
       })
     ),
     vscode.commands.registerCommand("dext.history.renameConversation", (context?: ConversationContext) =>

@@ -37,6 +37,18 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
 }
 
 describe("Codex interactive conversations over stdio", () => {
+  it.each([true, false])("only forks a historical cut when lastTurnId is supported (%s)", async (supported) => {
+    const { request, run } = setup("config");
+    vi.spyOn(CodexConversationConnection.prototype, "supportsField").mockResolvedValue(supported);
+    const record = vi.fn();
+    Object.assign(request.metadata, { conversationForkAt: "old", conversationContext: "visible history", onAgentTurnId: record });
+    const result = configReply(await run({ forkFromId: "source" }));
+    expect(result.config).toMatchObject(supported ? { method: "thread/fork", threadId: "source", lastTurnId: "old", excludeTurns: true }
+      : { method: "thread/start" });
+    expect(result.input[0]!.text.includes("visible history")).toBe(!supported);
+    expect(record).toHaveBeenCalledWith("codex", "thread-1", "turn-1");
+  });
+
   it("returns a choice to the native request and completes the same turn", async () => {
     const { run, events, onThread } = setup();
     expect(await run()).toBe("Received: No");

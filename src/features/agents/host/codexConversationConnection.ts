@@ -1,10 +1,17 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 // The client the App Server is told about is this extension, so its name, title and
 // version come from the manifest a user reads in the Extensions view rather than from a
 // literal that has to be remembered on every release. `src/features/mcp/host/mcpRegistry.ts` does the
 // same for its own handshake.
 import { displayName, name as packageName, version as packageVersion } from "../../../../package.json";
+import { object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
+
+const contextSupport = new Map<string, boolean>();
 
 export interface CodexRpcMessage { id?: string | number | undefined; method: string; params: Record<string, unknown> }
 
@@ -13,6 +20,7 @@ export interface CodexRpcMessage { id?: string | number | undefined; method: str
 export class CodexConversationConnection {
   private child?: ChildProcessWithoutNullStreams;
   private buffer = "";
+  private serverIdentity = "";
   private nextId = 0;
   private closed = false;
   private serverVersion?: string;
@@ -43,10 +51,41 @@ export class CodexConversationConnection {
       clientInfo: { name: packageName, title: displayName, version: packageVersion },
       capabilities: { experimentalApi: true }
     });
+    if (typeof userAgent === "string") this.serverIdentity = userAgent;
     if (typeof userAgent === "string" && userAgent.startsWith(`${packageName}/`)) {
       this.serverVersion = userAgent.slice(packageName.length + 1).split(" ", 1)[0]!;
     }
     this.write({ method: "initialized", params: {} });
+  }
+
+  /** Older servers can silently ignore unknown turn fields. Inspect the CLI's
+   * own schema before relying on optional fields for correctness. */
+  async supportsAdditionalContext(command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, signal: AbortSignal): Promise<boolean> {
+    return this.supportsField("additionalContext", command, cwd, env, signal);
+  }
+
+  async supportsField(field: "lastTurnId" | "additionalContext", command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, signal: AbortSignal): Promise<boolean> {
+    if (!this.serverIdentity || /\.(cmd|bat)$/i.test(command)) return false;
+    const key = JSON.stringify([command, this.serverIdentity, field]);
+    const cached = contextSupport.get(key);
+    if (cached !== undefined) return cached;
+    let directory: string | undefined;
+    try {
+      directory = await mkdtemp(join(tmpdir(), "dext-codex-schema-"));
+      await promisify(execFile)(command, ["app-server", "generate-json-schema", "--experimental", "--out", directory],
+        { cwd, env, signal, windowsHide: true, timeout: 10000 });
+      const schema: unknown = JSON.parse(await readFile(join(directory, "v2", field === "lastTurnId" ? "ThreadForkParams.json" : "TurnStartParams.json"), "utf8"));
+      const kinds = object(object(object(schema).definitions).AdditionalContextKind).enum;
+      const supported = Boolean(object(object(schema).properties)[field])
+        && (field !== "additionalContext" || (Array.isArray(kinds) && kinds.includes("application")));
+      contextSupport.set(key, supported);
+      return supported;
+    } catch {
+      signal.throwIfAborted();
+      return false;
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 
   request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
