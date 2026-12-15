@@ -14,6 +14,23 @@ afterEach(() => {
   if (previous.token === undefined) delete process.env.DEXT_PI_BRIDGE_TOKEN; else process.env.DEXT_PI_BRIDGE_TOKEN = previous.token;
 });
 describe("shipped Pi extension", () => {
+  it("forwards dext_shell through the host and rejects malformed commands before execution", async () => {
+    const handle = vi.fn(async () => ({ status: "ok" }));
+    const bridge = new PiBridge({ permission: "read-only", tools: ["dext_shell"], mcpServers: [] }, handle);
+    bridges.push(bridge);
+    process.env.DEXT_PI_BRIDGE = bridge.endpoint;
+    process.env.DEXT_PI_BRIDGE_TOKEN = bridge.token;
+    const tools = new Map<string, Tool>();
+    const module = await import(pathToFileURL(resolve("media/pi-extension.mjs")).href) as { default(api: object): Promise<void> };
+    await module.default({ registerTool: (tool: Tool) => tools.set(tool.name, tool),
+      on: (event: string, listener: () => void) => { if (event === "session_shutdown") shutdowns.push(listener); } });
+    await bridge.ready();
+    const tool = tools.get("dext_shell")!;
+    expect(await tool.execute("call", { command: "git status" })).toMatchObject({ isError: false });
+    expect(await tool.execute("invalid", { command: "git\0status" })).toMatchObject({ isError: true });
+    expect(handle).toHaveBeenCalledOnce();
+    expect(handle).toHaveBeenCalledWith(expect.objectContaining({ kind: "shell", command: "git status" }));
+  });
   it("checks the host before an idle Pi wake or compaction and aborts when the worktree moved", async () => {
     let valid = true;
     const check = vi.fn(() => Promise.resolve({ status: valid ? "accepted" : "rejected" }));

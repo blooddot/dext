@@ -89,6 +89,10 @@ export default async function dextPiExtension(pi) {
   pi.registerTool({ name: "dext_fetch", label: "Fetch URL", description: "Read one http(s) URL and return its text content, truncated when long. GitHub file URLs are read through cdn.jsdelivr.net, falling back to the original URL, so prefer a commit or tag over a branch name for a stable copy. Read-only: no POST, custom headers or cookies.",
     parameters: { type: "object", properties: { url: string }, required: ["url"], additionalProperties: false },
     async execute(_id, args, signal) { return result(await call("fetch", { url: args.url }, signal)); } });
+  if (config.tools.includes("dext_shell")) pi.registerTool({ name: "dext_shell", label: "Read-only terminal",
+    description: `Run a read-only ${process.platform === "win32" ? "PowerShell" : "Bash"} command in the workspace sandbox. Use for inspection only. No file writes or network. Timeout 30 seconds.`,
+    parameters: { type: "object", properties: { command: string }, required: ["command"], additionalProperties: false },
+    async execute(_id, args, signal) { return result(await call("shell", { command: args.command }, signal)); } });
   if (config.resultSchema) pi.registerTool({ name: "dext_submit_result", label: "Submit result", description: "Submit the complete final result object matching this schema. Fix any validation diagnostics and submit again. Do not wrap or escape the object.",
     parameters: config.resultSchema, constrainedSampling: { type: "json_schema", strict: "prefer" },
     async execute(_id, args, signal) { const reply = await call("submit_result", { args }, signal); if (reply.status === "accepted") submitted = true;

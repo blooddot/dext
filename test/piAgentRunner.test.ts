@@ -7,6 +7,7 @@ import type { AgentConversationRequest, AgentExecutionRequest } from "../src/fea
 import type { AgentStreamEvent, AgentWakeReport } from "../src/shared/contracts/types.js";
 import { PiAgentRunner, prunePiSessions, type PiRunnerOptions } from "../src/features/agents/host/piAgentRunner.js";
 import { PiRpcTransport } from "../src/features/agents/host/piRpcTransport.js";
+import * as sandbox from "../src/features/agents/host/piSandbox.js";
 import { decodePiSession, encodePiSession } from "../src/features/agents/domain/piModels.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
 import type { PiPlugin } from "../src/features/agents/host/piPlugins.js";
@@ -16,6 +17,7 @@ import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.
 
 const roots: string[] = [], runners: PiAgentRunner[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   await Promise.all(runners.splice(0).map((runner) => runner.dispose()));
@@ -36,6 +38,26 @@ async function setup(flags: string[] = [], version?: string, plugins: () => read
   return { root, runner: create(), create, request, log };
 }
 describe("Pi conversation runner", { timeout: 30000 }, () => {
+  it("exposes the sandbox only for trusted interactive Ask and drops it on a switch to Plan", async () => {
+    const h = await setup();
+    vi.spyOn(sandbox, "piSandboxCommand").mockReturnValue("local-codex");
+    const run = vi.spyOn(sandbox, "runPiSandbox").mockResolvedValue({ status: "ok" });
+    const metadata = { agentSessionId: "chat", interactiveAsk: true, ui: { form: vi.fn() } };
+    const ask = await h.runner.runConversation(h.request("fixture:shell", { metadata }));
+    const plan = await h.runner.runConversation(h.request("fixture:shell", { metadata, mode: "plan" }));
+    expect(JSON.parse(ask)).toEqual({ declared: true, status: "ok" });
+    expect(JSON.parse(plan)).toEqual({ declared: false, status: "unavailable" });
+    expect(run).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledWith("local-codex", h.root, "git status", expect.any(AbortSignal));
+  });
+  it.each([true, false])("keeps raw shells blocked without a sandbox (trusted %s)", async trusted => {
+    const h = await setup();
+    vi.spyOn(sandbox, "piSandboxCommand").mockReturnValue(undefined);
+    const result = await h.runner.runConversation(h.request("fixture:shell", {
+      workspaceTrusted: trusted, metadata: { interactiveAsk: true, ui: { form: vi.fn() } }
+    }));
+    expect(JSON.parse(result)).toEqual({ declared: false, status: "unavailable" });
+  });
   it("reuses the live baseline and reinstalls it after process restart against the same persisted session", async () => {
     const h = await setup([], "1.5.2");
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);

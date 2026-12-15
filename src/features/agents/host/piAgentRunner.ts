@@ -16,6 +16,8 @@ import { agentPayload, bootstrappedConversationInput, type AgentConversationRequ
 import { piAppendArguments, piArguments, piCommand, piPermission, piTools, checkPiVersion } from "./piCommand.js";
 import { installedPiPlugins, type PiPlugin } from "./piPlugins.js";
 import { piFetch } from "./piFetch.js";
+import { interactiveAsk } from "./toolApproval.js";
+import { piSandboxCommand, runPiSandbox } from "./piSandbox.js";
 import { PiBridge } from "./piBridge.js";
 import { piQuestion, piUi } from "./piInteractions.js";
 import { PiRpcTransport } from "./piRpcTransport.js";
@@ -36,6 +38,7 @@ export interface PiRunnerOptions {
   versionProbe?: (command: string, cwd: string, signal?: AbortSignal) => Promise<string | void>;
 }
 interface Active {
+  sandbox?: string;
   request: TurnRequest; controller: AbortController; timeout: AgentTimeout; events: PiEvents;
   submitted?: string; resolve(): void; reject(error: Error): void; done: boolean; retryError?: string;
   uiIds: Set<string>;
@@ -50,6 +53,7 @@ interface Session { binding: string; transport: PiRpcTransport; bridge: PiBridge
   wake?: ((report: AgentWakeReport) => void) | undefined; wakeRun?: { events: PiEvents } | undefined }
 interface Queued { key: string; controller: AbortController }
 interface PiLaunch {
+  sandbox?: string;
   resume?: string;
   ephemeral?: boolean;
   extra?: readonly string[];
@@ -124,7 +128,7 @@ export class PiAgentRunner implements AgentRunner {
     const selected = request.metadata.piPlugins;
     return catalog.filter((plugin) => !selected || selected.includes(plugin.id)).map((plugin) => plugin.path);
   }
-  private async binding(request: TurnRequest, command: string): Promise<string> {
+  private async binding(request: TurnRequest, command: string, sandbox?: string): Promise<string> {
     const root = await realpath(request.cwd), home = resolve(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"));
     const files = [this.resources().extensionPath, ...["settings.json", "models.json", "mcp.json", "AGENTS.md"].map((name) => join(home, name))];
     for (let directory = root; ; directory = dirname(directory)) {
@@ -133,6 +137,7 @@ export class PiAgentRunner implements AgentRunner {
       if (dirname(directory) === directory) break;
     }
     const digest = createHash("sha256");
+    if (sandbox) digest.update(JSON.stringify({ sandbox }));
     digest.update(JSON.stringify([root, request.workspaceTrusted === true, piPermission(request.allowWorkspaceWrite, request.permission, request.workspaceTrusted), command, request.cliArguments ?? [], request.mcpServers ?? [], home, this.pluginPaths(request)]));
     const identity = await stat(command); digest.update(`${identity.size}:${identity.mtimeMs}`);
     for (const file of files) { try { digest.update(file).update(await readFile(file)); } catch { /* Optional Pi configuration or text context. */ } }
@@ -159,7 +164,7 @@ export class PiAgentRunner implements AgentRunner {
     const permission = piPermission(request.allowWorkspaceWrite, request.permission, request.workspaceTrusted);
     const plugins = this.pluginPaths(request);
     let session: Session | undefined;
-    const bridge = new PiBridge({ permission, tools: piTools(permission, Boolean(request.contract), process.platform, request.workspaceTrusted === true), mcpServers: request.mcpServers ?? [],
+    const bridge = new PiBridge({ permission, tools: piTools(permission, Boolean(request.contract), process.platform, request.workspaceTrusted === true, !!launch.sandbox), mcpServers: request.mcpServers ?? [],
       ...(plugins.length ? { plugins: true } : {}),
       ...(request.metadata.worktree ? { validateWorktree: true } : {}),
       ...(request.contract ? { resultSchema: resultToolParameters(request.contract.outputJsonSchema) } : {}) }, (frame) => this.bridgeRequest(session, frame));
@@ -167,7 +172,7 @@ export class PiAgentRunner implements AgentRunner {
     try {
       const extra = launch.extra ?? request.cliArguments;
       const args = piArguments({ ...resources, trusted: request.workspaceTrusted === true, permission, result: Boolean(request.contract), ephemeral: Boolean(launch.ephemeral), plugins,
-        mcpServers: request.mcpServers ?? [],
+        mcpServers: request.mcpServers ?? [], sandbox: !!launch.sandbox,
         ...(launch.resume ? { sessionPath: launch.resume } : {}), ...(extra ? { extra } : {}) });
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
@@ -197,6 +202,12 @@ export class PiAgentRunner implements AgentRunner {
     if (!active || active.done || active.controller.signal.aborted) return { status: "unavailable" };
     if (frame.kind === "question") return piQuestion(active.request, frame.id, frame.questions, active.controller.signal, active.timeout);
     if (frame.kind === "fetch") return piFetch(frame.url, active.controller.signal);
+    if (frame.kind === "shell") {
+      if (!active.sandbox || !interactiveAsk(active.request) || active.request.contract) return { status: "unavailable" };
+      await session.worktreeGuard?.();
+      if (active.done || active.controller.signal.aborted) return { status: "unavailable" };
+      return runPiSandbox(active.sandbox, active.request.cwd, frame.command, active.controller.signal);
+    }
     if (frame.kind === "plan_todo") {
       if (!active.request.planTodo) return { status: "rejected", diagnostics: "This turn does not execute a Dext plan, so there is no task list to update." };
       active.request.planTodo(frame.report); return { status: "accepted" };
@@ -381,7 +392,8 @@ export class PiAgentRunner implements AgentRunner {
         if (!request.metadata.validateWorktree) throw new Error("Pi requires a host-validated worktree.");
         await request.metadata.validateWorktree();
       }
-      const binding = await this.binding(request, command);
+      const sandbox = interactiveAsk(request) && !request.contract ? piSandboxCommand() : undefined;
+      const binding = await this.binding(request, command, sandbox);
       session = this.sessions.get(key);
       if (session) this.forgetRecycle(key);
       if (session && (session.binding !== binding || !session.transport.alive)) { await this.close(session); this.sessions.delete(key); session = undefined; }
@@ -405,6 +417,7 @@ export class PiAgentRunner implements AgentRunner {
           finally { await this.close(clean); }
         }
         const launch: PiLaunch = resume ? { resume } : {};
+        if (sandbox) launch.sandbox = sandbox;
         // Installed Pi packages are passed as extra `--extension` arguments, so
         // they do not replace `--append-system-prompt` and the fixed rules can
         // still be installed once instead of travelling with every message.
@@ -456,6 +469,7 @@ export class PiAgentRunner implements AgentRunner {
         ? structuredApiInput(request.input, session.nativeStructured ? undefined : request.structuredInstruction)
         : conversationInstructionDelivery(request.input, request.conversationInstructions, session.baseline).input;
       const input = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, message) : message;
+      if (sandbox) active.sandbox = sandbox;
       session.fresh = false; timeout.toolFinished("startup");
       const accepted = piObject(await session.transport.request("prompt", { message: input }, 30000, controller.signal));
       if (accepted.disposition === "handled") { active.done = true; throw new Error("Pi handled this input without starting a Dext conversation turn."); }

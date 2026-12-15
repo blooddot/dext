@@ -96,7 +96,7 @@ export class PiEvents {
       return [{ id: `${this.prefix}:tool:${String(record.toolCallId)}`, phase: "tool", group: "work-log", title: name,
         text: contentText(result.content, "text") || JSON.stringify(record.args ?? {}), replace: true, done,
         ...(path ? { files: [path] } : {}),
-        toolKind: ["bash", "powershell"].includes(name) ? "command" : ["read", "write", "edit", "grep", "find", "ls"].includes(name) ? "file" : "step" }];
+        toolKind: ["bash", "powershell", "dext_shell"].includes(name) ? "command" : ["read", "write", "edit", "grep", "find", "ls"].includes(name) ? "file" : "step" }];
     }
     if (/^(auto_retry_|compaction_|summarization_retry_)/.test(record.type)) return [{ phase: "status", text: "", title: record.type.replaceAll("_", " "),
       ...(record.type === "auto_retry_end" && record.success === false ? { text: piText(record.finalError, "Pi retries exhausted.") } : {}) }];

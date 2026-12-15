@@ -115,6 +115,9 @@ async function receive(request) {
     }
     if (text === "fixture:todo") {
       message('<!-- dext-todo: {"updates":[{"id":"plan-1","status":"in_progress"}]} -->\nImplementing');
+    } else if (text === "fixture:shell") {
+      const result = await call("shell", { command: "git status" });
+      message(JSON.stringify({ declared: config.tools.includes("dext_shell"), status: result.status }));
     } else if (text === "fixture:question") {
       const answer = await call("question", { questions: [{ id: "q", question: "Choose", options: [{ label: "A", description: "" }, { label: "B", description: "" }], multiSelect: true }] });
       message(JSON.stringify(answer));

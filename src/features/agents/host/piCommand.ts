@@ -86,10 +86,11 @@ export function piPermission(allowWrite: boolean, permission?: AgentPermission, 
   if (permission !== "full-access") throw new Error("Pi does not support Workspace write. Explicitly select Full access to edit files or run commands.");
   return "full-access";
 }
-export function piTools(permission: AgentPermission, result: boolean, platform: NodeJS.Platform = process.platform, trusted = false): string[] {
+export function piTools(permission: AgentPermission, result: boolean, platform: NodeJS.Platform = process.platform, trusted = false, sandbox = false): string[] {
   return ["read", "grep", "find", "ls", "dext_request_user_input", "dext_update_todos",
     ...(result ? ["dext_submit_result"] : []),
     ...(trusted ? ["dext_fetch"] : []),
+    ...(trusted && sandbox && !result && permission === "read-only" ? ["dext_shell"] : []),
     ...(permission === "full-access" ? ["write", "edit", platform === "win32" ? "powershell" : "bash", "mcp__*"] : [])];
 }
 /** Tools that write files or run commands. A plugin turn declares every tool
@@ -100,6 +101,7 @@ const PI_WRITE_TOOLS = "write,edit,bash,powershell";
 export function piArguments(options: {
   extensionPath: string; sessionDirectory: string; sessionPath?: string; trusted: boolean;
   permission: AgentPermission; result?: boolean; ephemeral?: boolean; extra?: readonly string[];
+  sandbox?: boolean;
   plugins?: readonly string[]; mcpServers?: readonly AgentMcpServer[];
 }): string[] {
   const plugins = options.plugins ?? [];
@@ -116,6 +118,6 @@ export function piArguments(options: {
     ...(options.permission === "full-access" || hostMcp.length ? ["--extension", "builtin:mcp"] : ["--no-mcp"]),
     ...(plugins.length
       ? ["--tools", "*", ...(readOnly ? ["--exclude-tools", PI_WRITE_TOOLS] : [])]
-      : ["--tools", [...piTools(options.permission, Boolean(options.result), process.platform, options.trusted), ...(readOnly ? hostMcp : [])].join(",")]),
+      : ["--tools", [...piTools(options.permission, Boolean(options.result), process.platform, options.trusted, options.sandbox), ...(readOnly ? hostMcp : [])].join(",")]),
     ...(options.result || options.ephemeral ? ["--no-session"] : ["--session-dir", options.sessionDirectory, ...(options.sessionPath ? ["--session", options.sessionPath] : [])])];
 }
