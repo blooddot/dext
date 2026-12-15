@@ -21,7 +21,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     ({input:rect('#input-section'),editor:rect('#code-editor'),attachments:rect('#attachment-bar'),actions:rect('.action-row'),body:rect('#input-body'),shellBottom:rect('.app-shell').bottom,
       overflow:document.documentElement.scrollHeight>document.documentElement.clientHeight,
       triggersFit:(()=>{const send=document.getElementById('run').getBoundingClientRect().left;
-        const rects=[...document.querySelectorAll('#composer-controls > .composer-menu > .composer-control, #composer-controls > .composer-more')]
+        const rects=[...document.querySelectorAll('#composer-controls .composer-control, #composer-more, #composer-collapse')]
           .filter(el=>el.getClientRects().length).map(el=>el.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
         return rects.every((rect,index)=>rect.right<=send&&(!index||rect.left>=rects[index-1].right));})(),
       sendVisible:(()=>{const el=document.getElementById('run'),r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.bottom-2));})()})
@@ -105,6 +105,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
       }
     }
   }
+  // Widen from icons without changing the height or triggering another layout pass.
+  await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 280, deviceScaleFactor: 1, mobile: false });
+  await settle();
+  fits(await bounds(), '320 to 570');
   await send('Emulation.setDeviceMetricsOverride', { width: 940, height: 1000, deviceScaleFactor: 1, mobile: false });
   await settle();
   const shot = await send('Page.captureScreenshot');
