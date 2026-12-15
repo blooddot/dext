@@ -110,7 +110,7 @@ export class DextCodeEditor {
       model: this.model, automaticLayout: true, editContext: false, ariaLabel: "Dext input",
       fontSize: 13, lineHeight: 24, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: "off",
       wordWrapBreakAfterCharacters: " \t", wordWrapBreakBeforeCharacters: "", wordBreak: "keepAll", wrappingIndent: "none",
-      lineNumbersMinChars: 3, glyphMargin: false, folding: false, fixedOverflowWidgets: true,
+      lineNumbersMinChars: 3, glyphMargin: false, folding: false, fixedOverflowWidgets: true, renderLineHighlight: "none",
       // The right ruler marks the caret with a 2px tick, which reads as a stray
       // line in a box this short. Diagnostics still paint their own marks there.
       hideCursorInOverviewRuler: true,
@@ -379,7 +379,6 @@ export class DextCodeEditor {
       wordWrap: enabled ? "off" : "on",
       lineNumbers: enabled ? "on" : "off",
       lineDecorationsWidth: 10,
-      renderLineHighlight: "none",
       parameterHints: { enabled },
       renderValidationDecorations: enabled ? "on" : "off"
     });
