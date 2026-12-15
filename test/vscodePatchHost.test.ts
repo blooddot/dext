@@ -120,6 +120,13 @@ describe("VS Code patch host", () => {
     document.version = 1;
   });
 
+  it("rejects a stale document version even when the preview text matches", async () => {
+    document.version = 2;
+    const result = await applyPatchHandler(invocation("before", "after"));
+    expect(result).toMatchObject({ kind: "apply", status: "conflict" });
+    expect(vscodeState.writes).toBe(0);
+  });
+
   it("applies a validated preview through one WorkspaceEdit", async () => {
     const result = await applyPatchHandler(invocation("before", "after"));
     expect(result).toMatchObject({ kind: "apply", status: "applied", summary: "Applied 1 change to 1 file." });
@@ -137,13 +144,6 @@ describe("VS Code patch host", () => {
     const result = await applyPatchHandler(invocation("before", "after"));
     expect(result).toMatchObject({ kind: "apply", status: "conflict" });
     expect(vscodeState.text).toBe("newer");
-  });
-
-  it("rejects a stale document version even when the preview text matches", async () => {
-    document.version = 2;
-    const result = await applyPatchHandler(invocation("before", "after"));
-    expect(result).toMatchObject({ kind: "apply", status: "conflict" });
-    expect(vscodeState.writes).toBe(0);
   });
 
   it("requires workspace trust", async () => {
