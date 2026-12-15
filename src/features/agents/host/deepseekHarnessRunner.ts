@@ -15,7 +15,7 @@ import { elicitationQuestions, elicitationResponse, harnessInputQuestions, harne
 import { harnessAcpAdapter, harnessInstallation, harnessNativePersona, harnessPresetLayer, harnessPresetPatch } from "./harnessPresets.js";
 import { harnessResultEnvelope } from "../domain/harnessPresetDefault.js";
 import { formatDiagnostics, stripNullProperties } from "../../../shared/protocol/resultBoundary.js";
-import { harnessResultInstruction, harnessResultTool, type HarnessResultOutcome, type HarnessResultRequest } from "../domain/harnessResultTool.js";
+import { HARNESS_RESULT_TOOL, harnessResultTool, type HarnessResultOutcome, type HarnessResultRequest } from "../domain/harnessResultTool.js";
 import type { AxMethodContract } from "../domain/axAdapter.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
@@ -89,12 +89,8 @@ export function harnessModelOptions(options: readonly SessionConfigOption[], def
  * therefore repairs its answer inside the turn, and the turn reads the
  * validated value instead of parsing the final message.
  *
- * The prompt keeps its JSON envelope and schema as the fallback, because a
- * preset may restrict the tool away (Minimal allows two tools) and because a
- * turn whose model simply never calls the tool must still work exactly as it did
- * before. Prompt hardening and the shared result boundary therefore stay as the
- * second line of defence, and Harness turns are no longer the only provider
- * without one.
+ * When the session cannot expose the result tool directly, the prompt carries
+ * the schema. The shared result boundary also accepts a valid final message.
  *
  * To re-probe after an upstream upgrade, inspect `session.options` from
  * newSession/resumeSession for an output-format config option; a native field
@@ -445,16 +441,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       : includePatch
         ? "This is a read-only API call. For requested changes return a complete applicable patch without editing files."
         : "This is a read-only API call. Do not include a patch; report conclusions in text only.";
-    // The JSON-only contract is stated on both sides of the payload. Project
-    // rules are carried in the payload's `instruction` field, ahead of it and in
-    // a stronger voice, so a trailing-only reminder loses that conflict in a
-    // long session and the model answers in Markdown. The shared result boundary
-    // still owns tolerant parsing.
-    const schema = JSON.stringify(request.contract.outputJsonSchema);
-    const payload = `${patchInstruction}\nDext JSON payload:\n${agentPayload(request)}`;
-    const input = request.structuredApi
-      ? `${payload}\nResult schema: ${schema}`
-      : `${harnessResultEnvelope(request.contract.outputJsonSchema)}\n\n${payload}\nReturn only a JSON object matching this schema as your final message: ${schema}\nNo markdown fence, no text before or after the object.`;
+    const input = `${patchInstruction}\nDext JSON payload:\n${agentPayload(request)}`;
     const metadata = { ...request.metadata };
     delete metadata.agentSessionId; delete metadata.conversationProviderSessionId; delete metadata.conversationForkFrom; delete metadata.onAgentSessionId;
     delete metadata.conversationInstructionBaseline;
@@ -481,7 +468,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     const active = { ...request, signal: controller.signal };
     let session: Session | undefined;
     let prompting = false;
-    let registered = false;
+    let offeredResultTool = false;
     const abortTransport = (): void => { if (!prompting) void session?.transport.close(); };
     controller.signal.addEventListener("abort", abortTransport, { once: true });
     try {
@@ -513,24 +500,28 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       // request already carries it, and only where the call has a contract: a
       // conversation turn has none to submit against.
       const tool = active.contract ? harnessResultTool(active.contract.outputJsonSchema) : undefined;
-      registered = tool !== undefined && await session.transport.publishResultTool(tool, controller.signal);
-      const nativeStructured = registered && session.nativePersona && request.structuredInstruction &&
+      offeredResultTool = tool !== undefined;
+      const visible = tool !== undefined && await session.transport.publishResultTool(tool, controller.signal, session.id);
+      const nativeStructured = session.nativePersona && request.structuredInstruction &&
         await session.transport.appendPersona(session.id, nativeStructuredApiInstructions(request.structuredInstruction), controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
-      const message = request.structuredInstruction
+      let message = request.structuredInstruction
         ? structuredApiInput(request.input, nativeStructured ? undefined : request.structuredInstruction)
         : conversationInstructionDelivery(request.input, request.conversationInstructions, session.baseline).input;
+      if (active.contract) {
+        const instruction = visible ? "Submit the result through " + HARNESS_RESULT_TOOL + "." : harnessResultEnvelope(active.contract.outputJsonSchema);
+        message += "\n\n" + instruction;
+      }
       const media = await imageInput({ ...request, input: message }, session.transport.capabilities?.agentCapabilities?.promptCapabilities?.image === true);
       const turnInput = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, media.text) : media.text;
       session.fresh = false;
-      const input = registered ? `${harnessResultInstruction()}\n\n${turnInput}` : turnInput;
       let abortListener: (() => void) | undefined;
       try {
         prompting = true;
         const result = await Promise.race([
           // The turn watchdog handles total and idle limits. A fixed RPC timer
           // here would still terminate a long turn that is actively streaming.
-          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: skillInput(session.skills, input) }, ...media.images] }), 0),
+          session.transport.wait(session.transport.connection.prompt({ sessionId: session.id, prompt: [{ type: "text", text: skillInput(session.skills, turnInput) }, ...media.images] }), 0),
           new Promise<never>((_, reject) => {
             abortListener = () => {
               void current.transport.connection.cancel({ sessionId: current.id }).catch(() => undefined);
@@ -555,12 +546,13 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     } finally {
       timeout.dispose(); this.controllers.delete(controller); request.signal?.removeEventListener("abort", cancel);
       controller.signal.removeEventListener("abort", abortTransport);
+      controller.abort();
       // Withdraw the tool with the turn: a leftover registration would offer the
       // next turn a contract Dext is no longer validating against. Awaited
       // because this session is usually closed right after, and a clear still in
       // flight would die with the socket; publishes and clears share one socket,
       // so the next turn's registration can never be overtaken by this one.
-      if (registered && session) await session.transport.publishResultTool(undefined).catch(() => false);
+      if (offeredResultTool && session) await session.transport.publishResultTool(undefined).catch(() => false);
       if (session) { session.request = undefined; session.transport.onActivity = undefined; session.timeout = undefined; session.submitted = undefined; }
       if (session && !request.metadata.agentSessionId) { await this.close(session); this.sessions.delete(key); }
     }

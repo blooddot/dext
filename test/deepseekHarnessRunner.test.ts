@@ -93,7 +93,8 @@ describe("Harness runner", { timeout: 15000 }, () => {
     expect(send).toHaveBeenCalledOnce();
     expect(native.mock.calls[0]?.[1]).toContain("Read the labeled Dext JSON payload");
     const text = send.mock.calls[0]?.[0].prompt[0];
-    expect(text).toMatchObject({ type: "text", text: expect.stringContaining("Result schema:") });
+    expect(text).toMatchObject({ type: "text", text: expect.stringContaining("Submit the result through dext_submit_result.") });
+    expect(text?.type === "text" && text.text).not.toContain(JSON.stringify(execution.contract.outputJsonSchema));
     expect(JSON.stringify(text).includes("Read the labeled Dext JSON payload")).toBe(!available);
     send.mockRejectedValueOnce(new Error("transport failed after prompt"));
     await expect(value.run(execution)).rejects.toThrow("transport failed after prompt");
@@ -391,16 +392,18 @@ describe("Harness runner", { timeout: 15000 }, () => {
     const raw = "分析完成（未修改任何文件）。\n\n```json\n" + JSON.stringify({ kind: "ask", text: "typed answer" }) + "\n```";
     expect(await runner().run(executionRequest("wrapped-json"))).toBe(raw);
   });
-  it("states the JSON envelope before and after the payload, with the escaping spelled out", async () => {
-    const prompt = String(await runner().run(executionRequest("echo-prompt")));
-    // The result tool is the primary channel; the envelope below stays as the
-    // fallback for a preset that restricts the tool away.
-    expect(prompt.startsWith("Submit the result by calling the `dext_submit_result` tool")).toBe(true);
-    expect(prompt).toContain("Your final message must be exactly one JSON object matching this schema:");
-    expect(prompt).toContain("Put your entire answer inside the object's \"text\" field");
-    expect(prompt).toContain("Escape every newline as \\n and every double quote as \\\"");
-    expect(prompt).toContain("Return only a JSON object matching this schema as your final message:");
-    expect(prompt.trimEnd().endsWith("No markdown fence, no text before or after the object.")).toBe(true);
+  it.each([true, false])("includes the schema in the prompt only when the registered tool is hidden (visible=%s)", async (visible) => {
+    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+      new DeepSeekHarnessTransport(process.execPath, [fixture, ...(visible ? [] : ["--tool-hidden"])], cwd, client), async () => undefined);
+    runners.push(value);
+    const request = executionRequest("echo-prompt");
+    const schema = JSON.stringify(request.contract.outputJsonSchema);
+
+    const prompt = String(await value.run(request));
+
+    expect(prompt.split(schema)).toHaveLength(visible ? 1 : 2);
+    expect(prompt.includes("Submit the result through dext_submit_result.")).toBe(visible);
+    expect(prompt.includes("Return only the JSON result")).toBe(!visible);
   });
   it("passes a Markdown final message through for the runtime to wrap", async () => {
     const markdown = String(await runner().run(executionRequest("plain-markdown")));

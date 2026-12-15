@@ -51,20 +51,6 @@ const DESCRIPTION = [
 ].join(" ");
 
 /**
- * The instruction that makes the tool the primary answer channel. The prompt
- * still carries the schema and the final-message form as a fallback, because a
- * preset can restrict the tool away (Minimal allows two tools) and a turn must
- * then behave exactly as it did before this channel existed.
- */
-export function harnessResultInstruction(): string {
-  return [
-    `Submit the result by calling the \`${HARNESS_RESULT_TOOL}\` tool, passing the result object itself as its arguments.`,
-    "The tool answers with the exact errors if the result does not match; fix it and call the tool again.",
-    `Only if \`${HARNESS_RESULT_TOOL}\` is unavailable, return the same object as your final message instead.`
-  ].join(" ");
-}
-
-/**
  * The JSON Schema a result tool advertises as its argument shape: the contract
  * minus `$schema`, which describes the schema document rather than the
  * arguments and which provider function-calling schemas do not carry.

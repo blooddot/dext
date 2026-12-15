@@ -31,8 +31,9 @@ describe("Harness preset selection", () => {
         const sendResult = submit && body.includes("LOCAL_HARNESS_STRUCTURED") && !message.messages.some((item) => item.role === "tool");
         const toolCall = { tool_calls: [{ index: 0, id: "local-submit", type: "function",
           function: { name: "dext_submit_result", arguments: '{"kind":"ask","text":"LOCAL_TYPED_RESULT"}' } }] };
+        const reply = body.includes("LOCAL_HARNESS_PTC_RESULT") ? JSON.stringify({ kind: "ask", text: "PTC result" }) : "LOCAL_HARNESS_REPLY";
         res.writeHead(200, { "content-type": "text/event-stream" });
-        for (const [delta, reason] of [[{ role: "assistant" }, null], [sendResult ? toolCall : { content: "LOCAL_HARNESS_REPLY" }, null], [{}, sendResult ? "tool_calls" : "stop"]] as const) {
+        for (const [delta, reason] of [[{ role: "assistant" }, null], [sendResult ? toolCall : { content: reply }, null], [{}, sendResult ? "tool_calls" : "stop"]] as const) {
           res.write(`data: ${JSON.stringify({ id: "local-answer", object: "chat.completion.chunk", created: 1, model: "local-flash", choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`);
         }
         res.end("data: [DONE]\n\n");
@@ -92,7 +93,18 @@ describe("Harness preset selection", () => {
       const typed = create();
       try { expect(JSON.parse(await typed.run(structured) as string)).toEqual({ kind: "ask", text: "LOCAL_TYPED_RESULT" }); }
       finally { await typed.dispose(); }
+      const ptc = create();
+      try {
+        const reply = await ptc.run({ ...structured, agentPreset: "ptc", resolved: { ...structured.resolved, arguments: { input: "LOCAL_HARNESS_PTC_RESULT" } } });
+        expect(JSON.parse(reply as string)).toEqual({ kind: "ask", text: "PTC result" });
+        const wire = requests.at(-1)!;
+        expect(wire.tools?.some(tool => tool.function.name === "dext_submit_result")).toBe(false);
+        const prompt = wire.messages.filter(message => message.role === "user").map(message => String(message.content)).join("\n");
+        const schema = JSON.stringify(structured.contract.outputJsonSchema);
+        expect(prompt.split(schema)).toHaveLength(2);
+      } finally { await ptc.dispose(); }
       const firstStructured = requests.find((item) => JSON.stringify(item.messages).includes("LOCAL_HARNESS_STRUCTURED"))!;
+      expect(JSON.stringify(firstStructured.messages)).not.toContain("Return only the JSON result matching this schema");
       expect(JSON.stringify(firstStructured.messages.filter((message) => message.role === "system"))).toContain("Read the labeled Dext JSON payload");
       expect(JSON.stringify(firstStructured.messages.filter((message) => message.role === "system"))).toContain("LOCAL_USER_PERSONA");
       expect(JSON.stringify(firstStructured.messages.filter((message) => message.role === "user"))).not.toContain("Read the labeled Dext JSON payload");

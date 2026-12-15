@@ -148,15 +148,15 @@ export class HarnessBridge {
    * stdin, so without it the registration could still be in flight when the
    * Harness assembles the request.
    */
-  publishResultTool(tool: HarnessResultTool | undefined, signal?: AbortSignal): Promise<boolean> {
-    return this.publish({ kind: "tool", tool }, signal);
+  publishResultTool(tool: HarnessResultTool | undefined, signal?: AbortSignal, sessionId?: string): Promise<boolean> {
+    return this.publish({ kind: "tool", tool, sessionId }, signal, tool && sessionId ? "visible" : "ready");
   }
 
   appendPersona(sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {
     return this.publish({ kind: "persona", sessionId, text }, signal);
   }
 
-  private publish(frame: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
+  private publish(frame: Record<string, unknown>, signal?: AbortSignal, expected = "ready"): Promise<boolean> {
     const peer = this.peer;
     if (this.disposed || !peer || peer.destroyed) return Promise.resolve(false);
     const id = `dext-config-${++this.sequence}`;
@@ -165,7 +165,7 @@ export class HarnessBridge {
         clearTimeout(timer);
         this.pending.delete(id);
         signal?.removeEventListener("abort", abort);
-        resolve(reply?.status === "ready");
+        resolve(reply?.status === expected);
       };
       const abort = (): void => finish(undefined);
       const timer = setTimeout(() => finish(undefined), TOOL_ACK_TIMEOUT_MS);

@@ -168,8 +168,8 @@ export class DeepSeekHarnessTransport {
   /** Offer the turn's result tool to the overlay plugin, or withdraw it with
    * `undefined`. `false` means the plugin is absent or did not register it, and
    * the caller keeps the prompt-carried answer form. */
-  publishResultTool(tool: HarnessResultTool | undefined, signal?: AbortSignal): Promise<boolean> {
-    return this.bridge.publishResultTool(tool, signal);
+  publishResultTool(tool: HarnessResultTool | undefined, signal?: AbortSignal, sessionId?: string): Promise<boolean> {
+    return this.bridge.publishResultTool(tool, signal, sessionId);
   }
 
   appendPersona(sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {

@@ -280,7 +280,10 @@ function installResultTool(ctx, bridge) {
         throw new Error('Dext is not waiting for a result for this call.');
       }
     });
-    return 'ready';
+    if (!frame.sessionId) return 'ready';
+    const agent = ctx.agents.get(frame.sessionId);
+    const visible = agent && tools.wireSchemas?.(agent)?.schemas.some((schema) => schema.name === name && !schema.deferLoading && schema.parameters === parameters);
+    return visible ? 'visible' : 'unavailable';
   });
 }
 

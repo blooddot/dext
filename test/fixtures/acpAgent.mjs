@@ -32,7 +32,8 @@ function dextChannel() {
         // The turn's clear is awaited before Dext closes the session, so a log
         // written here is the deterministic record of the tool's lifetime.
         if (toolLog) appendFileSync(toolLog, `${JSON.stringify({ published: Boolean(frame.tool) })}\n`);
-        send({ id: frame.id, status: "ready" });
+        const visible = frame.tool && sessions.has(frame.sessionId) && !process.argv.includes("--tool-hidden");
+        send({ id: frame.id, status: visible ? "visible" : "ready" });
         continue;
       }
       awaiting.get(frame.id)?.(frame);
