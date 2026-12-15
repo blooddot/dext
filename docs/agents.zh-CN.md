@@ -50,7 +50,11 @@ await agent({ input: "实现这次修改", cli: "codex" });
 
 ### 交互语言
 
-`dext.outputLanguage` 控制 Dext 的回复、进度说明、可见 reasoning 摘要和计划正文所使用的自然语言。打开 VS Code 设置，搜索 `dext.outputLanguage`，在 `auto`、`zh-CN`、`zh-TW`、`en`、`ja`、`ko` 中选择；默认是 `auto`。
+`dext.outputLanguage` 控制 Dext 回复、进度说明、可见推理摘要和计划正文的语言。在 VS Code 设置中搜索 `dext.outputLanguage`。工作区值覆盖用户值，修改后从下一轮生效。
+
+- `native`（默认）由 Agent 自行决定回复语言。Dext 不添加语言提示，也不修改 Agent 的配置。已有会话中的历史指令仍可能影响回复。
+- `auto` 跟随 VS Code 显示语言（`vscode.env.language`）。显示语言不受支持时，由 Agent 决定。
+- `zh-CN`、`zh-TW`、`en`、`ja`、`ko` 分别指定简体中文、繁体中文、英语、日语和韩语。
 
 `auto` 跟随 VS Code 显示语言（`vscode.env.language`），不是操作系统语言。因此中文 Windows 上使用英文界面的 VS Code 时，回复是英文。若显示语言不属于这五种受支持语言，Dext 不注入语言指令，由模型自行判断，而不会强制改成英文。该设置是 window 作用域：工作区值覆盖用户值，修改后下一轮生效，不需要新建会话或重载插件。
 

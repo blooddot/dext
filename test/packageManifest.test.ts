@@ -298,7 +298,7 @@ describe("Dext package manifest", () => {
   it("offers a window-scoped interaction language dropdown", async () => {
     const properties = (await manifest()).contributes?.configuration?.properties ?? {};
     const setting = properties["dext.outputLanguage"];
-    expect(setting).toMatchObject({ type: "string", scope: "window", default: "auto" });
+    expect(setting).toMatchObject({ type: "string", scope: "window", default: "native" });
     expect(setting?.enum).toEqual([...OUTPUT_LANGUAGES]);
     // VS Code renders one description per option, and every option needs one.
     expect(setting?.enumDescriptions).toHaveLength(OUTPUT_LANGUAGES.length);

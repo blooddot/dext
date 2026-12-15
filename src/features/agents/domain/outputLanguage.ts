@@ -17,13 +17,11 @@ const FORMAT_PROTECTION = [
   `- ${EXPLICIT_LANGUAGE_PRIORITY}`
 ];
 
-/** Canonicalizes a configured value. Unknown or missing values fall back to
- * `auto`, which preserves the model's own choice when the display language is
- * not one of the supported five. */
+/** Only an explicit auto setting follows the display language. */
 export function normalizeOutputLanguage(value: unknown): OutputLanguage {
-  if (typeof value !== "string") return "auto";
+  if (typeof value !== "string") return "native";
   const normalized = value.trim().toLowerCase();
-  return OUTPUT_LANGUAGES.find((language) => language.toLowerCase() === normalized) ?? "auto";
+  return OUTPUT_LANGUAGES.find((language) => language.toLowerCase() === normalized) ?? "native";
 }
 
 /**
@@ -43,14 +41,13 @@ export function outputLanguageFromVscodeLocale(locale: string | undefined): Reso
   return undefined;
 }
 
-/** Resolves the setting for one turn. An explicit language always wins over
- * the display locale; an invalid value behaves like `auto`. `undefined` means
- * no instruction should be injected. */
+/** An unresolved preference leaves the response language to the backend. */
 export function resolveOutputLanguage(
   configured: unknown,
   vscodeLocale: string | undefined
 ): ResolvedOutputLanguage | undefined {
   const language = normalizeOutputLanguage(configured);
+  if (language === "native") return undefined;
   return language === "auto" ? outputLanguageFromVscodeLocale(vscodeLocale) : language;
 }
 

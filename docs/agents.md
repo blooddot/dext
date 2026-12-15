@@ -37,7 +37,11 @@ The `dext.agentCli` setting controls which built-in Agent profiles are shown in 
 
 ### Interaction language
 
-The `dext.outputLanguage` setting controls the natural language of Dext's replies, progress updates, visible reasoning summaries, and plan bodies. Open VS Code Settings, search `dext.outputLanguage`, and choose `auto`, `zh-CN`, `zh-TW`, `en`, `ja`, or `ko`; the default is `auto`.
+Search VS Code Settings for `dext.outputLanguage` to choose the language of replies, progress updates, visible reasoning summaries, and plan bodies. Workspace settings override user settings. Changes apply on the next turn.
+
+- `native` (default) leaves the response language to the agent. Dext adds no language instructions and leaves the agent's configuration unchanged. Instructions already in the conversation history can still influence replies.
+- `auto` follows the VS Code display language (`vscode.env.language`). The agent chooses the language if Dext does not support that locale.
+- `zh-CN`, `zh-TW`, `en`, `ja`, and `ko` select Simplified Chinese, Traditional Chinese, English, Japanese, and Korean respectively.
 
 `auto` follows the VS Code display language (`vscode.env.language`), not the operating system language. An English VS Code on a Chinese Windows system therefore replies in English. If the display language is not one of the five supported languages, Dext adds no language instruction and leaves the choice to the model, rather than forcing English. The setting has window scope: a workspace value overrides the user value, and a change applies to the next turn without starting a new conversation or reloading the plugin.
 

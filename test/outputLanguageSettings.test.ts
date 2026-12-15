@@ -48,13 +48,13 @@ describe("output language settings", () => {
     store.language = "en";
   });
 
-  it("resolves the missing setting as auto from the display language", () => {
+  it("leaves the agent in control by default on a Chinese display", () => {
     store.language = "zh-cn";
     const { application, setOutputLanguage } = applicationWithStubs();
 
     application.applyOutputLanguageSettings();
 
-    expect(setOutputLanguage).toHaveBeenCalledWith("zh-CN");
+    expect(setOutputLanguage).toHaveBeenCalledWith(undefined);
   });
 
   it("honors an explicit language over the display language", () => {
@@ -66,14 +66,14 @@ describe("output language settings", () => {
     expect(setOutputLanguage).toHaveBeenCalledWith("zh-TW");
   });
 
-  it("treats an invalid configured value as auto", () => {
+  it("leaves the agent in control for an invalid setting", () => {
     store.user.set("dext.outputLanguage", "fr");
     store.language = "zh-cn";
     const { application, setOutputLanguage } = applicationWithStubs();
 
     application.applyOutputLanguageSettings();
 
-    expect(setOutputLanguage).toHaveBeenCalledWith("zh-CN");
+    expect(setOutputLanguage).toHaveBeenCalledWith(undefined);
   });
 
   it("maps auto from English and leaves unsupported display languages uninstructed", () => {
@@ -101,6 +101,10 @@ describe("output language settings", () => {
     store.language = "ja-jp";
     application.applyOutputLanguageSettings();
 
-    expect(setOutputLanguage.mock.calls.map(([language]) => language)).toEqual(["zh-CN", "en", "ja"]);
+    store.user.set("dext.outputLanguage", "native");
+    application.applyOutputLanguageSettings();
+
+    expect(application.outputLanguage()).toBeUndefined();
+    expect(setOutputLanguage.mock.calls.map(([language]) => language)).toEqual(["zh-CN", "en", "ja", undefined]);
   });
 });

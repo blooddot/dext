@@ -10,7 +10,7 @@ import {
 
 describe("output language contract", () => {
   it("exposes the setting values in display order", () => {
-    expect(OUTPUT_LANGUAGES).toEqual(["auto", "zh-CN", "zh-TW", "en", "ja", "ko"]);
+    expect(OUTPUT_LANGUAGES).toEqual(["native", "auto", "zh-CN", "zh-TW", "en", "ja", "ko"]);
   });
 
   it.each(OUTPUT_LANGUAGES)("normalizes the configured value %s", (value) => {
@@ -18,9 +18,9 @@ describe("output language contract", () => {
     expect(normalizeOutputLanguage(` ${value.toLowerCase()} `)).toBe(value);
   });
 
-  it("falls back to auto for missing and unsupported configured values", () => {
+  it("falls back to native for missing and unsupported configured values", () => {
     for (const value of [undefined, null, "", "  ", "fr", "english", 3, {}, []]) {
-      expect(normalizeOutputLanguage(value)).toBe("auto");
+      expect(normalizeOutputLanguage(value)).toBe("native");
     }
   });
 
@@ -63,15 +63,10 @@ describe("output language contract", () => {
     expect(resolveOutputLanguage("auto", "zh-cn")).toBe("zh-CN");
     expect(resolveOutputLanguage("auto", "en-US")).toBe("en");
     expect(resolveOutputLanguage("auto", "fr")).toBeUndefined();
-    // A missing setting is the same as auto, which is how a manifest default
-    // and an old workspace value behave.
-    expect(resolveOutputLanguage(undefined, "ja-JP")).toBe("ja");
   });
 
-  it("treats an invalid configured value as auto", () => {
-    expect(resolveOutputLanguage("fr", "zh-cn")).toBe("zh-CN");
-    expect(resolveOutputLanguage("not-a-language", "en")).toBe("en");
-    expect(resolveOutputLanguage(42, "fr")).toBeUndefined();
+  it.each(["native", undefined, "fr", 42])("leaves the language to the agent for %j even with a supported locale", (value) => {
+    expect(resolveOutputLanguage(value, "zh-cn")).toBeUndefined();
   });
 
   it.each<ResolvedOutputLanguage>(["zh-CN", "zh-TW", "en", "ja", "ko"])(

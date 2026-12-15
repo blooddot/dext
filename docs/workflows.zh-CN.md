@@ -111,7 +111,7 @@ Plan（包括 `plan()`）是统一的规划入口。Plan 回合先调研工作�
 
 Plan 轮次同时返回一段对话回复和一份 Markdown 计划文档，Dext 将它保存为 `.plan.md`。从代码调用 `plan()` 的保存方式相同：`save` 默认为 `true`，结果带有 `planPath`；`save: false` 只返回文本。`location` 只为这一次调用选择 Dext 的 global 存储或项目计划目录，不会改动 `dext.storage.location` 与 `dext.planDirectory`。`global` 存储下 `planPath` 是文件的绝对路径，任何 Node `fs` 调用都能读取；`workspace` 存储下仍是计划历史所保存的工作区相对计划路径。写入失败会让这次调用失败；空计划或工作区不受信任时不会返回 `planPath`，而不是返回一个不存在的路径。默认指令要求按顺序包含 `## Goal`、`## Context`、`## Design`、`## Files`、`## Tasks`、`## Verification`、`## Acceptance`、`## Risks`，以及可选的 `## Out of scope`。`## Context` 之后固定包含 `### Assumptions and open questions` 子节。`## Design` 下可以有 `### Before / After`、`### Execution flow` 和 `### Decisions`；这三个子节是条件式的，没有结构性影响的改动不应画空图。
 
-计划正文采用 `dext.outputLanguage`；`auto` 跟随 VS Code 显示语言，而非操作系统语言。未配置语言时，正文跟随用户使用的语言。章节标题和任务语法保持格式自身的语言，以保证计划仍可解析；代码、命令、路径、标识符、引用原文和响应分隔符不会被翻译。设置入口、工作区覆盖关系和隐藏思考语言的限制见 [Agent 配置](agents.zh-CN.md#交互语言)。
+计划正文遵循 `dext.outputLanguage`。默认的 `native` 由 Agent 决定语言，`auto` 跟随 VS Code 显示语言。章节标题和任务语法保持格式自身的语言，以保证计划仍可解析；代码、命令、路径、标识符、引用原文和响应分隔符不会被翻译。设置入口、工作区覆盖关系和隐藏思考语言的限制见 [Agent 配置](agents.zh-CN.md#交互语言)。
 
 图示就是文档里的普通 `mermaid` 围栏代码块。打开计划后按 `Ctrl+Shift+V`（macOS 为 `Cmd+Shift+V`，或选择 **Open Preview to the Side**），由 VS Code 内置的 Markdown 预览渲染；Dext 不新增渲染器或预览命令。指令要求每张图保持克制——最多 12 个节点、3 个子图，节点标签加引号，不使用 HTML 或自定义样式——并在图后保留一句文字说明，因此原始 Markdown 仍可读，在不支持 Mermaid 的环境里含义也不会丢。
 

@@ -892,8 +892,9 @@
         "dext.outputLanguage": {
           "type": "string",
           "scope": "window",
-          "default": "auto",
+          "default": "native",
           "enum": [
+            "native",
             "auto",
             "zh-CN",
             "zh-TW",
@@ -902,6 +903,7 @@
             "ko"
           ],
           "enumDescriptions": [
+            "Let the agent choose its response language. Dext adds no language instructions.",
             "Follow the VS Code display language: Simplified Chinese, Traditional Chinese, English, Japanese, or Korean. Other display languages leave the choice to the model.",
             "Reply in Simplified Chinese.",
             "Reply in Traditional Chinese.",
@@ -909,7 +911,7 @@
             "Reply in Japanese.",
             "Reply in Korean."
           ],
-          "description": "Language for Dext replies, progress updates, visible reasoning summaries, and plan bodies. Auto follows the VS Code display language, not the operating system language. A workspace value overrides the user value, and changes apply to the next turn. Section headings, task syntax, code, commands, paths, identifiers, quoted text, and delimiters are not translated. The language of hidden model reasoning is controlled by the model and cannot be guaranteed."
+          "description": "Language for Dext replies, progress updates, visible reasoning summaries, and plan bodies. Native leaves the language to the agent. Auto follows the VS Code display language, not the operating system language. A workspace value overrides the user value, and changes apply to the next turn. Dext uses native agent instructions when available. Plan formatting and structured output fields are preserved. The language of hidden model reasoning is controlled by the model and cannot be guaranteed."
         },
         "dext.history.maxTurns": {
           "type": "integer",

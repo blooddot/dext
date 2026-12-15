@@ -1087,7 +1087,7 @@ export class DextApplication {
   applyOutputLanguageSettings(): void {
     const configuration = vscode.workspace.getConfiguration("dext");
     this.resolvedOutputLanguage = resolveOutputLanguage(
-      configuration.get<unknown>("outputLanguage", "auto"),
+      configuration.get<unknown>("outputLanguage", "native"),
       vscode.env.language
     );
     this.runtime.setOutputLanguage(this.resolvedOutputLanguage);
