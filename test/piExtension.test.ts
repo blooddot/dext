@@ -131,16 +131,24 @@ describe("shipped Pi extension", () => {
     const schema = { type: "object", properties: { value: { type: "string" } }, required: ["value"] };
     const bridge = new PiBridge({ permission: "read-only", tools: ["read", "dext_submit_result"], mcpServers: [], resultSchema: schema }, async () => ({ status: "accepted" }));
     bridges.push(bridge); process.env.DEXT_PI_BRIDGE = bridge.endpoint; process.env.DEXT_PI_BRIDGE_TOKEN = bridge.token;
+    let toolVisible = true;
+    let start: ((event: { systemPrompt: string }) => { systemPrompt: string }) | undefined;
     const tools = new Map<string, Tool>(); let settle: ((event: SettleEvent) => Boundary | undefined) | undefined;
     const module = await import(pathToFileURL(resolve("media/pi-extension.mjs")).href) as { default(api: object): Promise<void> };
     await module.default({ registerTool: (tool: Tool) => tools.set(tool.name, tool),
       on: (event: string, listener: (payload: unknown) => unknown) => {
+        if (event === "before_agent_start") start = listener as typeof start;
         if (event === "agent_before_settle") settle = listener as (event: SettleEvent) => Boundary | undefined;
         else if (event === "session_shutdown") shutdowns.push(() => { listener({}); });
       },
-      getActiveTools: () => [...tools.keys()], setActiveTools: () => {}, registerMcpServer: () => {} });
+      getActiveTools: () => toolVisible ? [...tools.keys()] : [], setActiveTools: () => {}, registerMcpServer: () => {} });
     await bridge.ready();
     const ready = { outcome: "completed", context: { canContinue: true } };
+    expect(start!({ systemPrompt: "User rules" }).systemPrompt).toBe("User rules\n\nSubmit the result through dext_submit_result.");
+    toolVisible = false;
+    expect(start!({ systemPrompt: "User rules" }).systemPrompt).toBe("User rules\n\nReturn only the JSON result matching this schema:\n" + JSON.stringify(schema));
+    expect(settle!(ready)).toBeUndefined();
+    toolVisible = true;
     expect(settle!(ready)).toMatchObject({ continue: true, entries: [{ type: "custom_message", display: false }] });
     expect(settle!(ready)).toBeUndefined();
     bridge.beginTurn(); await tick();

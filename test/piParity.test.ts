@@ -76,6 +76,8 @@ describe("Pi structured result parity", { timeout: 30000 }, () => {
       expect(JSON.parse(await runner.run(request) as string)).toEqual({ kind: "ask", text: "REAL_PI_RESULT" });
       const structuredMessages = requests.at(-1)?.messages as { role: string; content: unknown }[];
       if (realVersion === "1.5.2") {
+        expect(JSON.stringify(structuredMessages)).toContain("Submit the result through dext_submit_result.");
+        expect(JSON.stringify(structuredMessages)).not.toContain("Return only the JSON result matching this schema");
         expect(JSON.stringify(structuredMessages.filter((message) => message.role === "system"))).toContain("Read the labeled Dext JSON payload");
         expect(JSON.stringify(structuredMessages.filter((message) => message.role === "user"))).not.toContain("Read the labeled Dext JSON payload");
       }

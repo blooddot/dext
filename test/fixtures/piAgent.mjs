@@ -50,7 +50,7 @@ function example(schema, root = schema) {
   return "fixture answer";
 }
 async function receive(request) {
-  log({ command: request.type, ...(request.type === "prompt" ? { message: request.message, model, thinkingLevel } : {}) });
+  log({ command: request.type, ...(request.type === "prompt" ? { message: request.message, model, thinkingLevel, resultSchema: config?.resultSchema } : {}) });
   const reply = (data) => send({ type: "response", command: request.type, id: request.id, success: true, data });
   if (request.type === "echo") {
     if (args.includes("--flood-stderr")) process.stderr.write("x".repeat(2 * 1024 * 1024));

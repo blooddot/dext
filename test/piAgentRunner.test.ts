@@ -163,6 +163,7 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     }
     const prompts = log.filter((entry) => entry.command === "prompt").map((entry) => String(entry.message));
     expect(prompts).toHaveLength(2);
+    expect(prompts.join("\n")).not.toContain(JSON.stringify(request.contract.outputJsonSchema));
     expect(prompts[0]).toContain("First call rule");
     expect(prompts[1]).toContain("Second call rule");
     expect(prompts[1]).not.toContain("First call rule");

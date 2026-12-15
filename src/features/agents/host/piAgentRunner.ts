@@ -375,8 +375,7 @@ export class PiAgentRunner implements AgentRunner {
     const write = request.allowWorkspaceWrite === true;
     const patch = request.includePatch === false ? "Do not include a patch; report conclusions in text only." : write ? "Include an auditable patch when possible." : "Return a complete applicable patch for requested edits without editing files.";
     const label = request.structuredApi ? "Dext JSON payload" : "Dext payload";
-    const schemaLabel = request.structuredApi ? "Result schema" : "If the result tool is unavailable, return only JSON matching this schema";
-    const data = `Submit the final result through dext_submit_result. Fix validation errors in this same turn.\n${write ? "Execute the requested task with the granted write scope." : "This is a read-only API call."} ${patch}\n${label}:\n${agentPayload(request)}\n${schemaLabel}: ${JSON.stringify(request.contract.outputJsonSchema)}`;
+    const data = `${write ? "Execute the requested task with the granted write scope." : "This is a read-only API call."} ${patch}\n${label}:\n${agentPayload(request)}`;
     return this.runConversation({ ...request, input: data, metadata, mode: "ask", allowWorkspaceWrite: write,
       ...(request.structuredApi ? { structuredInstruction: structuredApiInstructions("result-tool") } : {}) });
   }

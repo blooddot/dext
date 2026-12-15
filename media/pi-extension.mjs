@@ -97,9 +97,16 @@ export default async function dextPiExtension(pi) {
     parameters: config.resultSchema, constrainedSampling: { type: "json_schema", strict: "prefer" },
     async execute(_id, args, signal) { const reply = await call("submit_result", { args }, signal); if (reply.status === "accepted") submitted = true;
       const value = result(reply); return reply.status === "accepted" ? { ...value, terminate: true } : value; } });
+  const resultToolActive = () => pi.getActiveTools().includes("dext_submit_result");
+  if (config.resultSchema) pi.on("before_agent_start", (event) => {
+    if (!active) return undefined;
+    const delivery = resultToolActive() ? "Submit the result through dext_submit_result."
+      : "Return only the JSON result matching this schema:\n" + JSON.stringify(config.resultSchema);
+    return { systemPrompt: event.systemPrompt + "\n\n" + delivery };
+  });
   // Pi has no native output schema, so a turn that never submits is nudged once before it settles into prose.
   pi.on("agent_before_settle", (event) => {
-    if (!active || !config.resultSchema || submitted || nudged || event.outcome !== "completed" || !event.context.canContinue) return undefined;
+    if (!active || !config.resultSchema || submitted || nudged || event.outcome !== "completed" || !event.context.canContinue || !resultToolActive()) return undefined;
     nudged = true;
     return { continue: true, entries: [{ type: "custom_message", customType: "dext_result_reminder", display: false, content: "This Dext turn is not complete: call dext_submit_result with the whole result object. Plain text is not a result." }] };
   });

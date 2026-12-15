@@ -132,6 +132,8 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
     await writeFile(join(h.root, "templates", "review.md"), '---\ndext-template:\n  format: markdown\n  title:\n    type: string\n    description: Heading\n---\n# {{title}}\n\nHost body\n');
     const result = await h.call("template", { input: "review", source: "templates/review.md", cli: "pi" });
     expect(result.result).toMatchObject({ kind: "template", text: "# fixture answer\n\nHost body\n" });
-    expect(String((await h.log()).find((record) => record.command === "prompt")?.message)).toContain("title");
+    const prompt = (await h.log()).find((record) => record.command === "prompt");
+    expect(prompt?.resultSchema).toMatchObject({ properties: { title: { type: "string", description: "Heading" } } });
+    expect(String(prompt?.message)).not.toContain(JSON.stringify(prompt?.resultSchema));
   });
 });
