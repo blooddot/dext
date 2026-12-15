@@ -39,12 +39,23 @@ let generation = 0;
 /** Directories `dext/api/<id>` resolves against, in search order. */
 let apiRoots = [];
 
+function canonicalDirectory(directory) {
+  const resolved = path.resolve(directory);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function initialize(data) {
-  workspaceRoot = typeof data?.workspaceRoot === "string" ? path.resolve(data.workspaceRoot) : "";
+  // Resolved module URLs use real paths, so roots keep the same spelling to
+  // match them under symlinked directories such as macOS /var.
+  workspaceRoot = typeof data?.workspaceRoot === "string" ? canonicalDirectory(data.workspaceRoot) : "";
   generation = typeof data?.generation === "number" ? data.generation : 0;
   const configured = Array.isArray(data?.apiRoots) ? data.apiRoots.filter((root) => typeof root === "string") : [];
   apiRoots = configured.length
-    ? configured.map((root) => path.resolve(root))
+    ? configured.map(canonicalDirectory)
     : workspaceRoot ? [path.join(workspaceRoot, ".dext", "api")] : [];
 }
 

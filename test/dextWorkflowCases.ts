@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -302,11 +302,14 @@ export function workflowCases(runnerDirectory: string): void {
       await expect(kernel.runSource('import { fix } from "dext/api/fix"; fix().then(() => {});')).rejects.toThrow("immediate");
     });
 
-    it("keeps external configured API modules fresh across consecutive runs", { timeout: 30000 }, async () => {
+    it("keeps external configured API modules fresh across consecutive runs through a symlinked root", { timeout: 30000 }, async () => {
       const { kernel } = await setup("");
-      const external = await mkdtemp(join(tmpdir(), "dext-shared-api-"));
-      roots.push(external);
-      await writeFile(join(external, "fix.ts"), `
+      const directory = await mkdtemp(join(tmpdir(), "dext-shared-api-"));
+      const aliasParent = await mkdtemp(join(tmpdir(), "dext-shared-api-link-"));
+      roots.push(directory, aliasParent);
+      const external = join(aliasParent, "api");
+      await symlink(directory, external, process.platform === "win32" ? "junction" : "dir");
+      await writeFile(join(directory, "fix.ts"), `
         import { ask } from "dext";
         import { setTimeout as delay } from "node:timers/promises";
         let count = 0;
