@@ -467,6 +467,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(mode === "plan" && session.turns.some((turn) => turn.mode === "plan") ? { planRuleDelivered: true } : {}),
         signal: controller.signal,
         ui: this.uiInteraction(sessionId, turnId, events),
+        ...(mode === "ask" && !session.resource ? { interactiveAsk: true } : {}),
         requestAgentInput: (request: AgentInputRequest, signal: AbortSignal) =>
           this.requestAgentInput(sessionId, turnId, request, signal),
         ...(mode === "plan" && executionPlanPath ? { planPath: executionPlanPath } : {}),

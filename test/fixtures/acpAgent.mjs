@@ -117,10 +117,14 @@ lines.on("line", async (line) => {
       update(p.sessionId, { sessionUpdate: "agent_message_chunk", messageId: "progress", content: { type: "text", text: "Inspecting" } });
       update(p.sessionId, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Inspect workspace", kind: "read", status: "in_progress" });
       let answer = text;
-      if (text === "permission") {
+      if (text === "shell-permission") {
+        update(p.sessionId, { sessionUpdate: "tool_call", toolCallId: "shell-1", title: "pwsh", kind: "other", status: "in_progress",
+          rawInput: { command: "git status", sandbox_permissions: "danger-full-access", justification: "Read external metadata" } });
+      }
+      if (text === "permission" || text === "shell-permission") {
         const id = randomUUID();
         const response = new Promise((resolve) => pending.set(id, resolve));
-        send({ id, method: "session/request_permission", params: { sessionId: p.sessionId, toolCall: { toolCallId: "tool-1" }, options: [
+        send({ id, method: "session/request_permission", params: { sessionId: p.sessionId, toolCall: { toolCallId: text === "permission" ? "tool-1" : "shell-1" }, options: [
           { optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }
         ] } });
         answer = JSON.stringify(await response);

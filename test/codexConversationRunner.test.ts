@@ -49,6 +49,63 @@ describe("Codex interactive conversations over stdio", () => {
     expect(record).toHaveBeenCalledWith("codex", "thread-1", "turn-1");
   });
 
+  it.each([
+    ["command", "full-access", "accept"],
+    ["fileChange", "full-access", "accept"],
+    ["stale", "full-access", "decline"],
+    ["command", "workspace-write", "decline"],
+    ["fileChange", "workspace-write", "decline"]
+  ] as const)("answers %s for %s with %s and prompts only for Workspace write", async (kind, permission, decision) => {
+    const form = vi.fn(async () => ({ kind: "ui" as const, type: "form" as const, status: "cancelled" as const, answers: {} }));
+    const { run } = setup(`approval-${kind}`, { permission, workspaceTrusted: true, metadata: { ui: { form } } });
+    const reply = await run();
+    const manual = permission === "workspace-write";
+    expect(JSON.parse(reply.slice("Received: ".length))).toEqual({
+      sandbox: manual ? "workspace-write" : "danger-full-access", policy: manual ? "on-request" : "never",
+      reviewer: manual ? "user" : undefined, result: { decision }
+    });
+    expect(form).toHaveBeenCalledTimes(manual ? 1 : 0);
+    if (manual) expect(form).toHaveBeenCalledWith(expect.objectContaining({
+      presentation: "inline", description: expect.stringContaining(kind === "fileChange" ? "../shared/config.ts" : "git status")
+    }), expect.any(AbortSignal));
+  });
+  it.each([
+    ["command", true, "submitted", "accept", true],
+    ["command", true, "cancelled", "decline", true],
+    ["command", false, "submitted", "decline", false],
+    ["stale", true, "submitted", "decline", false],
+    ["fileChange", true, "submitted", "decline", false],
+    ["session", true, "submitted", "decline", false],
+    ["permissions", true, "submitted", undefined, false]
+  ] as const)("Ask approval %s with trust %s and response %s returns %s", async (kind, trusted, status, decision, show) => {
+    const form = vi.fn(async () => ({ kind: "ui" as const, type: "form" as const, status, answers: {} }));
+    const { run } = setup(`approval-${kind}`, { mode: "ask", allowWorkspaceWrite: false, workspaceTrusted: trusted,
+      metadata: { interactiveAsk: true, ui: { form } } });
+    const reply = await run();
+    expect(JSON.parse(reply.slice("Received: ".length))).toEqual({
+      sandbox: "read-only", policy: trusted ? "on-request" : "never", reviewer: trusted ? "user" : undefined,
+      result: decision ? { decision } : { permissions: {}, scope: "turn" }
+    });
+    expect(form).toHaveBeenCalledTimes(show ? 1 : 0);
+    if (show) expect(form).toHaveBeenCalledWith(expect.objectContaining({
+      presentation: "inline", description: expect.stringContaining("git status"), submit_label: "Allow once", cancel_label: "Deny"
+    }), expect.any(AbortSignal));
+  });
+  it("closes a withdrawn command card without returning a late approval", async () => {
+    let pending: AbortSignal | undefined;
+    const { run } = setup("approval-withdraw", { mode: "ask", allowWorkspaceWrite: false, workspaceTrusted: true,
+      metadata: { interactiveAsk: true, ui: { form: (_form, signal) => {
+        pending = signal;
+        return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("Closed"))));
+      } } } });
+    expect(await run()).toBe("Received: withdrawn");
+    expect(pending?.aborted).toBe(true);
+  });
+  it("stops before dispatch when Codex selects automatic review for interactive Ask", async () => {
+    const { run } = setup("auto-review", { mode: "ask", allowWorkspaceWrite: false, workspaceTrusted: true,
+      metadata: { interactiveAsk: true, ui: { form: vi.fn() } } });
+    await expect(run()).rejects.toThrow("Codex did not apply the requested read-only sandbox and manual review for Ask.");
+  });
   it("returns a choice to the native request and completes the same turn", async () => {
     const { run, events, onThread } = setup();
     expect(await run()).toBe("Received: No");

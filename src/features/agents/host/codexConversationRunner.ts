@@ -5,6 +5,7 @@ import type { AgentInputAnswers, AgentInputRequest } from "../../../shared/contr
 import { agentTimeout } from "../domain/agentTimeout.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { CodexConversationConnection, type CodexRpcMessage } from "./codexConversationConnection.js";
+import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { codexConversationEvent, codexInputQuestions, object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
@@ -51,6 +52,10 @@ export async function runCodexConversation(request: AgentConversationRequest, op
   let finalText = "";
   let lastMessage = "";
   const inputs = new Map<string, { controller: AbortController; request: AgentInputRequest }>();
+  const approvals = new Map<string, AbortController>();
+  const approval = toolApproval(request);
+  const manualReview = approval === "manual";
+  const fileChanges = new Map<string, unknown[]>();
   const seenAsync = new Set<string>();
   const asyncItems = new Set<string>();
   let resolveTurn!: (text: string) => void;
@@ -63,6 +68,8 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     request.onEvent?.({ phase: "input", text: "", userInput: { ...input, status, ...(visibleAnswers ? { answers: visibleAnswers } : {}) } });
   };
   const clearInputs = (): void => {
+    for (const pending of approvals.values()) pending.abort();
+    approvals.clear();
     for (const input of inputs.values()) {
       input.controller.abort(); emitInput(input.request, "dismissed");
     }
@@ -96,6 +103,38 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       if (input.blocking) timeout.toolFinished(`input:${key}`);
     }
   };
+  const approveItem = async (id: string | number, params: Record<string, unknown>, file: boolean): Promise<void> => {
+    const key = JSON.stringify(id);
+    if (approvals.has(key)) return;
+    const decisions = params.availableDecisions;
+    const command = stringValue(params.command);
+    const network = object(params.networkApprovalContext);
+    const changes = fileChanges.get(stringValue(params.itemId));
+    const valid = file
+      ? request.allowWorkspaceWrite && !!stringValue(params.itemId) && params.grantRoot == null && (approval === "automatic" || !!changes?.length)
+      : (params.kind == null || params.kind === "command") && !!(command.trim() || stringValue(network.host).trim());
+    if (approval === "deny" || !valid || !turnId || params.turnId !== turnId || params.threadId !== threadId
+      || (decisions != null && (!Array.isArray(decisions) || !decisions.includes("accept")))) {
+      connection.respond(id, { decision: "decline" });
+      return;
+    }
+    const pending = new AbortController();
+    approvals.set(key, pending);
+    timeout.toolStarted(`approval:${key}`);
+    try {
+      const allowed = file ? await approveToolCall(request, "Codex · Approve file changes", {
+        Changes: changes, Reason: params.reason
+      }, pending.signal) : await approveToolCall(request, "Codex · Approve command", {
+        Command: command, Directory: params.cwd ?? request.cwd, Reason: params.reason,
+        Network: params.networkApprovalContext, "Additional permissions": params.additionalPermissions,
+        Environment: params.environmentId
+      }, pending.signal);
+      if (!finished && !pending.signal.aborted) connection.respond(id, { decision: allowed ? "accept" : "decline" });
+    } finally {
+      approvals.delete(key);
+      timeout.toolFinished(`approval:${key}`);
+    }
+  };
   const message = ({ id, method, params }: CodexRpcMessage): void => {
     if (finished) {
       // A frame that would have been recorded had the turn still been running.
@@ -107,7 +146,14 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     }
     timeout.activity();
     if (id !== undefined) {
-      if ((method === "item/tool/requestUserInput" || method === "tool/requestUserInput") && params.threadId === threadId) {
+      if (method === "item/commandExecution/requestApproval") {
+        void approveItem(id, params, false);
+      } else if (method === "item/fileChange/requestApproval") {
+        void approveItem(id, params, true);
+      } else if (method === "item/permissions/requestApproval") {
+        // This protocol grants access for a whole turn or session, never one call.
+        connection.respond(id, { permissions: {}, scope: "turn" });
+      } else if ((method === "item/tool/requestUserInput" || method === "tool/requestUserInput") && params.threadId === threadId) {
         void ask(JSON.stringify(id), { id: randomUUID(), questions: codexInputQuestions(params.questions),
           blocking: params.isBlocking !== false }, id);
       } else connection.reject(id);
@@ -115,6 +161,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     }
     if (params.threadId !== threadId || !threadId) return;
     if (method === "serverRequest/resolved") {
+      approvals.get(JSON.stringify(params.requestId))?.abort();
       const input = inputs.get(JSON.stringify(params.requestId));
       if (input) { inputs.delete(JSON.stringify(params.requestId)); input.controller.abort(); emitInput(input.request, "dismissed"); }
       return;
@@ -129,6 +176,12 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     }
     if (method === "error" && params.willRetry !== true) { fail(new Error(codexErrorMessage(params.error, "Codex turn failed."))); return; }
     const item = object(params.item);
+    if (manualReview && request.allowWorkspaceWrite && item.type === "fileChange" && typeof item.id === "string") {
+      if (method === "item/started" && Array.isArray(item.changes)
+        && item.changes.every(change => stringValue(object(change).path).trim() && typeof object(change).diff === "string")) {
+        fileChanges.set(item.id, item.changes);
+      } else if (method === "item/completed") fileChanges.delete(item.id);
+    }
     if (item.type === "agentMessage" && item.delivery === "async") asyncItems.add(String(item.id));
     if (method === "item/agentMessage/delta" && asyncItems.has(String(params.itemId))) return;
     if (method === "item/completed" && item.type === "agentMessage") {
@@ -163,7 +216,8 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     if (controller.signal.aborted) throw controller.signal.reason;
     await connection.start(options.command, codexAppServerArguments(request.cliArguments ?? [], request.mcpServers ?? []), request.cwd, options.env);
     const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
-    const config = { cwd: request.cwd, approvalPolicy: "never",
+    const config = { cwd: request.cwd, approvalPolicy: manualReview ? "on-request" : "never",
+      ...(manualReview ? { approvalsReviewer: "user" } : {}),
       sandbox: permission === "full-access" ? "danger-full-access" : permission,
       ...(request.model ? { model: request.model } : {}),
       ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
@@ -194,6 +248,11 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     });
     threadId = stringValue(object(thread.thread).id);
     if (!threadId) throw new Error("Codex did not return a conversation ID.");
+    const expectedSandbox = request.allowWorkspaceWrite ? "workspaceWrite" : "readOnly";
+    if (manualReview && ((thread.approvalsReviewer != null && thread.approvalsReviewer !== "user")
+      || (thread.sandbox != null && object(thread.sandbox).type !== expectedSandbox))) {
+      throw new Error(`Codex did not apply the requested ${permission} sandbox and manual review for ${request.allowWorkspaceWrite ? "Workspace write" : "Ask"}.`);
+    }
     if (delivery.baseline) options.onThread(threadId, delivery.baseline);
     else options.onThread(threadId);
     const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;

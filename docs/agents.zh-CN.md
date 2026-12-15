@@ -8,6 +8,12 @@
 
 Codex 对话通过 CLI 的 App Server 将原生提问显示为 Process 上方的卡片。选择选项或输入自己的答案后点击提交；异步提问允许 Agent 在等待回答时继续工作。任务完成或中断会关闭未回答的卡片，历史记录保留只读问答。已有的纯文本问题不能补接成交互。对话沿用普通 Codex 登录与配置，独立于 Dext 的补全账号。交互对话支持 `dext.agentCliArgs` 中的 `--config`、`--enable` 和 `--disable` 参数，其他 CLI 参数会给出明确的配置错误；类型化 API 调用仍使用 `codex exec`。
 
+受信任工作区中的权限按当前轮次生效。
+
+- **Full access** 让可写轮次使用后端的最高权限。Dext 跳过工具权限审批，仍会显示 Agent 提问、计划确认和业务表单。命令可以修改工作区外的文件。
+- **Workspace write** 允许工作区内写入。后端请求额外权限时，Dext 对支持的单次请求显示审批卡片。Pi 不支持这个档位。
+- **Ask** 默认只读，切换到 Ask 后不会继承 **Full access**。Codex 使用 `read-only` 和 `on-request`，由用户审批。Codex 和 DeepSeek Harness 请求命令提权、Claude Code 请求支持的终端或读取工具权限时，对话显示调用详情。**Allow once** 仅批准这次调用，命令可能修改文件。**Deny** 拒绝请求。Dext 不通过此卡片批准直接文件编辑、整轮或会话授权。预览、资源草稿和工作树修复不启用这类审批。
+
 Claude 对话改用 CLI 的双向控制协议，它原本要问自己终端的问题与权限提示都会转成 Dext 卡片。详见 [Claude Code](#claude-code)。
 
 [通用配置](#通用配置) · [Claude Code](#claude-code) · [DeepSeek Harness](#deepseek-harness) · [Pi](#pi)
@@ -66,9 +72,9 @@ Claude 对话使用 CLI 的双向控制协议：`--input-format stream-json` 打
 
 ### 提问与权限
 
-`AskUserQuestion` 显示为与 Codex、Harness 相同的 Dext 卡片（位于 Process 上方），所选选项会返回给工具。Claude 以工具调用形式提问且不带题目 id，因此由 Dext 生成稳定 id；多选回答以逗号分隔返回，自定义输入以自由文本返回。其他需要决定的工具 —— 执行命令、写入文件、交接计划 —— 显示一张 Dext 确认卡片，标明工具名以及它涉及的命令或路径，关闭即拒绝该调用。CLI 主动撤回的请求会关闭对应卡片；MCP elicitation 也走同一张提问卡片。
+`AskUserQuestion` 显示为与 Codex、Harness 相同的 Dext 卡片（位于 Process 上方），所选选项会返回给工具。Claude 以工具调用形式提问且不带题目 id，因此由 Dext 生成稳定 id；多选回答以逗号分隔返回，自定义输入以自由文本返回。Workspace write 下需要额外权限的工具会显示确认卡片。Full access 下仍由用户决定是否接受计划。CLI 主动撤回的请求会关闭对应卡片；MCP elicitation 也走同一张提问卡片。
 
-只读的 Ask 与 Plan 轮次使用 Claude 的 `plan` 模式，Agent 轮次使用 `acceptEdits`，Full access 使用 `bypassPermissions`。`plan` 直接拒绝写入，`bypassPermissions` 不再询问，因此这两种档位下多数调用不会有卡片。对话用 `--resume` 恢复 provider 会话，分叉用 `--fork-session` 从源会话开始。没有 Dext 界面时，runner 保留 CLI 自身的 print 模式行为，而不是把每个调用都拒绝掉。
+Ask 使用 Claude 的 `plan` 模式，Workspace write 使用 `acceptEdits`，Full access 使用 `bypassPermissions`。`plan` 会引导 Claude 先调查和规划。Shell 命令仍可能修改文件，具体取决于 Claude 自身的权限规则。对话用 `--resume` 恢复 provider 会话，分叉用 `--fork-session` 从源会话开始。按轮次分叉时，Claude 使用 `--resume-session-at`，Codex 使用 `lastTurnId`。旧记录缺少定位信息时使用选中的可见历史。没有 Dext 界面时，runner 保留 CLI 自身的 print 模式行为，而不是把每个调用都拒绝掉。
 
 ## DeepSeek Harness
 
@@ -96,7 +102,7 @@ ACP 的 `PromptRequest` 没有输出 schema 字段，因此 Harness 的类型化
 
 每个活动对话使用独立 ACP 进程并复用会话，原生会话 ID 连同工作区、权限和启动配置绑定保存在通用历史字段中。关闭后释放进程，持久化会话可恢复。切换权限或分叉时创建新会话并注入 Dext 已记录的上下文；ACP 不提供原生分叉，内部工具状态不会复制。恢复失败会明确报错。
 
-Ask、预览调用和计划生成使用只读权限；Agent 和明确的计划执行使用所选写入范围。Dext 最后应用的配置将全部权限预设固定在该范围内，用户保存的默认预设不会放宽范围。受限模式拒绝升级请求，因为 ACP 未提供可验证的升级范围；完全访问模式下已知工具的请求使用 Dext 确认。[Windows ACL 约束是部分约束](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox-local/README.md)，存在 Everyone 可写对象、硬链接等边界，不能视为严格隔离。工作区写入模式还允许 Harness 使用平台临时目录。
+Ask、预览调用和计划生成使用只读权限；Agent 和明确的计划执行使用所选写入范围。Dext 最后应用的配置将全部权限预设固定在该范围内，用户保存的默认预设不会放宽范围。Full access 使用 `danger-full-access` 和 `never`。交互式 Ask 和 Workspace write 会将 ACP 请求与当前工具调用匹配。只有能核实命令、原因和请求范围的 `bash` 或 `pwsh` 调用才显示单次审批。其他受限轮次拒绝提权。[Windows ACL 约束是部分约束](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox-local/README.md)，存在 Everyone 可写对象、硬链接等边界，不能视为严格隔离。工作区写入模式还允许 Harness 使用平台临时目录。
 
 ### 提问
 

@@ -12,6 +12,18 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it.each(["ask", "agent"] as const)("marks only composer Ask as interactive when starting %s", async mode => {
+    const seen: Readonly<ExecutionMetadata>[] = [];
+    const h = createConversationHarness({ executeConversation: async (_mode, _source, metadata) => {
+      seen.push(metadata);
+      return { kind: "workflow", executions: [] };
+    } });
+    await h.seed([conversation("chat")]);
+    await h.coordinator.execute(h.controller.session("chat")!, mode, "inspect");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.interactiveAsk).toBe(mode === "ask" ? true : undefined);
+  });
+
   it("runs one turn per conversation while another conversation runs concurrently", async () => {
     const execution = deferred();
     const h = createConversationHarness({ executeConversation: execution.executeConversation });

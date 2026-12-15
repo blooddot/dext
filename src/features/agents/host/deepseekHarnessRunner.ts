@@ -1,4 +1,5 @@
-import { uiCallForm } from "../../../shared/contracts/uiForm.js";
+import { z } from "zod";
+import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { randomUUID } from "node:crypto";
 import type { CreateElicitationRequest, CreateElicitationResponse, SessionConfigOption, SessionNotification, RequestPermissionRequest, RequestPermissionResponse, ToolCallUpdate } from "@agentclientprotocol/sdk";
 import type { AgentMcpServer, AgentModelOption, AgentPermission, AgentProfile } from "../contracts/agent.js";
@@ -31,6 +32,11 @@ export function acpMcpServers(servers: readonly AgentMcpServer[] | undefined): A
 }
 
 interface TurnRequest extends AgentConversationRequest { contract?: AxMethodContract; structuredInstruction?: string }
+const shellEscalation = z.looseObject({
+  command: z.string().refine(text => !!text.trim()),
+  sandbox_permissions: z.enum(["workspace-write", "danger-full-access"]),
+  justification: z.string().trim().min(1)
+});
 type Request = TurnRequest;
 interface Session {
   id: string; binding: string; mcpKey: string; transport: DeepSeekHarnessTransport;
@@ -131,7 +137,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     // as a launcher layer before Dext's policy overlay.
     const presetLayer = request.agentPreset
       ? harnessPresetLayer(harnessInstallation(request.profile.command, request.cwd), request.agentPreset) : undefined;
-    const policy = await createHarnessPolicy(permission, request.cwd, settings, presetPatch);
+    const policy = await createHarnessPolicy(permission, request.cwd, settings, presetPatch, toolApproval(request) === "manual");
     let session: Session | undefined;
     let transport: DeepSeekHarnessTransport | undefined;
     const onAbort = (): void => { void transport?.close(); };
@@ -251,13 +257,21 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     };
     if (event.sessionId !== session.id || !request || request.signal?.aborted) return { outcome: { outcome: "cancelled" } };
     const tool = session.tools.get(event.toolCall.toolCallId);
-    // The wire does not identify escalation scope. Ordinary confined operations
-    // need no escalation; unknown scope must never expand a restricted boundary.
-    if (permission !== "full-access" || !tool?.title || !request.metadata.ui) return reject();
-    const answer = await request.metadata.ui.form(uiCallForm("confirm", { message: tool.title, confirm_label: "Allow once", cancel_label: "Reject" }), request.signal);
-    if (request.signal?.aborted) return { outcome: { outcome: "cancelled" } };
     const allow = event.options.find((item) => item.kind === "allow_once");
-    return answer.status === "submitted" && allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : reject();
+    if (!allow || !tool?.title || tool.status !== "in_progress") return reject();
+    const policy = toolApproval(request);
+    if (policy === "automatic" && permission === "full-access") return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    if (policy !== "manual") return reject();
+    // ACP sends just a call id. Match it to a known shell and explicit scope.
+    const input = shellEscalation.safeParse(tool.rawInput);
+    if (!["bash", "pwsh"].includes(tool.title) || !input.success) return reject();
+    const { command, sandbox_permissions: scope, justification, ...options } = input.data;
+    const approved = await approveToolCall(request, "DeepSeek Harness · Approve command", {
+      Command: command, "Requested access": scope, Reason: justification, Directory: request.cwd,
+      Shell: tool.title, Options: Object.keys(options).length ? options : undefined
+    }, request.signal);
+    if (request.signal?.aborted || session.request !== request || session.tools.get(tool.toolCallId) !== tool) return { outcome: { outcome: "cancelled" } };
+    return approved ? { outcome: { outcome: "selected", optionId: allow.optionId } } : reject();
   }
 
   /**
@@ -464,7 +478,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     try {
       const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
       const settings = await this.launchSettings();
-      const binding = await harnessBinding(request.cwd, permission, request.profile.command, request.cliArguments ?? [], settings, request.agentPreset);
+      const binding = await harnessBinding(request.cwd, permission, request.profile.command, request.cliArguments ?? [], settings, request.agentPreset, toolApproval(request) === "manual");
       const mcpKey = JSON.stringify(request.mcpServers ?? []);
       session = this.sessions.get(key);
       if (session && (session.binding !== binding || session.mcpKey !== mcpKey || !session.transport.alive)) {

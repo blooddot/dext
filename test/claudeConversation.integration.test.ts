@@ -42,7 +42,7 @@ describe.skipIf(!process.env.DEXT_TEST_CLAUDE)("Claude questions and permissions
     const form = vi.fn(async (): Promise<UiFormResult> => ({ kind: "ui", type: "form", status: "submitted", answers: {} }));
     const request: AgentConversationRequest = {
       profile: { id: "claude", provider: "claude", label: "Claude", command, models: [] },
-      mode: "agent", cwd: directory, allowWorkspaceWrite: true,
+      mode: "agent", cwd: directory, allowWorkspaceWrite: true, workspaceTrusted: true,
       input: "Create a file named approval.txt containing the word hi, using the Write tool.",
       metadata: { agentSessionId: "integration-write", ui: { form } }
     };

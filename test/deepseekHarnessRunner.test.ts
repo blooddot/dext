@@ -230,15 +230,27 @@ describe("Harness runner", { timeout: 15000 }, () => {
     await expect(runner().runConversation({ ...request(), model: "missing" })).rejects.toThrow("unavailable");
     await expect(runner().runConversation({ ...request(), reasoningEffort: "invalid" })).rejects.toThrow("reasoning");
   });
+  it.each([["shell-permission", "submitted", "allow"], ["shell-permission", "cancelled", "reject"], ["permission", "submitted", "reject"]] as const)(
+    "Ask %s with %s returns %s only for a known command and scope", async (input, status, decision) => {
+      const form = vi.fn(async () => ({ kind: "ui" as const, type: "form" as const, status, answers: {} }));
+      const text = await runner().runConversation({ ...request(input), workspaceTrusted: true, metadata: { interactiveAsk: true, ui: { form } } });
+      expect(text).toContain(`"optionId":"${decision}"`);
+      if (input === "permission") expect(form).not.toHaveBeenCalled();
+      else expect(form).toHaveBeenCalledWith(expect.objectContaining({
+        presentation: "inline", description: expect.stringMatching(/git status[\s\S]*danger-full-access/)
+      }), expect.any(AbortSignal));
+    });
   it("rejects escalation in a restricted scope without prompting", async () => {
     expect(await runner().runConversation(request("permission"))).toContain('"optionId":"reject"');
   });
-  it("uses the existing UI for known full-access permission requests", async () => {
-    const confirm = vi.fn(async () => ({ kind: "ui" as const, type: "form" as const, status: "submitted" as const, answers: {} }));
-    const req = request("permission");
-    const text = await runner().runConversation({ ...req, allowWorkspaceWrite: true, permission: "full-access", metadata: { ...req.metadata, ui: { form: confirm } } });
-    expect(text).toContain('"optionId":"allow"'); expect(confirm).toHaveBeenCalledOnce();
-  });
+  it.each([["full-access", "allow", 0], ["workspace-write", "reject", 1]] as const)(
+    "answers an ACP permission for %s with %s after %i forms", async (permission, decision, count) => {
+      const form = vi.fn(async () => ({ kind: "ui" as const, type: "form" as const, status: "cancelled" as const, answers: {} }));
+      const text = await runner().runConversation({ ...request("shell-permission"), mode: "agent", workspaceTrusted: true,
+        allowWorkspaceWrite: true, permission, metadata: { ui: { form } } });
+      expect(text).toContain(`"optionId":"${decision}"`);
+      expect(form).toHaveBeenCalledTimes(count);
+    });
   it("renders an ACP elicitation in Dext's own card and answers it in the schema's values", async () => {
     const asked: AgentInputRequest[] = [];
     const requestAgentInput = vi.fn(async (input: AgentInputRequest) => {
@@ -246,7 +258,8 @@ describe("Harness runner", { timeout: 15000 }, () => {
       return Object.fromEntries(input.questions.map((question) => [question.id, { answers: [question.options.at(-1)?.label ?? "typed"] }]));
     });
     const req = request("elicitation");
-    const text = await runner().runConversation({ ...req, onEvent: () => {}, metadata: { ...req.metadata, requestAgentInput } });
+    const text = await runner().runConversation({ ...req, mode: "agent", workspaceTrusted: true, allowWorkspaceWrite: true,
+      permission: "full-access", onEvent: () => {}, metadata: { ...req.metadata, requestAgentInput } });
     expect(JSON.parse(text)).toEqual({ action: "accept", content: { scope: "user", notes: "typed" } });
     expect(asked[0]?.questions.map((question) => question.id)).toEqual(["scope", "notes"]);
     expect(asked[0]?.questions[0]?.options.map((option) => option.label)).toEqual(["Workspace", "User"]);

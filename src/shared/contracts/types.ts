@@ -371,6 +371,8 @@ export interface ExecutionMetadata {
   requestAgentInput?: (request: AgentInputRequest, signal: AbortSignal) => Promise<AgentInputAnswers | null>;
   /** Process output emitted while an MCP tool is running. */
   onMcpEvent?: (event: McpProcessEvent) => void;
+  /** Only a user-initiated Ask in the conversation composer may request exceptions. */
+  interactiveAsk?: boolean;
   ui?: UiInteraction;
 }
 

@@ -19,6 +19,7 @@ import { trackCliToolActivity } from "../domain/agentToolActivity.js";
 import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
 import { CodexConversationConnection } from "./codexConversationConnection.js";
 import { codexAppServerArguments, runCodexConversation } from "./codexConversationRunner.js";
+import { approveToolCall } from "./toolApproval.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery, type ConversationInstructions } from "../domain/conversationInstructions.js";
 import { nativeStructuredApiInstructions, structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
@@ -937,6 +938,24 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     // Anything else is a protocol surface Dext did not ask for; answering it as a
     // permission decision would misread the request.
     if (subtype !== "can_use_tool") return { subtype: "error", error: `Dext does not handle the '${subtype}' control request.` };
+    // A plan hand-off or a user decision is never implied by tool permissions.
+    const interaction = control.requires_user_interaction === true || toolName === "ExitPlanMode";
+    if (!interaction) {
+      const input = record(control.input);
+      const shell = toolName === "Bash" || toolName === "PowerShell";
+      const supported = shell ? typeof input?.command === "string" && input.command.trim().length > 0
+        : request.mode !== "ask" || ["Read", "Glob", "Grep", "WebFetch", "WebSearch"].includes(toolName);
+      const { command, ...options } = input ?? {};
+      const allowed = supported && toolName && input && await approveToolCall(request, "Claude Code · Approve tool", {
+        Tool: toolName, Command: command, Directory: request.cwd, Reason: control.decision_reason,
+        "Blocked path": control.blocked_path, Input: Object.keys(options).length ? options : undefined
+      }, signal);
+      return allowed ? { subtype: "success", response: { behavior: "allow", updatedInput: input } }
+        : { subtype: "success", response: { behavior: "deny", message: "This call was not approved." } };
+    }
+    if (!request.allowWorkspaceWrite) {
+      return { subtype: "success", response: { behavior: "deny", message: "This turn is read-only." } };
+    }
     if (!ui) return { subtype: "success", response: { behavior: "deny", message: "Dext has no surface to approve this call." } };
     const title = typeof control.display_name === "string" && control.display_name ? control.display_name : toolName || "Tool";
     const detail = claudePermissionDetail(control);
@@ -977,7 +996,10 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       // A pending Dext card parks the turn, so idle detection pauses with it.
       const key = `claude-input:${requestId}`;
       timeout.toolStarted(key);
-      void decide(control, pending.signal).then((value) => reply(requestId, value), (error: unknown) => {
+      void decide(control, pending.signal).then((value) => {
+        if (!pending.signal.aborted) reply(requestId, value);
+      }, (error: unknown) => {
+        if (pending.signal.aborted) return;
         reply(requestId, { subtype: "error", error: error instanceof Error ? error.message : "Dext could not answer this request." });
       }).finally(() => {
         timeout.toolFinished(key);

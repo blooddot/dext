@@ -14,6 +14,9 @@ const finish = (answer) => {
 let config;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result, error } = JSON.parse(line);
+  if (id === "approval" && !method) {
+    finish(JSON.stringify({ result, sandbox: config.sandbox, policy: config.approvalPolicy, reviewer: config.approvalsReviewer })); continue;
+  }
   if (id === "question-1" && !method) {
     if (error) process.exit(3);
     notify("serverRequest/resolved", { requestId: id });
@@ -31,10 +34,24 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (scenario === "rpc-error") {
       send({ id, error: { code: -32000, message: diagnosticError.message, data: diagnosticError } }); continue;
     }
-    config = { method, ...params }; send({ id, result: { thread: { id: "thread-1" } } });
+    config = { method, ...params }; send({ id, result: { thread: { id: "thread-1" },
+      ...(scenario === "auto-review" ? { approvalsReviewer: "auto_review" } : {}) } });
   } else if (method === "turn/start") {
     notify("turn/started", { turn: { id: "turn-1", status: "inProgress" } });
     send({ id, result: { turn: { id: "turn-1" } } });
+    if (scenario.startsWith("approval-")) {
+      const kind = scenario.slice(9);
+      if (kind === "fileChange") notify("item/started", { item: { type: "fileChange", id: "call-1",
+        changes: [{ path: "../shared/config.ts", diff: "+export const enabled = true;" }] } });
+      send({ id: "approval", method: "item/" + (["fileChange", "permissions"].includes(kind) ? kind : "commandExecution") + "/requestApproval",
+        params: { threadId: "thread-1", turnId: kind === "stale" ? "old" : "turn-1", itemId: "call-1",
+          cwd: process.cwd(), command: "git status", reason: "Read repository", availableDecisions: kind === "session" ? ["acceptForSession", "decline"] : ["accept", "decline"] } });
+      if (kind === "withdraw") {
+        notify("serverRequest/resolved", { requestId: "approval" });
+        finish("withdrawn");
+      }
+      continue;
+    }
     if (scenario === "error-notification") { notify("error", { error: diagnosticError, willRetry: false }); continue; }
     if (scenario === "failed-turn") { notify("turn/completed", { turn: { id: "turn-1", status: "failed", error: diagnosticError } }); continue; }
     if (scenario === "retry-error") { notify("error", { error: diagnosticError, willRetry: true }); finish("retry succeeded"); continue; }

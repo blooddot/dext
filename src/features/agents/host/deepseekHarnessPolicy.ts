@@ -110,9 +110,9 @@ export async function readHarnessLaunchSettings(
 
 /** All preset names resolve to the same boundary, including a saved user default.
  * Fresh sessions are used when this boundary changes; resume never changes policy. */
-export function harnessPolicyPatch(permission: AgentPermission, cwd: string, settings?: HarnessLaunchSettings): string {
+export function harnessPolicyPatch(permission: AgentPermission, cwd: string, settings?: HarnessLaunchSettings, manualReview = false): string {
   const mode = harnessMode(permission);
-  const preset = { sandbox: mode, approval: permission === "full-access" ? "ask" : "never" };
+  const preset = { sandbox: mode, approval: permission !== "full-access" && manualReview ? "ask" : "never" };
   return JSON.stringify([
     ...(settings?.piAiProviders ? [{ id: "llm-pi-ai", config: { providers: settings.piAiProviders } }] : []),
     ...(settings?.deepseekProvider ? [{ id: "llm-deepseek", config: settings.deepseekProvider }] : []),
@@ -125,11 +125,11 @@ export function harnessPolicyPatch(permission: AgentPermission, cwd: string, set
   ], null, 2);
 }
 
-export async function createHarnessPolicy(permission: AgentPermission, cwd: string, settings?: HarnessLaunchSettings, presetPatch: readonly unknown[] = []): Promise<{ path: string; dispose(): Promise<void> }> {
+export async function createHarnessPolicy(permission: AgentPermission, cwd: string, settings?: HarnessLaunchSettings, presetPatch: readonly unknown[] = [], manualReview = false): Promise<{ path: string; dispose(): Promise<void> }> {
   const directory = await mkdtemp(join(tmpdir(), "dext-harness-policy-"));
   const path = join(directory, "policy.json");
   try {
-    const policy = JSON.parse(harnessPolicyPatch(permission, cwd, settings)) as { id: string }[];
+    const policy = JSON.parse(harnessPolicyPatch(permission, cwd, settings, manualReview)) as { id: string }[];
     const rows = [...presetPatch, ...policy];
     await writeFile(path, JSON.stringify(rows, null, 2), "utf8");
   }
@@ -137,9 +137,11 @@ export async function createHarnessPolicy(permission: AgentPermission, cwd: stri
   return { path, dispose: () => rm(directory, { recursive: true, force: true }) };
 }
 
-export async function harnessBinding(cwd: string, permission: AgentPermission, command: string, args: readonly string[], settings?: HarnessLaunchSettings, agentPreset?: string): Promise<string> {
+export async function harnessBinding(cwd: string, permission: AgentPermission, command: string, args: readonly string[], settings?: HarnessLaunchSettings, agentPreset?: string, manualReview = false): Promise<string> {
   const canonical = await realpath(cwd);
-  return createHash("sha256").update(JSON.stringify([canonical, permission, command, args, process.env.DSH_HOME ?? "", settings ?? null, ...(agentPreset ? [agentPreset] : [])])).digest("hex");
+  // Do not resume a Full access session created with the old approval prompt.
+  const approval = permission === "full-access" ? "never" : manualReview ? "ask" : undefined;
+  return createHash("sha256").update(JSON.stringify([canonical, permission, command, args, process.env.DSH_HOME ?? "", settings ?? null, ...(agentPreset ? [agentPreset] : []), ...(approval ? [{ approval }] : [])])).digest("hex");
 }
 
 /** The provider slot stores a versioned binding alongside the native session id. */

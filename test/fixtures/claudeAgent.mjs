@@ -36,6 +36,14 @@ const scenarios = {
       input: { questions: multi }, tool_use_id: "tool-1", requires_user_interaction: true });
     return `answers=${JSON.stringify(answer.response?.updatedInput?.answers ?? null)}`;
   },
+  async planDecision() {
+    const answer = await ask({ subtype: "can_use_tool", tool_name: "ExitPlanMode", input: { plan: "Build?" } });
+    return `decision=${answer.response?.behavior ?? "none"}`;
+  },
+  async shell() {
+    const answer = await ask({ subtype: "can_use_tool", tool_name: "Bash", input: { command: "git status" } });
+    return `decision=${answer.response?.behavior ?? "none"}`;
+  },
   async permission() {
     send(message("assistant", [{ type: "tool_use", id: "tool-2", name: "Write", input: { file_path: "C:/ws/out.txt", content: "hi" } }]));
     const answer = await ask({ subtype: "can_use_tool", tool_name: "Write", display_name: "Write",

@@ -115,13 +115,35 @@ describe("Claude interactive conversations", () => {
     expect(await run("question-multi")).toBe(`answers=${JSON.stringify({ "Which targets?": "A, B", "Anything else?": "typed" })}`);
   });
 
-  it("shows an ordinary tool call as a permission card and denies it when dismissed", async () => {
-    const { form, run } = setup();
+  it("shows the Ask shell request inline and refuses a direct write without another approval", async () => {
+    const { form, request, run } = setup({ mode: "ask", workspaceTrusted: true });
+    request.metadata = { ...request.metadata, interactiveAsk: true };
+    expect(await run("shell")).toBe("decision=allow");
+    expect(await run("permission")).toBe("decision=deny");
+    expect(form).toHaveBeenCalledOnce();
+    expect(form.mock.calls[0]![0]).toMatchObject({ presentation: "inline", description: expect.stringContaining("git status") });
+  });
+
+  it("allows tools under Full access while waiting for user questions and plan decisions", async () => {
+    const { form, run, metadata } = setup({ allowWorkspaceWrite: true, permission: "full-access", workspaceTrusted: true });
+    expect(await run("shell")).toBe("decision=allow");
+    expect(await run("permission")).toBe("decision=allow");
+    expect(form).not.toHaveBeenCalled();
+    expect(await run("question")).toContain('"Which one?":"B"');
+    expect(await run("elicitation")).toContain('"action":"accept"');
+    expect(metadata.requestAgentInput).toHaveBeenCalledTimes(2);
+    form.mockResolvedValueOnce({ kind: "ui", type: "form", status: "cancelled", answers: {} });
+    expect(await run("planDecision")).toBe("decision=deny");
+    expect(form).toHaveBeenCalledOnce();
+  });
+  it("shows a Workspace write permission card and denies the call when dismissed", async () => {
+    const writable = { allowWorkspaceWrite: true, permission: "workspace-write" as const, workspaceTrusted: true };
+    const { form, run } = setup(writable);
     expect(await run("permission")).toBe("decision=allow");
     expect(form).toHaveBeenCalledOnce();
-    expect(form.mock.calls[0]![0]).toMatchObject({ description: "Write\n\nC:/ws/out.txt" });
+    expect(form.mock.calls[0]![0]).toMatchObject({ presentation: "inline", description: expect.stringContaining("C:/ws/out.txt") });
 
-    const denied = setup();
+    const denied = setup(writable);
     denied.request.metadata = { ...denied.request.metadata, ui: { form: vi.fn(async (): Promise<UiFormResult> =>
       ({ kind: "ui", type: "form", status: "cancelled", answers: {} })) } };
     expect(await denied.run("permission")).toBe("decision=deny");

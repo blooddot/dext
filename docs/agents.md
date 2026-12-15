@@ -8,6 +8,12 @@ Dext supports Codex CLI, Claude CLI, DeepSeek Harness, and optional Pi CLI. Inst
 
 Codex conversations use the CLI's App Server to show native questions as cards above Process. Select an option or type an answer, then submit; asynchronous questions let the agent continue working while you answer. Completed or interrupted turns close unanswered cards, and history shows read-only answers. Existing text-only questions cannot be answered retroactively. This uses your normal Codex login and configuration, independently of Dext's completion account. Interactive conversations accept `--config`, `--enable`, and `--disable` overrides in `dext.agentCliArgs`; other CLI flags produce an explicit configuration error. Typed API calls continue using `codex exec`.
 
+In trusted workspaces, Dext uses the effective permissions for each turn.
+
+- **Full access** gives writable turns the backend’s highest permissions. Dext skips tool approval prompts and keeps questions, plan decisions and workflow forms interactive. Commands can modify files outside the workspace.
+- **Workspace write** permits changes inside the workspace. Dext shows an approval card for supported one-time requests for extra access. Pi does not support this tier.
+- **Ask** starts read-only even after a **Full access** turn. Codex uses `read-only` with `on-request` and user review. Codex and DeepSeek Harness command escalations and supported Claude Code shell or read requests appear inline. **Allow once** authorizes that call only. A command may change files. **Deny** refuses it. The card cannot approve direct edits or grant turn-wide or session-wide access. Previews, resource drafts and worktree repair do not enable these approvals.
+
 Claude conversations run the CLI's bidirectional control protocol, so the questions and permission prompts it would have asked its own terminal arrive as Dext cards instead. See [Claude Code](#claude-code).
 
 [General configuration](#general-configuration) · [Claude Code](#claude-code) · [DeepSeek Harness](#deepseek-harness) · [Pi](#pi)
@@ -53,9 +59,9 @@ Claude conversations run the CLI's bidirectional control protocol: `--input-form
 
 ### Questions and permissions
 
-`AskUserQuestion` appears in the same Dext card Codex and Harness questions use, above Process, and the selected options return to the tool. Claude sends questions as tool calls without ids, so Dext synthesizes stable ones; a multi-select answer returns as a comma-separated list and a typed answer returns as free text. Every other tool that needs a decision — a command, a file write, a plan hand-off — shows a Dext confirmation naming the tool and the command or path it is about, and dismissing it denies the call. A request the CLI withdraws closes its card, and MCP elicitation is routed to the same question card.
+`AskUserQuestion` appears in the same Dext card Codex and Harness questions use, above Process, and the selected options return to the tool. Claude sends questions as tool calls without ids, so Dext synthesizes stable ones; a multi-select answer returns as a comma-separated list and a typed answer returns as free text. Workspace write prompts for tools that need extra permissions. Full access still leaves plan decisions to the user. A request the CLI withdraws closes its card, and MCP elicitation is routed to the same question card.
 
-Read-only Ask and Plan turns use Claude's `plan` mode, Agent turns use `acceptEdits`, and Full access uses `bypassPermissions`. `plan` refuses edits and `bypassPermissions` stops asking, so those tiers decide most calls without a card. Conversations resume the provider session with `--resume`, and a fork starts from the source session with `--fork-session`. Without a Dext surface the runner keeps the CLI's own print-mode behavior rather than denying every call.
+Ask uses Claude's `plan` mode, Workspace write uses `acceptEdits`, and Full access uses `bypassPermissions`. Claude can run exploratory commands in `plan` mode. Its own permission rules determine which commands require review, and shell commands can still change files. Conversations resume the provider session with `--resume`, and a fork starts from the source session with `--fork-session`. Dext uses `--resume-session-at` for a recorded Claude message and `lastTurnId` for a recorded Codex turn. Historical cuts without a usable position use visible history. Without a Dext surface the runner keeps the CLI's own print-mode behavior rather than denying every call.
 
 ## DeepSeek Harness
 
@@ -83,7 +89,7 @@ ACP's `PromptRequest` has no output-schema field, so a typed Harness call cannot
 
 Dext launches one ACP process per active conversation, reuses its session, and stores the native session ID with a versioned workspace/permission/launch binding. Closing releases the process; persisted sessions remain available for resume. A permission change starts a new session with Dext's recorded context. Forks also start new sessions with the selected history because ACP does not provide native fork. Internal tool state is not copied. A failed resume is reported explicitly.
 
-Ask, preview calls and Plan generation run read-only. Agent and explicit plan execution use the selected write scope. Dext's final configuration overlay pins all Harness permission presets to that scope, including a user's saved default. Escalations in restricted scopes are rejected because ACP does not identify their access boundary; known full-access requests use Dext confirmation. [Windows ACL confinement is partial](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox-local/README.md), including Everyone-writable objects and hard links; it is not strict isolation. Harness also permits its platform temporary areas in workspace-write mode.
+Ask, preview calls and Plan generation run read-only. Agent and explicit plan execution use the selected write scope. Dext's final configuration overlay pins all Harness permission presets to that scope, including a user's saved default. Full access uses `danger-full-access` with `never`. Interactive Ask and Workspace write match the ACP call ID to a live `bash` or `pwsh` invocation. Only a known command with an explicit scope and justification can request one-time approval. Other restricted turns deny escalation. [Windows ACL confinement is partial](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox-local/README.md), including Everyone-writable objects and hard links; it is not strict isolation. Harness also permits its platform temporary areas in workspace-write mode.
 
 ### Questions
 

@@ -4,13 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harnessPolicyPatch, harnessBinding, encodeHarnessSession, decodeHarnessSession, harnessLaunchSettingsFromYaml, harnessLaunchSettingsFromProfilePatch, readHarnessLaunchSettings } from "../src/features/agents/host/deepseekHarnessPolicy.js";
 describe("Harness policy", () => {
+  it("keeps interactive Ask read-only and isolates the approval policy from unattended sessions", async () => {
+    const cwd = process.cwd();
+    const patch: unknown = JSON.parse(harnessPolicyPatch("read-only", cwd, undefined, true));
+    expect(patch).toContainEqual({ id: "approval", config: { policy: "ask" } });
+    expect(patch).toContainEqual({ id: "sandbox-policy", config: { mode: "read-only", workspaceRoot: cwd } });
+    expect(await harnessBinding(cwd, "read-only", "dsh", [], undefined, "standard", true))
+      .not.toBe(await harnessBinding(cwd, "read-only", "dsh", [], undefined, "standard"));
+  });
   it.each(["read-only", "workspace-write", "full-access"] as const)("pins all user preset choices to %s", (permission) => {
     const patch = JSON.parse(harnessPolicyPatch(permission, process.cwd())) as { id: string; config: { presets?: Record<string, { sandbox: string; approval: string }> } }[];
     const presets = Object.values(patch.find((item) => item.id === "permission")!.config.presets!);
     expect(presets).toHaveLength(3);
     expect(patch.find((item) => item.id === "sandbox-policy")?.config).toMatchObject({ workspaceRoot: process.cwd() });
     expect(presets.every((item) => item.sandbox === (permission === "full-access" ? "danger-full-access" : permission))).toBe(true);
-    if (permission !== "full-access") expect(presets.every((item) => item.approval === "never")).toBe(true);
+    expect(presets.every((item) => item.approval === "never")).toBe(true);
+  });
+  it.each([["workspace-write", "ask"], ["full-access", "never"]] as const)("selects %s with approval policy %s in a conversation", (permission, policy) => {
+    const patch: unknown = JSON.parse(harnessPolicyPatch(permission, process.cwd(), undefined, true));
+    expect(patch).toContainEqual({ id: "approval", config: { policy } });
   });
   it("binds sessions to permission and launch configuration", async () => {
     const first = await harnessBinding(process.cwd(), "read-only", "dsh", []);
