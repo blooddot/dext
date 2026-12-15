@@ -5,7 +5,7 @@ import { openDextFileReference, openWorkspaceFileReference } from "../src/platfo
 import type { DextStorage } from "../src/platform/vscode/dextStorage.js";
 import { clipboardFileReferences } from "../src/platform/vscode/clipboardFiles.js";
 import { attachmentFileReference, clipboardFileReference, fileAttachment, pastedSelection, rememberSelection, selectionAttachment, type SelectionTarget } from "../src/platform/vscode/attachments.js";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -493,7 +493,9 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
     enableScripts: true, localResourceRoots: [vscode.Uri.file(directory), vscode.Uri.joinPath(extensionUri, "dist")]
   });
   try {
-    await esbuild.build({ absWorkingDir: extensionUri.fsPath, stdin: { resolveDir: extensionUri.fsPath, contents: `
+    // The editor owns this temporary directory. Keep the esbuild child
+    // in memory so it need not write outside the workspace.
+    const bundle = await esbuild.build({ write: false, absWorkingDir: extensionUri.fsPath, stdin: { resolveDir: extensionUri.fsPath, contents: `
       import { DextCodeEditor } from './src/webview/codeEditor.ts';
       import { monaco } from './src/webview/monacoEnvironment.ts';
       import * as composerTypescript from 'monaco-editor/languages/features/typescript/register.js';
@@ -722,6 +724,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         editor.destroy();vscode.postMessage({passed:true,workerReplies,clipboardUsable});
       })().catch(error=>vscode.postMessage({error:String(error.stack||error)}));
     ` }, bundle: true, outdir: directory, entryNames: "check", format: "iife", platform: "browser", loader: { ".ttf": "file" }, logLevel: "silent" });
+    for (const file of bundle.outputFiles) await writeFile(file.path, file.contents);
     const asset = (path: vscode.Uri) => panel.webview.asWebviewUri(path).toString();
     const result = new Promise<{ passed?: boolean; error?: string; clipboardUsable?: boolean }>((resolve, reject) => {
       const timer = setTimeout(() => { listener.dispose(); reject(new Error("Monaco Webview verification timed out")); }, 30000);
