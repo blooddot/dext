@@ -121,7 +121,7 @@ export class SkillCatalog {
   private readonly skillVariants = new Map<string, SkillVariant[]>();
   private readonly notes: string[] = [];
 
-  async reload(workspaceRoot: string, skillDirs: readonly string[] = [], globalRoot?: string, scoped = false): Promise<void> {
+  async reload(workspaceRoot: string, skillDirs: readonly string[] = [], globalRoot?: string): Promise<void> {
     this.entries.clear();
     this.commandEntries.clear();
     this.invalidCommands.clear();
@@ -141,7 +141,6 @@ export class SkillCatalog {
     const skillDirectories = new Map<string, string[]>();
     for (const root of roots) {
       const global = root === globalSkills;
-      if (scoped && !global && !await insideRealRoot(workspaceRoot, root)) continue;
       const scope = global ? dirname(root) : insideRoot(workspaceRoot, root) ? workspaceRoot : root;
       skillDirectories.set(root, await this.addSkillsRoot(root, scope, global));
     }
@@ -154,7 +153,6 @@ export class SkillCatalog {
     const seenPacks = new Set<string>();
     for (const pack of packRoots) {
       const global = pack.priority === 2;
-      if (scoped && !global && !await insideRealRoot(workspaceRoot, pack.root)) continue;
       await this.addPackRoot(pack.root, pack.base, global ? pack.base : workspaceRoot, seenPacks, pack.priority, global);
     }
     // Loose commands come last so a pack's manifest (registered first at the

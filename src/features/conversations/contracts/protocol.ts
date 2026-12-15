@@ -6,7 +6,6 @@ import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { DextHistorySession, PlanStatus } from "./history.js";
 import type { TurnChange } from "../domain/turnDiff.js";
-import type { ConversationWorktreeView } from "./worktree.js";
 
 /** Conversation, execution, plan and patch messages. The global protocol in
  * `src/platform/webviewProtocol.ts` composes this list with the other features, so a
@@ -119,7 +118,6 @@ export interface ConversationSummary {
   turnCount: number;
   pinned: boolean;
   running: boolean;
-  worktree?: ConversationWorktreeView;
 }
 
 /** Responses owned by the conversation feature. */
@@ -134,7 +132,6 @@ export type ConversationWebviewResponse =
     planPath?: string;
     planStatus: PlanStatus;
     resource?: ResourceSession;
-    worktree?: ConversationWorktreeView;
     switchId?: number;
     hostInitiated?: true;
   }

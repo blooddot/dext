@@ -1,9 +1,8 @@
-import type { SkillCatalog } from "../features/workflow/host/skillCatalog.js";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
 import * as vscode from "vscode";
-import { insideRealRoot, insideRoot } from "../platform/node/insideRoot.js";
+import { insideRoot } from "../platform/node/insideRoot.js";
 import { createConversationServices, type ConversationServices } from "./conversationSetup.js";
 import type { DextApplication } from "./application.js";
 import {
@@ -14,10 +13,6 @@ writeExactClipboardText
 import type { AgentSelection } from "../features/agents/contracts/agent.js";
 import { DEFAULT_HISTORY_LIMITS, type ConversationHistoryStore, type DextHistorySession } from "../features/conversations/contracts/history.js";
 import type { ComposerDraft, ConversationPreferences } from "../features/conversations/contracts/preferences.js";
-import type { ConversationWorktreeBinding } from "../features/conversations/contracts/worktree.js";
-import { ConversationWorktrees } from "../features/conversations/host/conversationWorktree.js";
-import { gitWorktreeFile } from "../platform/node/worktreeGit.js";
-import { worktreeRoot, type WorktreeExecutionScope } from "../shared/contracts/worktree.js";
 import { planPathSegments } from "../features/conversations/domain/planFile.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
@@ -41,7 +36,7 @@ selectionAttachment,
 type SelectionTarget
 } from "../platform/vscode/attachments.js";
 import { clipboardFileReferences, copyFilePathKeepingFiles, copyFilePathKeepingLine } from "../platform/vscode/clipboardFiles.js";
-import { openDextFileReference, openExternalLink, openLocalFileLink } from "../platform/vscode/contextHost.js";
+import { openDextFileReference, openExternalLink } from "../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../platform/vscode/appearanceColors.js";
 import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../platform/vscode/gitChanges.js";
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
@@ -93,14 +88,13 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly inputNotificationActions = new Map<string, (accepted: boolean) => void>();
   /** The Output channel that says whether the composer's types were sent. */
   private composerLog: vscode.OutputChannel | undefined;
-  private composerTypesRequest: { worktree: ConversationWorktreeBinding | undefined; view: vscode.WebviewView; pending: Promise<void> } | undefined;
+  private composerTypesRequest: { view: vscode.WebviewView; pending: Promise<void> } | undefined;
   private composerNodeTypes: {
     version: number; files: Awaited<ReturnType<DextApplication["composerTypes"]>>["nodeTypes"]; applied: boolean;
   } | undefined;
   private composerNodeTypesVersion = 0;
   private readonly attachments = new AttachmentStore();
   private readonly conversation: ConversationServices;
-  private readonly worktrees: ConversationWorktrees;
   // MCP manifest generation is an Agent-backed operation too, but it is not a
   // conversation turn and therefore does not belong in the execution
   // coordinator. Keeping its controller separately lets the shared Stop button
@@ -146,21 +140,12 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     /** Absent in lightweight host tests that do not exercise appearance. */
     private readonly appearance?: DextAppearanceController
   ) {
-    this.worktrees = new ConversationWorktrees({
-      workspaceRoot: () => {
-        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-        return root?.scheme === "file" && vscode.workspace.isTrusted && application.isTrustedLocalWorkspace() ? root.fsPath : undefined;
-      },
-      origins: application.globalState,
-      open: (binding) => this.startConversation(false, undefined, binding)
-    });
     // Every turn keeps a copy of the files it changed, so its diff is the turn's
     // own before/after rather than the last commit.
     const snapshots = new TurnSnapshots(application.storage.globalStorageUri);
     this.conversation = createConversationServices({
       history,
       preferences,
-      worktrees: this.worktrees,
       post: (message) => this.post(message),
       postWhenReady: (message) => this.postWhenReady(message),
       currentSelection: () => this.application.state().agentSelection,
@@ -171,34 +156,30 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       executeConversation: (mode, source, metadata, context) => this.application.executeConversation(mode, source, metadata, context),
       executeInput: (source, metadata) => this.application.executeInput(source, metadata),
       draftResource: (resource, source, metadata) => this.application.draftResource(resource, source, metadata),
-      resolveSkillCommand: async (id, selectedSkillIds, args, agent, worktree) => {
-        const catalog = worktree ? await this.application.skillCatalog(worktreeRoot(worktree)) : this.application.skills;
-        return catalog.resolveCommand(id, selectedSkillIds, args, agent);
-      },
+      resolveSkillCommand: (id, selectedSkillIds, args, agent) => this.application.skills.resolveCommand(id, selectedSkillIds, args, agent),
       isTrustedLocalWorkspace: () => this.application.isTrustedLocalWorkspace(),
-      readPlan: (planPath, worktree) => this.readPlanText(planPath, worktree),
-      knownPlan: (reference, worktree) => Boolean(this.application.planUri(reference, worktree)),
+      readPlan: (planPath) => this.readPlanText(planPath),
+      knownPlan: (reference) => Boolean(this.application.planUri(reference)),
       activeSessionId: () => this.activeSession.id,
       disposed: () => this.disposed,
       maxEventTextLength: () => vscode.workspace.getConfiguration("dext").get<number>("history.maxOutputLength", DEFAULT_HISTORY_LIMITS.maxOutputLength),
       resourceBusy: (sessionId) => this.resourceOperations.has(sessionId),
-      changedFiles: async (since: number, sessionId: string, turnId: string, written: readonly string[], worktree) => {
-        const baselinePromise = this.turnBaselines.get(turnId);
+      changedFiles: async (since: number, sessionId: string, turnId: string, written: readonly string[]) => {
+        const baseline = this.turnBaselines.get(turnId);
         this.turnBaselines.delete(turnId);
-        if (worktree && !await this.worktrees.resolve({ ...worktree, locked: true }).catch(() => undefined)) return undefined;
-        const baseline = await baselinePromise;
-        const files = await changedWorkspaceFiles(since, written, baseline, worktree);
-        if (files?.length) await snapshots.save(sessionId, turnId, files, worktree, baseline);
+        const start = await baseline;
+        const files = await changedWorkspaceFiles(since, written, start);
+        if (files?.length) await snapshots.save(sessionId, turnId, files, start);
         return files;
       },
-      turnStarted: async (turnId, worktree) => {
+      turnStarted: (turnId) => {
         // Unlike the turn's own writes, this read starts before the provider does,
         // so a wake that finishes immediately still finds it. Bounded like the
         // live executions it mirrors: a dropped wake must not grow it forever.
         if (this.turnBaselines.size >= MAX_TURN_BASELINES) this.turnBaselines.delete(this.turnBaselines.keys().next().value!);
-        const baseline = dirtyBaseline(worktree);
+        const baseline = dirtyBaseline();
         this.turnBaselines.set(turnId, baseline);
-        if (worktree) await baseline;
+        return baseline.then(() => undefined);
       },
       notifyInput: () => this.notifyInput(),
       openInputTarget: (target) => this.openInputTarget(target),
@@ -227,28 +208,23 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
    * that completes nothing and no way to tell whether the input asked, the host
    * answered, or the Webview applied it.
    */
-  private postDextTypes(reason: "ready" | "requested" | "reload" | "conversation"): Promise<void> {
+  private postDextTypes(reason: "ready" | "requested" | "reload"): Promise<void> {
     const view = this.view;
     if (!view || !this.messageQueue.isReady) return Promise.resolve();
-    const worktree = this.activeSession.worktree;
     const current = this.composerTypesRequest;
-    if (reason !== "reload" && current?.view === view && current.worktree === worktree) return current.pending;
-    const pending: Promise<void> = this.sendDextTypes(view, worktree, reason, () => this.composerTypesRequest?.pending === pending)
+    if (reason !== "reload" && current?.view === view) return current.pending;
+    const pending: Promise<void> = this.sendDextTypes(view, reason, () => this.composerTypesRequest?.pending === pending)
       .finally(() => { if (this.composerTypesRequest?.pending === pending) this.composerTypesRequest = undefined; });
-    this.composerTypesRequest = { view, worktree, pending };
+    this.composerTypesRequest = { view, pending };
     return pending;
   }
 
   private async sendDextTypes(
-    view: vscode.WebviewView, worktree: ConversationWorktreeBinding | undefined,
-    reason: "ready" | "requested" | "reload" | "conversation", isCurrent: () => boolean
+    view: vscode.WebviewView,
+    reason: "ready" | "requested" | "reload", isCurrent: () => boolean
   ): Promise<void> {
-    if (worktree) {
-      try { await this.worktrees.resolve(worktree); }
-      catch { return; }
-    }
-    const { nodeTypes = [], ...types } = await this.application.composerTypes(worktree);
-    if (!isCurrent() || view !== this.view || worktree !== this.activeSession.worktree || !this.messageQueue.isReady) return;
+    const { nodeTypes = [], ...types } = await this.application.composerTypes();
+    if (!isCurrent() || view !== this.view || !this.messageQueue.isReady) return;
     if (!this.composerNodeTypes || this.composerNodeTypes.files.length !== nodeTypes.length
       || !this.composerNodeTypes.files.every((file, index) => file.path === nodeTypes[index]?.path && file.content === nodeTypes[index].content)) {
       this.composerNodeTypes = { version: ++this.composerNodeTypesVersion, files: nodeTypes, applied: false };
@@ -319,41 +295,24 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   async refresh(): Promise<void> {
     const session = this.activeSession;
-    const worktree = session.worktree;
-    const catalog = await this.conversationSkillCatalog(worktree);
-    if (session !== this.activeSession || worktree !== session.worktree) return;
-    const state = this.application.state(catalog, worktree);
+    const state = this.application.state();
     const selected = this.conversation.controller.selection(session.id)?.profileId ?? state.agentSelection.profileId;
     const profile = state.agentProfiles?.find((item) => item.id === selected) ?? state.agentProfiles?.[0];
     if (profile) this.discoverCliModels(profile.id);
-    if (worktree && !catalog) {
-      state.skills = [];
-      state.skillCommands = [];
-    } else {
-      state.agentSelection = this.validateInstalledSkills(state.agentSelection, this.skillIds(catalog));
-    }
+    state.agentSelection = this.validateInstalledSkills(state.agentSelection);
     await this.post({ type: "state", state });
     await this.conversation.controller.postPlanContext();
   }
 
   async resourcesChanged(): Promise<void> {
-    await this.conversation.controller.reconcileInstalledSkills(this.skillIds(), (scope) =>
-      this.application.isExternalWorktree(scope));
+    await this.conversation.controller.reconcileInstalledSkills(this.installedSkillIds());
     await this.refresh();
   }
 
-  private async conversationSkillCatalog(worktree?: WorktreeExecutionScope): Promise<SkillCatalog | undefined> {
-    if (!worktree) return undefined;
-    try {
-      await this.worktrees.resolve({ ...worktree, locked: true });
-      return await this.application.skillCatalog(worktreeRoot(worktree));
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** The default catalog may be absent in a lightweight host test. */
-  private skillIds(catalog = this.application.skills): Set<string> {
+  /** Installed ids, read defensively because lightweight host tests build a
+   * partial application object. */
+  private installedSkillIds(): Set<string> {
+    const catalog = (this.application as { skills?: { list(): Array<{ id: string }> } }).skills;
     return new Set((catalog?.list() ?? []).map((skill) => skill.id));
   }
 
@@ -363,8 +322,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   /** A persisted or late selection may name a skill that was uninstalled while
    * this conversation was closed. Drop it before the UI or a turn can use it. */
-  private validateInstalledSkills(selection: AgentSelection, installed: ReadonlySet<string>): AgentSelection {
+  private validateInstalledSkills(selection: AgentSelection): AgentSelection {
     if (selection.skills === undefined) return selection;
+    const installed = this.installedSkillIds();
     const skills = dedupeSkillIds(selection.skills).filter((id) => installed.has(id));
     return skills.length ? { ...selection, skills } : withoutSkills(selection);
   }
@@ -375,39 +335,31 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   async setActivePlanFromUri(uri: vscode.Uri): Promise<void> {
-    await this.conversation.controller.hydrate();
-    const session = this.activeSession;
-    const worktree = session.worktree;
-    if (worktree) await this.worktrees.resolve(worktree);
     const globalRoot = this.application.storage.globalStorageUri.fsPath;
-    const root = worktree ? worktreeRoot(worktree) : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const folder = vscode.workspace.workspaceFolders?.[0];
     let reference: string | undefined;
     const globalRelative = relative(globalRoot, uri.fsPath);
     if (insideRoot(globalRoot, uri.fsPath, { allowRoot: false })) {
       const segments = globalRelative.split(/[\\/]+/).filter(Boolean);
       if (segments[0] === "plans" && segments.length > 1) reference = [".dext-global", ...segments].join("/");
     }
-    if (!reference && root) {
-      const workspaceRelative = relative(root, uri.fsPath);
-      if (insideRoot(root, uri.fsPath, { allowRoot: false })) {
+    if (!reference && folder) {
+      const workspaceRelative = relative(folder.uri.fsPath, uri.fsPath);
+      if (insideRoot(folder.uri.fsPath, uri.fsPath, { allowRoot: false })) {
         const normalized = workspaceRelative.replaceAll("\\", "/");
         if (normalized.startsWith(".dext/plans/")) reference = normalized;
       }
     }
     if (!reference || !reference.endsWith(".plan.md")) throw new Error("The active editor is not a Dext plan file.");
-    if (session !== this.activeSession || worktree !== session.worktree) return;
     await this.setActivePlan(reference);
   }
 
   private async choosePlan(): Promise<void> {
     await this.conversation.controller.hydrate();
-    const session = this.activeSession;
-    const worktree = session.worktree;
-    if (worktree) await this.worktrees.resolve(worktree);
     const items: Array<vscode.QuickPickItem & { reference?: string }> = [{ label: "$(add) New plan", description: "Create a new plan document" }];
     const roots: Array<{ uri: vscode.Uri; prefix: string }> = [{ uri: vscode.Uri.joinPath(this.application.storage.globalStorageUri, "plans"), prefix: ".dext-global/plans" }];
-    const root = worktree ? vscode.Uri.file(worktreeRoot(worktree)) : vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (root) roots.push({ uri: vscode.Uri.joinPath(root, ".dext", "plans"), prefix: ".dext/plans" });
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (folder) roots.push({ uri: vscode.Uri.joinPath(folder.uri, ".dext", "plans"), prefix: ".dext/plans" });
     for (const root of roots) {
       try {
         for (const [name, type] of await vscode.workspace.fs.readDirectory(root.uri)) {
@@ -416,29 +368,16 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       } catch { /* A plan directory may not exist yet. */ }
     }
     const picked = await vscode.window.showQuickPick(items, { title: "Select a Dext plan", placeHolder: "Choose a plan to edit or start a new one" });
-    if (!picked || session !== this.activeSession || worktree !== session.worktree) return;
+    if (!picked) return;
     await this.setActivePlan(picked.reference);
   }
 
   /** Reads the plan the user is editing. The path is validated before the read. */
-  private async readPlanText(planPath: string, worktree?: WorktreeExecutionScope): Promise<string> {
+  private async readPlanText(planPath: string): Promise<string> {
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder) throw new Error("Building a plan requires a trusted local workspace.");
-    let target: vscode.Uri;
-    if (worktree) {
-      await this.worktrees.resolve({ ...worktree, locked: true });
-      const identity = { ...worktree.identity, root: worktree.scopeRoot ?? worktree.identity.root };
-      target = this.application.planUri(planPath, worktree)
-        ?? vscode.Uri.file(await gitWorktreeFile(identity, planPathSegments(planPath).join("/")));
-      const global = this.application.storage.directory("plans", "global").fsPath;
-      if (insideRoot(global, target.fsPath)) {
-        if (!await insideRealRoot(global, target.fsPath)) throw new Error("The saved Plan is outside Dext Plan storage.");
-      } else {
-        await gitWorktreeFile(identity, relative(identity.root, target.fsPath).replaceAll("\\", "/"));
-      };
-    } else {
-      target = this.application.planUri(planPath) ?? vscode.Uri.joinPath(folder.uri, ...planPathSegments(planPath));
-    }
+    const target = this.application.planUri(planPath)
+      ?? vscode.Uri.joinPath(folder.uri, ...planPathSegments(planPath));
     return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await vscode.workspace.fs.readFile(target));
   }
 
@@ -581,16 +520,13 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
-  private async startConversation(
-    replaceActiveTab = false, resource?: ResourceSession, worktree?: ConversationWorktreeBinding
-  ): Promise<DextHistorySession> {
-    const session = await this.conversation.controller.start(replaceActiveTab, resource, worktree);
+  private async startConversation(replaceActiveTab = false, resource?: ResourceSession): Promise<void> {
+    const session = await this.conversation.controller.start(replaceActiveTab, resource);
     // Another tab can be opened while preferences/history are being written.
-    if (this.activeSession.id !== session.id) return session;
+    if (this.activeSession.id !== session.id) return;
     this.updateRunningContext();
     await this.refresh();
     await this.post({ type: "outputSession", session, hostInitiated: true });
-    return session;
   }
 
   // History hands over its own copy of a conversation; an already open one
@@ -1048,14 +984,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // Skills are per-conversation. An absent field preserves the array
           // the tab already had; a present field replaces it, and ids that are
           // no longer installed are dropped rather than carried into a turn.
-          const skillSession = this.activeSession;
-          const skillWorktree = skillSession.worktree;
-          const catalog = request.selection.skills === undefined ? undefined : await this.conversationSkillCatalog(skillWorktree);
-          if (skillSession !== this.activeSession || skillWorktree !== skillSession.worktree) break;
-          const installed = skillWorktree && !catalog ? new Set<string>() : this.skillIds(catalog);
           const requestedSkills = request.selection.skills === undefined
             ? previousSelection?.skills
-            : dedupeSkillIds(request.selection.skills).filter((id) => installed.has(id));
+            : dedupeSkillIds(request.selection.skills).filter((id) => this.installedSkillIds().has(id));
           // Pi packages the user uninstalled are dropped for the same reason;
           // an absent list keeps the tab's stored default (every package).
           const requestedPlugins = request.selection.piPlugins === undefined
@@ -1109,10 +1040,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           await openExternalLink(request.url);
           break;
         case "searchFiles": {
-          const session = this.activeSession;
-          const worktree = session.worktree;
-          const scope = worktree ? await this.worktrees.resolve(worktree).catch(() => null) : undefined;
-          if (session === this.activeSession && session.worktree === worktree) await this.fileSearch.search(request, scope);
+          await this.fileSearch.search(request);
           break;
         }
         case "resolveDroppedFiles": {
@@ -1382,18 +1310,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     for (const relativePath of pending) await this.deleteImage(relativePath);
   }
 
-  private composerWorktreeRoot: string | undefined;
-
-  private async refreshConversationResources(): Promise<void> {
-    this.composerWorktreeRoot = this.activeSession.worktree && worktreeRoot(this.activeSession.worktree);
-    await Promise.all([this.refresh(), this.postDextTypes("conversation")]);
-  }
-
   private async postActiveExecution(sessionId: string, switchId?: number, hostInitiated = false): Promise<void> {
-    const worktree = this.activeSession.worktree;
-    if (sessionId === this.activeSession.id && this.composerWorktreeRoot !== (worktree && worktreeRoot(worktree))) {
-      void this.refreshConversationResources().catch(() => undefined);
-    }
     const execution = this.conversation.coordinator.active(sessionId);
     if (!execution) return;
     // Snapshot before awaiting the executing message. Events arriving after
@@ -1628,29 +1545,19 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   /** A Dext image attachment opens in the annotation tab; every other reference
    * keeps the ordinary editor behavior. Clicking the chip posts the same request
    * as clicking an `@` reference, so both land in the same tab. */
-  async validateWorktree(scope: WorktreeExecutionScope): Promise<void> {
-    await this.worktrees.resolve({ ...scope, locked: true });
-  }
-
   async openReference(reference: string, sessionId?: string, turnId?: string): Promise<void> {
     const session = sessionId ? this.sessionInMap(sessionId) ?? await this.history.session(sessionId) : this.activeSession;
     if (!session) throw new Error("Conversation not found.");
     const active = turnId ? this.conversation.coordinator.active(session.id) : undefined;
     const turn = turnId ? session.turns.find(({ id }) => id === turnId) : undefined;
     if (turnId && !turn && active?.turnId !== turnId) throw new Error("Conversation turn not found.");
-    const worktree = turnId ? turn ? turn.worktree : active?.worktree : session.worktree;
-    if (worktree) {
-      if (await openLocalFileLink(reference)) return;
-      await this.worktrees.resolve(worktree);
-    }
     const normalized = reference.replaceAll("\\", "/");
-    const uri = worktree && !normalized.startsWith(".dext-global/")
-      ? undefined : this.application.storage.uriForReference("attachments", normalized);
+    const uri = this.application.storage.uriForReference("attachments", normalized);
     if (uri && (IMAGE_MIME_TYPES[extname(uri.fsPath).toLowerCase()] || isVideoAttachment(uri.fsPath))) {
       this.imageAnnotatorTab().open(normalized);
       return;
     }
-    await openDextFileReference(reference, this.application.storage, worktree);
+    await openDextFileReference(reference, this.application.storage);
   }
 
   /** Built on first use: it needs this provider's own extension Uri and composer. */

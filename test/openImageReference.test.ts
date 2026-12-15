@@ -40,9 +40,6 @@ vi.mock("vscode", () => mock);
 import { openDextFileReference, openWorkspaceDocument, VsCodeContextHost } from "../src/platform/vscode/contextHost.js";
 import { outputLinkReference } from "../src/features/workspace/domain/outputLink.js";
 
-const worktreeRoot = resolve("test-worktree");
-const gitDir = resolve(worktreeRoot, ".git");
-const worktree = { identity: { root: worktreeRoot, commonDir: gitDir, gitDir } };
 const storage = {
   uriForReference: () => undefined,
   directory: (kind: string, location: string) => mock.Uri.file(resolve("test-storage", location, kind))
@@ -108,7 +105,7 @@ describe("opening image links from output", () => {
   });
 });
 
-describe("opening output links in a worktree conversation", () => {
+describe("opening external links from a conversation", () => {
   it.each([
     ["/outside/planning%20notes.md", "/outside/planning notes.md"],
     ["C:/outside/demo.png", "C:/outside/demo.png"],
@@ -116,7 +113,7 @@ describe("opening output links in a worktree conversation", () => {
   ])("opens the external file at %s in its VS Code editor", async (href, fsPath) => {
     const reference = outputLinkReference(href)!;
 
-    await openDextFileReference(reference, storage, worktree);
+    await openDextFileReference(reference, storage);
 
     expect(mock.commands.executeCommand).toHaveBeenCalledExactlyOnceWith("vscode.open", expect.objectContaining({ fsPath }), {
       preview: false, viewColumn: 1
@@ -135,32 +132,9 @@ describe("opening output links in a worktree conversation", () => {
     mock.workspace.openTextDocument.mockResolvedValue(document);
     mock.window.showTextDocument.mockResolvedValue(editor);
 
-    await openDextFileReference(outputLinkReference(href)!, storage, worktree);
+    await openDextFileReference(outputLinkReference(href)!, storage);
 
     expect(mock.workspace.openTextDocument).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fsPath }));
     expect(editor.selection).toEqual(new mock.Selection(range.start, range.end));
-  });
-
-  it("resolves a relative image link inside its worktree", async () => {
-    await openDextFileReference("docs/demo.png", storage, worktree);
-
-    expect(mock.commands.executeCommand).toHaveBeenCalledExactlyOnceWith("vscode.open", expect.objectContaining({
-      fsPath: `${worktreeRoot}/docs/demo.png`
-    }));
-  });
-
-  it("rejects traversal in a relative link", async () => {
-    await expect(openDextFileReference("../demo.png", storage, worktree)).rejects.toThrow("inside the current workspace");
-    expect(mock.commands.executeCommand).not.toHaveBeenCalled();
-  });
-
-  it("allows an explicit external link in the editor while keeping ref.file within the worktree", async () => {
-    const path = resolve(worktreeRoot, "..", "outside.md");
-
-    await openDextFileReference(path, storage, worktree);
-    await expect(new VsCodeContextHost(worktree).file(path)).resolves.toBeUndefined();
-
-    expect(mock.commands.executeCommand).toHaveBeenCalledOnce();
-    expect(mock.workspace.openTextDocument).not.toHaveBeenCalled();
   });
 });

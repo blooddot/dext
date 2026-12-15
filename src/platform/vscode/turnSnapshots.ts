@@ -1,9 +1,8 @@
-import { join, relative } from "node:path";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import * as vscode from "vscode";
-import { gitWorktreeTreeFile } from "../node/worktreeGit.js";
-import { worktreeRoot, type WorktreeExecutionScope } from "../../shared/contracts/worktree.js";
-import { workspaceFileUri, worktreeUriAllowed } from "./contextHost.js";
-import { readWorktreeSnapshot, type DirtyBaseline } from "./gitChanges.js";
+import { workspaceFileUri } from "./contextHost.js";
+import { gitHeadUri, snapshotBytes, type DirtyBaseline } from "./gitChanges.js";
 
 /** How many turns of one conversation keep their file copies. They are content,
  * not history: enough to keep recent per-turn diffs readable, bounded on disk. */
@@ -32,16 +31,16 @@ export class TurnSnapshots {
     return vscode.Uri.file(join(this.root, sessionId, turnId));
   }
 
-  async save(sessionId: string, turnId: string, paths: readonly string[], worktree?: WorktreeExecutionScope, baseline?: DirtyBaseline): Promise<void> {
+  async save(sessionId: string, turnId: string, paths: readonly string[], baseline?: DirtyBaseline): Promise<void> {
     for (const path of paths) {
-      const source = workspaceFileUri(path, worktree && worktreeRoot(worktree))?.uri;
-      if (!source || (worktree && !await worktreeUriAllowed(worktree, source))) continue;
-      if (worktree && baseline) {
+      const source = workspaceFileUri(path)?.uri;
+      if (!source) continue;
+      if (baseline) {
         try {
           let before = baseline.contents.get(path);
-          if (!baseline.contents.has(path) && baseline.head) {
-            const gitPath = relative(worktree.identity.root, source.fsPath).replaceAll("\\", "/");
-            before = await gitWorktreeTreeFile(worktree.identity.root, baseline.head, gitPath);
+          if (!baseline.contents.has(path)) {
+            const head = await gitHeadUri(source, baseline.heads);
+            if (head) before = await vscode.workspace.fs.readFile(head);
           }
           if (before) {
             await vscode.workspace.fs.createDirectory(vscode.Uri.file(join(this.startRoot, sessionId, turnId)));
@@ -52,10 +51,10 @@ export class TurnSnapshots {
         }
       }
       try {
-        const after = worktree
-          ? (await readWorktreeSnapshot(source.fsPath))?.bytes ?? (baseline ? new Uint8Array() : undefined)
-          : await vscode.workspace.fs.readFile(source);
-        if (!after) continue;
+        const after = await snapshotBytes(source).catch((error: unknown) => {
+          if (baseline && error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "FileNotFound")) return new Uint8Array();
+          throw error;
+        });
         await vscode.workspace.fs.createDirectory(this.turnDirectory(sessionId, turnId));
         await vscode.workspace.fs.writeFile(this.file(sessionId, turnId, path), after);
       } catch {
@@ -78,17 +77,14 @@ export class TurnSnapshots {
   /** What a turn's diff shows on its right: the project file itself when it still
    * holds exactly the turn's last content, so VS Code's own "open file" opens the
    * real file; once the file changed since, only the copy is that turn's content. */
-  async end(sessionId: string, turnId: string, path: string, worktree?: WorktreeExecutionScope | null): Promise<vscode.Uri | undefined> {
+  async end(sessionId: string, turnId: string, path: string): Promise<vscode.Uri | undefined> {
     const copy = await this.find(sessionId, turnId, path);
-    if (worktree === null) return copy;
     try {
-      const live = workspaceFileUri(path, worktree ? worktreeRoot(worktree) : undefined)?.uri;
-      if (!live || (worktree && !await worktreeUriAllowed(worktree, live))) return copy;
+      const live = workspaceFileUri(path)?.uri;
+      if (!live) return copy;
       if (!copy) return live;
-      const current = worktree ? await readWorktreeSnapshot(live.fsPath) : undefined;
-      // A live link opens its target in the editor. Use the saved link text for the diff.
-      if (worktree && (!current || current.isSymbolicLink)) return copy;
-      const bytes = current?.bytes ?? await vscode.workspace.fs.readFile(live);
+      if (live.scheme === "file" && (await lstat(live.fsPath)).isSymbolicLink()) return copy;
+      const bytes = await vscode.workspace.fs.readFile(live);
       const same = Buffer.compare(bytes, await vscode.workspace.fs.readFile(copy)) === 0;
       return same ? live : copy;
     } catch {

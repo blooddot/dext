@@ -310,8 +310,8 @@ describe("sidebar panel layout", () => {
     // Changing a discovery directory changes the registered API set, so it needs a reload.
     expect(extension).toMatch(/event\.affectsConfiguration\("dext\.apiDirectories"\)[\s\S]*?await application\.reload\(\);/);
     // Configured API directories are searched, but `.dext/api` comes first.
-    expect(application).toMatch(/apiRoots\(root = this\.workspaceRoot\): string\[\] \{/);
-    expect(application).toMatch(/add\(vscode\.Uri\.joinPath\(vscode\.Uri\.file\(root\), "\.dext", "api"\)\.fsPath\)/);
+    expect(application).toMatch(/apiRoots\(\): string\[\] \{/);
+    expect(application).toMatch(/add\(vscode\.Uri\.joinPath\(vscode\.Uri\.file\(this\.workspaceRoot\), "\.dext", "api"\)\.fsPath\)/);
   });
 
   it("lays concurrent comprehension branches out beside one another", async () => {
@@ -615,9 +615,9 @@ describe("sidebar panel layout", () => {
     expect(typescript).toContain('addExtraLib');
     expect(typescript).toContain('dextTypes');
     expect(editor).toContain('installDextTypescript');
-    expect(sidebar).toContain('await this.fileSearch.search(request, scope)');
+    expect(sidebar).toContain('await this.fileSearch.search(request)');
     const search = await source("src/features/workspace/host/fileSearchController.ts");
-    expect(search).toMatch(/await this\.worktreeFileIndex\(worktree\) : await this\.workspaceFileIndex\(\)[\s\S]*?rankFileMatches\(paths/);
+    expect(search).toMatch(/const paths = await this\.workspaceFileIndex\(\)[\s\S]*?rankFileMatches\(paths/);
     expect(search).toMatch(/private async workspaceFileIndex[\s\S]*?vscode\.workspace\.findFiles\("\*\*\/\*", FILE_INDEX_EXCLUDE, MAX_INDEXED_FILES\)/);
     // A failed listing must not raise the composer's error banner.
     expect(search).toMatch(/private async workspaceFileIndex[\s\S]*?\} catch \{[\s\S]*?paths = \[\];/);

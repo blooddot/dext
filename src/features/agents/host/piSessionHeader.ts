@@ -1,5 +1,4 @@
-import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { open, stat } from "node:fs/promises";
 
 /** A session header is one short JSON line; a larger first line means this is
  * not a header we understand, and reading further would load session content. */
@@ -20,16 +19,13 @@ export async function piSessionCwd(path: string): Promise<string | undefined> {
   } catch { return undefined; }
 }
 
-export async function validatePiSessionCwd(path: string, expected?: string): Promise<void> {
+export async function validatePiSessionCwd(path: string): Promise<void> {
   const cwd = await piSessionCwd(path);
   if (!cwd) return;
   const exists = await stat(cwd).then((entry) => entry.isDirectory(), (error: NodeJS.ErrnoException) =>
     error.code === "ENOENT" || error.code === "ENOTDIR" ? false : undefined);
   if (exists === false) {
     throw new Error(`The workspace recorded by this Pi session no longer exists (${cwd}), so the session cannot be resumed. It was moved or deleted. Start a new conversation, or start again in the new location.`);
-  }
-  if (expected && (!isAbsolute(cwd) || relative(await realpath(cwd), await realpath(expected)))) {
-    throw new Error(`This Pi session recorded "${cwd}", which does not match its conversation worktree "${expected}". Start a new conversation in that worktree.`);
   }
 }
 

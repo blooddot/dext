@@ -1,9 +1,6 @@
-import { worktreeRoot, type WorktreeExecutionScope } from "../shared/contracts/worktree.js";
-import { revalidateGitWorktree } from "../platform/node/worktreeGit.js";
 import { applyEdits, modify } from "jsonc-parser/lib/esm/main.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 import type { AgentAssertionSnapshot } from "../features/agents/host/agentAssertions.js";
@@ -35,7 +32,7 @@ import type { CallableDefinition, CodeRef, ExecutionMetadata, InputExecutionResp
 import { AGENT_PERMISSIONS, DEFAULT_AGENT_PROFILE_IDS, SUPPORTED_AGENT_PROFILE_IDS, type AgentProfile, type AgentProvider, type AgentSelection, type WritableAgentPermission } from "../features/agents/contracts/agent.js";
 import { AgentProfileStore } from "../features/agents/host/agentProfiles.js";
 import { DEFAULT_DISPATCH_CONCURRENCY, DextKernelHost } from "../runner/dextHost.js";
-import { VsCodeContextHost, worktreeUriAllowed } from "../platform/vscode/contextHost.js";
+import { VsCodeContextHost } from "../platform/vscode/contextHost.js";
 import { applyPatchHandler } from "../platform/vscode/patchHost.js";
 import { execute, terminalRunHandler } from "../platform/vscode/terminalHost.js";
 import { loadEditorTokenTheme } from "../platform/vscode/theme.js";
@@ -225,7 +222,7 @@ export class DextApplication {
       applyPatch: applyPatchHandler,
       queuePlanExecution: async ({ arguments: args, metadata }) => {
         if (!metadata.canQueuePlanExecution) throw new Error("executePlan requires a Dext Code conversation.");
-        const planPath = await this.validateQueuedPlan(args.planPath, args.planHash, metadata);
+        const planPath = await this.validateQueuedPlan(args.planPath, args.planHash);
         return { kind: "plan", planPath, text: "Plan queued for execution after this Code turn succeeds." };
       }
     }
@@ -236,7 +233,6 @@ export class DextApplication {
   /** Kernels handed to a run that has not reached the kernel yet: a second
    * conversation must not reuse one, and pruning must not dispose it. */
   private readonly reservedKernels = new Set<DextKernelHost>();
-  private readonly kernelWorktrees = new WeakMap<DextKernelHost, WorktreeExecutionScope["identity"]>();
   private dispatchConcurrency = DEFAULT_DISPATCH_CONCURRENCY;
   private configDiagnostics: string[] = [];
   /** The video-frame tool's private pipe; started once, disposed with Dext. */
@@ -295,27 +291,25 @@ export class DextApplication {
    * install them, then the workspace root — so the composer types the Node its code
    * actually runs on rather than one Dext would ship.
    */
-  async composerTypes(worktree?: WorktreeExecutionScope): Promise<{ declaration: string; apiPaths: string[]; modules: { path: string; specifier: string; content: string }[]; nodeTypes: { path: string; content: string }[] }> {
+  async composerTypes(): Promise<{ declaration: string; apiPaths: string[]; modules: { path: string; specifier: string; content: string }[]; nodeTypes: { path: string; content: string }[] }> {
     const projectPaths = (JSON.parse(dextTsconfig(undefined, this.projectApiDirs())) as {
       compilerOptions: { paths: Record<string, string[]> };
     }).compilerOptions.paths["dext/api/*"] ?? [];
     const apiPaths = [...projectPaths, ...COMPOSER_GLOBAL_API_PATHS];
     const modules: { path: string; specifier: string; content: string }[] = [];
     let bytes = 0;
-    const root = worktree ? vscode.Uri.file(worktreeRoot(worktree))
-      : vscode.workspace.workspaceFolders?.find((workspace) => workspace.uri.scheme === "file")?.uri;
-    if (root) {
+    const folder = vscode.workspace.workspaceFolders?.find((workspace) => workspace.uri.scheme === "file");
+    if (folder) {
       for (const directory of this.projectApiDirs()) {
         if (modules.length >= COMPOSER_MODULE_LIMIT || bytes >= COMPOSER_MODULE_BYTES) break;
         const found = await vscode.workspace.findFiles(
-          new vscode.RelativePattern(root, `${directory}/**/*.{ts,mts}`),
+          new vscode.RelativePattern(folder, `${directory}/**/*.{ts,mts}`),
           "**/node_modules/**",
           COMPOSER_MODULE_LIMIT
         );
         for (const uri of found.sort((left, right) => left.fsPath.localeCompare(right.fsPath))) {
           if (modules.length >= COMPOSER_MODULE_LIMIT) break;
-          if (worktree && !await worktreeUriAllowed(worktree, uri)) continue;
-          const relative = relativePath(root.fsPath, uri.fsPath).replaceAll("\\", "/");
+          const relative = relativePath(folder.uri.fsPath, uri.fsPath).replaceAll("\\", "/");
           if (!relative) continue;
           const virtual = relative.startsWith(".dext/") ? relative.slice(".dext/".length) : `../${relative}`;
           // The generated declaration is already registered as the ambient lib.
@@ -351,13 +345,12 @@ export class DextApplication {
     }
     modules.push(...composerGlobalApiModules(modules, globalSources));
     const nodeTypes: { path: string; content: string }[] = [];
-    if (root) {
+    if (folder) {
       const packageRoot = (prefix: string[]): vscode.Uri =>
-        vscode.Uri.joinPath(root, ...prefix, "node_modules", "@types", "node");
+        vscode.Uri.joinPath(folder.uri, ...prefix, "node_modules", "@types", "node");
       nodeTypes.push(...await composerNodeTypes([packageRoot([".dext"]), packageRoot([])], this.composerNodeCache));
     }
-    const declaration = this.isExternalWorktree(worktree) ? dextModuleDeclaration(this.globalMcpMethods.list()) : this.declarationText;
-    return { declaration, apiPaths, modules, nodeTypes };
+    return { declaration: this.declarationText, apiPaths, modules, nodeTypes };
   }
 
   /**
@@ -366,15 +359,13 @@ export class DextApplication {
    * workspace API; `dext.apiDirectories` adds roots
    * after it, then global storage.
    */
-  apiRoots(root = this.workspaceRoot): string[] {
+  apiRoots(): string[] {
     const roots: string[] = [];
     const add = (root: string): void => { if (root && !roots.includes(root)) roots.push(root); };
-    add(vscode.Uri.joinPath(vscode.Uri.file(root), ".dext", "api").fsPath);
-    const folder = root === this.workspaceRoot
-      ? vscode.workspace.workspaceFolders?.find((workspace) => workspace.uri.scheme === "file")?.uri
-      : vscode.Uri.file(root);
+    add(vscode.Uri.joinPath(vscode.Uri.file(this.workspaceRoot), ".dext", "api").fsPath);
+    const folder = vscode.workspace.workspaceFolders?.find((workspace) => workspace.uri.scheme === "file");
     for (const entry of this.workspaceDirectories("apiDirectories")) {
-      add(vscode.Uri.joinPath(folder ?? vscode.Uri.file(root), ...entry.split("/")).fsPath);
+      add(vscode.Uri.joinPath(folder?.uri ?? vscode.Uri.file(this.workspaceRoot), ...entry.split("/")).fsPath);
     }
     add(vscode.Uri.joinPath(this.storage.globalStorageUri, "api").fsPath);
     return roots;
@@ -459,8 +450,6 @@ export class DextApplication {
   private declarationText: string = dextModuleDeclaration();
   readonly skills = new SkillCatalog();
   readonly mcp = new McpToolRegistry();
-  private readonly globalMcp = new McpToolRegistry();
-  private readonly globalMcpMethods = new MethodRegistry();
   /** The sidebar Webview translates cached images into resource URLs; the
    * token never enters the URL or the Webview. */
   private mcpImageWebview: vscode.Webview | undefined;
@@ -513,12 +502,10 @@ export class DextApplication {
     // storage root. The plain file URI keeps lightweight hostless tests from
     // needing to implement Uri.joinPath just to construct the application.
     this.storage = new DextStorage(globalStorageUri ?? vscode.Uri.file(process.cwd()));
-    const imageCache = new McpImageCache({
+    this.mcp.setImageCache(new McpImageCache({
       directory: join(this.storage.globalStorageUri.fsPath, "mcp-media"),
       toUrl: (filePath) => this.mcpImageWebview?.asWebviewUri(vscode.Uri.file(filePath)).toString()
-    });
-    this.mcp.setImageCache(imageCache);
-    this.globalMcp.setImageCache(imageCache);
+    }));
     this.agentRunner = new DefaultAgentRunner();
     const piSessions = join(this.storage.globalStorageUri.fsPath, "pi-sessions");
     this.agentRunner.pi.configure({ sessionDirectory: piSessions });
@@ -548,20 +535,18 @@ export class DextApplication {
         server.scope === "global" ? "global" : "workspace",
         mcpCredentialKind(server)
       ));
-      this.globalMcp.setAccessTokenProvider((server) => mcpSecrets.get(server.name, "global", mcpCredentialKind(server)));
     }
     this.registry.registerMany(BUILTIN_METHODS, "builtin");
     this.refreshAgentProfiles();
     this.runtime.setAgentSelection(this.agents.currentSelection());
-    this.runtime.setScopedContextResolver((scope) => new ContextResolver(new VsCodeContextHost(scope)));
-    this.runtime.setConversationSkillLookup(async (id, root, agent) => (await this.skillCatalog(root)).describeForConversation(id, root, agent));
-    this.runtime.setRuleLoader(async (path, root) => {
+    this.runtime.setConversationSkillLookup((id, root, agent) => this.skills.describeForConversation(id, root, agent));
+    this.runtime.setRuleLoader(async (path) => {
       try {
         const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(path));
         return new TextDecoder().decode(bytes);
       } catch (error) {
         if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
-          const projectRulesRoot = vscode.Uri.joinPath(vscode.Uri.file(root), ".dext", "rules").fsPath;
+          const projectRulesRoot = vscode.Uri.joinPath(vscode.Uri.file(this.workspaceRoot), ".dext", "rules").fsPath;
           const relativePath = path.startsWith(`${projectRulesRoot}${sep}`)
             ? path.slice(projectRulesRoot.length + 1)
             : undefined;
@@ -582,9 +567,6 @@ export class DextApplication {
     });
     this.runtime.setTemplateRoot(this.storage.globalStorageUri.fsPath);
     this.runtime.setMcpCaller((tool, input, onProcessEvent) => this.mcp.call(tool, input, {
-      ...(onProcessEvent ? { onProcessEvent } : {})
-    }));
-    this.runtime.setGlobalMcp(this.globalMcpMethods, (tool, input, onProcessEvent) => this.globalMcp.call(tool, input, {
       ...(onProcessEvent ? { onProcessEvent } : {})
     }));
     // Single result boundary: tolerant parse plus one bounded read-only repair
@@ -656,28 +638,13 @@ export class DextApplication {
     };
   }
 
-  private readonly loadingSkillCatalogs = new Map<string, Promise<SkillCatalog>>();
-
-  async skillCatalog(root = this.workspaceRoot): Promise<SkillCatalog> {
-    if (!relativePath(this.workspaceRoot, root)) return this.skills;
-    const existing = this.loadingSkillCatalogs.get(root);
-    if (existing) return existing;
-    const catalog = new SkillCatalog();
-    const loading = catalog.reload(root, this.workspaceDirectories("skillDirectories"), join(this.storage.globalStorageUri.fsPath, "skills"), true)
-      .then(() => catalog);
-    this.loadingSkillCatalogs.set(root, loading);
-    try { return await loading; }
-    finally { this.loadingSkillCatalogs.delete(root); }
-  }
-
   async reload(): Promise<void> {
     this.registry.clearExternal();
     const diagnostics: string[] = [];
     const folder = vscode.workspace.workspaceFolders?.[0];
     this.workspaceUri = folder?.uri;
-    const root = folder?.uri.fsPath ?? process.cwd();
     this.resetCliDiscovery();
-    this.workspaceRoot = folder?.uri.scheme === "file" ? await realpath(root).catch(() => root) : root;
+    this.workspaceRoot = folder?.uri.fsPath ?? process.cwd();
     this.workspaceTrusted = vscode.workspace.isTrusted && folder?.uri.scheme === "file";
     this.runtime.setWorkspaceRoot(this.workspaceRoot);
     this.runtime.setWorkspaceTrusted(this.workspaceTrusted);
@@ -685,10 +652,7 @@ export class DextApplication {
     this.applyAgentPermissionSettings();
     this.applyOutputLanguageSettings();
     const skillDirs = this.workspaceDirectories("skillDirectories");
-    const [mcpManifests, globalMcpManifests] = await Promise.all([
-      this.loadMcpManifests(folder), this.loadMcpManifests(undefined)
-    ]);
-    this.configureGlobalMcp(globalMcpManifests);
+    const mcpManifests = await this.loadMcpManifests(folder);
     // The declaration a project commits is generated from its own manifests only: a
     // global manifest lives on one machine, and the committed file has to be the same
     // text for everyone who checks out the repository.
@@ -857,33 +821,21 @@ export class DextApplication {
    *
    * shortcut: no cap on concurrent kernels, so a user running many conversations at
    * once pays one child process each; add a pool cap when that shows up in memory reports. */
-  private kernelHost(root = this.workspaceRoot, worktree?: WorktreeExecutionScope): DextKernelHost {
-    const identity = worktree?.identity;
-    const matches = (kernel: DextKernelHost): boolean => {
-      const saved = this.kernelWorktrees.get(kernel);
-      return saved?.gitDir === identity?.gitDir && saved?.commonDir === identity?.commonDir
-        && saved?.rootFileId === identity?.rootFileId && saved?.gitDirFileId === identity?.gitDirFileId;
-    };
-    this.kernels = this.kernels.filter((kernel) => {
-      if (kernel.workspaceRoot !== root || kernel.busy() || this.reservedKernels.has(kernel) || matches(kernel)) return true;
-      kernel.dispose();
-      return false;
-    });
+  private kernelHost(): DextKernelHost {
     this.pruneKernels();
-    const idle = this.kernels.find((kernel) => !kernel.busy() && !this.reservedKernels.has(kernel) && kernel.workspaceRoot === root && matches(kernel));
+    const idle = this.kernels.find((kernel) => !kernel.busy() && !this.reservedKernels.has(kernel) && kernel.workspaceRoot === this.workspaceRoot);
     if (idle) {
       this.reservedKernels.add(idle);
       return idle;
     }
     const kernel = new DextKernelHost({
-      workspaceRoot: root,
+      workspaceRoot: this.workspaceRoot,
       runnerDirectory: __dirname,
       maxConcurrency: this.dispatchConcurrency,
-      runsDirectory: this.runsDirectory(root),
+      runsDirectory: this.runsDirectory(),
       execute: (invocation, metadata, context) => this.executeCodeCall(invocation, metadata, context)
     });
     this.kernels.push(kernel);
-    if (identity) this.kernelWorktrees.set(kernel, identity);
     this.reservedKernels.add(kernel);
     return kernel;
   }
@@ -899,7 +851,6 @@ export class DextApplication {
     metadata: Readonly<ExecutionMetadata>,
     context: readonly CodeRef[]
   ): Promise<RuntimeResponse> {
-    await this.assertCurrentWorktree(metadata);
     const response = await this.runtime.execute(invocation, context, metadata);
     if (invocation.method !== "plan") return response;
     const result = response.result;
@@ -913,8 +864,7 @@ export class DextApplication {
       ? requested
       : this.storage.location();
     const input = args.get("input");
-    await this.assertCurrentWorktree(metadata);
-    const written = await this.writePlanFile(typeof input === "string" ? input : "", result.text.trim(), location, undefined, undefined, metadata.worktree);
+    const written = await this.writePlanFile(typeof input === "string" ? input : "", result.text.trim(), location);
     if (!written) return response;
     // The `.dext-global/...` reference is only resolvable inside Dext, so global
     // storage hands out the file's own path. The workspace location already
@@ -925,14 +875,16 @@ export class DextApplication {
     };
   }
 
-  /** Keep at most one idle kernel per root and bound the total idle pool.
-   * Busy and reserved kernels remain attached to their runs. */
+  /** Keeps one idle kernel warm for the next run and disposes the rest: a finished
+   * conversation's process is only worth its memory if a run can still take it. A
+   * kernel built for another folder is never warm, and a busy or reserved one is
+   * left alone because a conversation still needs it. */
   private pruneKernels(): void {
-    const warm = new Set<string>();
+    let warm = 0;
     this.kernels = this.kernels.filter((kernel) => {
       if (kernel.busy() || this.reservedKernels.has(kernel)) return true;
-      if (!warm.has(kernel.workspaceRoot) && existsSync(kernel.workspaceRoot) && warm.size < 2) {
-        warm.add(kernel.workspaceRoot);
+      if (kernel.workspaceRoot === this.workspaceRoot && warm === 0) {
+        warm = 1;
         return true;
       }
       kernel.dispose();
@@ -948,8 +900,8 @@ export class DextApplication {
    * rather than in the repository. The key is the workspace URI, which keeps two
    * windows on different folders apart and is stable across restarts.
    */
-  private runsDirectory(root = this.workspaceRoot): string {
-    const digest = createHash("sha256").update((root === this.workspaceRoot ? this.workspaceUri?.toString() : undefined) ?? root).digest("hex").slice(0, 16);
+  private runsDirectory(): string {
+    const digest = createHash("sha256").update(this.workspaceUri?.toString() ?? this.workspaceRoot).digest("hex").slice(0, 16);
     return vscode.Uri.joinPath(this.storage.globalStorageUri, "runs", digest).fsPath;
   }
 
@@ -962,18 +914,6 @@ export class DextApplication {
 
   /** Project and global MCP manifests use the same format. One file per server
    * keeps the allowlist and its API contract together rather than split across settings. */
-  private configureGlobalMcp(manifests: {
-    servers: McpServerConfig[];
-    tools: McpToolConfig[];
-    methods: CallableDefinition[];
-  }): void {
-    this.globalMcp.setServers(manifests.servers);
-    this.globalMcp.setTools(manifests.tools);
-    this.globalMcpMethods.clearExternal();
-    const tools = new Set(this.globalMcp.list().map((tool) => `${tool.server}.${tool.tool}`));
-    this.globalMcpMethods.registerMany(manifests.methods.filter((method) => tools.has(method.id.slice("mcp.".length))), "global");
-  }
-
   private async loadMcpManifests(folder: vscode.WorkspaceFolder | undefined, includeGlobal = true): Promise<{
     servers: McpServerConfig[];
     tools: McpToolConfig[];
@@ -1097,22 +1037,14 @@ export class DextApplication {
     return this.resolvedOutputLanguage;
   }
 
-  isExternalWorktree(worktree?: WorktreeExecutionScope): boolean {
-    return worktree !== undefined && relativePath(this.workspaceRoot, worktreeRoot(worktree)) !== "";
-  }
-
-  state(skills = this.skills, worktree?: WorktreeExecutionScope): SidebarState {
+  state(): SidebarState {
     const theme = loadEditorTokenTheme();
     const selection = this.agents.currentSelection();
     const skillAgent = this.agents.list().find((profile) => profile.id === selection.profileId)?.provider;
     const hiddenSkills = this.hiddenSkillIds();
-    const globalOnly = this.isExternalWorktree(worktree);
-    const methods = globalOnly
-      ? [...this.registry.list().filter(({ id }) => !id.startsWith("mcp.")), ...this.globalMcpMethods.list()]
-      : this.registry.list();
     return {
       ...(theme ? { theme } : {}),
-      methods: methods.map((method) => ({
+      methods: this.registry.list().map((method) => ({
         id: method.id,
         title: method.title,
         description: method.description,
@@ -1122,7 +1054,7 @@ export class DextApplication {
         output: method.output
       })),
       diagnostics: this.configDiagnostics,
-      mcpServers: (globalOnly ? this.globalMcp : this.mcp).listServers(),
+      mcpServers: this.mcp.listServers(),
       globalDiagnostics: this.globalDiagnostics,
       resourceRoots: {
         global: this.storage.globalStorageUri.fsPath,
@@ -1130,7 +1062,7 @@ export class DextApplication {
       },
       agentProfiles: this.agentProfiles(),
       agentSelection: selection,
-      skills: skills.list(skillAgent).map((skill) => ({
+      skills: this.skills.list(skillAgent).map((skill) => ({
         id: skill.id,
         title: skill.title,
         description: skill.description,
@@ -1141,7 +1073,7 @@ export class DextApplication {
         ...(skill.packName ? { packName: skill.packName } : {}),
         ...(hiddenSkills.has(skill.id) ? { hidden: true } : {})
       })),
-      skillCommands: skills.commands(skillAgent),
+      skillCommands: this.skills.commands(skillAgent),
       piPlugins: installedPiPlugins().map(({ id, label }) => ({ id, label })),
       skillsEnabled: this.workspaceTrusted,
       ...(this.workspaceTrusted ? {} : { skillsDisabledReason: "Skills require a trusted local workspace." }),
@@ -1971,7 +1903,7 @@ export class DextApplication {
     // Each Code conversation may hold a kernel child process; nothing else kills them.
     this.stopKernel();
     this.frames?.dispose();
-    await Promise.all([this.mcp.dispose(), this.globalMcp.dispose()]);
+    await this.mcp.dispose();
     await this.agentRunner.dispose();
   }
 
@@ -2065,22 +1997,13 @@ export class DextApplication {
     metadata: Readonly<ExecutionMetadata> = {},
     run: { resourceSource?: "describe" | "import" } = {}
   ): Promise<InputExecutionResponse> {
-    await this.assertCurrentWorktree(metadata);
-    const root = metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot;
-    const apiRoots = this.apiRoots(root);
-    const globalApiRoot = join(this.storage.globalStorageUri.fsPath, "api");
-    const allowedApiRoots = metadata.worktree
-      ? (await Promise.all(apiRoots.map(async (apiRoot) =>
-        apiRoot === globalApiRoot || await worktreeUriAllowed(metadata.worktree!, vscode.Uri.file(apiRoot)) ? apiRoot : undefined)))
-        .filter((path): path is string => path !== undefined)
-      : apiRoots;
-    const kernel = this.kernelHost(root, metadata.worktree);
+    const kernel = this.kernelHost();
     try {
       return await kernel.runSource(source, {
         execution: { ...metadata, ...(run.resourceSource ? { resourceSource: run.resourceSource } : {}) },
         ...(metadata.signal ? { signal: metadata.signal } : {}),
-        apiRoots: allowedApiRoots,
-        context: await this.codeContext(source, metadata.worktree)
+        apiRoots: this.apiRoots(),
+        context: await this.codeContext(source)
       });
     } finally {
       this.reservedKernels.delete(kernel);
@@ -2095,8 +2018,7 @@ export class DextApplication {
    * and attaches them to every API call the run makes. A token that cannot be
    * resolved stays readable text instead of failing the run.
    */
-  private async codeContext(source: string, worktree?: WorktreeExecutionScope): Promise<CodeRef[]> {
-    const resolver = worktree ? new ContextResolver(new VsCodeContextHost(worktree)) : this.contextResolver;
+  private async codeContext(source: string): Promise<CodeRef[]> {
     const references: CodeRef[] = [];
     const seen = new Set<string>();
     for (const part of inputReferenceDisplayParts(source)) {
@@ -2105,7 +2027,7 @@ export class DextApplication {
       if (seen.has(path)) continue;
       seen.add(path);
       try {
-        references.push(await resolver.resolveReference({ kind: "file", path }));
+        references.push(await this.contextResolver.resolveReference({ kind: "file", path }));
       } catch {
         // An unresolvable token is reported by the turn when the model needs it;
         // there is nothing to attach.
@@ -2120,14 +2042,12 @@ export class DextApplication {
     metadata: Readonly<ExecutionMetadata> = {},
     context: Readonly<ConversationTurnContext> = { outputLanguage: this.outputLanguage() ?? null }
   ): Promise<InputExecutionResponse> {
-    await this.assertCurrentWorktree(metadata);
     const images: string[] = [];
     let prompt = this.storage.attachmentPrompt(input, this.workspaceTrusted && !metadata.executePlan ? images : undefined);
     let expectedPlanHash: string | undefined;
     if (mode === "plan" && metadata.planPath && !metadata.executePlan) {
-      const target = this.planUri(metadata.planPath, metadata.worktree);
+      const target = this.planUri(metadata.planPath);
       if (!target) throw new Error(`Plan '${metadata.planPath}' is no longer available.`);
-      await this.assertPlanPath(target, metadata.worktree);
       try { await vscode.workspace.fs.stat(target); }
       catch { throw new Error(`Plan '${metadata.planPath}' is no longer available.`); }
       expectedPlanHash = createHash("sha256").update(await vscode.workspace.fs.readFile(target)).digest("hex");
@@ -2143,8 +2063,7 @@ export class DextApplication {
     }
     const response = await this.runtime.executeConversation(mode, prompt, images.length ? { ...metadata, imagePaths: images } : metadata, context);
     const save = mode === "plan" && !metadata.executePlan;
-    if (save) await this.assertCurrentWorktree(metadata);
-    const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash, metadata.worktree) : response;
+    const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash) : response;
     return {
       kind: "workflow",
       executions: [saved],
@@ -2152,38 +2071,15 @@ export class DextApplication {
     };
   }
 
-  private async assertCurrentWorktree(metadata: Readonly<ExecutionMetadata>): Promise<void> {
-    const worktree = metadata.worktree;
-    if (!worktree) return;
-    const boundRoot = worktreeRoot(worktree);
-    if (!this.workspaceTrusted || !vscode.workspace.isTrusted) {
-      throw new Error(`This conversation is bound to "${boundRoot}". A trusted local workspace is required.`);
-    }
-    if (!metadata.validateWorktree) throw new Error("This worktree cannot be validated by the current host.");
-    try {
-      await metadata.validateWorktree();
-    } catch (error) {
-      // Reclaim idle processes whose Git registration no longer matches.
-      if (!await revalidateGitWorktree(worktree.identity).catch(() => undefined)) {
-        this.kernels = this.kernels.filter((kernel) => {
-          if (kernel.workspaceRoot !== boundRoot || kernel.busy() || this.reservedKernels.has(kernel)) return true;
-          kernel.dispose();
-          return false;
-        });
-      }
-      throw error;
-    }
-  }
-
   /** A plan is only useful if it survives the turn. The model's document goes
    * to the configured storage location, while its concise explanation remains
    * in the chat beside the file reference. */
-  private async savePlan(input: string, response: InputExecutionResponse["executions"][number], existingPath?: string, expectedFileHash?: string, worktree?: WorktreeExecutionScope): Promise<InputExecutionResponse["executions"][number]> {
+  private async savePlan(input: string, response: InputExecutionResponse["executions"][number], existingPath?: string, expectedFileHash?: string): Promise<InputExecutionResponse["executions"][number]> {
     const result = response.result;
     if (result.kind !== "plan" || !result.text.trim()) return response;
     const plan = splitPlanResponse(result.text);
     if (!plan.document) return response;
-    const written = await this.writePlanFile(input, plan.document, this.storage.location(), existingPath, expectedFileHash, worktree);
+    const written = await this.writePlanFile(input, plan.document, this.storage.location(), existingPath, expectedFileHash);
     if (!written) return response;
     return { ...response, result: { ...result, text: plan.conversation, planPath: written.reference } };
   }
@@ -2200,18 +2096,15 @@ export class DextApplication {
     document: string,
     location: StorageLocation,
     existingPath?: string,
-    expectedFileHash?: string,
-    worktree?: WorktreeExecutionScope
+    expectedFileHash?: string
   ): Promise<{ reference: string; filePath: string } | undefined> {
     if (!document.trim()) return undefined;
     const workspaceStorage = location === "workspace";
-    const workspace = worktree ? vscode.Uri.file(worktreeRoot(worktree)) : this.workspaceUri;
-    if (workspaceStorage && (!this.workspaceTrusted || !workspace)) return undefined;
+    if (workspaceStorage && (!this.workspaceTrusted || !this.workspaceUri)) return undefined;
     const segments = workspaceStorage ? planPathSegments(this.planDirectory() || DEFAULT_PLAN_DIRECTORY) : [];
     const directory = workspaceStorage
-      ? vscode.Uri.joinPath(workspace!, ...segments)
+      ? vscode.Uri.joinPath(this.workspaceUri!, ...segments)
       : this.storage.directory("plans", location);
-    await this.assertPlanPath(directory, worktree);
     let name: string | undefined;
     if (!existingPath) {
       const now = new Date();
@@ -2230,9 +2123,8 @@ export class DextApplication {
       if (!name) throw new Error("One hundred plans already share this name; choose a different goal or directory.");
     }
     const target = existingPath
-      ? this.planUri(existingPath, worktree) ?? vscode.Uri.joinPath(directory, ...planPathSegments(existingPath))
+      ? this.planUri(existingPath) ?? vscode.Uri.joinPath(directory, ...planPathSegments(existingPath))
       : vscode.Uri.joinPath(directory, name!);
-    await this.assertPlanPath(target, worktree);
     await vscode.workspace.fs.createDirectory(directory);
     if (existingPath) {
       const actualHash = createHash("sha256").update(await vscode.workspace.fs.readFile(target)).digest("hex");
@@ -2243,39 +2135,25 @@ export class DextApplication {
     return { reference, filePath: target.fsPath };
   }
 
-  planUri(reference: string, worktree?: WorktreeExecutionScope): vscode.Uri | undefined {
-    const workspace = worktree ? vscode.Uri.file(worktreeRoot(worktree)) : this.workspaceUri;
-    if (worktree && isAbsolute(reference) && insideRoot(this.storage.directory("plans", "global").fsPath, reference, { allowRoot: false })) {
-      return vscode.Uri.file(reference);
-    }
-    const stored = this.storage.uriForReference("plans", reference, workspace);
+  planUri(reference: string): vscode.Uri | undefined {
+    const stored = this.storage.uriForReference("plans", reference);
     if (stored) return stored;
-    if ((!worktree && this.storage.location() !== "workspace") || !workspace) return undefined;
-    try { return vscode.Uri.joinPath(workspace, ...planPathSegments(reference)); }
+    if (this.storage.location() !== "workspace" || !this.workspaceUri) return undefined;
+    try { return vscode.Uri.joinPath(this.workspaceUri, ...planPathSegments(reference)); }
     catch { return undefined; }
   }
 
-  private async assertPlanPath(uri: vscode.Uri, worktree?: WorktreeExecutionScope): Promise<void> {
-    if (!worktree) return;
-    const global = this.storage.directory("plans", "global").fsPath;
-    if (insideRoot(global, uri.fsPath) && await insideRealRoot(global, uri.fsPath)) return;
-    if (!await worktreeUriAllowed(worktree, uri)) throw new Error("The saved Plan must stay inside the conversation worktree or global Dext Plan storage.");
-  }
-
-  private async validateQueuedPlan(planPath: unknown, expectedHash: unknown, metadata: Readonly<ExecutionMetadata> = {}): Promise<string> {
+  private async validateQueuedPlan(planPath: unknown, expectedHash: unknown): Promise<string> {
     if (!this.workspaceTrusted || !this.workspaceUri) throw new Error("Executing a Plan requires a trusted local workspace.");
-    await this.assertCurrentWorktree(metadata);
     if (typeof planPath !== "string" || typeof expectedHash !== "string"
       || !/^[a-f0-9]{64}$/u.test(expectedHash) || !planPath.endsWith(".plan.md") || planPath.includes("\0")) {
       throw new Error("executePlan requires a saved .plan.md path and its SHA-256 hash.");
     }
     const globalDirectory = this.storage.directory("plans", "global");
-    const workspace = metadata.worktree ? vscode.Uri.file(worktreeRoot(metadata.worktree)) : this.workspaceUri;
-    const target = isAbsolute(planPath) ? vscode.Uri.file(planPath) : this.storage.uriForReference("plans", planPath, workspace)
-      ?? vscode.Uri.joinPath(workspace, ...planPathSegments(planPath));
-    await this.assertPlanPath(target, metadata.worktree);
+    const target = isAbsolute(planPath) ? vscode.Uri.file(planPath) : this.storage.uriForReference("plans", planPath)
+      ?? vscode.Uri.joinPath(this.workspaceUri, ...planPathSegments(planPath));
     const global = insideRoot(globalDirectory.fsPath, target.fsPath, { allowRoot: false });
-    const root = global ? globalDirectory : workspace;
+    const root = global ? globalDirectory : this.workspaceUri;
     if (!insideRoot(root.fsPath, target.fsPath, { allowRoot: false }) || !await insideRealRoot(root.fsPath, target.fsPath, { allowRoot: false })) {
       throw new Error("The saved Plan must stay inside the current workspace or Dext Plan storage.");
     }

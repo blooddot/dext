@@ -47,8 +47,6 @@ interface Active {
 interface Session { language: TurnRequest["conversationInstructions"]; skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
   baseline?: NativeConversationBaseline;
   nativeStructured?: boolean;
-  worktreeGuard?: (() => Promise<void>) | undefined;
-  worktreeError?: Error | undefined;
   /** Pi keeps running after `agent_settled` when a plugin wakes it; this reports
    * those runs so the host records them instead of dropping their output. */
   wake?: ((report: AgentWakeReport) => void) | undefined; wakeRun?: { events: PiEvents } | undefined }
@@ -167,7 +165,6 @@ export class PiAgentRunner implements AgentRunner {
     let session: Session | undefined;
     const bridge = new PiBridge({ permission, tools: piTools(permission, Boolean(request.contract), process.platform, request.workspaceTrusted === true, !!launch.sandbox), mcpServers: request.mcpServers ?? [],
       ...(plugins.length ? { plugins: true } : {}),
-      ...(request.metadata.worktree ? { validateWorktree: true } : {}),
       ...(request.contract ? { resultSchema: resultToolParameters(request.contract.outputJsonSchema) } : {}) }, (frame) => this.bridgeRequest(session, frame));
     let transport: PiRpcTransport | undefined;
     let skills: NativeSkills | undefined;
@@ -180,7 +177,6 @@ export class PiAgentRunner implements AgentRunner {
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
       session = { binding, language: request.conversationInstructions, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
-        ...(request.metadata.worktree ? { worktreeGuard: request.metadata.validateWorktree } : {}),
         ...(launch.nativeStructured ? { nativeStructured: true } : {}) };
       const current = session;
       transport.onRecord = (frame) => this.record(current, frame);
@@ -198,23 +194,12 @@ export class PiAgentRunner implements AgentRunner {
     } catch (error) { bridge.dispose(); await transport?.close(); await skills?.dispose(); throw error; }
   }
   private async bridgeRequest(session: Session | undefined, frame: PiBridgeRequest): Promise<unknown> {
-    if (frame.kind === "validate_worktree") {
-      if (!session?.worktreeGuard) return { status: "unavailable" };
-      try {
-        await session.worktreeGuard();
-        return { status: "accepted" };
-      } catch (error) {
-        session.worktreeError = error instanceof Error ? error : new Error(String(error));
-        return { status: "rejected" };
-      }
-    }
     const active = session?.active;
     if (!active || active.done || active.controller.signal.aborted) return { status: "unavailable" };
     if (frame.kind === "question") return piQuestion(active.request, frame.id, frame.questions, active.controller.signal, active.timeout);
     if (frame.kind === "fetch") return piFetch(frame.url, active.controller.signal);
     if (frame.kind === "shell") {
       if (!active.sandbox || !interactiveAsk(active.request) || active.request.contract) return { status: "unavailable" };
-      await session.worktreeGuard?.();
       if (active.done || active.controller.signal.aborted) return { status: "unavailable" };
       return runPiSandbox(active.sandbox, active.request.cwd, frame.command, active.controller.signal);
     }
@@ -251,8 +236,7 @@ export class PiAgentRunner implements AgentRunner {
     this.emit(active, frame);
     if (frame.type === "agent_settled") {
       active.done = true;
-      if (session.worktreeError) active.reject(session.worktreeError);
-      else if (frame.aborted === true) active.reject(new ExecutionCancelledError());
+      if (frame.aborted === true) active.reject(new ExecutionCancelledError());
       else if (active.events.error || active.retryError) active.reject(new Error(active.events.error ?? active.retryError));
       // An accepted submission already ended this turn on Pi's side, but Pi still
       // reports the batch's last assistant message as a tool-use stop.
@@ -266,13 +250,6 @@ export class PiAgentRunner implements AgentRunner {
     const report = session.wake;
     if (!report) return;
     if (!session.wakeRun) {
-      if (frame.type === "agent_settled" && session.worktreeError) {
-        const message = session.worktreeError.message;
-        session.worktreeError = undefined;
-        report({ state: "notice", text: "Background activity" });
-        report({ state: "end", text: "", error: message });
-        return;
-      }
       if (frame.type !== "agent_start") return;
       session.wakeRun = { events: new PiEvents(`wake:${randomUUID()}`) };
     }
@@ -281,9 +258,8 @@ export class PiAgentRunner implements AgentRunner {
     for (const event of run.events.consume(frame)) report({ state: "event", event });
     if (frame.type !== "agent_settled") return;
     session.wakeRun = undefined;
-    const error = session.worktreeError?.message ?? (frame.aborted === true ? "Pi stopped the background run." : run.events.error);
-    session.worktreeError = undefined;
-    report({ state: "end", text: run.events.finalText, ...(error ? { error } : {}) });
+    report({ state: "end", text: run.events.finalText,
+      ...(frame.aborted === true ? { error: "Pi stopped the background run." } : run.events.error ? { error: run.events.error } : {}) });
   }
   private async stop(session: Session): Promise<void> {
     for (const command of ["clear_queue", "abort_retry", "abort"]) {
@@ -401,10 +377,6 @@ export class PiAgentRunner implements AgentRunner {
     controller.signal.addEventListener("abort", onAbort, { once: true });
     try {
       const command = piCommand(request.profile);
-      if (request.metadata.worktree) {
-        if (!request.metadata.validateWorktree) throw new Error("Pi requires a host-validated worktree.");
-        await request.metadata.validateWorktree();
-      }
       const sandbox = interactiveAsk(request) && !request.contract ? piSandboxCommand() : undefined;
       const binding = await this.binding(request, command, sandbox);
       session = this.sessions.get(key);
@@ -416,7 +388,7 @@ export class PiAgentRunner implements AgentRunner {
       if (session && session.binding === binding && (languageChanged || session.skillKey !== JSON.stringify(request.skills ?? []))) {
         if (session.state.sessionFile && !request.metadata.conversationForkFrom) {
           resume = await this.validateSession(session.state.sessionFile);
-          await validatePiSessionCwd(resume, request.metadata.worktree ? request.cwd : undefined);
+          await validatePiSessionCwd(resume);
         }
         await this.close(session); this.sessions.delete(key); session = undefined;
       }
@@ -426,10 +398,10 @@ export class PiAgentRunner implements AgentRunner {
       const source = fork || (!request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId);
       if (!session && !resume && source) {
         const stored = decodePiSession(source);
-        if (stored.binding === binding || request.metadata.worktree) {
+        if (stored.binding === binding) {
           const path = await this.validateSession(stored.path);
-          await validatePiSessionCwd(path, request.metadata.worktree ? request.cwd : undefined);
-          if (stored.binding === binding && (!fork || await piRevision(path) === revision)) resume = path;
+          await validatePiSessionCwd(path);
+          if (!fork || await piRevision(path) === revision) resume = path;
         }
       }
       if (!session) {
@@ -480,7 +452,7 @@ export class PiAgentRunner implements AgentRunner {
       const completed = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; }); void completed.catch(() => {});
       active = { request, controller, timeout, events: new PiEvents(`${key}:${randomUUID()}`), resolve: resolveTurn, reject: rejectTurn, done: false, uiIds: new Set() };
       session.active = active; session.transport.onActivity = timeout.activity; session.bridge.beginTurn();
-      session.wake = request.metadata.onAgentWake; session.wakeRun = undefined; session.worktreeError = undefined;
+      session.wake = request.metadata.onAgentWake; session.wakeRun = undefined;
       if (!request.allowWorkspaceWrite && request.mcpServers?.length) request.onEvent?.({ phase: "status", text: "The configured MCP servers stay off for this read-only turn; Dext's own MCP tools remain available. Code MCP calls remain available through Dext." });
       try { active.events.setBaseline(await session.transport.request("get_session_stats", {}, 1000, controller.signal)); } catch { /* Message-level usage remains available. */ }
       if (controller.signal.aborted) throw controller.signal.reason;

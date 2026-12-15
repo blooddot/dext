@@ -9,7 +9,6 @@
  */
 
 import type * as vscode from "vscode";
-import type { WorktreeExecutionScope } from "../src/shared/contracts/worktree.js";
 import type { DextKernelHost } from "../src/runner/dextHost.js";
 import type { DextStorage, StorageLocation } from "../src/platform/vscode/dextStorage.js";
 import type {
@@ -62,8 +61,8 @@ export interface PlanHostStub {
     metadata: Readonly<ExecutionMetadata>,
     context: readonly CodeRef[]
   ): Promise<RuntimeResponse>;
-  planUri(reference: string, worktree?: WorktreeExecutionScope): vscode.Uri | undefined;
-  validateQueuedPlan(planPath: string, expectedHash: string, metadata?: Readonly<ExecutionMetadata>): Promise<string>;
+  planUri(reference: string): vscode.Uri | undefined;
+  validateQueuedPlan(planPath: string, expectedHash: string): Promise<string>;
   kernelHost(): DextKernelHost;
 }
 

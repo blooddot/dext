@@ -1,5 +1,3 @@
-import { gitWorktreeFile, runWorktreeGit } from "../../../platform/node/worktreeGit.js";
-import { worktreeRoot, type WorktreeExecutionScope } from "../../../shared/contracts/worktree.js";
 import * as vscode from "vscode";
 import type { FileSearchRequest, FileSearchResponse } from "../contracts/fileSearch.js";
 import { rankFileMatches } from "../domain/fileSearch.js";
@@ -15,24 +13,12 @@ export class FileSearchController {
   private latestRequestId = -1;
   private disposed = false;
   constructor(private readonly post: (response: FileSearchResponse) => Promise<unknown>) { }
-  async search(request: FileSearchRequest, worktree?: WorktreeExecutionScope | null): Promise<void> {
+  async search(request: FileSearchRequest): Promise<void> {
     if (this.disposed || request.requestId < this.latestRequestId) return;
     this.latestRequestId = request.requestId;
-    const paths = worktree === null ? [] : worktree ? await this.worktreeFileIndex(worktree) : await this.workspaceFileIndex();
-    let files = rankFileMatches(paths, request.query, MAX_FILE_SUGGESTIONS);
-    if (worktree) {
-      const identity = { ...worktree.identity, root: worktreeRoot(worktree) };
-      const checked = await Promise.all(files.map(async (path) => {
-        try {
-          const file = await gitWorktreeFile(identity, path);
-          const stat = await vscode.workspace.fs.stat(vscode.Uri.file(file));
-          return (stat.type & vscode.FileType.File) ? path : undefined;
-        } catch { return undefined; }
-      }));
-      files = checked.filter((path) => path !== undefined);
-    }
+    const paths = await this.workspaceFileIndex();
     if (this.disposed || request.requestId !== this.latestRequestId) return;
-    await this.post({ type: "searchFilesResult", requestId: request.requestId, files });
+    await this.post({ type: "searchFilesResult", requestId: request.requestId, files: rankFileMatches(paths, request.query, MAX_FILE_SUGGESTIONS) });
   }
   dispose(): void {
     this.disposed = true;
@@ -47,15 +33,6 @@ export class FileSearchController {
     if (!vscode.workspace.getWorkspaceFolder(uri)) return undefined;
     return vscode.workspace.asRelativePath(uri, false).replaceAll("\\", "/");
   }
-  private async worktreeFileIndex(worktree: WorktreeExecutionScope): Promise<readonly string[]> {
-    try {
-      const output = await runWorktreeGit(worktreeRoot(worktree), ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-      return [...new Set(output.split("\0").filter((path) => path && !EXCLUDED_PATH.test(path)))].slice(0, MAX_INDEXED_FILES);
-    } catch {
-      return [];
-    }
-  }
-
   private async workspaceFileIndex(): Promise<readonly string[]> {
     if (this.fileIndex) return this.fileIndex;
     if (this.fileIndexLoading) return this.fileIndexLoading;

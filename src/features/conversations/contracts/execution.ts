@@ -14,7 +14,6 @@ import type {
   UiInteraction
 } from "../../../shared/contracts/types.js";
 import type { DextHistoryRecord, DextHistorySession } from "./history.js";
-import type { ConversationWorktreeBinding } from "./worktree.js";
 import type { SkillCommandResolution } from "../../workflow/contracts/skill.js";
 
 /** A conversation turn mode. */
@@ -31,7 +30,6 @@ export interface ExecutionSnapshot {
   startedAt: number;
   planPath?: string;
   executePlan?: boolean;
-  readonly worktree?: ConversationWorktreeBinding;
 }
 
 export interface ActiveExecution extends ExecutionSnapshot {
@@ -70,9 +68,8 @@ export interface TurnExecutionHost {
     id: string,
     selectedSkillIds: readonly string[],
     args: string,
-    agent?: string,
-    worktree?: ConversationWorktreeBinding
-  ) => SkillCommandResolution | Promise<SkillCommandResolution>;
+    agent?: string
+  ) => SkillCommandResolution;
 }
 
 /** Interaction ownership for the turn: the coordinator passes the session and
@@ -92,8 +89,6 @@ export interface TurnInteractionPort {
  * mutates tabs, layout or the active conversation. */
 export interface ConversationSessionPort {
   session: (sessionId: string) => DextHistorySession | undefined;
-  prepareWorktree?: (session: DextHistorySession, signal: AbortSignal) => Promise<ConversationWorktreeBinding | undefined>;
-  validateWorktree?: (scope: ConversationWorktreeBinding) => Promise<void>;
   recordTurn: (sessionId: string, turn: DextHistoryRecord) => void;
   saveProviderSessions: (session: DextHistorySession) => Promise<void>;
   savePlanProgress: (sessionId: string, path: string, todos: readonly AgentTodoItem[], acceptance?: readonly PlanAcceptanceItem[]) => Promise<void>;

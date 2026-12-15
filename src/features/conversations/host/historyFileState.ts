@@ -399,12 +399,7 @@ async function readBody(directory: string, name: string): Promise<DextHistorySes
       });
     const first = turns[0];
     if (!first) return undefined;
-    const latest = turns.at(-1)!;
-    const worktree = latest.worktree;
-    return {
-      id: bodySessionId(name), createdAt: first.createdAt, updatedAt: latest.createdAt, turns,
-      ...(worktree ? { worktree } : {})
-    };
+    return { id: bodySessionId(name), createdAt: first.createdAt, updatedAt: turns.at(-1)!.createdAt, turns };
   } catch { return undefined; }
 }
 

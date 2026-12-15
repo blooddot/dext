@@ -1,4 +1,4 @@
-import { worktreeRoot, type WorktreeExecutionScope } from "./shared/contracts/worktree.js";
+import { workspaceFileUri } from "./platform/vscode/contextHost.js";
 import * as vscode from "vscode";
 import { DextApplication } from "./app/application.js";
 import { DextConversationPreferences } from "./features/conversations/host/conversationPreferences.js";
@@ -17,7 +17,6 @@ import { renderResourceError } from "./features/resources/presentation/resourceD
 import { DextHistoryPanel } from "./features/conversations/host/historyEditorProvider.js";
 import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle } from "./features/conversations/presentation/historyRender.js";
 import { turnChanges, changedSpan } from "./features/conversations/domain/turnDiff.js";
-import { workspaceFileUri, worktreeUriAllowed } from "./platform/vscode/contextHost.js";
 import { gitHeadUri } from "./platform/vscode/gitChanges.js";
 import { showMultiFileDiff, type DiffFile } from "./platform/vscode/multiFileDiff.js";
 import { TurnSnapshots } from "./platform/vscode/turnSnapshots.js";
@@ -426,24 +425,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   /** Prefer the recorded starting point, then fall back for older history. */
   const turnStartUri = async (
-    session: DextHistorySession, index: number, path: string, liveWorktree?: WorktreeExecutionScope | null
+    session: DextHistorySession, index: number, path: string
   ): Promise<vscode.Uri | undefined> => {
     const turn = session.turns[index];
     const savedStart = turn && await snapshots.find(session.id, turn.id, path, "start");
     if (savedStart) return savedStart;
-    const worktree = turn?.worktree;
     for (const earlierTurn of session.turns.slice(0, index).reverse()) {
-      const earlier = earlierTurn.worktree;
-      if (Boolean(worktree) !== Boolean(earlier)) continue;
-      if (worktree && earlier && (worktreeRoot(earlier) !== worktreeRoot(worktree)
-        || earlier.identity.gitDir !== worktree.identity.gitDir || earlier.identity.gitDirFileId !== worktree.identity.gitDirFileId
-        || earlier.identity.rootFileId !== worktree.identity.rootFileId || earlier.identity.commonDir !== worktree.identity.commonDir)) continue;
       const saved = await snapshots.find(session.id, earlierTurn.id, path);
       if (saved) return saved;
     }
-    if (liveWorktree === null) return undefined;
-    const workspace = workspaceFileUri(path, liveWorktree && worktreeRoot(liveWorktree))?.uri;
-    if (liveWorktree && workspace && !await worktreeUriAllowed(liveWorktree, workspace)) return undefined;
+    const workspace = workspaceFileUri(path)?.uri;
     return workspace ? await gitHeadUri(workspace) : undefined;
   };
   /** A snapshot copy and a `git:` HEAD copy are both only readable this way. */
@@ -461,7 +452,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const boundary = turns.at(-1)?.providerTurn;
     const sessions = boundary ? { [boundary.provider]: boundary.sessionId }
       : exact ? undefined : source.providerSessions;
-    const forked = await history.fork(turns, sessions, selection.skillLoading, sessions ? source.providerInstructionBaselines : undefined, source.worktree);
+    const forked = await history.fork(turns, sessions, selection.skillLoading, sessions ? source.providerInstructionBaselines : undefined);
     // A fork of a conversation the user took the trouble to name would be hard
     // to recognize under a name derived from its first message.
     const name = preferences.title(source.id);
@@ -712,26 +703,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // `vscode.changes` takes three URIs per entry, so the reasons travel
         // separately; this is only the list of comparable files.
         const files: DiffFile[] = [];
-        let worktree: WorktreeExecutionScope | null | undefined = turn.worktree;
-        let unavailable: string | undefined;
-        if (worktree) {
-          try { await sidebar.validateWorktree(worktree); } catch (error) {
-            unavailable = error instanceof Error ? error.message : String(error);
-            worktree = null;
-          }
-        }
         for (const change of changes) {
-          const after = await snapshots.end(session.id, turn.id, change.path, worktree);
-          const before = await turnStartUri(session, index, change.path, worktree);
+          const after = await snapshots.end(session.id, turn.id, change.path);
+          const before = await turnStartUri(session, index, change.path);
           if (before && after) files.push({ path: change.path, before, after });
         }
         if (!files.length) {
           await vscode.window.showWarningMessage(
-            unavailable ?? "These files cannot be compared: the workspace is not in a Git repository, or they no longer exist."
+            "These files cannot be compared: the workspace is not in a Git repository, or they no longer exist."
           );
           return;
         }
-        if (unavailable) void vscode.window.showWarningMessage(unavailable);
         const title = `Dext turn — ${historyTurnTitle(turn)}`;
         await showMultiFileDiff(title, snapshots.turnDirectory(session.id, turn.id), files, context?.path);
       })
@@ -747,14 +729,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         if (!turn || !path || !turnChanges(turn).some((change) => change.path === path)) {
           throw new Error("Conversation turn file not found.");
         }
-        const worktree = turn.worktree;
-        if (worktree) await sidebar.validateWorktree(worktree);
-        const file = workspaceFileUri(path, worktree && worktreeRoot(worktree))?.uri;
-        if (!file || (worktree && !await worktreeUriAllowed(worktree, file))) throw new Error("This changed file is outside the workspace.");
+        const file = workspaceFileUri(path)?.uri;
+        if (!file) throw new Error("This changed file is outside the workspace.");
         // The chip must name the file the Agent will open, so its lines come from
         // that file as it is now, not from the turn's own copy.
         const now = await fileText(file);
-        const start = await turnStartUri(session, index, path, worktree);
+        const start = await turnStartUri(session, index, path);
         const before = start ? await fileText(start) : undefined;
         const range = now !== undefined && before !== undefined ? changedSpan(before, now) : undefined;
         const reference = await fileAttachment(file, range);

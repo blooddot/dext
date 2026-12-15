@@ -1632,14 +1632,12 @@ function syncTurnActions(): void {
 
 
 function renderExecution(response: RuntimeResponse): DocumentFragment {
-  const sessionId = browser.activeId;
-  const turnId = transcript.active?.disclosure.dataset.turnId;
   const fragment = document.createDocumentFragment();
   fragment.append(...renderTurnResult({
     ...domUiAdapter(document),
     markdown: copyableText,
     json: jsonOutput,
-    plan: (planPath) => planActions(document, planPath, (reference) => postFileReference(reference, sessionId, turnId))
+    plan: (planPath) => planActions(document, planPath, (reference) => vscode.postMessage({ type: "openFileReference", reference }))
   }, response.result, response.patchApplication));
   return fragment;
 }
@@ -2301,7 +2299,7 @@ elements.dismissInputError.addEventListener("click", () => {
   editor.focus();
 });
 elements.planTarget.addEventListener("click", () => {
-  if (activePlanPath) postFileReference(activePlanPath, browser.activeId);
+  if (activePlanPath) vscode.postMessage({ type: "openFileReference", reference: activePlanPath });
   else vscode.postMessage({ type: "choosePlan" });
 });
 elements.planChoose.addEventListener("click", () => vscode.postMessage({ type: "choosePlan" }));
