@@ -23,15 +23,12 @@ export class CodexConversationConnection {
   private serverIdentity = "";
   private nextId = 0;
   private closed = false;
-  private serverVersion?: string;
   private readonly pending = new Map<number, {
     resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
 
   constructor(private readonly onMessage: (message: CodexRpcMessage) => void, private readonly onError: (error: Error) => void) {}
-
-  get version(): string | undefined { return this.serverVersion; }
 
   async start(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<void> {
     const child = spawn(command, args, {
@@ -52,9 +49,6 @@ export class CodexConversationConnection {
       capabilities: { experimentalApi: true }
     });
     if (typeof userAgent === "string") this.serverIdentity = userAgent;
-    if (typeof userAgent === "string" && userAgent.startsWith(`${packageName}/`)) {
-      this.serverVersion = userAgent.slice(packageName.length + 1).split(" ", 1)[0]!;
-    }
     this.write({ method: "initialized", params: {} });
   }
 
@@ -127,7 +121,7 @@ export class CodexConversationConnection {
           if (!pending) continue;
           this.pending.delete(value.id); clearTimeout(pending.timer);
           const error = value.error;
-          if (error) pending.reject(new Error(codexErrorMessage(error, "Codex rejected the request.")));
+          if (error) pending.reject(new Error(codexErrorMessage(error, "Codex rejected the request."), { cause: error }));
           else pending.resolve(value.result as Record<string, unknown> ?? {});
         }
       } catch { this.fail(new Error("Invalid Codex App Server message.")); return; }

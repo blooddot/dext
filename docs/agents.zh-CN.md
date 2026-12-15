@@ -56,9 +56,9 @@ await agent({ input: "实现这次修改", cli: "codex" });
 - `auto` 跟随 VS Code 显示语言（`vscode.env.language`）。显示语言不受支持时，由 Agent 决定。
 - `zh-CN`、`zh-TW`、`en`、`ja`、`ko` 分别指定简体中文、繁体中文、英语、日语和韩语。
 
-`auto` 跟随 VS Code 显示语言（`vscode.env.language`），不是操作系统语言。因此中文 Windows 上使用英文界面的 VS Code 时，回复是英文。若显示语言不属于这五种受支持语言，Dext 不注入语言指令，由模型自行判断，而不会强制改成英文。该设置是 window 作用域：工作区值覆盖用户值，修改后下一轮生效，不需要新建会话或重载插件。
+Dext 确定了具体语言后，普通对话优先使用 Agent 的原生指令通道，不修改全局配置。Codex 新会话在没有自定义开发者指令时使用 `developerInstructions`，旧会话、语言变更或已有开发者指令时优先使用 `additionalContext`。Claude Code 和 Pi 使用 `--append-system-prompt`，DeepSeek Harness 使用确认生效的 persona 后缀。原生通道不可用时，Dext 只在消息前加一句语言提示。
 
-Dext 不会翻译计划格式要求的章节标题、任务 checklist 语法、代码、命令、路径、标识符、引用原文或自身的分隔符。当前轮用户明确要求翻译或改用另一种语言时，以该请求为准。Dext 可以约束可见文本，但提供方隐藏的内部思考语言由模型控制，无法保证。
+生成计划时，Dext 单独要求保留章节标题、任务编号、状态标记和分隔符。结构化 API 调用单独保护 JSON 字段和约定值。当前轮用户明确要求翻译或改用另一种语言时，以该请求为准。Dext 可以约束可见文本，但提供方隐藏的内部思考语言由模型控制，无法保证。
 
 内置 API 始终可用。Code 输入区就是普通 TypeScript：`.dext/api` 模块就是普通的 ES 模块，自定义 API 通过 `import` 语句进入作用域，补全、悬停和 F12 由编辑器的 TypeScript 服务依据生成的声明提供。
 

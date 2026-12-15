@@ -503,7 +503,7 @@ describe("CLI command resolution", () => {
     request.signal = controller.signal;
     await expect(runner.runConversation(request)).rejects.toThrow(failure);
     expect(inputs).toHaveLength(1);
-    expect(inputs[0]).toContain("Dext instruction source for this turn: inline.");
+    expect(inputs[0]).toMatch(/^Use English .*\n\nWrite once$/);
     expect(inputs[0]).toContain("Write once");
   });
 
@@ -593,7 +593,7 @@ describe("CLI command resolution", () => {
     const calls: { args: string[]; input: string }[] = [];
     const report = vi.fn();
     const runner = new CliAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
-      if (args[0] === "--version") return { stdout: "2.1.251 (Claude Code)\n", stderr: "", code: 0 };
+      if (args[0] === "--help") return { stdout: "  --append-system-prompt <prompt>  Append a prompt\n", stderr: "", code: 0 };
       calls.push({ args: [...args], input });
       const id = args.includes("--fork-session") ? "forked" : "native";
       const stdout = JSON.stringify({ type: "result", result: "ok", session_id: id });
@@ -604,7 +604,7 @@ describe("CLI command resolution", () => {
     request.profile = { ...request.profile, id: "claude", provider: "claude", label: "Claude" };
     request.cliArguments = ["--append-system-prompt=User Appendix", "--add-dir", process.cwd()];
     await runner.runConversation({ ...request, conversationInstructions: { outputLanguage: "zh-CN" }, metadata: { ...request.metadata, onAgentSessionId: report } });
-    const baseline = { version: 1, outputLanguage: "zh-CN", sessionId: "native" } as const;
+    const baseline = { version: 2, outputLanguage: "zh-CN", sessionId: "native" } as const;
     await runner.runConversation({
       ...request, conversationInstructions: { outputLanguage: "en" },
       metadata: { ...request.metadata, conversationProviderSessionId: "native", conversationInstructionBaseline: baseline, onAgentSessionId: report }
@@ -615,27 +615,27 @@ describe("CLI command resolution", () => {
     });
     expect(calls.map((call) => call.input)).toEqual(["Task", "Task", "Task"]);
     const append = calls.map(({ args }) => args[args.indexOf("--append-system-prompt") + 1]);
-    expect(append.every((text) => text?.startsWith("User Appendix\n\n"))).toBe(true);
+    expect(append.slice(0, 2).every((text) => text?.startsWith("User Appendix\n\n"))).toBe(true);
     expect(append[0]).toContain("Simplified Chinese (zh-CN)");
     expect(append[1]).toContain("English (en)");
-    expect(append[2]).not.toMatch(/English|Simplified Chinese/);
+    expect(calls[2]?.args).toContain("--append-system-prompt=User Appendix");
     expect(calls[1]?.args).toEqual(expect.arrayContaining(["--resume", "native"]));
     expect(calls[2]?.args.slice(calls[2].args.indexOf("--resume"), calls[2].args.indexOf("--resume") + 3)).toEqual(["--resume", "native", "--fork-session"]);
     expect(report.mock.calls).toEqual([
-      ["claude", "native", { version: 1, outputLanguage: "zh-CN" }],
-      ["claude", "native", { version: 1, outputLanguage: "en" }],
-      ["claude", "forked", { version: 1, outputLanguage: null }]
+      ["claude", "native", { version: 2, outputLanguage: "zh-CN" }],
+      ["claude", "native", { version: 2, outputLanguage: "en" }],
+      ["claude", "forked"]
     ]);
   });
 
   it.each([
-    { version: "2.1.200", extra: ["--append-system-prompt", "User Appendix"], resumeId: undefined },
-    { version: "2.1.251", extra: ["--append-system-prompt-file", "user.txt"], resumeId: undefined },
-    { version: "2.1.251", extra: ["--system-prompt-snapshot=on"], resumeId: "has-snapshot" },
-    { version: "2.1.251", extra: [], resumeId: "legacy-session" }
-  ])("keeps the user's Claude arguments on the ambiguous path %j", async ({ version, extra, resumeId }) => {
+    { help: "--append-system-prompt-file <file>", extra: ["--append-system-prompt", "User Appendix"], resumeId: undefined },
+    { help: "--append-system-prompt <prompt>", extra: ["--append-system-prompt-file", "user.txt"], resumeId: undefined },
+    { help: "--append-system-prompt <prompt>", extra: ["--system-prompt-snapshot=on"], resumeId: "has-snapshot" },
+    { help: "", extra: [], resumeId: "legacy-session" }
+  ])("keeps the user's Claude arguments on the ambiguous path %j", async ({ help, extra, resumeId }) => {
     const launch = vi.fn<(command: string, args: readonly string[], input: string) => Promise<{ stdout: string; stderr: string; code: number }>>(async (_command, args) => ({
-      stdout: args[0] === "--version" ? `${version} (Claude Code)` : JSON.stringify({ type: "result", result: "ok" }),
+      stdout: args[0] === "--help" ? help : JSON.stringify({ type: "result", result: "ok" }),
       stderr: "", code: 0
     }));
     const runner = new CliAgentRunner(1_000, launch);
@@ -645,19 +645,19 @@ describe("CLI command resolution", () => {
       ...request, cliArguments: extra, conversationInstructions: { outputLanguage: "en" },
       metadata: {
         ...request.metadata, ...(resumeId ? { conversationProviderSessionId: resumeId } : {}),
-        ...(resumeId === "has-snapshot" ? { conversationInstructionBaseline: { sessionId: resumeId, version: 1, outputLanguage: "zh-CN" } } : {})
+        ...(resumeId === "has-snapshot" ? { conversationInstructionBaseline: { sessionId: resumeId, version: 2, outputLanguage: "zh-CN" } } : {})
       }
     });
     const [, args, input] = launch.mock.lastCall!;
     expect(args).toEqual(claudeConversationArguments({ permission: "read-only", ...(resumeId ? { resumeId } : {}) }, extra));
-    expect(input).toContain("Dext instruction source for this turn: inline.");
+    expect(input).toMatch(/^Use English .*\n\nTask$/);
     expect(input).toContain("English (en)");
   });
 
   it.each(["codex", "claude"] as const)("delivers one structured instruction source with %s and retains its schema", async (provider) => {
     const launched: { args: string[]; stdin: string }[] = [];
     const runner = new CliAgentRunner(2_000, async (_command, args, stdin) => {
-      if (args[0] === "--version") return { stdout: "2.1.251 (Claude Code)", stderr: "", code: 0 };
+      if (args[0] === "--help") return { stdout: "--append-system-prompt <prompt>", stderr: "", code: 0 };
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       launched.push({ args: [...args], stdin });
       const value = { kind: "ask", text: "ok" };

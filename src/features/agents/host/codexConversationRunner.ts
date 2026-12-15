@@ -11,11 +11,9 @@ import { CodexConversationConnection, type CodexRpcMessage } from "./codexConver
 import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { codexConversationEvent, codexInputQuestions, object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
-import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
+import { conversationBaseline, conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 const stringValue = (value: unknown): string => typeof value === "string" ? value : "";
-// Verified against the first model request, compaction, cold resume and fork.
-const CODEX_NATIVE_INSTRUCTION_VERSION = "0.169.1";
 
 export function supportsCodexAppServer(extra: readonly string[]): boolean {
   try { codexAppServerArguments(extra); return true; } catch { return false; }
@@ -257,15 +255,14 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       ? undefined : options.forkFromId;
     const sourceId = options.resumeId ?? forkFrom;
     let native: "install" | NativeConversationBaseline | undefined;
-    if (request.conversationInstructions && connection.version === CODEX_NATIVE_INSTRUCTION_VERSION) {
+    if (request.conversationInstructions) {
       if (sourceId) {
         // A cold resume or fork retains its original developer instructions.
         // Passing a replacement here does not reliably replace that baseline.
         const baseline = request.metadata.conversationInstructionBaseline;
         if (baseline?.sessionId === sourceId) native = baseline;
-      } else {
-        // The RPC field would replace a configured developer prompt. Leave
-        // any user-configured prompt in place by using inline delivery.
+      } else if (request.conversationInstructions.outputLanguage) {
+        // Never replace a configured developer prompt with a language preference.
         const effective = await connection.request("config/read", { cwd: request.cwd, includeLayers: false }).catch(() => undefined);
         if (object(effective?.config).developer_instructions === null) native = "install";
       }
@@ -274,12 +271,21 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     const modelId = request.model || request.profile.defaults?.model;
     const selected = optionsList.find((item) => modelId ? item.id === modelId : item.isDefault);
     const media = await imageInput(request, selected?.supportsImages === true, true);
-    const delivery = conversationInstructionDelivery(media.text, request.conversationInstructions, native);
-    const thread = await connection.request(options.resumeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start", {
-      ...config,
-      ...(delivery.nativeInstructions ? { developerInstructions: delivery.nativeInstructions } : {}),
-      ...(sourceId ? { threadId: sourceId, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) } : { ephemeral: !request.metadata.agentSessionId })
-    });
+    let delivery = conversationInstructionDelivery(media.text, request.conversationInstructions, native);
+    const method = options.resumeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start";
+    const params = { ...config, ...(sourceId ? { threadId: sourceId, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) } : { ephemeral: !request.metadata.agentSessionId }) };
+    let thread;
+    try {
+      thread = await connection.request(method, delivery.nativeInstructions
+        ? { ...params, developerInstructions: delivery.nativeInstructions } : params);
+    } catch (error) {
+      // Only an explicit invalid-parameter response is safe to retry. No user
+      // message has been submitted, and an unrelated failure must surface.
+      const rpc = object(error instanceof Error ? error.cause : undefined);
+      if (!delivery.nativeInstructions || rpc.code !== -32602 || !/developerInstructions/.test(stringValue(rpc.message))) throw error;
+      delivery = conversationInstructionDelivery(media.text, request.conversationInstructions);
+      thread = await connection.request(method, params);
+    }
     threadId = stringValue(object(thread.thread).id);
     if (!threadId) throw new Error("Codex did not return a conversation ID.");
     const expectedSandbox = request.allowWorkspaceWrite ? "workspaceWrite" : "readOnly";
@@ -287,14 +293,24 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       || (thread.sandbox != null && object(thread.sandbox).type !== expectedSandbox))) {
       throw new Error(`Codex did not apply the requested ${permission} sandbox and manual review for ${request.allowWorkspaceWrite ? "Workspace write" : "Ask"}.`);
     }
-    if (delivery.baseline) options.onThread(threadId, delivery.baseline);
-    else options.onThread(threadId);
+    const context = delivery.turnInstruction !== undefined && request.conversationInstructions &&
+      await connection.supportsAdditionalContext(options.command, request.cwd, options.env, controller.signal)
+      ? { value: delivery.turnInstruction, baseline: conversationBaseline(request.conversationInstructions) } : undefined;
+    if (!context) {
+      if (delivery.baseline) options.onThread(threadId, delivery.baseline);
+      else options.onThread(threadId);
+    }
     const prior = !sourceId ? request.metadata.conversationContext?.trim() : undefined;
-    const input = prior ? `${prior}\n\nNew user message:\n${delivery.input}` : delivery.input;
+    const messageText = context ? media.text : delivery.input;
+    const input = prior ? `${prior}\n\nNew user message:\n${messageText}` : messageText;
     const explicit = skills?.files.filter((file) => file.explicit).map(({ name, path }) => ({ type: "skill", name, path })) ?? [];
     const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths, ...explicit],
+      // An empty map clears the client context. Omitting it keeps the old value.
+      ...(context ? { additionalContext: context.value ? { dext_language: { kind: "application", value: context.value } } : {} } : {}),
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
+    // A rejected turn must not leave an instruction recorded as delivered.
+    if (context) options.onThread(threadId, context.baseline);
     turnId ||= stringValue(object(turn.turn).id);
     timeout.toolFinished("connection-startup");
     const result = await completed;

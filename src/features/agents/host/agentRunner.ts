@@ -761,7 +761,7 @@ export function claudeControlArguments(
   ];
 }
 
-/** Claude 2.1.251 accepts one appended prompt. Keep file forms and ambiguous
+/** Claude accepts one appended prompt. Keep file forms and ambiguous
  * arguments intact by leaving Dext's instruction in the user message. */
 function claudeAppendArguments(extra: readonly string[], instructions: string): string[] | undefined {
   const args = [...extra];
@@ -1343,7 +1343,7 @@ export class CliAgentRunner implements AgentRunner {
   /** Claude's session UUID is likewise kept separate from Dext's conversation
    * id so a provider-native fork can target the source session. */
   private readonly claudeConversationSessions = new Map<string, string>();
-  private readonly claudeVersions = new Map<string, { identity: string; supportsAppend: boolean }>();
+  private readonly claudeCapabilities = new Map<string, { identity: string; supportsAppend: boolean }>();
 
   constructor(
     private timeoutMs = DEFAULT_AGENT_TIMEOUT_MS,
@@ -1419,14 +1419,12 @@ export class CliAgentRunner implements AgentRunner {
     try {
       const info = await stat(command);
       const identity = `${info.size}:${info.mtimeMs}`;
-      const cached = this.claudeVersions.get(command);
+      const cached = this.claudeCapabilities.get(command);
       if (cached?.identity === identity) return cached.supportsAppend;
       const timeout = AbortSignal.timeout(10_000);
-      const result = await this.processRunner(command, ["--version"], "", cwd, signal ? AbortSignal.any([signal, timeout]) : timeout);
-      // With append on this version both -p transports rebuild the prompt on
-      // resume and fork, as verified against a local model endpoint.
-      const supportsAppend = result.code === 0 && /^2\.1\.251\s+\(Claude Code\)$/.test(result.stdout.trim());
-      this.claudeVersions.set(command, { identity, supportsAppend });
+      const result = await this.processRunner(command, ["--help"], "", cwd, signal ? AbortSignal.any([signal, timeout]) : timeout);
+      const supportsAppend = result.code === 0 && /^\s*--append-system-prompt\s/m.test(result.stdout);
+      this.claudeCapabilities.set(command, { identity, supportsAppend });
       return supportsAppend;
     } catch {
       if (signal?.aborted) throw new ExecutionCancelledError();
@@ -1701,9 +1699,9 @@ export class CliAgentRunner implements AgentRunner {
       });
     }
     const sourceId = resumeId ?? forkFromId;
+    // Claude rebuilds the print-mode system prompt on every launch, including resume and fork.
     const proposed = conversationInstructionDelivery(request.input, request.conversationInstructions, "install");
     const appended = request.profile.provider === "claude" && proposed.nativeInstructions
-      && (!sourceId || request.metadata.conversationInstructionBaseline?.sessionId === sourceId)
       ? claudeAppendArguments(extraArguments, proposed.nativeInstructions)
       : undefined;
     const native = appended && await this.claudeSupportsNativeInstructions(command, request.cwd, request.signal);

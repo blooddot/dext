@@ -13,7 +13,7 @@ import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata } from "../
 const start = CodexConversationConnection.prototype.start;
 afterEach(() => vi.restoreAllMocks());
 
-function configReply(reply: string): { config: Record<string, unknown>; input: { type: string; text: string; text_elements: unknown[] }[] } {
+function configReply(reply: string): { config: Record<string, unknown>; additionalContext?: unknown; input: { type: string; text: string; text_elements: unknown[] }[] } {
   return JSON.parse(reply.slice("Received: ".length)) as ReturnType<typeof configReply>;
 }
 
@@ -21,6 +21,7 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
   vi.spyOn(CodexConversationConnection.prototype, "start").mockImplementation(function (this: CodexConversationConnection, _command, _args, cwd, env) {
     return start.call(this, process.execPath, [resolve("test/fixtures/codexConversationServer.mjs")], cwd, env);
   });
+  const supportsContext = vi.spyOn(CodexConversationConnection.prototype, "supportsAdditionalContext").mockResolvedValue(false);
   const events: AgentStreamEvent[] = [];
   const metadata: ExecutionMetadata = {
     agentSessionId: "dext-tab", requestAgentInput: vi.fn(async (input: AgentInputRequest) => Object.fromEntries(input.questions.map((q) => [q.id, { answers: ["No"] }])))
@@ -35,7 +36,7 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
   const run = (options = {}) => runCodexConversation(request, {
     command: "codex", env: { ...process.env, DEXT_QUESTION_TEST: scenario }, timeoutMs: 10000, idleTimeoutMs: 5000, onThread, ...options
   });
-  return { request, events, run, onThread };
+  return { request, events, run, onThread, supportsContext };
 }
 
 describe("Codex interactive conversations over stdio", () => {
@@ -208,8 +209,8 @@ describe("Codex interactive conversations over stdio", () => {
       input: [{ type: "text", text: input }]
     });
   });
-  it("starts with a native baseline whose text never enters turn/start", async () => {
-    const { run, onThread } = setup("native-config", {
+  it.each(["native-config", "old-native-config"])("installs native instructions independent of CLI version for %s", async (scenario) => {
+    const { run, onThread } = setup(scenario, {
       conversationInstructions: { outputLanguage: "zh-CN" }, model: "configured-model", reasoningEffort: "high",
       cliArguments: ["-c", "include_permissions_instructions=true"]
     });
@@ -219,40 +220,71 @@ describe("Codex interactive conversations over stdio", () => {
       model: "configured-model", config: { model_reasoning_effort: "high" }
     });
     expect(reply.input).toEqual([{ type: "text", text: "Fix drag and drop", text_elements: [] }]);
-    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 1, outputLanguage: "zh-CN" });
+    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 2, outputLanguage: "zh-CN" });
   });
-  it.each(["user-native-config", "old-native-config", "unreadable-native-config"])(
+  it.each(["user-native-config", "missing-native-config", "unreadable-native-config", "reject-native-config"])(
     "keeps user configuration and falls back before dispatch for %s",
     async (scenario) => {
       const { run, onThread } = setup(scenario, { conversationInstructions: { outputLanguage: "en" } });
       const reply = configReply(await run());
       expect(reply.config).not.toHaveProperty("developerInstructions");
-      expect(reply.input[0]?.text).toContain("Dext instruction source for this turn: inline.");
+      expect(reply.input[0]?.text).toMatch(/^Use English .*\n\nFix drag and drop$/);
       expect(reply.input[0]?.text.match(/English \(en\)/g)).toHaveLength(1);
       expect(onThread).toHaveBeenCalledWith("thread-1");
     }
   );
   it.each([
     ["thread/resume", { resumeId: "source" }, "zh-CN", "Fix drag and drop"],
-    ["thread/resume", { resumeId: "source" }, null, "Clear Dext's language preference"],
+    ["thread/resume", { resumeId: "source" }, null, "Fix drag and drop"],
     ["thread/fork", { forkFromId: "source" }, "en", "Use English (en)"]
   ] as const)("reuses the inherited baseline on a fresh App Server connection to %s", async (method, path, outputLanguage, expectedInput) => {
     const { run, request, onThread } = setup("native-config", { conversationInstructions: { outputLanguage } });
-    request.metadata.conversationInstructionBaseline = { sessionId: "source", outputLanguage: "zh-CN", version: 1 };
+    request.metadata.conversationInstructionBaseline = { sessionId: "source", outputLanguage: "zh-CN", version: 2 };
     const reply = configReply(await run(path));
     expect(reply.config).toMatchObject({ method, threadId: "source" });
     expect(reply.config).not.toHaveProperty("developerInstructions");
     expect(reply.input[0]?.text).toContain(expectedInput);
     expect(reply.input[0]?.text).not.toMatch(/Dext instruction source|Simplified Chinese/);
-    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 1, outputLanguage: "zh-CN" });
+    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 2, outputLanguage: "zh-CN" });
   });
   it.each([{ resumeId: "old" }, { forkFromId: "old" }])("does not assume a native baseline on a legacy path %j", async (path) => {
     const { run, onThread } = setup("native-config", { conversationInstructions: { outputLanguage: null } });
     const reply = configReply(await run(path));
     expect(reply.config).not.toHaveProperty("developerInstructions");
-    expect(reply.input[0]?.text).toContain("Dext instruction source for this turn: inline.");
-    expect(reply.input[0]?.text).toContain("Clear Dext's language preference");
+    expect(reply.input[0]?.text).toBe("Fix drag and drop");
     expect(onThread).toHaveBeenCalledWith("thread-1");
+  });
+  it.each([
+    ["user-native-config", {}, "zh-CN", "Simplified Chinese"],
+    ["native-config", { resumeId: "legacy" }, "en", "English"],
+    ["native-config", { forkFromId: "known" }, null, null]
+  ] as const)("uses application context without rewriting the message for %s %j", async (scenario, path, outputLanguage, expected) => {
+    const { run, request, supportsContext, onThread } = setup(scenario, { conversationInstructions: { outputLanguage } });
+    request.metadata.conversationInstructionBaseline = { sessionId: "known", outputLanguage: "zh-CN", version: 2 };
+    supportsContext.mockResolvedValue(true);
+    const reply = configReply(await run(path));
+    expect(reply.config).not.toHaveProperty("developerInstructions");
+    expect(reply.input[0]?.text).toBe("Fix drag and drop");
+    expect(reply.additionalContext).toEqual(expected === null ? {} : { dext_language: { kind: "application", value: expect.stringContaining(expected) } });
+    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 2, outputLanguage });
+  });
+  it("skips both configuration and capability probes when there is no language preference", async () => {
+    const rpc = vi.spyOn(CodexConversationConnection.prototype, "request");
+    const { run, supportsContext } = setup("native-config", { conversationInstructions: { outputLanguage: null } });
+    const reply = configReply(await run());
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(["initialize", "thread/start", "turn/start"]);
+    expect(supportsContext).not.toHaveBeenCalled();
+    expect(reply.config).not.toHaveProperty("developerInstructions");
+    expect(reply.additionalContext).toBeUndefined();
+    expect(reply.input[0]?.text).toBe("Fix drag and drop");
+  });
+  it("does not replay a rejected turn or record its pending language change", async () => {
+    const rpc = vi.spyOn(CodexConversationConnection.prototype, "request");
+    const { run, supportsContext, onThread } = setup("reject-context", { conversationInstructions: { outputLanguage: "en" } });
+    supportsContext.mockResolvedValue(true);
+    await expect(run({ resumeId: "legacy" })).rejects.toThrow("Turn rejected");
+    expect(rpc.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(1);
+    expect(onThread).not.toHaveBeenCalled();
   });
   it("surfaces process failure instead of leaving an empty Output", async () => {
     await expect(setup("exit").run()).rejects.toThrow(/exited/);

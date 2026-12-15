@@ -1,4 +1,4 @@
-import { conversationLanguageInstruction, conversationLanguageOverride, type ResolvedOutputLanguage } from "./outputLanguage.js";
+import { outputLanguageInstruction, type ResolvedOutputLanguage } from "./outputLanguage.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 
 /** Marks a normal conversation. Omission of the snapshot lets the runtime
@@ -13,17 +13,17 @@ export interface ConversationInstructions {
   outputLanguage: ResolvedOutputLanguage | null;
 }
 
+const BASELINE_VERSION = 2;
 
-const BASELINE_VERSION = 1;
-const INLINE_SOURCE = "Dext instruction source for this turn: inline.";
-const NATIVE_SOURCE_RULES = [
-  "When the current turn declares an inline Dext instruction source, apply its current Dext rules in place of this block.",
-  "Apply a current Dext conversation language override in place of any Dext language preference. Overrides only apply to the current turn."
-].join(" ");
+export function conversationBaseline({ outputLanguage }: ConversationInstructions): NativeConversationBaseline {
+  return { version: BASELINE_VERSION, outputLanguage };
+}
 
 interface ConversationInstructionDelivery {
   input: string;
   nativeInstructions?: string;
+  /** null withdraws an existing preference without sending replacement text. */
+  turnInstruction?: string | null;
   baseline?: NativeConversationBaseline;
 }
 
@@ -35,22 +35,22 @@ export function conversationInstructionDelivery(
   native?: "install" | NativeConversationBaseline
 ): ConversationInstructionDelivery {
   if (!instructions) return { input };
-  const language = instructions.outputLanguage;
+  const { outputLanguage } = instructions;
+  const preference = outputLanguageInstruction(outputLanguage);
   if (native === "install") {
-    return {
+    return preference ? {
       input,
-      nativeInstructions: [NATIVE_SOURCE_RULES, conversationLanguageInstruction(language)].join("\n\n"),
-      baseline: { version: BASELINE_VERSION, outputLanguage: language }
-    };
+      nativeInstructions: preference,
+      baseline: conversationBaseline(instructions)
+    } : { input };
   }
   if (native?.version === BASELINE_VERSION) {
-    return {
-      input: native.outputLanguage === language ? input : `${conversationLanguageOverride(language)}\n\n${input}`,
-      baseline: { version: native.version, outputLanguage: native.outputLanguage }
-    };
+    const baseline = { version: native.version, outputLanguage: native.outputLanguage };
+    if (native.outputLanguage === outputLanguage) return { input, baseline };
+    if (!preference) return { input, turnInstruction: null, baseline };
+    return { input: `${preference}\n\n${input}`, turnInstruction: preference, baseline };
   }
-  const override = language === null ? conversationLanguageOverride(null) : undefined;
-  return { input: [INLINE_SOURCE, conversationLanguageInstruction(language), override, input].filter(Boolean).join("\n\n") };
+  return preference ? { input: `${preference}\n\n${input}`, turnInstruction: preference } : { input };
 }
 
 export function inlineConversationInput(input: string, instructions?: ConversationInstructions): string {

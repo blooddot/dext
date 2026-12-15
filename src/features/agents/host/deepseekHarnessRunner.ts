@@ -18,7 +18,7 @@ import { formatDiagnostics, stripNullProperties } from "../../../shared/protocol
 import { HARNESS_RESULT_TOOL, harnessResultTool, type HarnessResultOutcome, type HarnessResultRequest } from "../domain/harnessResultTool.js";
 import type { AxMethodContract } from "../domain/axAdapter.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
-import { conversationInstructionDelivery } from "../domain/conversationInstructions.js";
+import { conversationBaseline, conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 import type { AgentInputAnswers, AgentInputQuestion, AgentInputRequest, AgentInputState } from "../../../shared/contracts/types.js";
@@ -126,7 +126,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     if (request.signal?.aborted) throw new ExecutionCancelledError();
     const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
     const agentModule = request.conversationInstructions || request.structuredInstruction
-      ? await harnessNativePersona(request.profile, request.cwd, request.agentPreset) : undefined;
+      ? harnessNativePersona(request.profile, request.cwd, request.agentPreset) : undefined;
     const acp = settings?.defaultModel ? { ...settings.defaultModel } : {};
     const presetPatch = request.agentPreset
       ? await harnessPresetPatch(request.profile, request.agentPreset, permission, acp, request.cwd, agentModule)
@@ -162,16 +162,6 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const opened = await this.openSession(transport, request, resume);
       session = { ...opened, binding, skills, skillKey: JSON.stringify(request.skills ?? []), mcpKey: JSON.stringify(request.mcpServers ?? []), transport, policy, defaults: new Map(), messages: new Map(), tools: new Map(),
         ...(agentModule ? { nativePersona: true } : {}) };
-      if (agentModule && request.conversationInstructions) {
-        const recorded = request.metadata.conversationInstructionBaseline;
-        const prior = !opened.fresh && recorded?.sessionId === request.metadata.conversationProviderSessionId ? recorded : undefined;
-        const instructions = prior ? { outputLanguage: prior.outputLanguage } : request.conversationInstructions;
-        const delivery = conversationInstructionDelivery(request.input, instructions, "install");
-        if (delivery.nativeInstructions && delivery.baseline && (opened.fresh || prior?.version === delivery.baseline.version)
-            && await transport.appendPersona(opened.id, delivery.nativeInstructions, request.signal)) {
-          session.baseline = delivery.baseline;
-        }
-      }
       for (const option of session.options) if (option.type === "select") session.defaults.set(option.id, option.currentValue);
       return session;
     } catch (error) { await transport?.close(); await policy?.dispose(); await skills.dispose(); throw error; }
@@ -492,6 +482,20 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       session.request = active; session.messages.clear(); session.tools.clear(); session.submitted = undefined;
       await this.select(session, active);
       if (controller.signal.aborted) throw controller.signal.reason;
+      // The bridge replaces its own suffix and verifies the assembled prompt.
+      // Update it only when the preference changes, including on a live session.
+      const language = active.conversationInstructions;
+      const delivery = conversationInstructionDelivery(active.input, language, session.baseline);
+      let message = delivery.input;
+      if (language && delivery.turnInstruction !== undefined && session.nativePersona) {
+        if (await session.transport.appendPersona(session.id, delivery.turnInstruction ?? "", controller.signal)) {
+          session.baseline = conversationBaseline(language);
+          message = active.input;
+        } else {
+          delete session.baseline;
+          session.nativePersona = false;
+        }
+      }
       const sessionId = encodeHarnessSession(session.id, binding);
       if (session.baseline) request.metadata.onAgentSessionId?.("deepseek-harness", sessionId, session.baseline);
       else request.metadata.onAgentSessionId?.("deepseek-harness", sessionId);
@@ -505,9 +509,9 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const nativeStructured = session.nativePersona && request.structuredInstruction &&
         await session.transport.appendPersona(session.id, request.structuredInstruction, controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
-      let message = request.structuredInstruction
-        ? structuredApiInput(request.input, nativeStructured ? undefined : request.structuredInstruction)
-        : conversationInstructionDelivery(request.input, request.conversationInstructions, session.baseline).input;
+      if (request.structuredInstruction) {
+        message = structuredApiInput(request.input, nativeStructured ? undefined : request.structuredInstruction);
+      }
       if (active.contract) {
         const instruction = visible ? "Submit the result through " + HARNESS_RESULT_TOOL + "." : harnessResultEnvelope(active.contract.outputJsonSchema);
         message += "\n\n" + instruction;

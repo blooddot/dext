@@ -21,14 +21,28 @@ export function piInvocation(command: string, args: readonly string[]): { comman
   return { command: process.env.ComSpec || process.env.comspec || "cmd.exe", args: ["/d", "/s", "/c", `"${normalize(command).replace(meta, "^$1")} ${args.map(quote).join(" ")}"`], windowsVerbatimArguments: true };
 }
 
+async function piInfo(command: string, flag: "--version" | "--help", cwd: string, signal?: AbortSignal): Promise<string> {
+  const invocation = piInvocation(command, [flag, "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve", "--offline"]);
+  const { stdout } = await promisify(execFile)(invocation.command, invocation.args, {
+    cwd, windowsHide: true, timeout: 10000, maxBuffer: 65536, ...(signal ? { signal } : {}), windowsVerbatimArguments: invocation.windowsVerbatimArguments
+  });
+  return stdout;
+}
+
+export async function piSupportsAppend(command: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
+  try {
+    return /^\s*--append-system-prompt\s/m.test(await piInfo(command, "--help", cwd, signal));
+  } catch {
+    signal?.throwIfAborted();
+    return false;
+  }
+}
+
 export async function checkPiVersion(command: string, cwd: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   try {
-    const invocation = piInvocation(command, ["--version", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve", "--offline"]);
-    const result = await promisify(execFile)(invocation.command, invocation.args, {
-      cwd, windowsHide: true, timeout: 10000, maxBuffer: 65536, ...(signal ? { signal } : {}), windowsVerbatimArguments: invocation.windowsVerbatimArguments
-    });
-    const match = /(?:^|\s)((\d+)\.(\d+)\.\d+(?:-[\w.-]+)?)(?:\s|$)/.exec(result.stdout.trim());
+    const version = await piInfo(command, "--version", cwd, signal);
+    const match = /(?:^|\s)((\d+)\.(\d+)\.\d+(?:-[\w.-]+)?)(?:\s|$)/.exec(version.trim());
     if (!match || Number(match[2]) < 1 || (Number(match[2]) === 1 && Number(match[3]) < 4)) throw new Error("The associated Pi CLI must support the Pi 1.4 RPC interface. Configure a compatible Pi command.");
     return match[1]!;
   } catch (error) {
@@ -62,7 +76,7 @@ async function piOptionalFile(path: string): Promise<boolean> {
   }
 }
 
-/** Pi 1.5.2 bypasses automatic discovery when any append arg is present.
+/** Pi bypasses automatic discovery when any append arg is present.
  * piArguments always sets --no-approve, so discovery only uses the user file. */
 export async function piAppendArguments(
   extra: readonly string[],

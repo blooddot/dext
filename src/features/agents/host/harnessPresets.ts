@@ -24,14 +24,12 @@ export interface HarnessInstallation {
   env?: Record<string, string>;
 }
 
-export async function harnessNativePersona(profile: AgentProfile, cwd: string, preset?: string): Promise<string | undefined> {
+export function harnessNativePersona(profile: AgentProfile, cwd: string, preset?: string): string | undefined {
   if (preset && preset !== "standard" && preset !== "ptc") return undefined;
   try {
     const install = harnessInstallation(profile.command, cwd);
-    const result = await run(install.command, [...install.prefixArgs, install.entry, "--version"], {
-      cwd, windowsHide: true, timeout: 10_000, maxBuffer: 65536, env: { ...process.env, ...install.env }
-    });
-    if (result.stdout.trim() !== "0.2.1-rc.2") return undefined;
+    // The ACP bridge checks the installed API and confirms the composed
+    // persona before the runner can omit its inline instruction.
     return install.entry.includes(".asar")
       ? packagedModule(install.entry, "@deepseek-ai/dsh-agent")
       : createRequire(install.entry).resolve("@deepseek-ai/dsh-agent");

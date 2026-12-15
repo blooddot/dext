@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { PiAgentRunner } from "../src/features/agents/host/piAgentRunner.js";
 import { PiRpcTransport } from "../src/features/agents/host/piRpcTransport.js";
-import { checkPiVersion } from "../src/features/agents/host/piCommand.js";
+import { piSupportsAppend } from "../src/features/agents/host/piCommand.js";
 import type { AgentExecutionRequest } from "../src/features/agents/host/agentRunner.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
 
@@ -52,30 +52,37 @@ describe("Pi structured result parity", { timeout: 30000 }, () => {
       const discovery = await runner.discoverModels(profile, root);
       expect(discovery.options.some((model) => model.id === "local/flash")).toBe(true);
       expect(requests).toHaveLength(0);
-      const realVersion = await checkPiVersion(profile.command, root);
+      const supportsAppend = await piSupportsAppend(profile.command, root);
       let stored = "", baseline: NativeConversationBaseline | undefined;
       const ordinary = { profile, cwd: root, input: "Return a short answer", mode: "ask" as const, allowWorkspaceWrite: false, workspaceTrusted: false };
       expect(await runner.runConversation({ ...ordinary, conversationInstructions: { outputLanguage: "zh-CN" },
         metadata: { agentSessionId: "real", onAgentSessionId: (_provider, id, applied) => { stored = id; baseline = applied; } } })).toBe("REAL_PI_TEXT");
-      if (realVersion === "1.5.2") {
+      if (supportsAppend) {
         expect(baseline).toMatchObject({ outputLanguage: "zh-CN" });
         const messages = requests[0]?.messages as { role: string; content: unknown }[];
         expect(JSON.stringify(messages.filter((message) => message.role === "system"))).toContain("PI_DEFAULT_APPEND_SMOKE");
         expect(JSON.stringify(messages.filter((message) => message.role === "system")).split("Simplified Chinese")).toHaveLength(2);
         expect(JSON.stringify(messages.filter((message) => message.role === "user"))).not.toContain("Simplified Chinese");
+        await runner.runConversation({ ...ordinary, input: "Switch language", conversationInstructions: { outputLanguage: "ja" },
+          metadata: { agentSessionId: "real" } });
+        const changed = requests.at(-1)?.messages as { role: string; content: unknown }[];
+        const changedPrompt = JSON.stringify(changed.filter((message) => message.role === "system"));
+        expect(changedPrompt).toContain("Japanese (ja)");
+        expect(changedPrompt).not.toContain("Simplified Chinese");
+        expect(JSON.stringify(changed.filter((message) => message.role === "user").at(-1))).not.toContain("Japanese (ja)");
         runner.endSession("real");
         await runner.runConversation({ ...ordinary, input: "Resume without a Dext language preference", conversationInstructions: { outputLanguage: null },
           metadata: { agentSessionId: "restarted", conversationProviderSessionId: stored, conversationInstructionBaseline: { ...baseline!, sessionId: stored } } });
         const resumed = requests.at(-1)?.messages as { role: string; content: unknown }[];
-        expect(JSON.stringify(resumed.filter((message) => message.role === "system")).split("Simplified Chinese")).toHaveLength(2);
-        expect(JSON.stringify(resumed.filter((message) => message.role === "user").at(-1))).toContain("Clear Dext's language preference");
+        expect(JSON.stringify(resumed.filter((message) => message.role === "system"))).not.toContain("Simplified Chinese");
+        expect(JSON.stringify(resumed.filter((message) => message.role === "user").at(-1))).toContain("Resume without a Dext language preference");
       }
       const output = z.object({ kind: z.literal("ask"), text: z.string() }).strict();
       const request = { profile, cwd: root, method: { id: "ask", input: [], description: "Explain" }, resolved: { arguments: { input: "Explain" }, context: [] },
         contract: { outputJsonSchema: z.toJSONSchema(output), outputSchema: output }, metadata: {}, structuredApi: true, allowWorkspaceWrite: false, workspaceTrusted: false } as unknown as AgentExecutionRequest;
       expect(JSON.parse(await runner.run(request) as string)).toEqual({ kind: "ask", text: "REAL_PI_RESULT" });
       const structuredMessages = requests.at(-1)?.messages as { role: string; content: unknown }[];
-      if (realVersion === "1.5.2") {
+      if (supportsAppend) {
         expect(JSON.stringify(structuredMessages)).toContain("Submit the result through dext_submit_result.");
         expect(JSON.stringify(structuredMessages)).not.toContain("Return only the JSON result matching this schema");
         expect(JSON.stringify(structuredMessages.filter((message) => message.role === "system"))).toContain("Read the labeled Dext JSON payload");

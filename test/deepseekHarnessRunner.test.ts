@@ -36,8 +36,8 @@ afterEach(async () => {
 });
 
 describe("Harness runner", { timeout: 15000 }, () => {
-  it("uses one native block across prompts and recovers the binding after a refused resume or a fork", async () => {
-    vi.spyOn(presets, "harnessNativePersona").mockResolvedValue(fixture);
+  it("updates the native language on change and recovers the binding after a refused resume or a fork", async () => {
+    vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
     const append = vi.spyOn(DeepSeekHarnessTransport.prototype, "appendPersona");
     const nativeRunner = () => {
@@ -50,9 +50,10 @@ describe("Harness runner", { timeout: 15000 }, () => {
     const initial = { ...request("first"), conversationInstructions: { outputLanguage: "zh-CN" } as const, metadata: { agentSessionId: "chat", onAgentSessionId: save } };
     expect(await first.runConversation(initial)).toBe("first");
     const [, id, baseline] = save.mock.lastCall! as [string, string, NativeConversationBaseline];
-    expect(baseline).toEqual({ outputLanguage: "zh-CN", version: 1 });
-    expect(await first.runConversation({ ...initial, input: "second", conversationInstructions: { outputLanguage: "en" } })).toContain("Dext conversation language override");
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(baseline).toEqual({ outputLanguage: "zh-CN", version: 2 });
+    expect(await first.runConversation({ ...initial, input: "second", conversationInstructions: { outputLanguage: "en" } })).toBe("second");
+    expect(await first.runConversation({ ...initial, input: "third", conversationInstructions: { outputLanguage: "en" } })).toBe("third");
+    expect(append).toHaveBeenCalledTimes(2);
     await first.dispose();
     const restarted = nativeRunner();
     const restored = { agentSessionId: "chat", conversationProviderSessionId: id, conversationInstructionBaseline: { ...baseline, sessionId: id }, onAgentSessionId: save };
@@ -67,21 +68,21 @@ describe("Harness runner", { timeout: 15000 }, () => {
     const forked = await restarted.runConversation({ ...branchRequest, metadata: { agentSessionId: "fork", conversationForkFrom: id, conversationContext: "fork history", onAgentSessionId: save } });
     expect(forked).toContain("fork history");
     expect(save.mock.lastCall?.[1]).not.toBe(id);
-    expect(append.mock.calls.map(([, text]) => text.match(/(?:Simplified Chinese|English)/)?.[0])).toEqual(["Simplified Chinese", "Simplified Chinese", "English", "English"]);
+    expect(append.mock.calls.map(([, text]) => text.match(/(?:Simplified Chinese|English)/)?.[0])).toEqual(["Simplified Chinese", "English", "Simplified Chinese", "English", "English"]);
   });
 
   it("uses the inline source when the ACP composition cannot confirm the suffix", async () => {
-    vi.spyOn(presets, "harnessNativePersona").mockResolvedValue(fixture);
+    vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
     const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture, "--persona-unavailable"], cwd, client), async () => undefined);
     runners.push(value);
     const text = await value.runConversation({ ...request(), conversationInstructions: { outputLanguage: "en" } });
-    expect(text).toContain("Dext instruction source for this turn: inline.");
+    expect(text).toMatch(/^Use English .*\n\n/);
     expect(text.match(/English \(en\)/g)).toHaveLength(1);
   });
   it.each([true, false])("keeps the Harness result tool and picks one structured source when the suffix ack is %s", async (available) => {
-    vi.spyOn(presets, "harnessNativePersona").mockResolvedValue(fixture);
+    vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
     const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture, ...(available ? [] : ["--persona-unavailable"])], cwd, client), async () => undefined);

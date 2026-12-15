@@ -58,10 +58,10 @@ describe("Agent routing", () => {
     await router.runConversation({ ...request, metadata, conversationInstructions: { outputLanguage: null } });
     await router.runConversation({ ...request, metadata: { conversationProviderSessionId: "legacy" } });
     expect(deliveries[1]?.input).toBe(input);
-    expect(deliveries[2]?.input).toBe(`Dext conversation language override: Use English (en) for user-facing text.\n\n${input}`);
-    expect(deliveries[3]?.input).toContain("Clear Dext's language preference");
+    expect(deliveries[2]?.input).toBe(`Use English (en) for user-facing text unless the user requests another language or a translation.\n\n${input}`);
+    expect(deliveries[3]).toMatchObject({ input, turnInstruction: null });
     expect(deliveries.slice(1).every((delivery) => !delivery.nativeInstructions)).toBe(true);
-    expect(deliveries[4]?.input).toContain("Dext instruction source for this turn: inline.");
+    expect(deliveries[4]?.input).toBe(`${initial.nativeInstructions}\n\n${input}`);
     expect(deliveries[4]?.input).toContain("Simplified Chinese (zh-CN)");
     expect(run).toHaveBeenCalledTimes(5);
   });

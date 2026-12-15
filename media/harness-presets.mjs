@@ -100,7 +100,11 @@ async function installPersonaBridge(ctx, bridge, agentModule) {
     bridge.on('persona', async ({ sessionId, text }) => {
       const agent = agents.get(sessionId);
       const prompt = agent?.ctx.get('systemPrompt');
-      if (!agent || typeof prompt?.assemble !== 'function' || typeof text !== 'string' || !text) return 'unavailable';
+      if (!agent || typeof prompt?.assemble !== 'function' || typeof text !== 'string') return 'unavailable';
+      if (!text) {
+        additions.delete(agent);
+        return 'ready';
+      }
       additions.set(agent, text);
       try {
         const preview = await prompt.assemble(assembleContextFor(agent, AbortSignal.timeout(2000)));

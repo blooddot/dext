@@ -73,25 +73,9 @@ describe("output language contract", () => {
     "builds an instruction for %s",
     (language) => {
       const instruction = outputLanguageInstruction(language);
-      expect(instruction).toContain("Interaction language set by Dext");
       expect(instruction).toContain(language);
-      for (const protectedContent of [
-        "section headings",
-        "task checklist",
-        "status markers",
-        "code",
-        "commands",
-        "file paths",
-        "identifiers",
-        "quoted source text",
-        "delimiter lines",
-        "JSON keys",
-        "schema field names",
-        "enum values"
-      ]) {
-        expect(instruction).toContain(protectedContent);
-      }
-      expect(instruction).toContain("user explicitly asks for another language");
+      expect(instruction).toMatch(/^Use .* for user-facing text unless the user requests another language or a translation\.$/);
+      expect(instruction).not.toMatch(/Dext|Plan|JSON|schema|commands|paths|\n/);
     }
   );
 

@@ -9,14 +9,6 @@ const LANGUAGE_NAMES: Record<ResolvedOutputLanguage, string> = {
   ko: "Korean (ko)"
 };
 
-const EXPLICIT_LANGUAGE_PRIORITY = "If the user explicitly asks for another language or a translation in this turn, follow that request instead.";
-const FORMAT_PROTECTION = [
-  "- Keep the structure and protocol intact: do not translate section headings required by the Plan format, task checklist numbering or status markers, code, commands, file paths, identifiers, quoted source text, or Dext delimiter lines.",
-  "- Never translate machine-readable output: JSON keys, schema field names, enum values, type names, and any value the response contract defines. Only human-readable prose changes language.",
-  "- Preserve the user's original wording inside quoted input and file contents.",
-  `- ${EXPLICIT_LANGUAGE_PRIORITY}`
-];
-
 /** Only an explicit auto setting follows the display language. */
 export function normalizeOutputLanguage(value: unknown): OutputLanguage {
   if (typeof value !== "string") return "native";
@@ -51,27 +43,7 @@ export function resolveOutputLanguage(
   return language === "auto" ? outputLanguageFromVscodeLocale(vscodeLocale) : language;
 }
 
-/** The prompt fragment that steers user-facing text without changing code or
- * the plan/task protocol. Returns `undefined` when no preference is known. */
-export function outputLanguageInstruction(language: ResolvedOutputLanguage | undefined): string | undefined {
-  if (!language) return undefined;
-  return [
-    "Interaction language set by Dext:",
-    `- Use ${LANGUAGE_NAMES[language]} for every user-facing reply, progress update, visible reasoning summary, and Plan document body.`,
-    ...FORMAT_PROTECTION
-  ].join("\n");
-}
-
-export function conversationLanguageInstruction(language: ResolvedOutputLanguage | null): string {
-  return [
-    language ? `Use ${LANGUAGE_NAMES[language]} for replies, progress, visible reasoning summaries, and Plan prose.` : undefined,
-    "Keep Dext delimiters, Plan headings, task numbers and status markers, code, commands, paths, identifiers, quoted text, file contents, JSON keys, schema fields, enum values, type names and contract values untranslated and verbatim.",
-    EXPLICIT_LANGUAGE_PRIORITY
-  ].filter(Boolean).join(" ");
-}
-
-export function conversationLanguageOverride(language: ResolvedOutputLanguage | null): string {
-  const preference = language ? `Use ${LANGUAGE_NAMES[language]} for user-facing text.`
-    : "Clear Dext's language preference and decide from the current user request.";
-  return `Dext conversation language override: ${preference}`;
+/** Language applies only to user-facing text. Protocol rules belong to the caller. */
+export function outputLanguageInstruction(language: ResolvedOutputLanguage | null | undefined): string | undefined {
+  return language ? `Use ${LANGUAGE_NAMES[language]} for user-facing text unless the user requests another language or a translation.` : undefined;
 }

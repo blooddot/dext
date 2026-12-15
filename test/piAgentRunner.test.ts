@@ -23,11 +23,11 @@ afterEach(async () => {
   await Promise.all(runners.splice(0).map((runner) => runner.dispose()));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
-async function setup(flags: string[] = [], version?: string, plugins: () => readonly PiPlugin[] = () => []) {
+async function setup(flags: string[] = [], supportsAppend = false, plugins: () => readonly PiPlugin[] = () => []) {
   const root = await mkdtemp(join(tmpdir(), "dext-pi-runner-")); roots.push(root);
   const logPath = join(root, "commands.jsonl");
-  const options: PiRunnerOptions = { extensionPath: resolve("media/pi-extension.mjs"), sessionDirectory: join(root, "sessions"), versionProbe: async () => version,
-    ...(version ? { plugins } : {}),
+  const options: PiRunnerOptions = { extensionPath: resolve("media/pi-extension.mjs"), sessionDirectory: join(root, "sessions"), versionProbe: async () => "1.6.0", appendProbe: async () => supportsAppend,
+    ...(supportsAppend ? { plugins } : {}),
     transportFactory: (_command, args, cwd, env) => new PiRpcTransport(process.execPath, [resolve("test/fixtures/piAgent.mjs"), ...flags, ...args], cwd, { ...env, PI_FIXTURE_LOG: logPath }) };
   const create = () => { const runner = new PiAgentRunner(options); runners.push(runner); return runner; };
   const request = (input: string, fields: Partial<AgentConversationRequest> = {}): AgentConversationRequest => ({
@@ -75,8 +75,8 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     expect(launches[2]).not.toContain("--skill");
     expect(log.filter((item) => item.command === "prompt").map((item) => item.message)).toEqual(["first", "second", "/skill:review third", "fourth"]);
   });
-  it("reuses the live baseline and reinstalls it after process restart against the same persisted session", async () => {
-    const h = await setup([], "1.5.2");
+  it("uses the current preference when restarting the same persisted session", async () => {
+    const h = await setup([], true);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
     const extra = ["--append-system-prompt", "explicit user appendix"];
     let stored = "", native: NativeConversationBaseline | undefined;
@@ -84,10 +84,10 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
       cliArguments: extra, conversationInstructions: { outputLanguage: "zh-CN" },
       metadata: { agentSessionId: "chat", onAgentSessionId: (_provider, id, baseline) => { stored = id; native = baseline; } }
     }));
-    expect(native).toEqual({ outputLanguage: "zh-CN", version: 1 });
+    expect(native).toEqual({ outputLanguage: "zh-CN", version: 2 });
     expect(stored).toMatch(/^pi1:/);
     await h.runner.runConversation(h.request("second", { cliArguments: extra, conversationInstructions: { outputLanguage: "en" } }));
-    expect((await h.log()).filter((entry) => entry.startup)).toHaveLength(1);
+    expect((await h.log()).filter((entry) => entry.startup)).toHaveLength(2);
     await h.runner.dispose();
     const restarted = h.create();
     await restarted.runConversation(h.request("continued", {
@@ -100,13 +100,15 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     }));
     const log = await h.log(), prompts = log.filter((entry) => entry.command === "prompt").map((entry) => String(entry.message));
     const launches = log.filter((entry) => Array.isArray(entry.startup)).map((entry) => entry.startup as string[]);
-    const resumed = launches.find((args) => args.includes("--session"))!;
+    const [changed, resumed] = launches.filter((args) => args.includes("--session"));
+    expect(changed).toContain(decodePiSession(stored).path);
+    expect(changed?.[3]).toContain("English (en)");
     expect(resumed).toContain(decodePiSession(stored).path);
-    expect(resumed.slice(0, 3)).toEqual([...extra, "--append-system-prompt"]);
-    expect(resumed[3]).toContain("Simplified Chinese (zh-CN)");
+    expect(resumed?.slice(0, 2)).toEqual(extra);
+    expect(resumed?.join(" ")).not.toContain("Simplified Chinese");
     expect(prompts[0]).toBe("first");
-    expect(prompts[1]).toContain("Dext conversation language override: Use English (en)");
-    expect(prompts[2]).toContain("Clear Dext's language preference");
+    expect(prompts[1]).toBe("second");
+    expect(prompts[2]).toBe("continued");
     expect(prompts[3]).toContain("Fork context");
     expect(prompts.slice(1).every((prompt) => !prompt.includes("current turn's conversation Skill manifest"))).toBe(true);
     expect(launches.at(-1)?.[3]).toContain("Japanese (ja)");
@@ -114,7 +116,7 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
 
   it("installs the fixed rules natively when Pi packages are selected", async () => {
     const plugin: PiPlugin = { id: "pi-subagents", label: "Subagents", path: resolve("test/fixtures/piAgent.mjs") };
-    const h = await setup([], "1.5.2", () => [plugin]);
+    const h = await setup([], true, () => [plugin]);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
 
     await h.runner.runConversation(h.request("first", { conversationInstructions: { outputLanguage: "zh-CN" } }));
@@ -130,16 +132,16 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
   });
 
   it("keeps automatic discovery and sends inline rules when its file cannot be preserved", async () => {
-    const h = await setup([], "1.5.2");
+    const h = await setup([], true);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
     await mkdir(join(h.root, "APPEND_SYSTEM.md"));
     await h.runner.runConversation(h.request("fallback", { conversationInstructions: { outputLanguage: "en" } }));
     const log = await h.log();
     expect(log[0]?.startup).not.toContain("--append-system-prompt");
-    expect(log.find((entry) => entry.command === "prompt")?.message).toContain("Dext instruction source for this turn: inline.");
+    expect(log.find((entry) => entry.command === "prompt")?.message).toMatch(/^Use English .*\n\nfallback$/);
   });
   it("opens a separate structured Pi process per call and preserves the user's append and result tool", async () => {
-    const h = await setup([], "1.5.2");
+    const h = await setup([], true);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
     const method = { ...BUILTIN_METHODS.find((item) => item.id === "ask")!, source: "builtin" as const };
     const request: AgentExecutionRequest = { profile: h.request("").profile, cwd: h.root, method, structuredApi: true, metadata: {},

@@ -427,7 +427,7 @@ describe("Dext runtime", () => {
       // The template's own format requirement stays the final instruction, so
       // the language preference cannot outrank the output contract.
       expect(instruction.indexOf("Dext renders your field values"))
-        .toBeGreaterThan(instruction.indexOf("Interaction language set by Dext:"));
+        .toBeGreaterThan(instruction.indexOf("Use Simplified Chinese (zh-CN)"));
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
@@ -959,7 +959,7 @@ describe("Dext runtime", () => {
     await runtime.execute(invoke("skill", [arg("skill", "openspec-propose"), arg("input", "plan it"), arg("apply", true)]));
 
     expect(requests).toEqual([
-      expect.objectContaining({ id: "skill", allowWorkspaceWrite: false, permission: "read-only", instruction: expect.stringContaining("Interaction language set by Dext:") }),
+      expect.objectContaining({ id: "skill", allowWorkspaceWrite: false, permission: "read-only", instruction: expect.stringContaining("Use Simplified Chinese (zh-CN)") }),
       expect.objectContaining({
         id: "agent",
         allowWorkspaceWrite: true,
@@ -1021,10 +1021,12 @@ describe("Dext runtime", () => {
       expect(requests).toHaveLength(4);
       for (const [index, request] of requests.entries()) {
         expect(request.conversationInstructions?.outputLanguage).toBe("zh-CN");
-        expect(request.input).not.toContain("Interaction language set by Dext:");
+        expect(request.input).not.toContain("Use Simplified Chinese (zh-CN)");
         expect(inlineConversationInput(request.input, request.conversationInstructions)).toContain("Simplified Chinese (zh-CN)");
         // The user's own sentence is not rewritten by the instruction.
-        expect(request.input).toContain(tasks[index]!);
+        if (index === 2) expect(request.input).toContain("task numbers, status markers");
+        else expect(request.input).toBe(tasks[index]);
+        expect(request.input).not.toContain("JSON keys");
       }
       // Plan generation keeps the document envelope; building a saved plan is
       // an ordinary write turn and must not receive the plan template.
@@ -1054,9 +1056,8 @@ describe("Dext runtime", () => {
 
       await runtime.execute(invoke("agent", [arg("input", "preview"), arg("apply", false)]));
 
-      expect(requests[0]?.metadata.instruction).toContain("Interaction language set by Dext:");
-      expect(requests[0]?.metadata.instruction).toContain("Simplified Chinese (zh-CN)");
-      expect(requests[0]?.metadata.instruction).toContain("Never translate machine-readable output");
+      expect(requests[0]?.metadata.instruction).toContain("Use Simplified Chinese (zh-CN)");
+      expect(requests[0]?.metadata.instruction).toContain("Preserve JSON keys, schema fields, enum values, type names and contract values verbatim.");
       // The language preference is an instruction, not a rewrite of the call.
       expect(requests[0]?.resolved.arguments.input).toBe("preview");
     }
@@ -1090,8 +1091,8 @@ describe("Dext runtime", () => {
     expect(requests.map((request) => request.conversationInstructions?.outputLanguage)).toEqual(["zh-CN", "en", null]);
     expect(requests[1]?.input).toBe(translation);
     const message = inlineConversationInput(requests[1]!.input, requests[1]!.conversationInstructions);
-    expect(message).toContain("If the user explicitly asks for another language or a translation in this turn, follow that request instead.");
-    expect(message).toContain("untranslated and verbatim");
+    expect(message).toContain("unless the user requests another language or a translation.");
+    expect(message).not.toMatch(/Dext|Plan|JSON|schema/);
     expect(inlineConversationInput(requests[2]!.input, requests[2]!.conversationInstructions)).not.toContain("English (en)");
   });
 
@@ -1114,7 +1115,7 @@ describe("Dext runtime", () => {
     const profile = { id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] } as const;
     const runConversation = vi.fn(async (request: AgentConversationRequest) => {
       if (!request.metadata.conversationProviderSessionId) {
-        request.metadata.onAgentSessionId?.("codex", "native", { version: 1, outputLanguage: "zh-CN" });
+        request.metadata.onAgentSessionId?.("codex", "native", { version: 2, outputLanguage: "zh-CN" });
       } else {
         request.metadata.onAgentSessionId?.("codex", "replacement");
       }
@@ -1130,7 +1131,7 @@ describe("Dext runtime", () => {
       await h.seed([conversation("rules")]);
       await h.coordinator.execute(h.controller.active(), "ask", "Start");
       const stored = (await h.history.session("rules"))!;
-      expect(stored.providerInstructionBaselines?.codex).toEqual({ sessionId: "native", version: 1, outputLanguage: "zh-CN" });
+      expect(stored.providerInstructionBaselines?.codex).toEqual({ sessionId: "native", version: 2, outputLanguage: "zh-CN" });
       const reopened = createConversationHarness({ profiles: [{ ...profile, models: [] }], executeConversation });
       try {
         await reopened.seed([stored]);
@@ -1206,14 +1207,14 @@ describe("Dext runtime", () => {
       expect(seen[1]?.request.skills).toMatchObject([{ id: "review", explicit: false }]);
       expect(seen[1]?.delivery.input).toContain("dext-plan:start");
       expect(seen[1]?.request.allowWorkspaceWrite).toBe(false);
-      expect(seen[2]?.delivery.input).toMatch(/Dext instruction source for this turn: inline\.[\s\S]*Review cache\.ts/);
+      expect(seen[2]?.delivery.input).toMatch(/Use Simplified Chinese[\s\S]*Review cache\.ts/);
       expect(seen[2]?.request.allowWorkspaceWrite).toBe(true);
       expect(seen[2]?.request.skills?.find((file) => file.id === "command")?.explicit).toBe(true);
       expect(seen[3]?.request.skills).toBeUndefined();
       expect(seen[4]?.request.metadata).toMatchObject({
         conversationProviderSessionId: "codex-native", conversationInstructionBaseline: { sessionId: "codex-native", outputLanguage: "zh-CN" }
       });
-      expect(seen[4]?.delivery.input).toMatch(/Clear Dext's language preference/);
+      expect(seen[4]?.delivery).toMatchObject({ input: "Review the current version", turnInstruction: null });
       expect(seen[4]?.request.skills).toMatchObject([{ id: "review", revision: "v3" }]);
       expect(seen[4]?.delivery.input).not.toMatch(/"name":"old"|Never translate/);
       const stored = (await h.history.session(session.id))!;
@@ -1243,10 +1244,11 @@ describe("Dext runtime", () => {
     });
 
     runtime.setOutputLanguage(undefined);
-    await runtime.executeConversation("ask", "Explain the cache");
-    await runtime.executeConversation("plan", "Add a cache");
+    await runtime.executeConversation("ask", "Explain the cache", {}, {});
+    await runtime.executeConversation("plan", "Add a cache", {}, {});
+    expect(requests.map((request) => request.conversationInstructions?.outputLanguage)).toEqual([null, null]);
     expect(requests[0]?.input).toBe("Explain the cache");
-    expect(requests[1]?.input).not.toContain("Interaction language set by Dext");
+    expect(requests[1]?.input).not.toContain("for user-facing text");
     expect(requests[1]?.input.endsWith("Goal:\n\nAdd a cache")).toBe(true);
   });
 
@@ -1376,11 +1378,9 @@ describe("Dext runtime", () => {
     expect(request.input).not.toContain("manual checks when an automated check cannot prove the result");
     expect(request.input).not.toContain("testable acceptance criteria");
     expect(request.input).toContain("Do not use nested lists");
-    // The document body follows the setting; when none is configured the model
-    // follows the user's own language. Headings keep their protocol language.
+    // The format requires English headings but leaves prose to the backend.
     expect(request.input).toContain("Keep the section headings in English");
-    expect(request.input).toContain("configured interaction language");
-    expect(request.input).toContain("when no language is configured");
+    expect(request.input).not.toMatch(/configured interaction language|user's language|written in that same language/);
     // The response envelope is appended after the whole template, so the
     // model sees the document rules before the chat/file boundary.
     expect(request.input.indexOf("You are in Dext Plan mode.")).toBeLessThan(request.input.indexOf("dext-plan:start"));

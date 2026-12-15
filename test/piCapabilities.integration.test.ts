@@ -22,7 +22,7 @@ async function setup() {
   const root = await mkdtemp(join(tmpdir(), "dext-pi-capabilities-"));
   cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 }));
   const logPath = join(root, "protocol.jsonl");
-  const runner = new PiAgentRunner({ extensionPath: resolve("media/pi-extension.mjs"), sessionDirectory: join(root, "sessions"), versionProbe: async () => "1.5.2", plugins: () => [],
+  const runner = new PiAgentRunner({ extensionPath: resolve("media/pi-extension.mjs"), sessionDirectory: join(root, "sessions"), versionProbe: async () => "1.5.2", appendProbe: async () => true, plugins: () => [],
     transportFactory: (_command, args, cwd, env) => new PiRpcTransport(process.execPath, [resolve("test/fixtures/piAgent.mjs"), ...args], cwd, { ...env, PI_FIXTURE_LOG: logPath }) });
   cleanup.push(() => runner.dispose());
   const registry = new MethodRegistry(); registry.registerMany(BUILTIN_METHODS, "builtin");

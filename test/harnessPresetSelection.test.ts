@@ -64,10 +64,26 @@ describe("Harness preset selection", () => {
           metadata: { agentSessionId: "persona", onAgentSessionId: (_provider, current, applied) => { id = current; baseline = applied; } }
         };
         const first = create();
-        try { expect(await first.runConversation(request)).toBe("LOCAL_HARNESS_REPLY"); }
-        finally { await first.dispose(); }
-        expect(baseline).toMatchObject({ outputLanguage: "zh-CN" });
-        const initial = requests.at(-1)!;
+        let initial: typeof requests[number];
+        try {
+          expect(await first.runConversation(request)).toBe("LOCAL_HARNESS_REPLY");
+          initial = requests.at(-1)!;
+          expect(baseline).toMatchObject({ outputLanguage: "zh-CN" });
+          await first.runConversation({ ...request, input: "LOCAL_HARNESS_CHANGED", conversationInstructions: { outputLanguage: "ja" } });
+          const changed = requests.at(-1)!.messages;
+          const system = JSON.stringify(changed.filter((message) => message.role === "system"));
+          expect(system).toContain("Japanese (ja)");
+          expect(system).not.toContain("Simplified Chinese");
+          expect(JSON.stringify(changed.filter((message) => message.role === "user").at(-1))).not.toContain("Japanese (ja)");
+          expect(baseline).toMatchObject({ outputLanguage: "ja" });
+          await first.runConversation({ ...request, input: "LOCAL_HARNESS_NATIVE", conversationInstructions: { outputLanguage: null } });
+          const native = requests.at(-1)!.messages;
+          const nativeSystem = JSON.stringify(native.filter((message) => message.role === "system"));
+          expect(nativeSystem).not.toMatch(/user-facing text|Follow the user's language/);
+          if (!preset) expect(nativeSystem).toContain("LOCAL_USER_PERSONA");
+          expect(JSON.stringify(native.filter((message) => message.role === "user").at(-1))).not.toMatch(/user-facing text|Follow the user's language/);
+        } finally { await first.dispose(); }
+        expect(baseline).toMatchObject({ outputLanguage: null });
         const system = JSON.stringify(initial.messages.filter((message) => message.role === "system"));
         expect(system.split("Simplified Chinese (zh-CN)")).toHaveLength(2);
         if (!preset) expect(system).toContain("LOCAL_USER_PERSONA");
@@ -79,7 +95,9 @@ describe("Harness preset selection", () => {
             onEvent: (event) => { if (event.id?.startsWith("harness-session:")) lifecycle.push(event.text); },
             metadata: { ...request.metadata, conversationProviderSessionId: priorId, conversationInstructionBaseline: { ...baseline!, sessionId: priorId } } });
           expect(id, `${preset ?? "default"}: ${lifecycle.join("\n")}`).toBe(priorId);
-          expect(JSON.stringify(requests.at(-1)?.messages)).toContain("Clear Dext's language preference");
+          const resumed = requests.at(-1)!.messages;
+          expect(JSON.stringify(resumed.filter((message) => message.role === "system"))).not.toMatch(/Simplified Chinese|Japanese \(ja\)/);
+          expect(JSON.stringify(resumed.filter((message) => message.role === "user").at(-1))).toContain("LOCAL_HARNESS_RESUMED");
         } finally { await next.dispose(); }
       }
       const method = { ...BUILTIN_METHODS.find((item) => item.id === "ask")!, source: "builtin" as const };

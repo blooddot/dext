@@ -167,8 +167,9 @@ function adaptTypedMcpResult(result: McpRawResult, kind: string): DextResult {
  * plan's content, but Dext still needs this boundary between chat and file. */
 const PLAN_RESPONSE_FORMAT_INSTRUCTION = [
   "Response format required by Dext:",
-  "- First, write a concise conversational reply in the configured interaction language, or in the user's language when no language is configured. State what you investigated, the important decisions, and—when revising an existing plan—what changed. Do not repeat the complete plan in this reply.",
-  `- Then put the complete plan document, written in that same language, and nothing else, between these exact delimiter lines: ${PLAN_DOCUMENT_START} and ${PLAN_DOCUMENT_END}.`,
+  "- First, write a concise conversational reply. State what you investigated, the important decisions, and—when revising an existing plan—what changed. Do not repeat the complete plan in this reply.",
+  `- Then put the complete plan document, and nothing else, between these exact delimiter lines: ${PLAN_DOCUMENT_START} and ${PLAN_DOCUMENT_END}.`,
+  "- Preserve the required section headings, task numbers, status markers, code, commands, paths, identifiers and quoted text verbatim.",
   "- Do not put the delimiters inside a Markdown code fence."
 ].join("\n");
 
@@ -517,7 +518,10 @@ export class DextRuntime implements WorkflowRuntime {
     // change while skills, rules, or the template load must not split one call
     // across two language preferences. Code-mode Agent calls otherwise reach the
     // provider without the interaction-language instruction.
-    const languageInstruction = outputLanguageInstruction(this.outputLanguage);
+    const languageInstruction = this.outputLanguage ? combineInstructions(
+      outputLanguageInstruction(this.outputLanguage),
+      "Preserve JSON keys, schema fields, enum values, type names and contract values verbatim."
+    ) : undefined;
     const root = metadata.worktree ? worktreeRoot(metadata.worktree) : this.workspaceRoot;
     const external = metadata.worktree !== undefined && relative(this.workspaceRoot, root) !== "";
     const globalOnly = external && invocation.method.startsWith("mcp.");

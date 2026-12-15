@@ -15,7 +15,7 @@ import { insideRoot } from "../../../platform/node/insideRoot.js";
 import { resultToolParameters } from "../domain/harnessResultTool.js";
 import { agentPayload, bootstrappedConversationInput, type AgentConversationRequest, type AgentExecutionRequest, type AgentRunner } from "./agentRunner.js";
 import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
-import { piAppendArguments, piArguments, piCommand, piPermission, piTools, checkPiVersion } from "./piCommand.js";
+import { piAppendArguments, piArguments, piCommand, piPermission, piTools, checkPiVersion, piSupportsAppend } from "./piCommand.js";
 import { installedPiPlugins, type PiPlugin } from "./piPlugins.js";
 import { piFetch } from "./piFetch.js";
 import { interactiveAsk } from "./toolApproval.js";
@@ -28,8 +28,6 @@ import { conversationInstructionDelivery } from "../domain/conversationInstructi
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
 
-const PI_NATIVE_INSTRUCTION_VERSION = "1.5.2";
-
 type TurnRequest = AgentConversationRequest & { contract?: AgentExecutionRequest["contract"]; structuredInstruction?: string };
 export interface PiDiscovery { options: AgentModelOption[]; defaults: { model?: string; reasoningEffort?: string } }
 export interface PiRunnerOptions {
@@ -37,6 +35,7 @@ export interface PiRunnerOptions {
   /** Installed Pi packages; absent means the user's real Pi settings. */
   plugins?: () => readonly PiPlugin[];
   transportFactory?: (command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => PiRpcTransport;
+  appendProbe?: typeof piSupportsAppend;
   versionProbe?: (command: string, cwd: string, signal?: AbortSignal) => Promise<string | void>;
 }
 interface Active {
@@ -45,7 +44,7 @@ interface Active {
   submitted?: string; resolve(): void; reject(error: Error): void; done: boolean; retryError?: string;
   uiIds: Set<string>;
 }
-interface Session { skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
+interface Session { language: TurnRequest["conversationInstructions"]; skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
   baseline?: NativeConversationBaseline;
   nativeStructured?: boolean;
   worktreeGuard?: (() => Promise<void>) | undefined;
@@ -180,7 +179,7 @@ export class PiAgentRunner implements AgentRunner {
         ...(launch.resume ? { sessionPath: launch.resume } : {}), ...(extra ? { extra } : {}) });
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
-      session = { binding, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
+      session = { binding, language: request.conversationInstructions, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
         ...(request.metadata.worktree ? { worktreeGuard: request.metadata.validateWorktree } : {}),
         ...(launch.nativeStructured ? { nativeStructured: true } : {}) };
       const current = session;
@@ -410,8 +409,11 @@ export class PiAgentRunner implements AgentRunner {
       const binding = await this.binding(request, command, sandbox);
       session = this.sessions.get(key);
       if (session) this.forgetRecycle(key);
+      // Pi reads the appended prompt at startup. A language change can reuse
+      // the persisted session without keeping the old process prompt.
+      const languageChanged = session?.state.sessionFile && session.language?.outputLanguage !== request.conversationInstructions?.outputLanguage;
       let resume: string | undefined;
-      if (session && session.binding === binding && session.skillKey !== JSON.stringify(request.skills ?? [])) {
+      if (session && session.binding === binding && (languageChanged || session.skillKey !== JSON.stringify(request.skills ?? []))) {
         if (session.state.sessionFile && !request.metadata.conversationForkFrom) {
           resume = await this.validateSession(session.state.sessionFile);
           await validatePiSessionCwd(resume, request.metadata.worktree ? request.cwd : undefined);
@@ -431,7 +433,7 @@ export class PiAgentRunner implements AgentRunner {
         }
       }
       if (!session) {
-        const version = await (this.options.versionProbe ?? checkPiVersion)(command, request.cwd, controller.signal);
+        await (this.options.versionProbe ?? checkPiVersion)(command, request.cwd, controller.signal);
         if (resume && !this.defaults.has(binding)) {
           const clean = await this.open(request, command, binding, controller.signal, { ephemeral: true });
           try { this.defaults.set(binding, clean.state); await this.select(clean, request, clean.state, controller.signal); }
@@ -442,18 +444,14 @@ export class PiAgentRunner implements AgentRunner {
         // Installed Pi packages are passed as extra `--extension` arguments, so
         // they do not replace `--append-system-prompt` and the fixed rules can
         // still be installed once instead of travelling with every message.
-        const canAppend = version === PI_NATIVE_INSTRUCTION_VERSION;
+        const canAppend = (request.structuredInstruction || request.conversationInstructions?.outputLanguage)
+          && await (this.options.appendProbe ?? piSupportsAppend)(command, request.cwd, controller.signal);
         if (canAppend && request.structuredInstruction) {
           const extra = await piAppendArguments(request.cliArguments ?? [], request.structuredInstruction);
           if (extra) { launch.extra = extra; launch.nativeStructured = true; }
         } else if (canAppend && request.conversationInstructions) {
-          const recorded = request.metadata.conversationInstructionBaseline;
-          const prior = resume && recorded?.sessionId === request.metadata.conversationProviderSessionId ? recorded : undefined;
-          const instructions = prior ? { outputLanguage: prior.outputLanguage } : request.conversationInstructions;
-          const delivery = conversationInstructionDelivery(request.input, instructions, "install");
-          // Restore the original appended text on a known session. Changing
-          // language uses a turn override and avoids an extra system patch.
-          if (delivery.nativeInstructions && delivery.baseline && (!resume || prior?.version === delivery.baseline.version)) {
+          const delivery = conversationInstructionDelivery(request.input, request.conversationInstructions, "install");
+          if (delivery.nativeInstructions && delivery.baseline) {
             const extra = await piAppendArguments(request.cliArguments ?? [], delivery.nativeInstructions);
             if (extra) { launch.extra = extra; launch.baseline = delivery.baseline; }
           }
