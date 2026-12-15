@@ -15,7 +15,3 @@ export interface ComposerWorktreeStatus {
   readonly locked: boolean;
   readonly unavailable?: string;
 }
-
-export const COMPOSER_WORKTREE_ACTIONS = ["refresh", "select", "create", "manage"] as const;
-export type ComposerWorktreeAction = typeof COMPOSER_WORKTREE_ACTIONS[number];
-

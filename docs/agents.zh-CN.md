@@ -12,7 +12,7 @@ Codex 对话通过 CLI 的 App Server 将原生提问显示为 Process 上方的
 
 - **Full access** 让可写轮次使用后端的最高权限。Dext 跳过工具权限审批，仍会显示 Agent 提问、计划确认和业务表单。命令可以修改工作区外的文件。
 - **Workspace write** 允许工作区内写入。后端请求额外权限时，Dext 对支持的单次请求显示审批卡片。Pi 不支持这个档位。
-- **Ask** 默认只读，切换到 Ask 后不会继承 **Full access**。Codex 使用 `read-only` 和 `on-request`，由用户审批。Codex 和 DeepSeek Harness 请求命令提权、Claude Code 请求支持的终端或读取工具权限时，对话显示调用详情。**Allow once** 仅批准这次调用，命令可能修改文件。**Deny** 拒绝请求。Dext 不通过此卡片批准直接文件编辑、整轮或会话授权。预览、资源草稿和工作树修复不启用这类审批。
+- **Ask** 默认只读，切换到 Ask 后不会继承 **Full access**。Codex 使用 `read-only` 和 `on-request`，由用户审批。Codex 和 DeepSeek Harness 请求命令提权、Claude Code 请求支持的终端或读取工具权限时，对话显示调用详情。**Allow once** 仅批准这次调用，命令可能修改文件。**Deny** 拒绝请求。Dext 不通过此卡片批准直接文件编辑、整轮或会话授权。预览和资源草稿不启用这类审批。
 
 Claude 对话改用 CLI 的双向控制协议，它原本要问自己终端的问题与权限提示都会转成 Dext 卡片。详见 [Claude Code](#claude-code)。
 

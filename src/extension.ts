@@ -31,8 +31,6 @@ import { EditorTabRestorer } from "./platform/editor-tabs/editorTabSerializer.js
 import { restoreEditorTabState } from "./platform/editor-tabs/editorTabState.js";
 import { EDITOR_TAB_VIEW_TYPES, parseEditorTabKey } from "./platform/editor-tabs/editorTabTypes.js";
 import { DextSidebarProvider } from "./app/sidebarProvider.js";
-import { WORKTREE_DIFF_SCHEME, WorktreeManagement } from "./features/conversations/host/worktreeManagement.js";
-import { WorktreeJournal } from "./features/conversations/host/worktreeJournal.js";
 import { DextAppearanceController } from "./platform/vscode/appearance.js";
 import { appearanceColorStyle } from "./platform/vscode/appearanceColors.js";
 import { parseDextAppearanceRequest } from "./platform/webviewProtocol.js";
@@ -108,11 +106,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       webview.cspSource,
       {
         codiconStylesheetUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "codicons", "codicon.css")).toString(),
-        ...(body.includes('id="worktree-diff-editor"') ? { worktreeDiff: {
-          scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "worktreeDiff.js")).toString(),
-          stylesheetUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "worktreeDiff.css")).toString(),
-          workerUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "editor.worker.js")).toString()
-        } } : {}),
         // Both the conversation page and the API page lazy-load this one bundle;
         // it is listed for every editor tab so an API page can render its flow
         // without each tab paying for Mermaid up front.
@@ -137,32 +130,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       const kind = parseEditorTabKey(key)?.kind;
-      if (kind === "worktrees") {
-        void worktreeManagement.handleMessage(key, message);
-        return;
-      }
       const provider = kind === "globalResources" ? editors.resources : undefined;
       void reportCommandError(() => provider?.handleMessage(key, message) ?? Promise.resolve());
     }
   );
-  const worktreeManagement = new WorktreeManagement(editorTabs, {
-    validate: (scope) => sidebar.validateWorktree(scope),
-    origin: (identity) => Boolean(sidebar.worktreeOrigin(identity)),
-    defaultTarget: (identity) => sidebar.worktreeOrigin(identity)?.sourceBranchRef,
-    authorize: (identity, options) => sidebar.authorizeWorktreeWrite(identity, options),
-    authorizeRemoval: (identity) => sidebar.authorizeWorktreeRemoval(identity),
-    create: (identity) => sidebar.createManagedWorktree(identity),
-    journal: new WorktreeJournal(context.globalState),
-    summaries: () => history.summaries(true),
-    title: (session) => preferences.title(session.id),
-    resume: async (sessionId) => {
-      await vscode.commands.executeCommand("dext.history.continueConversation", { sessionId });
-    },
-    repair: async (sessionId, scene) => {
-      await focusSidebar();
-      return sidebar.resolveWorktreeConflict(sessionId, scene);
-    }
-  });
   const editorTabRestorer = new EditorTabRestorer(editorTabs);
   // Every document follows the persisted choice, including a sidebar that was
   // reloaded while another surface made the change.
@@ -632,16 +603,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   updateHistoryContext();
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(DextSidebarProvider.viewType, sidebar),
-    vscode.workspace.registerTextDocumentContentProvider(WORKTREE_DIFF_SCHEME, worktreeManagement),
-    vscode.commands.registerCommand("dext.manageWorktrees", (sessionId?: string) =>
-      reportCommandError(() => {
-        const workspace = vscode.workspace.workspaceFolders?.[0]?.uri;
-        return worktreeManagement.open(workspace?.scheme === "file" ? workspace.fsPath : "", async () => {
-          const anchor = await sidebar.workspaceWorktree();
-          const binding = sessionId ? await sidebar.conversationWorktree(sessionId) : undefined;
-          return { anchor, sourceRoot: binding?.identity.root };
-        }, sessionId);
-      })),
     vscode.commands.registerCommand(DextSidebarProvider.openInputNotificationCommand, (id: unknown) => sidebar.acceptInputNotification(id)),
     historyPanel,
     vscode.commands.registerCommand("dext.openHistory", () => historyPanel.showInActiveEditor()),

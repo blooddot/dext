@@ -119,13 +119,6 @@ export class ConversationController {
     return [...this.sessions.values()];
   }
 
-  openSessions(): DextHistorySession[] {
-    return this.openConversations.flatMap((id) => {
-      const session = this.sessions.get(id);
-      return session ? [session] : [];
-    });
-  }
-
   selection(sessionId: string): AgentSelection | undefined {
     return this.conversationSelections.get(sessionId);
   }

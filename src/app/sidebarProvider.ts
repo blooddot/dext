@@ -1,7 +1,7 @@
 import type { SkillCatalog } from "../features/workflow/host/skillCatalog.js";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, extname, relative } from "node:path";
 import * as vscode from "vscode";
 import { insideRealRoot, insideRoot } from "../platform/node/insideRoot.js";
 import { createConversationServices, type ConversationServices } from "./conversationSetup.js";
@@ -14,11 +14,10 @@ writeExactClipboardText
 import type { AgentSelection } from "../features/agents/contracts/agent.js";
 import { DEFAULT_HISTORY_LIMITS, type ConversationHistoryStore, type DextHistorySession } from "../features/conversations/contracts/history.js";
 import type { ComposerDraft, ConversationPreferences } from "../features/conversations/contracts/preferences.js";
-import type { ComposerWorktreeAction, ConversationWorktreeBinding } from "../features/conversations/contracts/worktree.js";
+import type { ConversationWorktreeBinding } from "../features/conversations/contracts/worktree.js";
 import { ConversationWorktrees } from "../features/conversations/host/conversationWorktree.js";
-import { gitWorktreeFile, listGitWorktrees, runWorktreeGit, type WorktreeCreationRequest, type WorktreeStartPoint } from "../platform/node/worktreeGit.js";
-import type { WorktreeConflictScene } from "../platform/node/worktreeConflict.js";
-import { worktreeRoot, type GitWorktreeIdentity, type WorktreeExecutionScope } from "../shared/contracts/worktree.js";
+import { gitWorktreeFile } from "../platform/node/worktreeGit.js";
+import { worktreeRoot, type WorktreeExecutionScope } from "../shared/contracts/worktree.js";
 import { planPathSegments } from "../features/conversations/domain/planFile.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
@@ -102,8 +101,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly attachments = new AttachmentStore();
   private readonly conversation: ConversationServices;
   private readonly worktrees: ConversationWorktrees;
-  private worktreeFormSession: string | undefined;
-  private readonly worktreeDrafts = new Map<string, { branch?: string; start?: WorktreeStartPoint; directory?: string }>();
   // MCP manifest generation is an Agent-backed operation too, but it is not a
   // conversation turn and therefore does not belong in the execution
   // coordinator. Keeping its controller separately lets the shared Stop button
@@ -336,7 +333,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       state.agentSelection = this.validateInstalledSkills(state.agentSelection, this.skillIds(catalog));
     }
     await this.post({ type: "state", state });
-    void this.postComposerWorktree(session).catch(() => undefined);
     await this.conversation.controller.postPlanContext();
   }
 
@@ -597,173 +593,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     return session;
   }
 
-  /** The directory is confirmed in the host's native input. */
-  async createConversationWorktree(sessionId: string, request: WorktreeCreationRequest): Promise<DextHistorySession> {
-    await this.conversation.controller.hydrate();
-    const session = this.sessionInMap(sessionId);
-    if (!session || this.activeSession.id !== sessionId) throw new Error("The source conversation changed.");
-    return this.worktrees.create(session, request);
-  }
-
-  /** The host resolves the selected registration before passing its directory here. */
-  async selectConversationWorktree(sessionId: string, directory: string): Promise<void> {
-    await this.conversation.controller.hydrate();
-    await this.conversation.controller.selectWorktree(sessionId, directory);
-    if (sessionId === this.activeSession.id) await this.refreshConversationResources();
-  }
-
-  async conversationWorktree(sessionId?: string): Promise<ConversationWorktreeBinding> {
-    await this.conversation.controller.hydrate();
-    const session = sessionId ? this.sessionInMap(sessionId) : this.activeSession;
-    if (!session || session.id !== this.activeSession.id) throw new Error("The source conversation changed.");
-    return this.worktrees.current(session);
-  }
-
-  async workspaceWorktree(): Promise<ConversationWorktreeBinding> {
-    const binding = await this.worktrees.resolve();
-    if (!binding) throw new Error("No Git worktrees are available in the current trusted local workspace.");
-    return binding;
-  }
-
-  worktreeOrigin(identity: GitWorktreeIdentity) {
-    return this.worktrees.origin(identity);
-  }
-
-  async resolveWorktreeConflict(sessionId: string, scene: WorktreeConflictScene) {
-    await this.conversation.controller.hydrate();
-    const session = this.sessionInMap(sessionId) ?? await this.history.session(sessionId);
-    if (!session?.worktree || relative(session.worktree.identity.root, scene.state.identity.root) !== "") {
-      throw new Error("The selected conversation is no longer bound to this worktree.");
-    }
-    await this.openConversation(session);
-    return this.conversation.coordinator.resolveWorktreeConflict(session, scene);
-  }
-
-  async authorizeWorktreeWrite(identity: GitWorktreeIdentity, options: { checkUnsaved: boolean; paths?: readonly string[] }): Promise<void> {
-    await this.validateWorktree({ identity });
-    const root = identity.root;
-    const primary = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const usesWindow = primary?.scheme === "file" && insideRoot(root, primary.fsPath);
-    const running = this.conversation.controller.sessionsList().some((session) => {
-      const active = this.conversation.coordinator.active(session.id);
-      if (!active) return false;
-      const bound = active.worktree ?? session.worktree;
-      return bound ? relative(root, bound.identity.root) === "" : usesWindow;
-    });
-    if (running) throw new Error(`A conversation is still running in worktree "${root}".`);
-    if (!options.checkUnsaved) return;
-    const requested = options.paths?.map((path) => join(root, ...path.split("/")));
-    for (const document of vscode.workspace.textDocuments) {
-      if (!document.isDirty || document.uri.scheme !== "file") continue;
-      const documentPath = document.uri.fsPath;
-      if (!insideRoot(root, documentPath) && !await insideRealRoot(root, documentPath)) continue;
-      if (requested && !(await Promise.all(requested.map(async (path) => relative(path, documentPath) === ""
-        || (await insideRealRoot(path, documentPath) && await insideRealRoot(documentPath, path))))).includes(true)) continue;
-      throw new Error(`Save the edited file "${documentPath}" before writing to worktree "${root}".`);
-    }
-  }
-
-  async authorizeWorktreeRemoval(identity: GitWorktreeIdentity): Promise<void> {
-    await this.conversation.controller.hydrate();
-    const root = identity.root;
-    for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      if (folder.uri.scheme === "file" && await insideRealRoot(root, folder.uri.fsPath)) {
-        throw new Error("The worktree is open in this VS Code workspace.");
-      }
-    }
-    if (this.conversation.controller.openSessions().some((session) => session.worktree && relative(root, session.worktree.identity.root) === "")) {
-      throw new Error("Close the conversations using this worktree before removing it.");
-    }
-    await this.authorizeWorktreeWrite(identity, { checkUnsaved: true });
-  }
-
-  private async postComposerWorktree(session: DextHistorySession): Promise<void> {
-    if (session.resource) return;
-    const binding = session.worktree;
-    const status = await this.worktrees.status(session);
-    if (session === this.activeSession && binding === session.worktree) {
-      await this.post({ type: "composerWorktree", sessionId: session.id, status });
-    }
-  }
-
-  private async worktreeAction(sessionId: string, action: ComposerWorktreeAction): Promise<void> {
-    const session = this.activeSession;
-    if (session.id !== sessionId || session.resource) return;
-    if (action === "refresh") return this.postComposerWorktree(session);
-    if (this.worktreeFormSession) return;
-    this.worktreeFormSession = sessionId;
-    try {
-      if (action === "manage") {
-        await vscode.commands.executeCommand("dext.manageWorktrees", sessionId);
-        return;
-      }
-      const binding = await this.conversationWorktree(sessionId);
-      if (action === "select") {
-        const status = await this.worktrees.status(session);
-        if (status.locked) throw new Error("This conversation's worktree is locked. Start a new conversation to change it.");
-        const candidates = (await listGitWorktrees(binding.identity.root)).filter((item) => !item.bare && item.prunable === undefined);
-        const chosen = await vscode.window.showQuickPick(candidates.map((item) => ({
-          label: item.branchRef?.replace(/^refs\/heads\//u, "") ?? "Detached HEAD",
-          description: item.root, directory: item.root
-        })), { title: "Select Existing Worktree", placeHolder: "Choose a directory from this repository" });
-        if (chosen && session === this.activeSession) await this.selectConversationWorktree(sessionId, chosen.directory);
-      } else if (action === "create") {
-        await this.promptCreateWorktree(sessionId, binding.identity, (request) => this.createConversationWorktree(sessionId, request));
-      }
-    } finally {
-      this.worktreeFormSession = undefined;
-      void this.postComposerWorktree(session).catch(() => undefined);
-    }
-  }
-
-  async createManagedWorktree(identity: GitWorktreeIdentity) {
-    await this.validateWorktree({ identity });
-    return this.promptCreateWorktree(identity.gitDir, identity, (request) => this.worktrees.createInWorktree(identity, request));
-  }
-
-  private async promptCreateWorktree<T>(key: string, identity: GitWorktreeIdentity, create: (request: WorktreeCreationRequest) => Promise<T>): Promise<T | undefined> {
-    const draft = this.worktreeDrafts.get(key) ?? {};
-    const branch = await vscode.window.showInputBox({ title: "Create Worktree", prompt: "Enter a new local branch name", value: draft.branch ?? "" });
-    if (!branch?.trim()) return;
-    draft.branch = branch.trim();
-    this.worktreeDrafts.set(key, draft);
-    const choices = [
-      { label: "Current HEAD", startKind: "head" }, { label: "Local Branch", startKind: "branch" }, { label: "Commit", startKind: "commit" }
-    ] as const;
-    const defaults = [...choices].sort((a, b) => Number(b.startKind === draft.start?.kind) - Number(a.startKind === draft.start?.kind));
-    const start = await vscode.window.showQuickPick(defaults, { title: "Starting Point", placeHolder: "Choose the starting point for the new branch" });
-    if (!start) return;
-    if (start.startKind === "branch") {
-      const output = await runWorktreeGit(identity.root, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
-      const branches = output.split(/\r?\n/u).filter(Boolean).map((ref) => ref.slice("refs/heads/".length));
-      const previous = draft.start?.kind === "branch" && draft.start.ref;
-      if (previous && branches.includes(previous)) branches.sort((a, b) => Number(b === previous) - Number(a === previous));
-      const ref = await vscode.window.showQuickPick(branches, { title: "Select a Starting Branch" });
-      if (!ref) return;
-      draft.start = { kind: "branch", ref };
-    } else if (start.startKind === "commit") {
-      const revision = await vscode.window.showInputBox({ title: "Starting Commit", prompt: "Enter a commit ID", value: draft.start?.kind === "commit" ? draft.start.revision : "" });
-      if (!revision?.trim()) return;
-      draft.start = { kind: "commit", revision: revision.trim() };
-    } else {
-      draft.start = { kind: "head" };
-    }
-    const suggested = join(dirname(identity.root), `${basename(identity.root)}-${draft.branch.replace(/[^a-z0-9._-]/giu, "-")}`);
-    const directory = await vscode.window.showInputBox({
-      title: "Worktree Directory", prompt: "Enter the absolute path for the new worktree", value: draft.directory ?? suggested,
-      validateInput: (value) => isAbsolute(value.trim()) ? undefined : "Enter an absolute local directory path."
-    });
-    if (!directory?.trim()) return;
-    draft.directory = directory.trim();
-    const confirm = await vscode.window.showInformationMessage("Create Worktree?", {
-      modal: true, detail: `${draft.branch}\n${draft.directory}`
-    }, "Create Worktree");
-    if (confirm !== "Create Worktree") return;
-    const created = await create({ branch: draft.branch, start: draft.start, directory: draft.directory });
-    this.worktreeDrafts.delete(key);
-    return created;
-  }
-
   // History hands over its own copy of a conversation; an already open one
   // keeps the in-memory instance so that a running turn stays attached to it.
   async openConversation(session: DextHistorySession, initialSelection?: AgentSelection): Promise<void> {
@@ -987,9 +816,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const request = parsed.data;
     try {
       switch (request.type) {
-        case "conversationWorktree":
-          await this.worktreeAction(request.sessionId, request.action);
-          break;
         case "ready": {
           // A reloaded document starts request ids at one; invalidate the previous document's work.
           this.fileSearch?.dispose();
@@ -1564,7 +1390,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   private async postActiveExecution(sessionId: string, switchId?: number, hostInitiated = false): Promise<void> {
-    if (sessionId === this.activeSession.id) void this.postComposerWorktree(this.activeSession).catch(() => undefined);
     const worktree = this.activeSession.worktree;
     if (sessionId === this.activeSession.id && this.composerWorktreeRoot !== (worktree && worktreeRoot(worktree))) {
       void this.refreshConversationResources().catch(() => undefined);
@@ -1961,9 +1786,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             </div>
             <div id="skills-menu-shell" class="composer-menu composer-skills">
               ${composerMenu("skills", "Skills", '<i class="codicon codicon-library" aria-hidden="true"></i><span class="composer-control-label">Skills</span><span id="skills-control-value" class="composer-control-value">No skills</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>', "composer-popover composer-skills-popover")}
-            </div>
-            <div class="composer-menu composer-worktree" id="worktree-menu-shell">
-              ${composerMenu("worktree", "Worktree", '<i class="codicon codicon-source-control" aria-hidden="true"></i><span id="worktree-control-value" class="composer-control-value">Current Workspace</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>')}
             </div>
             <div id="permission-menu-shell" class="composer-menu">
               ${composerMenu("permission", "Permission", '<i id="permission-control-icon" class="codicon codicon-shield" aria-hidden="true"></i><span class="composer-control-label">Permission</span><span id="permission-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>')}

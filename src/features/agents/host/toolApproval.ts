@@ -1,7 +1,7 @@
 import { UI_LIMITS, uiCallForm } from "../../../shared/contracts/uiForm.js";
 import type { AgentConversationRequest } from "./agentRunner.js";
 
-/** Internal previews and worktree repair also use Ask and can have a UI. */
+/** Internal previews also use Ask and can have a UI. */
 export function interactiveAsk(request: AgentConversationRequest): boolean {
   return request.mode === "ask" && request.allowWorkspaceWrite === false && request.workspaceTrusted === true
     && request.metadata.interactiveAsk === true && !!request.metadata.ui;

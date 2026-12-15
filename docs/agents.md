@@ -12,7 +12,7 @@ In trusted workspaces, Dext uses the effective permissions for each turn.
 
 - **Full access** gives writable turns the backend’s highest permissions. Dext skips tool approval prompts and keeps questions, plan decisions and workflow forms interactive. Commands can modify files outside the workspace.
 - **Workspace write** permits changes inside the workspace. Dext shows an approval card for supported one-time requests for extra access. Pi does not support this tier.
-- **Ask** starts read-only even after a **Full access** turn. Codex uses `read-only` with `on-request` and user review. Codex and DeepSeek Harness command escalations and supported Claude Code shell or read requests appear inline. **Allow once** authorizes that call only. A command may change files. **Deny** refuses it. The card cannot approve direct edits or grant turn-wide or session-wide access. Previews, resource drafts and worktree repair do not enable these approvals.
+- **Ask** starts read-only even after a **Full access** turn. Codex uses `read-only` with `on-request` and user review. Codex and DeepSeek Harness command escalations and supported Claude Code shell or read requests appear inline. **Allow once** authorizes that call only. A command may change files. **Deny** refuses it. The card cannot approve direct edits or grant turn-wide or session-wide access. Previews and resource drafts do not enable these approvals.
 
 Claude conversations run the CLI's bidirectional control protocol, so the questions and permission prompts it would have asked its own terminal arrive as Dext cards instead. See [Claude Code](#claude-code).
 

@@ -194,10 +194,6 @@
         "icon": "$(server)"
       },
       {
-        "command": "dext.manageWorktrees",
-        "title": "Dext: Manage Worktrees"
-      },
-      {
         "command": "dext.chooseAppearance",
         "title": "Dext: Switch Theme",
         "icon": "$(color-mode)"

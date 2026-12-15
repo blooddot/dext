@@ -6,7 +6,6 @@ import {
   gitWorktreeFile, identifyGitWorktree, listGitWorktrees, readGitWorktree, revalidateGitWorktree, runWorktreeGit
 } from "../src/platform/node/worktreeGit.js";
 import { createWorktreeRepository } from "./fixtures/worktreeRepository.js";
-import { deleteWorktreeBranch, removeGitWorktree, worktreeBranchDeletion, worktreeRemoval } from "../src/platform/node/worktreeCleanup.js";
 
 let repo: Awaited<ReturnType<typeof createWorktreeRepository>>;
 beforeEach(async () => { repo = await createWorktreeRepository(); });
@@ -108,44 +107,5 @@ describe("Git status within a worktree", () => {
     expect(state.changes).toMatchObject([{ kind: "unmerged", path: "tracked.txt", index: "U", worktree: "U" }]);
     const anchor = await identifyGitWorktree(repo.root);
     expect((await readGitWorktree(anchor)).operations).toEqual([]);
-    await expect(worktreeRemoval(anchor, identity, "refs/heads/main", async () => {})).rejects.toThrow("Git operation in progress");
   });
-});
-
-describe("protected worktree cleanup", () => {
-  it("protects dirty, locked, and in-use worktrees and preserves undelivered commits on removal", async () => {
-    const root = join(repo.directory, "task");
-    const anchor = await identifyGitWorktree(repo.root);
-    await repo.git("worktree", "add", "-b", "task", root, repo.head);
-    const identity = await identifyGitWorktree(repo.root, root);
-    const targetRef = "refs/heads/main";
-    const canWrite = async () => {};
-    await expect(worktreeRemoval(anchor, anchor, undefined, canWrite)).rejects.toThrow("main worktree");
-    await expect(worktreeRemoval(anchor, identity, targetRef, async () => { throw new Error("Worktree is open in the active workspace"); })).rejects.toThrow("open in the active workspace");
-    await writeFile(join(root, "tracked.txt"), "local change\n");
-    await expect(worktreeRemoval(anchor, identity, targetRef, canWrite)).rejects.toThrow("local changes");
-    await runWorktreeGit(root, ["commit", "-am", "task change"]);
-    await repo.git("worktree", "lock", "--", root);
-    await expect(worktreeRemoval(anchor, identity, targetRef, canWrite)).rejects.toThrow("locked by Git");
-    await repo.git("worktree", "unlock", "--", root);
-    await expect(worktreeBranchDeletion(anchor, "refs/heads/task", targetRef)).rejects.toThrow("still checked out");
-    const taskHead = (await repo.git("rev-parse", "refs/heads/task")).trim();
-    const removal = await worktreeRemoval(anchor, identity, targetRef, canWrite);
-    expect(removal).toMatchObject({ branchRef: "refs/heads/task", head: taskHead, deliveryWarning: "pending" });
-
-    await removeGitWorktree(anchor, removal, canWrite);
-
-    await expect(revalidateGitWorktree(identity)).rejects.toThrow();
-    expect((await repo.git("rev-parse", "refs/heads/task")).trim()).toBe(taskHead);
-    expect((await repo.git("rev-parse", targetRef)).trim()).toBe(repo.head);
-    await expect(worktreeBranchDeletion(anchor, "refs/heads/task", targetRef)).rejects.toThrow("does not contain the branch's current commit");
-
-    await repo.git("merge", "--ff-only", "task");
-    const deletion = await worktreeBranchDeletion(anchor, "refs/heads/task", targetRef);
-    await writeFile(join(repo.root, "tracked.txt"), "target moved\n");
-    await repo.git("commit", "-am", "target moved");
-    await expect(deleteWorktreeBranch(anchor, deletion, canWrite)).rejects.toThrow("Confirm deletion again");
-    await deleteWorktreeBranch(anchor, await worktreeBranchDeletion(anchor, "refs/heads/task", targetRef), canWrite);
-    expect(await repo.git("branch", "--list", "task")).toBe("");
-  }, 90000);
 });

@@ -47,10 +47,10 @@ export class EditorTabManager {
     private readonly onMessage: (key: string, message: unknown) => void = () => {}
   ) {}
 
-  open(descriptor: EditorTabDescriptorLike, revealExisting = true): OpenEditorTabResult {
+  open(descriptor: EditorTabDescriptorLike): OpenEditorTabResult {
     const existing = this.tabs.get(descriptor.key);
     if (existing) {
-      if (revealExisting) existing.panel.reveal();
+      existing.panel.reveal();
       return { key: descriptor.key, created: false, panel: existing.panel };
     }
     const panel = this.host.createPanel(descriptor, {
@@ -100,10 +100,6 @@ export class EditorTabManager {
    * nowhere to receive it and is skipped by the adapter. */
   postAll(message: unknown): void {
     for (const record of this.tabs.values()) record.panel.postMessage?.(message);
-  }
-
-  post(key: string, message: unknown): void {
-    this.tabs.get(key)?.panel.postMessage?.(message);
   }
 
   /** Reveals an already open tab. Returns false when nothing is open for the key. */

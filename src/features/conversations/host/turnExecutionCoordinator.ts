@@ -1,6 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type { WorktreeConflictScene } from "../../../platform/node/worktreeConflict.js";
-import { requestWorktreeRepair, type WorktreeRepairProposal } from "./worktreeRepairAgent.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import type {
@@ -261,75 +259,6 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
 
   requestAgentInput(sessionId: string, turnId: string, request: AgentInputRequest, signal: AbortSignal): Promise<AgentInputAnswers | null> {
     return this.options.interactions.requestAgentInput(sessionId, turnId, request, signal);
-  }
-
-  async resolveWorktreeConflict(session: DextHistorySession, scene: WorktreeConflictScene): Promise<WorktreeRepairProposal> {
-    const sessionId = session.id;
-    if (this.activeExecutions.has(sessionId)) throw new Error("Wait for this conversation's current Dext turn to finish.");
-    if (!session.worktree || session.worktree.identity.gitDir !== scene.state.identity.gitDir || session.resource) {
-      throw new Error("Choose a conversation bound to this worktree before resolving with AI.");
-    }
-    const selection = this.options.selection(sessionId);
-    const profile = this.options.host.profiles().find((candidate) => candidate.id === selection.profileId);
-    if (!profile) throw new Error("Choose an available Agent in the task conversation before resolving with AI.");
-    const controller = new AbortController();
-    const turnId = randomBytes(12).toString("hex");
-    const isolatedSessionId = `${sessionId}:repair:${turnId}`;
-    const worktree = Object.freeze({ identity: scene.state.identity, locked: true });
-    const source = `Resolve Git conflicts in ${worktree.identity.root}`;
-    const snapshot: ExecutionSnapshot = { sessionId, turnId, source, startedAt: Date.now(), mode: "ask", worktree };
-    const events: AgentStreamEvent[] = [];
-    const prior = conversationContext(session.turns);
-    const publish = (event: AgentStreamEvent) => this.options.events.append(sessionId, events, event);
-    const validateWorktree = async () => {
-      if (!this.options.sessions.validateWorktree) throw new Error("This worktree cannot be validated by the current host.");
-      await this.options.sessions.validateWorktree(worktree);
-    };
-    this.activeExecutions.set(sessionId, { ...snapshot, controller, events });
-    let saved: DextHistoryRecord | undefined;
-    try {
-      await validateWorktree();
-      await this.options.sessions.postConversationState();
-      await this.options.notifier.started(snapshot);
-      const proposal = await requestWorktreeRepair(scene, {
-        signal: controller.signal, publish,
-        requestInput: (request, signal) => this.requestAgentInput(sessionId, turnId, request, signal),
-        ask: async (prompt) => {
-          const response = await this.options.host.executeConversation("ask", prompt, {
-            worktree, validateWorktree, agentSessionId: isolatedSessionId, agent: profile.id,
-            model: selection.model ?? "", reasoningEffort: selection.reasoningEffort ?? "", speed: selection.speed ?? "",
-            serviceTier: selection.serviceTier ?? "", agentPreset: harnessPresetOrDefault(selection.agentPreset),
-            piPlugins: [], signal: controller.signal, onAgentEvent: publish,
-            ...(prior ? { conversationContext: prior } : {}),
-            requestAgentInput: (request, signal) => this.requestAgentInput(sessionId, turnId, request, signal),
-            ui: this.uiInteraction(sessionId, turnId, events)
-          }, { outputLanguage: null });
-          const answer = response.executions.find((execution) => execution.result.kind === "ask")?.result;
-          return answer?.kind === "ask" ? answer.text : "";
-        }
-      });
-      const response = wakeResponse(source, proposal.summary, Date.now() - snapshot.startedAt);
-      saved = await this.options.history.addSuccess(source, events, response, sessionId, "ask", turnId, { worktree });
-      this.options.sessions.recordTurn(sessionId, saved);
-      await this.options.notifier.executed(sessionId, turnId, response);
-      const executedChecks = events.filter((event) => event.phase === "tool" && event.toolKind === "command" && event.done && event.title)
-        .map((event) => ({ command: event.title!, output: event.text }));
-      return { ...proposal, ...(executedChecks.length ? { executedChecks } : {}) };
-    } catch (error) {
-      const failure = controller.signal.aborted ? new Error("Worktree AI repair was stopped.") : error;
-      saved = await this.options.history.addFailure(source, events, failure, sessionId, "ask", turnId, { worktree });
-      this.options.sessions.recordTurn(sessionId, saved);
-      await this.options.notifier.failed(sessionId, turnId, failure instanceof Error ? failure.message : String(failure));
-      throw failure;
-    } finally {
-      this.options.host.endAgentSession?.(isolatedSessionId);
-      this.options.events.flush();
-      this.activeExecutions.delete(sessionId);
-      this.options.interactions.clearTurn(sessionId, turnId);
-      await this.options.sessions.postConversationState();
-      await this.options.notifier.finished(sessionId, turnId, saved);
-      if (!this.activeExecutions.size) await this.options.onIdle?.();
-    }
   }
 
   async execute(session: DextHistorySession, mode: "agent" | "ask" | "plan" | "code", source: string, options: ExecuteTurnOptions = {}): Promise<void> {

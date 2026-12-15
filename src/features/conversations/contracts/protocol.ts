@@ -6,7 +6,7 @@ import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { DextHistorySession, PlanStatus } from "./history.js";
 import type { TurnChange } from "../domain/turnDiff.js";
-import { COMPOSER_WORKTREE_ACTIONS, type ComposerWorktreeStatus, type ConversationWorktreeView } from "./worktree.js";
+import type { ConversationWorktreeView } from "./worktree.js";
 
 /** Conversation, execution, plan and patch messages. The global protocol in
  * `src/platform/webviewProtocol.ts` composes this list with the other features, so a
@@ -62,10 +62,6 @@ const conversationSchemaList = [
   z.object({ type: z.literal("correctPlan"), planPath: z.string().min(1).max(512) }),
   z.object({ type: z.literal("choosePlan") }),
   z.object({ type: z.literal("newConversation") }),
-  z.object({
-    type: z.literal("conversationWorktree"), sessionId: z.string().min(1).max(128),
-    action: z.enum(COMPOSER_WORKTREE_ACTIONS)
-  }).strict(),
   z.object({ type: z.literal("selectConversation"), sessionId: z.string().min(1), switchId: z.number().int().positive().optional() }),
   z.object({ type: z.literal("outputSessionRefMiss"), sessionId: z.string().min(1), signature: z.string(), switchId: z.number().int().positive().optional(), hostInitiated: z.literal(true).optional() }),
   z.object({ type: z.literal("closeConversation"), sessionId: z.string().min(1) }),
@@ -129,7 +125,6 @@ export interface ConversationSummary {
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
   | { type: "outputSession"; session: DextHistorySession; switchId?: number; hostInitiated?: true }
-  | { type: "composerWorktree"; sessionId: string; status: ComposerWorktreeStatus }
   | { type: "turnRenamed"; sessionId: string; turnId: string; title?: string; displayTitle: string }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }
   | {
