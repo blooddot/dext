@@ -27,8 +27,9 @@ import {
   LAZY_SKILL_INSTRUCTION,
   type ConversationTurnContext
 } from "../../agents/domain/conversationInstructions.js";
+import { PLAN_REPORT_SCHEMA } from "../../conversations/domain/planTodoProgress.js";
 import { guardPlanDocumentEvents } from "../../conversations/domain/planDocumentStream.js";
-import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START } from "../../conversations/domain/planResponse.js";
+import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_RESPONSE_SCHEMA } from "../../conversations/domain/planResponse.js";
 import { DEFAULT_PLAN_INSTRUCTION, PLAN_FOLLOW_UP_INSTRUCTION } from "../../conversations/domain/planTemplate.js";
 import type {
   AgentStreamEvent,
@@ -1013,13 +1014,16 @@ export class DextRuntime implements WorkflowRuntime {
       throw new Error("Commands require a trusted local workspace.");
     }
     const conversationInstruction = combineInstructions(skillInstruction, commandInstruction);
-    const outputSchema = context?.outputSchema;
+    const schemaPlan = mode === "plan" && this.supportsConversationSchema(metadata);
+    const structuredReport = schemaPlan && metadata.executePlan && metadata.planTodo;
+    const outputSchema = structuredReport ? PLAN_REPORT_SCHEMA
+      : schemaPlan && !metadata.executePlan ? PLAN_RESPONSE_SCHEMA : context?.outputSchema;
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         conversationInstruction,
         await this.planInstruction(root, metadata.worktree !== undefined, metadata.planRuleDelivered === true),
         languageInstruction,
-        PLAN_RESPONSE_FORMAT_INSTRUCTION,
+        outputSchema ? undefined : PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
       )!
       : combineInstructions(conversationInstruction, languageInstruction, text)!;
@@ -1038,7 +1042,7 @@ export class DextRuntime implements WorkflowRuntime {
     const selectedServiceTier = metadata.serviceTier ?? (sameSelectedAgent ? this.agentSelection.serviceTier : undefined);
     const selectedPreset = metadata.agentPreset ?? (sameSelectedAgent ? this.agentSelection.agentPreset : undefined);
     const onEvent = metadata.onAgentEvent ? guardPlanDocumentEvents(metadata.onAgentEvent) : undefined;
-    const response = await this.agentRunner.runConversation({
+    let response = await this.agentRunner.runConversation({
       ...(outputSchema ? { outputSchema } : {}),
       ...(metadata.planTodo ? { planTodo: metadata.planTodo } : {}),
       profile,
@@ -1064,6 +1068,14 @@ export class DextRuntime implements WorkflowRuntime {
       ...(metadata.signal ? { signal: metadata.signal } : {}),
       ...(onEvent ? { onEvent } : {})
     });
+    if (structuredReport) {
+      const report: unknown = JSON.parse(response);
+      if (!report || typeof report !== "object" || !("text" in report) || typeof report.text !== "string") {
+        throw new Error("The Agent returned an invalid Plan report.");
+      }
+      structuredReport(report);
+      response = report.text;
+    }
     return {
       invocation: {
         kind: "invocation",

@@ -66,6 +66,8 @@ Dext 默认使用 `dext.agent.timeoutMs: 0`（不限制总时长）和 `dext.age
 
 任一值设为 `0` 可关闭对应限制。已显式配置的正数 `dext.agent.timeoutMs` 仍是硬性总时限，不因输出而延长；要只按活动计时，请删除旧覆盖值或改为 `0`。设置对新一轮执行生效，仍可随时点击停止。提供方的网络超时和单个工具的超时独立生效。同一组限制也用于约束「结果修复」（某一轮的最终消息不是合法结果时，Dext 补跑的那次只读调用），它没有额外的内部固定上限。
 
+Codex 和 Claude 使用原生 Schema 生成资源草稿、Plan 文档和执行报告。普通对话展示后端任务列表。执行已保存的 Plan 时，Dext 按任务 ID 接收进度，单独检查最终验证结果，验收项仍由用户确认。
+
 ## Claude Code
 
 Claude 对话使用 CLI 的双向控制协议：`--input-format stream-json` 打开反向通道，`--permission-prompt-tool stdio` 把 CLI 原本要问自己终端的每个决定转交给 Dext。类型化 API 调用仍使用 CLI 的一次性 print 模式加 `--json-schema`，因为类型化调用没有人在回路中。

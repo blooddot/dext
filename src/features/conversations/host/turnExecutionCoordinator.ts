@@ -472,11 +472,8 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           this.requestAgentInput(sessionId, turnId, request, signal),
         ...(mode === "plan" && executionPlanPath ? { planPath: executionPlanPath } : {}),
         ...(executePlan ? { executePlan: true } : {}),
-        // Same parser as the comment channel: one source of truth for task state.
         ...(todoProgress ? { planTodo: (report: unknown) => {
-          for (const update of todoProgress.consume({ id: "plan-tool", phase: "message", text: `<!-- dext-todo:${JSON.stringify(report)}-->` })) {
-            if (update.phase === "todo") this.options.events.append(sessionId, events, update);
-          }
+          for (const update of todoProgress.report(report)) this.options.events.append(sessionId, events, update);
         } } : {}),
         onAgentEvent: (event: AgentStreamEvent) => {
           planRun?.observe(event);
@@ -505,7 +502,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         onAgentWake: (report: AgentWakeReport) => this.agentWake(sessionId, report, worktree)
       };
       let response: InputExecutionResponse;
-      let roundSource = todoProgress ? `${taskSource}\n\nCurrent host task state (takes precedence over the document's unchecked boxes):\n${planTodoInstruction(todoProgress.snapshot())}` : taskSource;
+      const channel = profile?.provider === "pi" ? "tool"
+        : profile?.provider === "codex" || profile?.provider === "claude" ? "schema" : "comment";
+      let roundSource = todoProgress ? `${taskSource}\n\nCurrent host task state (takes precedence over the document's unchecked boxes):\n${planTodoInstruction(todoProgress.snapshot(), channel)}` : taskSource;
       for (;;) {
         if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         planRun?.beginRound();
@@ -519,6 +518,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         const baseline = profile ? session.providerInstructionBaselines?.[profile.provider] : undefined;
         let acceptingEvents = true;
         const roundMetadata = { ...metadata,
+          ...(metadata.planTodo ? { planTodo: (report: unknown) => { if (acceptingEvents) metadata.planTodo?.(report); } } : {}),
           onAgentEvent: (event: AgentStreamEvent) => { if (acceptingEvents) metadata.onAgentEvent(event); },
           onMcpEvent: (event: McpProcessEvent) => { if (acceptingEvents) metadata.onMcpEvent(event); },
           onAgentSessionId: (provider: string, id: string, nativeBaseline?: NativeConversationBaseline) => {
@@ -532,7 +532,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           },
           ...(forkAt ? { conversationForkAt: forkAt } : {}),
           ...(forkFrom ? { conversationForkFrom: forkFrom } : {}) };
-        if (planRun?.verifying) roundSource = planRun.prompt(taskSource);
+        if (planRun?.verifying) roundSource = planRun.prompt(taskSource, "", channel);
         try {
           if (session.resource) {
             const generated = await this.options.host.draftResource(session.resource, roundSource, roundMetadata);
@@ -575,7 +575,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           ? "Dext: all tasks are reported complete; running final verification."
           : `Dext: ${todoProgress.snapshot().filter((item) => item.status !== "completed").length} tasks remain; continuing the plan.`, done: true };
         this.options.events.append(sessionId, events, notice);
-        roundSource = planRun.prompt(taskSource, answers.join("\n"));
+        roundSource = planRun.prompt(taskSource, answers.join("\n"), channel);
       }
       if (mode === "code") {
         const requests = response.executions.filter((execution) => execution.method.id === "executePlan");

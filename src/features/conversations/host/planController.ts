@@ -1,6 +1,6 @@
 import { PlanExecution, resumePlanTodos } from "../domain/planExecution.js";
 import { createHash } from "node:crypto";
-import { planAcceptanceItems, planTodoItems, planTodoInstruction, type PlanTodoProgress } from "../domain/planTodoProgress.js";
+import { planAcceptanceItems, planTodoItems, type PlanTodoProgress } from "../domain/planTodoProgress.js";
 import { mergePlanAcceptance, togglePlanAcceptance } from "../domain/planAcceptance.js";
 import type { AgentTodoItem, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import type { DextHistorySession, PlanStatus } from "../contracts/history.js";
@@ -122,7 +122,6 @@ export class PlanController {
       assertWorktree();
       await this.options.startTurn(session, "plan", [
         `Implement the saved revision of ${planPath} included below. Use this text as the plan. Do not edit the plan file itself.`,
-        planTodoInstruction(planTodoItems(text)),
         "",
         text.trim()
       ].join("\n"), planPath, true);

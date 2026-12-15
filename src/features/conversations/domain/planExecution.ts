@@ -1,5 +1,5 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { PlanTodoProgress, planTodoInstruction } from "./planTodoProgress.js";
+import { PlanTodoProgress, planTodoInstruction, type PlanReportChannel } from "./planTodoProgress.js";
 
 /** A resumed run keeps its progress by the task's stable position id, so editing
  * a task's wording in the plan does not wipe completed work. */
@@ -48,11 +48,11 @@ export class PlanExecution {
     if (this.rounds >= this.maxRounds) return end("incomplete", `Stopped at the ${this.maxRounds}-round continuation limit. Progress is saved for an explicit resume.`);
     return undefined;
   }
-  prompt(plan: string, latestAnswer = ""): string {
+  prompt(plan: string, latestAnswer = "", channel: PlanReportChannel = "comment"): string {
     return [plan, "", "Dext host continuation: the previous answer did not finish this plan.",
       this.verifying ? "FINAL VERIFICATION: audit the implementation and required checks. Reopen incomplete tasks; report verification=passed only after successful verification."
         : "Continue the remaining actionable tasks now. Do not repeat completed work. An external blocker for one task does not stop independent tasks.",
-      planTodoInstruction(this.progress.snapshot()),
+      planTodoInstruction(this.progress.snapshot(), channel),
       `Recorded external blockers: ${JSON.stringify(this.progress.blockers())}`,
       `Previous round summary:\n${latestAnswer.slice(-12000)}`].join("\n");
   }

@@ -633,6 +633,29 @@ describe("Dext runtime", () => {
     expect(invocations.map((item) => item.agentPreset)).toEqual(["standard", "minimal"]);
   });
 
+  it.each(["codex", "claude"] as const)("retains %s conversation context and uses separate Plan document and execution schemas", async (provider) => {
+    const { runtime } = setup();
+    const requests: AgentConversationRequest[] = [];
+    const report = { text: "Done", updates: [{ id: "plan-1", status: "completed" }], verification: "pending", blocked: [] };
+    const planTodo = vi.fn();
+    runtime.setWorkspaceTrusted(true);
+    runtime.setAgentProfiles([{ id: provider, provider, command: provider, label: provider, models: [] }]);
+    runtime.setAgentSelection({ profileId: provider });
+    runtime.setAgentRunner({ run: async () => ({}), supportsConversationSchema: () => true, runConversation: async (request) => {
+      requests.push(request);
+      return JSON.stringify(request.metadata.executePlan ? report : { conversation: "Ready", document: "# Plan" });
+    } });
+    const metadata = { conversationProviderSessionId: "original", agentSessionId: "chat" };
+    await runtime.executeConversation("plan", "plan it", metadata);
+    const built = await runtime.executeConversation("plan", "build it", { ...metadata, executePlan: true, planTodo });
+    expect(requests[0]?.input).not.toContain("dext-plan:start");
+    expect(requests[0]?.outputSchema).toMatchObject({ required: ["conversation", "document"] });
+    expect(requests[1]).toMatchObject({ metadata: { conversationProviderSessionId: "original" },
+      outputSchema: { required: ["text", "updates", "blocked", "verification"] } });
+    expect(planTodo).toHaveBeenCalledWith(report);
+    expect(built.result).toMatchObject({ text: "Done" });
+  });
+
   it.each(["deepseek-harness", "pi"] as const)("keeps %s Ask and plan generation read-only while permitting explicit execution", async (provider) => {
     const { runtime } = setup();
     const requests: AgentConversationRequest[] = [];

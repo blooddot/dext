@@ -53,6 +53,8 @@ Tool execution retains its provider-specific limits. A reported active tool is n
 
 Set either value to `0` to disable that limit. An explicitly configured positive `dext.agent.timeoutMs` remains a hard limit regardless of output; remove an old override or set it to `0` to use activity-based timing alone. Changes apply to new turns, and Stop remains available. Provider network timeouts and individual tool timeouts remain independent. The same two limits also budget the one-shot result repair Dext runs when a turn's final message is not a valid result, so no separate internal cap applies to it.
 
+Codex and Claude use native schemas for resource drafts, Plan documents and Plan execution reports. Ordinary chats display the provider's task list. When executing a saved Plan, Dext accepts status updates for matching task IDs and still requires separate final verification. Acceptance checks remain user-controlled.
+
 ## Claude Code
 
 Claude conversations run the CLI's bidirectional control protocol: `--input-format stream-json` opens the reverse channel and `--permission-prompt-tool stdio` routes every decision the CLI would have asked its own terminal for to Dext. Typed API calls keep using the CLI's one-shot print mode with `--json-schema`, because a typed call has no human in the loop.

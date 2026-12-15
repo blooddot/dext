@@ -16,10 +16,22 @@ describe("plan task progress without native task tools", () => {
     ]);
     expect(new PlanTodoProgress(items).initial().todos).toEqual(items);
     expect(planTodoInstruction(items)).toContain('"id":"plan-1"');
-    expect(planTodoInstruction(items)).toContain("even if a native plan/task tool is unavailable");
-    // The panel only moves from these comments, so the cadence is the feature:
-    // one report per finished task, never a single batch at the end.
-    expect(planTodoInstruction(items)).toContain("Never batch several finished tasks into one comment at the end");
+    expect(planTodoInstruction(items)).toContain("<!-- dext-todo:");
+    expect(planTodoInstruction(items, "tool")).toContain("Call dext_update_todos");
+    expect(planTodoInstruction(items, "schema")).not.toContain("<!-- dext-todo:");
+  });
+
+  it("only accepts explicitly identified native tasks and preserves verification as a separate step", () => {
+    const progress = new PlanTodoProgress([{ id: "plan-1", text: "Check", status: "pending" }]);
+    const event = { phase: "todo" as const, text: "", todos: [{ id: "codex-0", text: "Check", status: "completed" as const }] };
+    expect(progress.consume(event)).toEqual([]);
+    event.todos[0]!.text = "[plan-1] Check";
+    expect(progress.consume(event)[0]?.todos?.[0]?.status).toBe("completed");
+    progress.report({ verification: "passed" });
+    expect(progress.verified).toBe(false);
+    progress.beginRound(true);
+    progress.report({ verification: "passed" });
+    expect(progress.verified).toBe(true);
   });
 
   it("ignores code examples and non-task sections and supports Chinese headings", () => {

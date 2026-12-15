@@ -78,6 +78,7 @@ describe("Plan composer after execution", () => {
     });
     await h.coordinator.execute(h.session, "code", "await executePlan(...)");
     expect(h.executeInput.mock.calls[0]?.[1].canQueuePlanExecution).toBe(true);
+    expect(h.executeConversation.mock.calls[0]?.[1].match(/Verify existing work before marking completed/g)).toHaveLength(1);
     expect(h.executeConversation.mock.calls[0]?.[2]).toMatchObject({ executePlan: true, planPath: "old.plan.md", agentSessionId: h.session.id });
     expect(h.session.turns.map((turn) => turn.mode)).toEqual(["code", "plan"]);
     expect(h.session.planStatus).toBe("new");

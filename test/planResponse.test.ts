@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_FALLBACK_CONVERSATION, splitPlanResponse, stripPlanDocument } from "../src/features/conversations/domain/planResponse.js";
 
 describe("plan response splitting", () => {
+  it("reads structured chat and Markdown separately even with a delimiter in the document", () => {
+    const plan = { conversation: "Ready", document: "# Plan\n" + PLAN_DOCUMENT_END };
+    expect(splitPlanResponse(JSON.stringify(plan))).toEqual(plan);
+    expect(() => splitPlanResponse('{"conversation":"Ready","document":""}')).toThrow("Invalid structured Plan response.");
+  });
+
   it("keeps the conversational explanation out of the saved document", () => {
     const response = [
       "I found two affected modules and added verification for both.",

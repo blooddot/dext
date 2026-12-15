@@ -13,6 +13,14 @@ export const PLAN_DOCUMENT_END = "<!-- dext-plan:end -->";
  */
 export const PLAN_FALLBACK_CONVERSATION = "Plan generated successfully.";
 
+export const PLAN_RESPONSE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["conversation", "document"],
+  properties: {
+    conversation: { type: "string", description: "Briefly describe findings, decisions and any revisions for chat." },
+    document: { type: "string", description: "Complete Markdown plan with all required headings, task IDs and status markers." }
+  }
+};
+
 export interface PlanResponse {
   /** The user-facing explanation displayed in the conversation. */
   conversation: string;
@@ -37,6 +45,16 @@ export function stripPlanDocument(response: string, hideIncomplete = false): str
 
 /** Separates the model's chat response from its persisted plan document. */
 export function splitPlanResponse(response: string): PlanResponse {
+  if (response.trimStart().startsWith("{")) {
+    let value: unknown;
+    try { value = JSON.parse(response); } catch { /* Legacy chat may itself start with JSON. */ }
+    if (value && typeof value === "object" && "document" in value && "conversation" in value) {
+      if (typeof value.document !== "string" || !value.document.trim() || typeof value.conversation !== "string") {
+        throw new Error("Invalid structured Plan response.");
+      }
+      return { document: value.document.trim(), conversation: value.conversation.trim() || PLAN_FALLBACK_CONVERSATION };
+    }
+  }
   const start = response.indexOf(PLAN_DOCUMENT_START);
   if (start < 0) throw new Error("Plan response is missing the required document start delimiter.");
   const documentStart = start + PLAN_DOCUMENT_START.length;
