@@ -80,10 +80,20 @@ export function resourceDirectorySegments(type: ResourceKind, path: string): str
   return parts.slice(0, Math.max(0, parts.length - (type === "skill" ? 2 : 1)));
 }
 
-export function resourcePrompt(resource: ResourceSession, input: string): string {
+export const RESOURCE_DRAFT_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["name", "content"],
+  properties: {
+    name: { type: "string" }, content: { type: "string" },
+    files: { type: "array", items: { type: "object", additionalProperties: false, required: ["path", "content"],
+      properties: { path: { type: "string" }, content: { type: "string" } } } }
+  }
+};
+
+export function resourcePrompt(resource: ResourceSession, input: string, structured = false): string {
   const current = resource.draft ?? resource.target;
   return [
     `Generate one complete Dext ${RESOURCE_LABELS[resource.type]} resource and its supporting files. Do not write files; return a draft for review.`,
+    structured ? "Use name and content for the primary resource and files only for supporting files." :
     'Return exactly one JSON object with string fields name and content, and an optional files array of { "path": "rules/example.md", "content": "complete file content" }, without markdown fences or commentary. name/content describe the primary resource; files contains only supporting files.',
     `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. Only rules/, templates/, and skills/ paths are allowed. Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,
     'Extract reusable policies and operation-specific instructions into rules/*.md instead of embedding long rule strings in API input. Reference these through rules: ["example.md"] (relative to the rules directory, not ".dext/rules/example.md"). Include each new rule in files. Reuse existing rules only after verifying they exist; do not overwrite unrelated rules.',

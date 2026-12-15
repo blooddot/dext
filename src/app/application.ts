@@ -49,7 +49,7 @@ import { McpAccessTokenStore } from "../features/mcp/host/mcpSecrets.js";
 import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../features/conversations/domain/planFile.js";
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
-import { RESOURCE_DIRECTORIES, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
+import { RESOURCE_DIRECTORIES, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
 import { isSkillPackId, normalizeSkillPackManifest, skillPackId, SKILL_PACK_MANIFEST_FILE, SKILL_PACK_SOURCE_FILE, SKILL_PACKS_DIRECTORY, SKILLS_DIRECTORY, type SkillPackManifest } from "../features/resources/domain/skillPack.js";
@@ -76,6 +76,12 @@ const COMPOSER_NODE_CACHE_CHARS = 4 * 1024 * 1024;
 /** A repository ships its own `.dext/mcp` manifests, and an untrusted workspace still
  * has them read on every activation, so the walk is bounded in file size and count. */
 const MCP_MANIFEST_LIMIT = 200;
+
+function parseDraftObject(text: string): Record<string, unknown> | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
 const MCP_MANIFEST_BYTES = 256 * 1024;
 
 export interface SkillPackUpgradeConfirmation {
@@ -1801,13 +1807,18 @@ export class DextApplication {
       throw new Error("This is a GitHub URL. Switch to Import to install a Skill from it.");
     }
     if (resource.type === "skill" && !resource.target) resource.origin = "describe";
-    const response = await this.runtime.executeConversation("ask", resourcePrompt(resource, this.storage.attachmentPrompt(input)), { ...metadata, resourceSource });
+    const structured = this.runtime.supportsConversationSchema?.(metadata) === true;
+    const prompt = resourcePrompt(resource, this.storage.attachmentPrompt(input), structured);
+    const draftMetadata = { ...metadata, resourceSource };
+    const response = structured
+      ? await this.runtime.executeConversation("ask", prompt, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
+      : await this.runtime.executeConversation("ask", prompt, draftMetadata);
     if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
-    const value = agentResultCandidates(response.result.text)[0]?.value;
+    const value = structured ? parseDraftObject(response.result.text) : agentResultCandidates(response.result.text)[0]?.value;
     if (value === undefined) throw new Error("The Agent returned invalid resource JSON. Refine the request and try again.");
     if (typeof value.name !== "string" || typeof value.content !== "string") throw new Error("The resource needs a name and content.");
     const limits = this.resourceFileLimits(resource, value.content);
-    const files = mergeResourceFiles((resource.draft ?? resource.target)?.files, value.files, limits);
+    const files = mergeResourceFiles((resource.draft ?? resource.target)?.files, structured ? value.files ?? undefined : value.files, limits);
     const draft: ResourceDocument = { name: resource.target?.name ?? value.name.trim(), content: value.content, ...(files.length ? { files } : {}) };
     if (!resource.target) resourceFileName(resource.type, draft.name);
     this.validateResource(resource.type, draft);

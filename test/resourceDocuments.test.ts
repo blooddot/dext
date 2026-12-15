@@ -560,6 +560,15 @@ describe("resource documents", () => {
     expect(await readdir(root)).toEqual([]);
   });
 
+  it("uses a conversation schema for resource drafts without duplicating the format instruction", async () => {
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "review.md", content: "Body", files: null }) } }));
+    Object.assign(application, { runtime: { supportsConversationSchema: () => true, executeConversation: execute } });
+    const result = await application.draftResource({ type: "rule", scope: "global" }, "Create");
+    expect(result.draft.content).toBe("Body");
+    expect(execute).toHaveBeenCalledWith("ask", expect.not.stringContaining("Return exactly one JSON object"),
+      expect.anything(), { outputSchema: expect.objectContaining({ required: ["name", "content"] }) });
+  });
+
   it("generates a read-only draft using the current content and attachment context without writing files", async () => {
     const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "review", content: "Revised rule" }) } }));
     Object.assign(application, { runtime: { executeConversation: execute } });
