@@ -2,18 +2,18 @@
 
 ## 查找并运行命令
 
-从仓库根目录 `.` 执行。使用 `mise.toml` 固定的 Node.js 22.23.2，按 `package-lock.json` 运行 `npm ci`。运行 Git worktree 集成测试需要可用的 `git`。命令以根目录 `package.json` 的 `scripts` 为准。
+从仓库根目录 `.` 执行。使用 `mise.toml` 固定的 Node.js 22.23.2，按 `package-lock.json` 运行 `npm ci`。命令以根目录 `package.json` 的 `scripts` 为准。
 
 | 检查 | 命令 | 范围 |
 | --- | --- | --- |
 | 构建 | `npm run build` | 通过 `esbuild.mjs` 重新生成 `dist/` 中的扩展、Code 内核、Webview、声明和 API 参考。持续构建用 `npm run watch`。 |
 | 类型检查 | `npm run typecheck` | 使用 TypeScript 5.9.3 执行 `tsc --noEmit`，范围由根目录 `tsconfig.json` 定义。 |
 | Lint | `npm run lint` | 使用 ESLint 9.39.1 检查 `src/` 和 `test/`，应用 `eslint.config.mjs` 中的规则和排除项。 |
-| 测试 | `npm test` | 使用 Vitest 4.1.10 运行 `vitest.config.mjs` 中的 `default` 和 `git-worktree` 测试。单文件示例为 `npm test -- test/agentTimeout.test.ts`，监听模式用 `npm run test:watch`。 |
+| 测试 | `npm test` | 使用 Vitest 4.1.10 运行 `vitest.config.mjs` 中的项目测试。单文件示例为 `npm test -- test/agentTimeout.test.ts`，监听模式用 `npm run test:watch`。 |
 | 源码检查 | `npm run check:source` | 检查模块边界和运行时循环依赖，再运行 lint 和类型检查。 |
 | 构建检查 | `npm run check:build` | 重新构建并校验发布声明、API 参考、Webview 资源及 VSIX 文件清单。 |
 | 综合检查 | `npm run check` | 依次运行 `check:source`、`npm test`、`check:build`。 |
-| 打包 | `npm run package` | `vscode:prepublish` 先完成源码和构建检查，再运行 `test:package`。该测试命令按标签筛选 worktree 用例，保留 `worktree-smoke`。通过后在 `release/` 下生成 VSIX。 |
+| 打包 | `npm run package` | `vscode:prepublish` 先完成源码和构建检查，再运行 `test:package`。通过后在 `release/` 下生成 VSIX。 |
 
 ## 验证改动
 
