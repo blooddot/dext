@@ -19,9 +19,9 @@ import { applyPatchHandler } from "../src/platform/vscode/patchHost.js";
 import type { AgentResult, ApplyResult, InvocationAst } from "../src/shared/contracts/types.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
-const hostTypesDirectory = `host-types-${randomUUID()}`;
-const hostTypesPath = `api/${hostTypesDirectory}/commit.ts`;
-const hostTypesSpecifier = `dext/api/${hostTypesDirectory}/commit`;
+const hostTypesDirectory = `hostFixture${randomUUID().replaceAll("-", "")}`;
+const hostTypesPath = `api/${hostTypesDirectory}/hostTypesCommit.ts`;
+const hostTypesSpecifier = `dext/api/${hostTypesDirectory}/hostTypesCommit`;
 
 export async function run(): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0];
@@ -30,7 +30,7 @@ export async function run(): Promise<void> {
   const directory = vscode.Uri.joinPath(folder.uri, ".dext", "api", hostTypesDirectory);
   await vscode.workspace.fs.createDirectory(directory);
   try {
-    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(directory, "commit.ts"), new TextEncoder().encode('export async function commit(): Promise<string> { return "host-types"; }\n'));
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(directory, "hostTypesCommit.ts"), new TextEncoder().encode('export async function hostTypesCommit(): Promise<string> { return "host-types"; }\n'));
     await runHostChecks();
   } finally { await vscode.workspace.fs.delete(directory, { recursive: true }); }
 }
@@ -656,15 +656,15 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         check((builtin.additionalTextEdits??[]).some(edit=>String(edit.text).includes('import { ask } from "dext";')),
           'the item writes the built-in import: '+JSON.stringify(builtin.additionalTextEdits));
         // The workspace's own API module is offered the same way, from its real exports.
-        realModel.setValue('commi');
+        realModel.setValue('hostT');
         const realApi=await composerProvider.provideCompletionItems(realModel,{lineNumber:1,column:6});
         const realApiList=(Array.isArray(realApi)?realApi:realApi?.suggestions)??[];
-        const api=realApiList.find(item=>String(item.label)==='commit');
+        const api=realApiList.find(item=>String(item.label)==='hostTypesCommit');
         check(!!api,'an unimported API export is offered: '+JSON.stringify(realApiList.map(item=>item.label)));
-        check((api.additionalTextEdits??[]).some(edit=>String(edit.text).includes(${JSON.stringify(`import { commit } from "${hostTypesSpecifier}";`)})),
+        check((api.additionalTextEdits??[]).some(edit=>String(edit.text).includes(${JSON.stringify(`import { hostTypesCommit } from "${hostTypesSpecifier}";`)})),
           'the item writes the API import: '+JSON.stringify(api.additionalTextEdits));
         // Neither a directory nor a qualified .dx call is a symbol, so both stay empty.
-        for(const typed of ['git','git.']){
+        for(const typed of ${JSON.stringify([hostTypesDirectory, hostTypesDirectory + "."])}){
           realModel.setValue(typed);
           const items=await composerProvider.provideCompletionItems(realModel,{lineNumber:1,column:typed.length+1});
           const list=(Array.isArray(items)?items:items?.suggestions)??[];
