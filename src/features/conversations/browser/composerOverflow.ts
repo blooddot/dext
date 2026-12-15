@@ -30,6 +30,8 @@ export function observeComposerOverflow(controls: HTMLElement): void {
     };
     const fullWidth = (): number =>
       natural(() => menusWidth() + extras.getBoundingClientRect().width + actionWidth());
+    // A previous icon-only layout hides the labels needed for both measurements.
+    controls.classList.remove("is-tight", "skills-compact");
     let required = fullWidth();
     const skillsCompact = required > row.clientWidth;
     controls.classList.toggle("skills-compact", skillsCompact);
@@ -37,14 +39,13 @@ export function observeComposerOverflow(controls: HTMLElement): void {
     const compact = required > row.clientWidth;
     controls.classList.toggle("is-compact", compact);
     if (!compact) {
-      controls.classList.remove("is-tight", "show-extra");
+      controls.classList.remove("show-extra");
       more.setAttribute("aria-expanded", "false");
       return;
     }
     // Compact folds Agent and Model into the ... popover. The triggers left on
     // the row drop their text when even that row is too wide.
     // shortcut: icons are the floor, so a ~190px row cannot shrink further.
-    controls.classList.remove("is-tight");
     const collapsed = natural(() => menusWidth() + more.offsetWidth + actionWidth());
     controls.classList.toggle("is-tight", collapsed > row.clientWidth);
   }
