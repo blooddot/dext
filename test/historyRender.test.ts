@@ -215,6 +215,21 @@ describe("Dext history rendering", () => {
     expect(html).toContain(error ?? "Finished");
   });
 
+  it.each([false, true])("links a saved command inside its Process row (solo=%s)", solo => {
+    const record: DextHistoryRecord = {
+      id: "turn", createdAt: 1, input: "prompt", output: "answer", error: "error preview",
+      process: [{ phase: "tool", text: "command preview", solo }],
+      spillPath: "/tmp/overflow.txt", spillLines: { 0: 0, error: 12 }
+    };
+
+    const html = renderHistoryRecord(record, "session");
+    const output = html.indexOf('data-turn-section="output"');
+    expect(html.slice(0, output)).toContain('data-spill-line="0">Open command output</button>');
+    expect(html.slice(output)).toContain('data-spill-line="12">Open full error</button>');
+    expect(html.slice(output)).not.toContain("Open command output");
+    expect(html).not.toContain("Open saved turn text");
+  });
+
   it.each([
     ["agent", "Agent"], ["ask", "Ask"], ["plan", "Plan"], ["code", "Code"], [undefined, "Unknown"]
   ] as const)("shows the recorded input mode %s without repeating the prompt", (mode, label) => {
@@ -246,7 +261,7 @@ describe("Dext history rendering", () => {
     expect(renderHistoryRecord(turn)).not.toContain("data-history-command");
     const spilled = renderHistoryRecord({ ...turn, spillPath: "/tmp/overflow.txt" }, "session-1");
     const spilledActions = [...spilled.slice(0, spilled.indexOf("</summary>")).matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1]);
-    // The spill button trails the row, matching the live turn toolbar.
+    // Older turns still open their unindexed file from the turn toolbar.
     expect(spilledActions.at(-1)).toBe("dext.history.openSpill");
     // A turn that recorded its changed files puts the diff first; one that did
     // not keeps exactly the actions above.

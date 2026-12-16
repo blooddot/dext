@@ -37,6 +37,14 @@ export interface TurnCommandSnapshot {
 
 export type ResourceSourceKind = "describe" | "import";
 
+export type SpillSource = "input" | "error" | "process" | number;
+export type SpillLines = Partial<Record<SpillSource, number>>;
+
+export interface HistorySpillPart {
+  source: SpillSource;
+  text: string;
+}
+
 export interface DextHistoryRecord {
   /** Completed provider boundary for an exact branch, independent of Dext's row ID. */
   providerTurn?: { provider: string; sessionId: string; id: string };
@@ -58,6 +66,8 @@ export interface DextHistoryRecord {
   error?: string;
   /** File holding the text this turn's truncation removed, opened on demand. */
   spillPath?: string;
+  /** Zero-based lines in the overflow file. Numeric keys identify stored Process rows. */
+  spillLines?: SpillLines;
   /** Skills that were enabled for this turn. */
   skills?: string[];
   /** The command this turn invoked, if any. */
@@ -173,7 +183,7 @@ export interface HistoryBackend {
   /** Re-reads what another window may have committed since this one loaded. */
   refresh(): Promise<void>;
   /** Writes removed text and returns where it went. */
-  writeSpill?(parts: readonly string[]): Promise<string | undefined>;
+  writeSpill?(parts: readonly HistorySpillPart[]): Promise<{ path: string; lines: SpillLines } | undefined>;
 }
 
 /** An index entry and a conversation body are two views of one conversation;

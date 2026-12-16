@@ -321,11 +321,18 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   console.log('PASS live JSON folding, literal strings, exact copy, full command and 760/480/320px layout');
 
   // Re-open the persisted workflow through Conversation's actual hydration path.
-  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing })}]}});`);
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing, spillPath: "overflow.txt", spillLines: { 3: 17 } })}]}});`);
   await settle();
   assert.equal(await checkUsage('reopened usage'), 'Worked');
   assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /18\.3s/);
   await checkTurnActions();
+  assert.equal(await evaluate(`document.querySelector('.turn-output .turn-spill')`), null);
+  await click(processSummary);
+  await click('.agent-trace-command > summary');
+  await click('.agent-trace-command [title="Open command output"]');
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='openSpillFile')`),
+    { type: 'openSpillFile', sessionId: 'active', turnId: 't1', line: 17 });
+  await click(processSummary);
   console.log('PASS live and reopened input, process and six keyboard-accessible footer icons');
   assert.equal(await evaluate(`document.querySelector('.json-output-text').textContent`), displayed);
   await click('.json-output .output-copy');

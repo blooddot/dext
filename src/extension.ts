@@ -417,6 +417,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // The History and sidebar webviews pass the right-clicked element's context
   // object.
   interface ConversationContext {
+    line?: number;
     sessionId?: string;
     turnId?: string;
     /** Set when the user clicked one changed file instead of the turn action. */
@@ -644,13 +645,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("dext.history.openSpill", (context?: ConversationContext) =>
       reportCommandError(async () => {
-        const session = await historySession(context);
-        const path = session.turns.find((item) => item.id === context?.turnId)?.spillPath;
+        const path = context?.sessionId && context.turnId && history.spillPath(context.sessionId, context.turnId);
         if (!path) {
           await vscode.window.showInformationMessage("This turn has no truncated output.");
           return;
         }
-        await vscode.window.showTextDocument(vscode.Uri.file(path));
+        const line = context?.line;
+        await vscode.window.showTextDocument(vscode.Uri.file(path), line !== undefined && Number.isSafeInteger(line) && line >= 0
+          ? { selection: new vscode.Range(line, 0, line, 0) } : {});
       })
     ),
     vscode.commands.registerCommand("dext.review.comment", (target?: SelectionTarget | vscode.Uri) =>

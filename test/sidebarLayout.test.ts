@@ -874,11 +874,11 @@ describe("sidebar panel layout", () => {
     const css = await source("media/styles.css");
     expect(trace).toContain("private eventItems = new Map<string, HTMLElement>();");
     expect(trace).toContain("private group: AgentToolGroup | undefined;");
-    expect(trace).toMatch(/renderEvent\(event: AgentStreamEvent\): void \{[\s\S]*?if \(event\.phase === "tool"\)[\s\S]*?this\.createToolCommand\(event, group\?\.body \?\? panel, group\)/);
-    expect(trace).toMatch(/renderEvent\(event: AgentStreamEvent\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\);/);
+    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?if \(event\.phase === "tool"\)[\s\S]*?this\.createToolCommand\(event, group\?\.body \?\? panel, group\)/);
+    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\);/);
     expect(trace).toMatch(/private updateGroupLabel[\s\S]*?Ran \$\{count\} command/);
     expect(trace).toMatch(/private createToolCommand[\s\S]*?TraceCollapsible\(adapter, summary, content, \{ class: "agent-trace-command" \}\)/);
-    expect(trace).toMatch(/renderEvent\(event: AgentStreamEvent\): void \{[\s\S]*?this\.host\.terminal\(raw\)/);
+    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.host\.terminal\(raw\)/);
     expect(trace).toMatch(/private renderMessageItem[\s\S]*?body\.replaceChildren\(\.\.\.renderTurnMessage/);
     expect(css).toMatch(/\.terminal-output \{[\s\S]*?max-height: 360px;[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;/);
     // Process has one whole-timeline copy control in its title bar; individual

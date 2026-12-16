@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { prepareHistoryTrace } from "../src/features/conversations/domain/agentTraceReplay.js";
 import { readHistoryResponse } from "../src/features/conversations/domain/historyResponse.js";
 import { turnUsage, presentTurn } from "../src/features/conversations/presentation/turnPresentation.js";
 import { renderTurnResult } from "../src/features/conversations/presentation/turnComponents.js";
@@ -92,7 +93,7 @@ function harness() {
     pendingAgentEventBatches: [{ sessionId: "session", events: [{ phase: "message", text: "live delta" }] }], agentEventBatchFrame: 2
   };
   const context = {
-    readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, turnUsage,
+    prepareHistoryTrace, readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, turnUsage,
     ...state, turn, record, executing: true, trace, transcript,
     // The Webview's acceptance cache and plan-label state, mirroring the host.
     planAcceptanceBySession: new Map(), planLabelStates: new WeakMap(),
@@ -177,7 +178,7 @@ describe("expanding history while a turn is streaming", () => {
     section.closest = () => turn.disclosure;
     context.event.target = section;
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
-    expect(context.renderAgentEvent).toHaveBeenCalledWith(context.record.process[0], true);
+    expect(context.renderAgentEvent).toHaveBeenCalledWith(context.record.process[0], true, undefined);
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
     expect(context.renderAgentEvent).toHaveBeenCalledOnce();
   });

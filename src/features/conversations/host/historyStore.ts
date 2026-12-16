@@ -14,25 +14,18 @@ import {
   type DextHistorySession,
   type DextHistorySummary,
   type HistoryBackend,
+  type HistorySpillPart,
+  type SpillSource,
   type PlanStatus,
   type TurnRecordContext
 } from "../contracts/history.js";
 import { truncateMiddle } from "../domain/truncation.js";
 
-/** Keep both ends: a command's conclusion matters as much as its start. Every
- * oversized value also lands in `spill`, which becomes the turn's overflow file. */
-function bounded(value: string, maxOutputLength: number, spill: string[] = []): string {
-  if (value.length <= maxOutputLength) return value;
-  spill.push(value);
-  return truncateMiddle(value, maxOutputLength);
-}
-
-/** The input is re-sent by retry/continue, so it is clipped without the marker
- * that would otherwise be pasted into the next prompt. */
-function clipped(value: string, maxOutputLength: number, spill: string[]): string {
-  if (value.length <= maxOutputLength) return value;
-  spill.push(value);
-  return truncateMiddle(value, maxOutputLength, "");
+function bounded(value: string, limit: number, spill: HistorySpillPart[], source: SpillSource): string {
+  if (value.length <= limit) return value;
+  spill.push({ source, text: value });
+  // Retry resends the saved input verbatim.
+  return truncateMiddle(value, limit, source === "input" ? "" : undefined);
 }
 
 /** A turn lists the files it wrote, never their diff: 20 paths is enough for a
@@ -44,12 +37,13 @@ const MAX_CHANGED_FILES = 20;
 function boundedChangedFiles(paths: readonly string[], maxOutputLength: number): string[] {
   const limit = Math.min(maxOutputLength, 260);
   return paths.slice(0, MAX_CHANGED_FILES)
-    .map((path) => path.length <= limit ? path : truncateMiddle(path, limit, ""));
+    .map((path) => truncateMiddle(path, limit, ""));
 }
 
-function serializeResponse(response: InputExecutionResponse, maxOutputLength: number, spill: string[]): string {
+function serializeResponse(response: InputExecutionResponse, maxOutputLength: number): string {
   try {
-    return bounded(JSON.stringify(response, null, 2), maxOutputLength, spill);
+    // The structured response already retains the full result for both renderers.
+    return truncateMiddle(JSON.stringify(response, null, 2), maxOutputLength);
   } catch {
     return "Unable to serialize execution output.";
   }
@@ -57,32 +51,43 @@ function serializeResponse(response: InputExecutionResponse, maxOutputLength: nu
 
 /** Store final interaction states only. Drafts stay in Webview state; secrets
  * are removed defensively even when a provider supplies them in an event. */
-function storedProcess(process: readonly AgentStreamEvent[], limit: number, spill: string[] = []): AgentStreamEvent[] {
+function storedProcess(process: readonly AgentStreamEvent[], limit: number, spill: HistorySpillPart[]): AgentStreamEvent[] {
   process = compactAgentEvents(process);
   const last = new Map<string, number>();
   process.forEach((event, index) => {
     const id = event.uiInteraction ? `ui:${event.uiInteraction.requestId}` : event.userInput ? `agent:${event.userInput.id}` : undefined;
     if (id) last.set(id, index);
   });
-  return process.flatMap((event, index) => {
-    const next = structuredClone(event); next.text = bounded(event.text, limit, spill);
+  const rows: AgentStreamEvent[] = [];
+  process.forEach((event, index) => {
+    const next = structuredClone(event);
     if (next.uiInteraction) {
-      if (last.get(`ui:${next.uiInteraction.requestId}`) !== index) return [];
+      if (last.get(`ui:${next.uiInteraction.requestId}`) !== index) return;
       next.uiInteraction = publicInteractionState(next.uiInteraction);
       if (next.uiInteraction.status === "waiting") next.uiInteraction.status = "closed";
-      if (JSON.stringify(next.uiInteraction).length > limit) {
-        next.text = bounded(JSON.stringify(next.uiInteraction), limit, spill); delete next.uiInteraction;
+      const text = JSON.stringify(next.uiInteraction);
+      if (text.length > limit) {
+        next.text = text;
+        delete next.uiInteraction;
         next.phase = "message";
       }
     }
     if (next.userInput) {
-      if (last.get(`agent:${next.userInput.id}`) !== index) return [];
+      if (last.get(`agent:${next.userInput.id}`) !== index) return;
       if (next.userInput.status === "waiting") next.userInput.status = "dismissed";
       for (const question of next.userInput.questions) if (question.isSecret && next.userInput.answers) delete next.userInput.answers[question.id];
-      if (JSON.stringify(next.userInput).length > limit) { next.text = bounded(JSON.stringify(next.userInput), limit, spill); delete next.userInput; next.phase = "message"; }
+      const text = JSON.stringify(next.userInput);
+      if (text.length > limit) {
+        next.text = text;
+        delete next.userInput;
+        next.phase = "message";
+      }
     }
-    return [next];
+    const visible = next.phase === "tool" || next.phase === "message" || next.phase === "reasoning";
+    next.text = bounded(next.text, limit, spill, visible ? rows.length : "process");
+    rows.push(next);
   });
+  return rows;
 }
 
 /** Turns saved before reference storage changed still point at inline markers. */
@@ -275,11 +280,11 @@ export class DextHistoryStore implements ConversationHistoryStore {
   ): Promise<DextHistoryRecord> {
     const { maxOutputLength } = this.limits();
     const { initialSkillLoading, ...recordContext } = turnContext ?? {};
-    const spill: string[] = [];
+    const spill: HistorySpillPart[] = [];
     return this.add({
-      input: clipped(input, maxOutputLength, spill),
+      input: bounded(input, maxOutputLength, spill, "input"),
       process: storedProcess(process, maxOutputLength, spill),
-      output: serializeResponse(response, maxOutputLength, spill),
+      output: serializeResponse(response, maxOutputLength),
       ...(mode ? { mode } : {}),
       ...recordContext,
       response
@@ -299,14 +304,14 @@ export class DextHistoryStore implements ConversationHistoryStore {
     const message = error instanceof Error ? error.message : String(error);
     const { maxOutputLength } = this.limits();
     const { initialSkillLoading, ...recordContext } = turnContext ?? {};
-    const spill: string[] = [];
+    const spill: HistorySpillPart[] = [];
     return this.add({
-      input: clipped(input, maxOutputLength, spill),
+      input: bounded(input, maxOutputLength, spill, "input"),
       process: storedProcess(process, maxOutputLength, spill),
-      output: response ? serializeResponse(response, maxOutputLength, spill) : "",
+      output: response ? serializeResponse(response, maxOutputLength) : "",
       ...(mode ? { mode } : {}),
       ...recordContext,
-      error: bounded(message, maxOutputLength, spill),
+      error: bounded(message, maxOutputLength, spill, "error"),
       ...(response ? { response } : {})
     }, sessionId, turnId, spill, initialSkillLoading);
   }
@@ -315,7 +320,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
     record: Omit<DextHistoryRecord, "id" | "createdAt">,
     requestedSessionId?: string,
     requestedTurnId?: string,
-    spill: readonly string[] = [],
+    spill: readonly HistorySpillPart[] = [],
     initialSkillLoading?: ConversationSkillLoading
   ): Promise<DextHistoryRecord> {
     return this.mutate(async () => {
@@ -328,8 +333,11 @@ export class DextHistoryStore implements ConversationHistoryStore {
         createdAt
       };
       // A failed overflow write must never cost the turn: the clipped text stays.
-      const spillPath = spill.length ? await this.backend.writeSpill?.(spill) : undefined;
-      if (spillPath) turn.spillPath = spillPath;
+      const overflow = spill.length ? await this.backend.writeSpill?.(spill) : undefined;
+      if (overflow) {
+        turn.spillPath = overflow.path;
+        turn.spillLines = overflow.lines;
+      }
       await this.backend.appendTurn(requestedSessionId ?? `single-${turn.id}`, turn, initialSkillLoading);
       await this.trim();
       return turn;

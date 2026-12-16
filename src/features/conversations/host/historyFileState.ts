@@ -6,7 +6,7 @@ import type * as vscode from "vscode";
 import {
   DEFAULT_HISTORY_LIMITS, historySessionOf, historySummaryOf, legacyHistorySession,
   type DextHistoryLimits, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary, type HistoryBackend,
-  type ResourceSessionRef
+  type HistorySpillPart, type SpillLines, type ResourceSessionRef
 } from "../contracts/history.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { ConversationSkillLoading } from "../../../shared/contracts/types.js";
@@ -294,12 +294,21 @@ export class HistoryFiles implements HistoryBackend {
     if (stored) this.index = stored;
   }
 
-  async writeSpill(parts: readonly string[]): Promise<string | undefined> {
+  async writeSpill(parts: readonly HistorySpillPart[]): Promise<{ path: string; lines: SpillLines } | undefined> {
     const path = join(this.directory, "overflow", `${randomBytes(8).toString("hex")}.txt`);
     try {
       await mkdir(join(this.directory, "overflow"), { recursive: true });
-      await writeDurable(path, parts.map((part, index) => `=== part ${index + 1} (${part.length} chars) ===\n${part}\n`).join(""));
-      return path;
+      const lines: SpillLines = {};
+      let line = 0;
+      const sections = parts.map(({ source, text }) => {
+        lines[source] ??= line;
+        const label = typeof source === "number" ? `Process row ${source + 1}` : source;
+        const section = `=== ${label} (${text.length} chars) ===\n${text}\n`;
+        line += section.match(/\r\n|[\r\n]/g)?.length ?? 0;
+        return section;
+      });
+      await writeDurable(path, sections.join(""));
+      return { path, lines };
     } catch {
       return undefined;
     }

@@ -967,7 +967,7 @@
           "type": "integer",
           "default": 64000,
           "minimum": 1000,
-          "description": "Characters kept per stored input, process event, and serialized output before history truncates it. A longer value keeps its first and last half; text removed when a turn is stored is written to an overflow file inside the conversation storage that the turn can open. The same value also caps one live Process row as it streams, so a process row clipped in memory carries only its first and last half into that file."
+          "description": "Character budget for a stored input, Process row, or serialized result preview, including its truncation marker. Longer values keep their beginning and end. When additional text is saved, open it from the affected item. Live Process rows use the same budget."
         },
         "dext.agentPermission": {
           "type": "string",

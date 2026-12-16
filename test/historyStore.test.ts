@@ -323,8 +323,7 @@ describe("DextHistoryStore", () => {
     });
     const turn = (await store.sessions())[0]!.turns[0]!;
     expect(turn.changedFiles).toEqual(["src/feiff.ts", "src/a.ts"]);
-    // Only the response spilled; a clipped path never becomes an overflow write.
-    expect(backend.spilled.flat().some((part) => part.includes("turnDiff"))).toBe(false);
+    expect(backend.spilled).toEqual([]);
   });
 
   it("migrates each legacy flat record into a one-turn conversation", async () => {

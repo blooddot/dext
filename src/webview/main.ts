@@ -433,7 +433,7 @@ const transcript = new TranscriptView({
   addTurnToInput: (sessionId, turnId) => vscode.postMessage({ type: "addTurnToDext", sessionId, turnId }),
   copyTurn: (sessionId, turnId) => vscode.postMessage({ type: "copyTurn", sessionId, turnId }),
   deleteTurn: (sessionId, turnId) => vscode.postMessage({ type: "deleteTurn", sessionId, turnId }),
-  openSpill: (sessionId, turnId) => vscode.postMessage({ type: "openSpillFile", sessionId, turnId }),
+  openSpill: (sessionId, turnId, line) => vscode.postMessage({ type: "openSpillFile", sessionId, turnId, line }),
   openTurnDiff: (sessionId, turnId, path) =>
     vscode.postMessage({ type: "openTurnDiff", sessionId, turnId, ...(path ? { path } : {}) }),
   addTurnChangeToInput: (sessionId, turnId, path) =>
@@ -2026,7 +2026,7 @@ function revealWaitingCard(kind: "agent" | "ui", requestId: string, blocking: bo
   syncJumpToLatest();
 }
 
-function renderAgentEvent(event: AgentStreamEvent, replay = false): void {
+function renderAgentEvent(event: AgentStreamEvent, replay = false, spillButton?: HTMLElement): void {
   if (event.phase === "input") {
     if (event.userInput && transcript.active?.questions?.update(event.userInput)) {
       revealWaitingCard("agent", event.userInput.id, event.userInput.blocking);
@@ -2049,7 +2049,7 @@ function renderAgentEvent(event: AgentStreamEvent, replay = false): void {
     if (event.text) updateAgentProgress(event.text);
     return;
   }
-  trace.renderEvent(event);
+  trace.renderEvent(event, spillButton);
   // A getter: replaying a long turn calls this once per event, and joining the
   // whole timeline each time made hydration quadratic in its length.
   transcript.active?.setProcessCopy?.(trace.copyReader());
@@ -2238,8 +2238,13 @@ function hydrateStoredProcess(record: DextHistoryRecord, turn: OutputTurnElement
   if (turn.processPainted) return;
   turn.processPainted = true;
   withIsolatedAgentTrace(turn, () => {
-    const replay = typeof prepareHistoryTrace === "undefined" ? record.process : prepareHistoryTrace(record.process);
-    for (const event of replay) if (event.phase !== "todo" && event.phase !== "input") renderAgentEvent(event, true);
+    const replay = prepareHistoryTrace(record.process, record.spillLines);
+    for (const event of replay) {
+      if (event.phase === "todo" || event.phase === "input") continue;
+      const button = !record.spillPath || event.spillLine === undefined ? undefined
+        : turn.spillButton(event.phase === "tool" ? "Open command output" : "Open full process text", event.spillLine);
+      renderAgentEvent(event, true, button);
+    }
   });
 }
 
@@ -2329,7 +2334,7 @@ function renderOutputSession(session: DextHistorySession): void {
       mode: record.mode,
       ...(record.executePlan ? { executePlan: true, ...(record.planPath ? { planPath: record.planPath } : {}) } : {}),
       ...(record.title ? { title: record.title } : {}),
-      ...(record.spillPath ? { spill: true } : {})
+      ...(record.spillPath ? { spill: record.spillLines ?? true } : {})
     });
     // Closed history rows need their final status before deferred hydration.
     if (turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);

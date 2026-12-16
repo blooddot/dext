@@ -1,6 +1,6 @@
 import {
   historySessionOf, historySummaryOf, legacyHistorySession,
-  type DextHistoryRecord, type DextHistorySession, type DextHistorySummary, type HistoryBackend
+  type DextHistoryRecord, type DextHistorySession, type DextHistorySummary, type HistoryBackend, type HistorySpillPart, type SpillLines
 } from "../src/features/conversations/contracts/history.js";
 import type { ConversationSkillLoading } from "../src/shared/contracts/types.js";
 
@@ -86,9 +86,9 @@ export class MemoryHistoryBackend implements HistoryBackend {
   /** Nothing to re-read: every test window shares this instance. */
   async refresh(): Promise<void> {}
 
-  async writeSpill(parts: readonly string[]): Promise<string | undefined> {
-    this.spilled.push([...parts]);
-    return "/tmp/overflow.txt";
+  async writeSpill(parts: readonly HistorySpillPart[]): Promise<{ path: string; lines: SpillLines }> {
+    this.spilled.push(parts.map(part => part.text));
+    return { path: "/tmp/overflow.txt", lines: Object.fromEntries(parts.map((part, index) => [part.source, index])) };
   }
 
   private put(session: DextHistorySession): void {

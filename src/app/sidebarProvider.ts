@@ -901,12 +901,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             sessionId: request.sessionId, turnId: request.turnId
           });
           break;
-        case "openSpillFile": {
-          const path = this.history.spillPath(request.sessionId, request.turnId);
-          if (!path) await vscode.window.showInformationMessage("This turn has no truncated output.");
-          else await vscode.window.showTextDocument(vscode.Uri.file(path));
+        case "openSpillFile":
+          await vscode.commands.executeCommand("dext.history.openSpill", request);
           break;
-        }
         case "openTurnDiff":
           await vscode.commands.executeCommand("dext.history.openTurnDiff", {
             sessionId: request.sessionId, turnId: request.turnId, ...(request.path ? { path: request.path } : {})

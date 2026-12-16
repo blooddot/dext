@@ -158,7 +158,7 @@ export class AgentTraceView {
   }
 
   /** Renders a reasoning, message or tool event into the current panel. */
-  renderEvent(event: AgentStreamEvent): void {
+  renderEvent(event: AgentStreamEvent, spillButton?: HTMLElement): void {
     if (event.phase === "reasoning" || event.phase === "message") this.host.updateProgress("Thinking");
     const panel = this.host.panel();
     // An adjacency group may only keep collecting while it is the newest entry,
@@ -189,6 +189,7 @@ export class AgentTraceView {
       const code = command.body.querySelector("code");
       if (code) code.replaceChildren(this.host.terminal(raw));
       else command.body.textContent = raw;
+      if (spillButton) command.body.after(spillButton);
       command.label = event.title ?? command.label;
       command.summaryLabel.textContent = command.label;
       if (command.group) this.updateGroupLabel(command.group);
@@ -205,6 +206,7 @@ export class AgentTraceView {
       panel.append(item);
     }
     const copyKey = event.id ? `prose:${event.id}` : `event:${this.copySequence++}`;
+    if (spillButton) item.append(spillButton);
     const body = item.querySelector<HTMLElement>(".agent-stream-text");
     if (body) {
       const raw = event.replace ? event.text : `${body.dataset.raw ?? ""}${event.text}`;

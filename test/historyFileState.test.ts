@@ -210,6 +210,24 @@ describe("file history storage", () => {
     expect(await readdir(await importOnce(24 * 60 * 60 * 1000))).toHaveLength(1);
   });
 
+  it("opens each saved fragment at its own line after the store is reopened", async () => {
+    const path = await directory();
+    const limits = () => ({ maxTurns: 0, maxOutputLength: 40 });
+    const store = await openFileHistoryStore(path, new Memento(), limits);
+    const command = "diff +\r\n-old\r+new\n".repeat(4);
+    const error = "failure".repeat(8);
+    await store.addFailure("prompt".repeat(10), [{ phase: "tool", text: command }], error, "session", "code", "turn");
+
+    const reopened = await openFileHistoryStore(path, new Memento(), limits);
+    const turn = (await reopened.session("session"))!.turns[0]!;
+    const lines = (await readFile(turn.spillPath!, "utf8")).split(/\r\n|[\r\n]/);
+
+    expect(turn.spillLines).toEqual({ input: 0, 0: 2, error: 16 });
+    expect(lines[1]).toBe("prompt".repeat(10));
+    expect(lines[3]).toBe("diff +");
+    expect(lines[17]).toBe(error);
+  });
+
   it("spills oversized text to a file and prunes only stale unreferenced ones", async () => {
     const path = await directory();
     const limits = () => ({ maxTurns: 10, maxOutputLength: 12 });

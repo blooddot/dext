@@ -19,7 +19,7 @@ import {
   formatTurnTime, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
-import { prepareHistoryTrace } from "../domain/agentTraceReplay.js";
+import { prepareHistoryTrace, type HistoryTraceEvent } from "../domain/agentTraceReplay.js";
 import { truncateMiddle, TRUNCATION_MARKER } from "../domain/truncation.js";
 import {
   contextReferenceLabel,
@@ -89,7 +89,7 @@ function historyTurnActions(sessionId: string, turnId: string, spill: boolean, f
     historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addTurnToDext", TURN_ADD_TO_INPUT_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label, sessionId, turnId),
     // Last, like the live turn toolbar, so the common actions keep their positions.
-    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open truncated output", sessionId, turnId)] : [])
+    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text", sessionId, turnId)] : [])
   ].join("")}</span>`;
 }
 
@@ -239,25 +239,28 @@ function historyTerminal(text: string): HtmlFragment {
   return CodeBlock(htmlUiAdapter, [highlighted], { class: "terminal-text" });
 }
 
-function commandRow(event: AgentStreamEvent, className = "process-command"): HtmlFragment {
+function commandRow(event: AgentStreamEvent, actions: HtmlFragment[], className = "process-command"): HtmlFragment {
   const summary = TraceCollapsibleTrigger(htmlUiAdapter, [
     TraceChevron(htmlUiAdapter),
     TraceIcon(htmlUiAdapter, "check", { class: "codicon codicon-check agent-trace-glyph" }),
     TraceTitle(htmlUiAdapter, [commandLabel(event)], { class: "agent-trace-command-label" })
   ]);
-  return TraceCollapsible(htmlUiAdapter, summary, TraceCollapsibleContent(htmlUiAdapter, [historyTerminal(event.text)]),
+  return TraceCollapsible(htmlUiAdapter, summary, TraceCollapsibleContent(htmlUiAdapter, [historyTerminal(event.text), ...actions]),
     { class: `history-disclosure ${className}` });
 }
 
-function processEvents(events: readonly AgentStreamEvent[]): AgentStreamEvent[] {
-  return prepareHistoryTrace(events)
+function processEvents(events: readonly AgentStreamEvent[], lines?: DextHistoryRecord["spillLines"]): HistoryTraceEvent[] {
+  return prepareHistoryTrace(events, lines)
     .filter((event) => event.phase !== "status" && event.phase !== "todo" && event.phase !== "input");
 }
 
-function process(events: readonly AgentStreamEvent[]): { html: string; copyText: string } {
+function process(record: DextHistoryRecord, spillButton: (label: string, line?: number) => string): { html: string; copyText: string } {
   const rows: HtmlFragment[] = [];
-  const replayEvents = processEvents(events);
-  let tools: AgentStreamEvent[] = [];
+  const replayEvents = processEvents(record.process, record.spillLines);
+  const actions = (event: HistoryTraceEvent): HtmlFragment[] => event.spillLine === undefined ? [] : [{
+    html: spillButton(event.phase === "tool" ? "Open command output" : "Open full process text", event.spillLine)
+  }];
+  let tools: HistoryTraceEvent[] = [];
   let groupId: string | undefined;
   const flushTools = (): void => {
     const firstTool = tools[0];
@@ -266,7 +269,7 @@ function process(events: readonly AgentStreamEvent[]): { html: string; copyText:
     // real groups need a nested row per command.
     const lone = !firstTool.groupLabel && tools.length === 1;
     const label = firstTool.groupLabel ?? (lone ? commandLabel(firstTool) : `Ran ${tools.length} commands`);
-    const body = lone ? [historyTerminal(firstTool.text)] : tools.map((event) => commandRow(event));
+    const body = lone ? [historyTerminal(firstTool.text), ...actions(firstTool)] : tools.map((event) => commandRow(event, actions(event)));
     const summary = TraceCollapsibleTrigger(htmlUiAdapter, [
       TraceChevron(htmlUiAdapter), TraceDescription(htmlUiAdapter, [label])
     ]);
@@ -280,7 +283,7 @@ function process(events: readonly AgentStreamEvent[]): { html: string; copyText:
     if (event.phase === "tool") {
       if (event.solo) {
         flushTools();
-        rows.push(commandRow(event, "process-event process-command-solo"));
+        rows.push(commandRow(event, actions(event), "process-event process-command-solo"));
         continue;
       }
       if (tools.length && event.groupId !== groupId) flushTools();
@@ -290,7 +293,7 @@ function process(events: readonly AgentStreamEvent[]): { html: string; copyText:
     }
     flushTools();
     const content = htmlUiAdapter.markup("div", { class: "agent-stream-text" }, processMessage(event.text), []);
-    rows.push(TraceLine(htmlUiAdapter, [content], { class: "process-message agent-stream-item agent-trace-message", role: false }, "section"));
+    rows.push(TraceLine(htmlUiAdapter, [content, ...actions(event)], { class: "process-message agent-stream-item agent-trace-message", role: false }, "section"));
   }
   flushTools();
   if (!rows.length) return { html: "", copyText: "" };
@@ -380,7 +383,12 @@ export function renderHistoryRecord(
   const nameHidden = !record.title && !executePlan;
   const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
   const turn = presentTurn({ durationMs: duration, timing: record.timing });
-  const processView = process(record.process);
+  const spillButton = (label: string, line?: number): string => {
+    if (!sessionId || !record.spillPath || !Number.isSafeInteger(line)) return "";
+    return `<button type="button" class="turn-spill" data-history-command="dext.history.openSpill" data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(record.id)}" data-spill-line="${line}">${label}</button>`;
+  };
+  const lines = record.spillLines;
+  const processView = process(record, spillButton);
   // History is read-only: the same rows render disabled checkboxes, so a
   // confirmed state stays visible without offering a control that cannot write.
   const todoHtml = renderAgentTodos(latestAgentTodos(record.process), acceptance) + inputHistory(record.process);
@@ -409,12 +417,12 @@ export function renderHistoryRecord(
     TraceTitle(htmlUiAdapter, [historyTurnTitle(record)], { class: "output-turn-title-name", hidden: nameHidden }),
     { html: promptHtml }
   ], { class: titleClass });
-  const processSummary = historyTurnSection(turn.process, processView.html, {
+  const processSummary = historyTurnSection(turn.process, spillButton("Open saved process text", lines?.process) + processView.html, {
     ...(processView.copyText ? { action: copyButton(processView.copyText) } : {})
   });
-  const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml }],
+  const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
     outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
-  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${modeHtml}${planStatusHtml}<span class="history-meta history-record-time">${escapeHtml(dateLabel(record.createdAt))}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
+  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span class="history-meta history-record-time">${escapeHtml(dateLabel(record.createdAt))}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line

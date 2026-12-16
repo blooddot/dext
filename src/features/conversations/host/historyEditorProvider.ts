@@ -74,7 +74,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       this.searchCacheChars = 0;
     });
     this.panel.webview.onDidReceiveMessage((raw: unknown) => {
-      const message = raw as { type?: string; theme?: string; text?: string; reference?: string; command?: string; sessionId?: string; turnId?: string; path?: string; query?: string };
+      const message = raw as { type?: string; theme?: string; text?: string; reference?: string; command?: string; line?: number; sessionId?: string; turnId?: string; path?: string; query?: string };
       if (message.type === "resolveMarkdownImage") {
         const request = markdownImageRequestSchema.safeParse(raw);
         const webview = this.panel?.webview;
@@ -130,7 +130,8 @@ export class DextHistoryPanel implements vscode.Disposable {
           if (typeof message.turnId !== "string" || !message.turnId) return;
           const path = typeof message.path === "string" ? message.path : undefined;
           void vscode.commands.executeCommand(message.command, {
-            sessionId: message.sessionId, turnId: message.turnId, ...(path ? { path } : {})
+            sessionId: message.sessionId, turnId: message.turnId, ...(path ? { path } : {}),
+            ...(Number.isSafeInteger(message.line) ? { line: message.line } : {})
           });
           return;
         }
@@ -481,6 +482,7 @@ export class DextHistoryPanel implements vscode.Disposable {
           command: historyAction.dataset.historyCommand || '',
           sessionId: historyAction.dataset.sessionId || '',
           turnId: historyAction.dataset.turnId || '',
+          line: historyAction.dataset.spillLine === undefined ? undefined : Number(historyAction.dataset.spillLine),
           path: historyAction.dataset.turnPath || ''
         });
         return;

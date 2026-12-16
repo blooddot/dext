@@ -56,6 +56,7 @@ export interface OutputTurnElements {
   hydrate?: () => void;
   /** Built on request: stored Process rows cost one Markdown parse per event. */
   processPainted?: boolean;
+  spillButton(label: string, line?: number): HTMLButtonElement;
   hydrateProcess?: () => void;
 }
 
@@ -68,7 +69,7 @@ export interface TranscriptTurnOptions {
   sessionId?: string;
   mode?: DextHistoryRecord["mode"];
   /** This stored turn has truncated text in an overflow file. */
-  spill?: boolean;
+  spill?: true | NonNullable<DextHistoryRecord["spillLines"]>;
 }
 
 export interface TranscriptHost {
@@ -89,7 +90,7 @@ export interface TranscriptHost {
   forkFromTurn(sessionId: string, turnId: string): void;
   addTurnToInput(sessionId: string, turnId: string): void;
   copyTurn(sessionId: string, turnId: string): void;
-  openSpill(sessionId: string, turnId: string): void;
+  openSpill(sessionId: string, turnId: string, line?: number): void;
   openTurnDiff(sessionId: string, turnId: string, path?: string): void;
   /** Add a changed file's lines as an @ reference. */
   addTurnChangeToInput(sessionId: string, turnId: string, path: string): void;
@@ -250,13 +251,22 @@ export class TranscriptView {
     const todos = this.host.createTodos();
     const questions = this.host.createQuestions(turnId, this.host.activeSessionId());
     const output = renderTurnOutput(adapter, []);
-    if (options.spill) {
-      const spill = this.actionButton("go-to-file", "Open truncated output", () => {
-        if (sessionId) this.host.openSpill(sessionId, turnId);
-      }, true);
-      spill.className = "output-turn-action turn-spill";
-      spill.append(spill.title);
-      output.section.append(spill);
+    const spillButton = (label: string, line?: number): HTMLButtonElement => {
+      const button = this.actionButton("go-to-file", label, () => {
+        if (sessionId) this.host.openSpill(sessionId, turnId, line);
+      });
+      button.className = "output-turn-action turn-spill";
+      button.append(label);
+      return button;
+    };
+    const lines = options.spill;
+    if (lines === true) {
+      // Older histories have one file without source locations.
+      summary.append(spillButton("Open saved turn text"));
+    } else if (lines) {
+      if (lines.input !== undefined) summary.append(spillButton("Open full input", lines.input));
+      if (lines.process !== undefined) process.body.append(spillButton("Open saved process text", lines.process));
+      if (lines.error !== undefined) output.section.append(spillButton("Open full error", lines.error));
     }
     const changes = this.changesTable();
     const footer = document.createElement("div");
@@ -296,6 +306,7 @@ export class TranscriptView {
       },
       planExecutionStatus,
       ...(options.planPath ? { planPath: options.planPath } : {}),
+      spillButton,
       process: process.body,
       processDisclosure: process.disclosure,
       processMeta: process.meta,
