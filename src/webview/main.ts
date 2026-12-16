@@ -2349,8 +2349,7 @@ function renderOutputSession(session: DextHistorySession): void {
       mode: record.mode,
       ...(record.executePlan ? { executePlan: true, ...(record.planPath ? { planPath: record.planPath } : {}) } : {}),
       ...(record.title ? { title: record.title } : {}),
-      ...(record.spillPath ? { spill: true } : {}),
-      ...(record.changedFiles !== undefined ? { diff: true } : {})
+      ...(record.spillPath ? { spill: true } : {})
     });
     // Closed history rows need their final status before deferred hydration.
     if (turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);

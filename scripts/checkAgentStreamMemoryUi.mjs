@@ -47,7 +47,7 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-message').length`), 1);
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-command').length`), 1);
     assert.equal(await evaluate(`document.querySelector('${row} .agent-trace-command-body').textContent`), tool);
-    await click(`${row} [data-turn-section="process"] > summary .output-copy`);
+    await click(`${row} .turn-section-body > .output-copy`);
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), `${prose}\n\nRun\n${tool}`);
   };
   await verify();

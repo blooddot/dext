@@ -71,7 +71,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   };
   const checkMarkdownCopy = async (section, outputButton, messageType) => {
     await checkMarkdownImage(section);
-    const output = `${section} > ${outputButton}`;
+    const output = `${section} ${outputButton}`;
     const block = `${section} .markdown-code-copy`;
     for (const width of [760, 320]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -79,7 +79,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       assert.equal(await evaluate(`(() => {
         const output = document.querySelector(${JSON.stringify(output)}).getBoundingClientRect();
         const block = document.querySelector(${JSON.stringify(block)}).getBoundingClientRect();
-        return output.height > 0 && block.height > 0 && output.bottom <= block.top;
+        return output.height > 0 && block.height > 0 && ${messageType === 'copy' ? 'output.bottom <= block.top' : 'block.bottom <= output.top'};
       })()`), true, `Output and code copy occupy separate rows at ${width}px`);
     }
     for (const [selector, label, expected] of [[output, 'Copy output', markdown], [block, 'Copy code', code]]) {
@@ -94,6 +94,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     const headers = await evaluate(`[...document.querySelectorAll('${turn} .output-turn-changes th')].map(cell=>cell.textContent)`);
     assert.deepEqual(headers, ['File', 'Change', 'Diff', '']);
+    assert.equal(await evaluate(`document.querySelectorAll('${turn} .output-turn-changes thead button').length`), 0);
     const reference = { type: 'openFileReference', sessionId, turnId, reference: 'src/view.ts' };
     for (const [selector, expected] of [
       ['.output-turn-change-path a', [reference]],
@@ -129,7 +130,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[
     {phase:'tool',id:'one',groupId:'tools',groupLabel:'Tools',title:'First',text:'start'},
     {phase:'tool',id:'two',groupId:'tools',title:'Second',text:'other'},
-    {phase:'message',id:'between',text:'Following the group',done:true},
+    {phase:'message',id:'one',text:'Following the group',done:true},
     ${JSON.stringify(commandEvent)}
   ]});`);
   await settle();
@@ -153,14 +154,51 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     focused: document.activeElement===firstCommand.querySelector('summary'),
     text: firstCommand.querySelector('code').textContent
   })`), { same: true, open: true, focused: true, text: 'start + more' });
+  await click('.turn-section-body > [title="Copy process"]');
+  assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`))
+    .includes('First\nstart + more\n\nSecond\nother\n\nFollowing the group'), 'Tool and message sharing an id both survive Process copy');
   console.log('PASS live trace grouping, streaming append, disclosure identity and keyboard focus');
   await evaluate(`host({type:'execution',sessionId:'active',turnId:'t1',response:${JSON.stringify(response)}});
     host({type:'executing',value:false,sessionId:'active',turnId:'t1'});`);
   await settle();
   assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /Worked .*1\.2k tokens/, 'completed usage');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section="input"]')`), null, 'no Input section');
-  assert.ok(await evaluate(`document.querySelector('[data-turn-section="process"] > summary .output-copy') !== null`), 'process copy in the line');
-  assert.ok(await evaluate(`document.querySelector('[data-turn-section="output"] > .output-copy') !== null`), 'answer copy above the answer');
+  const checkTurnActions = async () => {
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-section > summary button')].map(b=>b.title)`),
+      ['Edit input in Dext','Copy input only']);
+    assert.ok(await evaluate(`!!document.querySelector('.output-turn-actions .codicon-edit')`));
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-footer-actions > button')].map(b=>b.title)`),
+      ['Copy output','Retry this turn','Fork from this turn','Add this turn to Input as an @ reference','Copy turn as Markdown','Delete turn from Dext']);
+    assert.equal(await evaluate(`[...document.querySelectorAll('.turn-footer-actions > button')].every(b=>
+      !b.textContent && b.title===b.getAttribute('aria-label') && b.querySelector('.codicon') && b.getBoundingClientRect().width>0)`),
+      true, 'Each footer action is a visible icon with an accessible label');
+    assert.equal(await evaluate(`document.querySelector('.output-turn > summary button, .turn-output > .output-copy')`), null);
+    const point = await evaluate(`{
+      const title = document.querySelector('.output-turn > summary');
+      title.scrollIntoView({block:'center'});
+      const rect = title.getBoundingClientRect();
+      ({x:rect.left+30,y:rect.top+8})
+    }`);
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await settle();
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.output-turn-actions')).opacity`), '1');
+    await click('.output-turn-actions [title="Copy input only"]');
+    assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`), record.input);
+    assert.equal(await evaluate(`document.querySelector('[data-turn-section="process"]').open`), false);
+    const completed = await evaluate(`document.querySelector('${processSummary}').textContent`);
+    await click(processSummary);
+    await click('.turn-section-body > [title="Copy process"]');
+    assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`)).includes(command));
+    assert.equal(await evaluate(`document.querySelector('${processSummary}').textContent`), completed);
+    await click(processSummary);
+    await click('.turn-footer-actions [title="Copy turn as Markdown"]');
+    assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='copyTurn')`), {type:'copyTurn',sessionId:'active',turnId:'t1'});
+    await key('Tab',9);
+    assert.equal(await evaluate('document.activeElement.title'), 'Delete turn from Dext');
+    await key('Enter',13);
+    assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='deleteTurn')`), {type:'deleteTurn',sessionId:'active',turnId:'t1'});
+  };
+  await checkTurnActions();
   const displayed = await evaluate(`document.querySelector('pre.json-output-text > code').textContent`);
   assert.deepEqual(JSON.parse(displayed), JSON.parse(raw));
   assert.equal(await evaluate(`document.querySelectorAll('.json-output strong,.json-output img').length`), 0);
@@ -177,7 +215,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click('.json-disclosure > summary');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section=output]').textContent.includes('EncodedCommand')`), false, 'terminal API results stay out of Output');
   const solo = '.agent-stream-panel > .agent-trace-command';
+  await click(processSummary);
   await click(`${solo} > summary`);
+  assert.equal(await evaluate(`document.querySelector('${solo}').open`), true);
   assert.equal(await evaluate(`document.querySelector('${solo} code').textContent`), command);
   assert.ok((await evaluate(`document.querySelector('${solo} summary').textContent`)).length <= 180);
 
@@ -190,15 +230,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       assert.ok(sizes.every(s=>s.scroll<=s.width+1), `${width}px overflow: ${JSON.stringify(sizes)}`);
     }
   };
-  await checkWidths('#result-body,.json-output,.agent-trace-command');
+  await checkWidths('#result-body,.json-output,.agent-trace-command,.turn-footer');
   console.log('PASS live JSON folding, literal strings, exact copy, full command and 760/480/320px layout');
 
   // Re-open the persisted workflow through Conversation's actual hydration path.
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(record)}]}});`);
   await settle();
   assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /Worked 4ms · 1\.2k tokens/, 'reopened usage');
-  assert.ok(await evaluate(`document.querySelector('[data-turn-section="process"] > summary .output-copy') !== null`), 'reopened process copy');
-  assert.ok(await evaluate(`document.querySelector('[data-turn-section="output"] > .output-copy') !== null`), 'reopened answer copy');
+  await checkTurnActions();
+  console.log('PASS live and reopened input, process and six keyboard-accessible footer icons');
   assert.equal(await evaluate(`document.querySelector('.json-output-text').textContent`), displayed);
   await click('.json-output .output-copy');
   assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), raw);
@@ -329,6 +369,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const interruptedOutput = id => `[...document.querySelectorAll('[data-turn-id="${id}"] .turn-output-body > :is(.execution-result,.error-output)')]
     .map(row=>(row.querySelector('[data-script-view] strong') ?? row).textContent.trim())`;
   const expectedOutput = turn => ['Display first', 'Display second', turn.error];
+  const checkInterruptedCopy = async turn => {
+    await click(`[data-turn-id="${turn.id}"] .turn-footer [title="Copy output"]`);
+    const copied = await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`);
+    assert.ok(copied.includes('Display first') && copied.endsWith('Display second\n\n' + turn.error), turn.id);
+  };
   for (const turn of interruptedTurns) {
     const id = JSON.stringify(turn.id);
     await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:${id},source:'ui.render()',mode:'code',startedAt:Date.now()});`);
@@ -339,21 +384,26 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     await evaluate(`host({type:'executionFailed',sessionId:'active',turnId:${id},message:${JSON.stringify(turn.error)},response:${JSON.stringify(partialView)}});
       host({type:'executing',value:false,sessionId:'active',turnId:${id}});`);
     assert.deepEqual(await evaluate(interruptedOutput(turn.id)), expectedOutput(turn));
+    await checkInterruptedCopy(turn);
   }
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:${JSON.stringify(interruptedTurns)}}});`);
   await evaluate(`document.querySelectorAll('details[data-turn-id]').forEach(turn=>turn.open=true)`);
   await settle();
-  for (const turn of interruptedTurns) assert.deepEqual(await evaluate(interruptedOutput(turn.id)), expectedOutput(turn));
+  for (const turn of interruptedTurns) {
+    assert.deepEqual(await evaluate(interruptedOutput(turn.id)), expectedOutput(turn));
+    await checkInterruptedCopy(turn);
+  }
   console.log('PASS failed and stopped turns keep their outputs in order during execution and when reopened');
 
   const liveMarkdown = '[data-turn-id="markdown"] [data-turn-section="output"]';
   await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'markdown',source:'Markdown starting with code',mode:'ask',startedAt:Date.now()});`);
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${liveMarkdown} > .output-copy')).display`), 'none');
+  const footerCopy = '~ .turn-footer .output-copy';
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${liveMarkdown} ${footerCopy}')).display`), 'none');
   await evaluate(`host({type:'execution',sessionId:'active',turnId:'markdown',response:${JSON.stringify(markdownResponse)}});
     host({type:'executing',value:false,sessionId:'active',turnId:'markdown'});`);
-  await checkMarkdownCopy(liveMarkdown, '.output-copy', 'clipboardWrite');
+  await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(markdownRecord)}]}});`);
-  await checkMarkdownCopy(liveMarkdown, '.output-copy', 'clipboardWrite');
+  await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
 
   // History's HTML adapter and the shipped delegated copy handler.
   const historyProvider = await readFile('src/features/conversations/host/historyEditorProvider.ts', 'utf8');
@@ -378,7 +428,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
 
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(markdownRecord))};
     document.querySelector('.history-record').open=true;`);
-  await checkMarkdownCopy('[data-turn-section="output"]', '.copy-button', 'copy');
+  await checkMarkdownCopy('[data-turn-section="output"]', '> .copy-button', 'copy');
   console.log('PASS separate Output and code copy rows and payloads in Conversation, reopened Conversation and History');
 
   const savedView = { ...record, id: 'saved-view', output: JSON.stringify(viewResponse), changedFiles: ['src/view.ts'] };

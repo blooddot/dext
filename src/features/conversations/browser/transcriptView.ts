@@ -47,11 +47,6 @@ export interface OutputTurnElements {
   output: HTMLElement;
   /** The changed-file table; filled when the turn's changed files are known. */
   changes: HTMLElement;
-  /** Shown once the turn is known to have changed files, which a live turn
-   * only learns when it ends. */
-  diffAction: HTMLButtonElement;
-  /** The whole-section copy controls live in the title bar. Their payloads are
-   * filled in as the turn streams or when a stored turn is hydrated. */
   /** Read at click time: a long timeline must not be joined per event. */
   setProcessCopy?: (read: (() => string) | undefined) => void;
   setOutputCopy?: (text: string) => void;
@@ -72,8 +67,6 @@ export interface TranscriptTurnOptions {
   mode?: DextHistoryRecord["mode"];
   /** This stored turn has truncated text in an overflow file. */
   spill?: boolean;
-  /** This stored turn recorded the files it changed. */
-  diff?: boolean;
 }
 
 export interface TranscriptHost {
@@ -218,42 +211,17 @@ export class TranscriptView {
     summary.addEventListener("contextmenu", updateContext);
     const body = document.createElement("div");
     body.className = "output-turn-body";
-    const actions = document.createElement("span");
-    actions.className = "output-turn-actions";
-    const diffAction = this.actionButton("diff", "Open changed files", () => {
-      if (sessionId) this.host.openTurnDiff(sessionId, turnId);
-    }, true);
-    diffAction.hidden = !options.diff;
-    actions.append(
-      diffAction,
+    const inputActions = document.createElement("span");
+    inputActions.className = "output-turn-actions";
+    inputActions.append(
       this.actionButton(TURN_EDIT_ACTION.icon, TURN_EDIT_ACTION.label, () => {
         this.host.edit(source);
         this.host.openInput();
       }),
-      this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
-        if (sessionId) this.host.retryTurn(sessionId, turnId);
-      }, true),
-      this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, () => {
-        if (sessionId) this.host.forkFromTurn(sessionId, turnId);
-      }, true),
       this.actionButton(TURN_COPY_INPUT_ACTION.icon, TURN_COPY_INPUT_ACTION.label, () => {
         this.host.copyInput(source);
-      }),
-      this.actionButton(TURN_COPY_ACTION.icon, TURN_COPY_ACTION.label, () => {
-        if (sessionId) this.host.copyTurn(sessionId, turnId);
-      }, true),
-      this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, TURN_ADD_TO_INPUT_ACTION.label, () => {
-        if (sessionId) this.host.addTurnToInput(sessionId, turnId);
-      }, true),
-      this.actionButton(TURN_DELETE_ACTION.icon, TURN_DELETE_ACTION.label, () => {
-        if (sessionId) this.host.deleteTurn(sessionId, turnId);
-      }, true)
+      })
     );
-    if (options.spill) {
-      actions.append(this.actionButton("go-to-file", "Open truncated output", () => {
-        if (sessionId) this.host.openSpill(sessionId, turnId);
-      }, true));
-    }
     // Keep the turn title as the primary row label, matching the history view;
     // metadata belongs at the trailing edge of the row rather than before it.
     const planExecutionStatus = TraceDescription(adapter, ["Running"], { class: "plan-status", hidden: !options.executePlan });
@@ -274,22 +242,28 @@ export class TranscriptView {
     outputCopy.hidden = true;
     // Process is a timeline the reader opens on demand, never the default view
     // of a new turn. Its single "Worked" line keeps updating while it runs.
-    const process = this.section(turnPresentation.process, false, processCopy);
+    const process = this.section(turnPresentation.process);
+    process.summary.append(inputActions);
+    process.body.append(processCopy);
     const todos = this.host.createTodos();
     const questions = this.host.createQuestions(turnId, this.host.activeSessionId());
-    const output = renderTurnOutput(domUiAdapter(document), [], outputCopy);
+    const output = renderTurnOutput(adapter, []);
+    if (options.spill) {
+      const spill = this.actionButton("go-to-file", "Open truncated output", () => {
+        if (sessionId) this.host.openSpill(sessionId, turnId);
+      }, true);
+      spill.className = "output-turn-action turn-spill";
+      spill.append(spill.title);
+      output.section.append(spill);
+    }
     const changes = this.changesTable();
-    // The changed-file table closes the turn with what it did; a live turn keeps
-    // it hidden until it ends and the record says which files it touched.
-    body.append(todos.element, questions.element, process.disclosure, output.section, changes);
+    const footer = document.createElement("div");
+    footer.className = "turn-footer";
+    footer.append(this.footerActions(sessionId, turnId, outputCopy));
+    body.append(todos.element, questions.element, process.disclosure, output.section, changes, footer);
     const disclosure = Disclosure(adapter, summary, [body], {
       class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
     }) as HTMLDetailsElement;
-    // An open turn keeps its actions in the short Worked row instead of covering
-    // the prompt, which is the row label now, or the question card above it.
-    const hostActions = (): void => { (disclosure.open ? process.summary : summary).append(actions); };
-    hostActions();
-    disclosure.addEventListener("toggle", hostActions);
     this.host.result.append(disclosure);
     const turn: OutputTurnElements = {
       disclosure,
@@ -304,7 +278,6 @@ export class TranscriptView {
       questions,
       output: output.body,
       changes,
-      diffAction,
       setProcessCopy: (read) => {
         readProcessCopy = read;
         processCopy.hidden = !read;
@@ -320,13 +293,37 @@ export class TranscriptView {
     return turn;
   }
 
-  private section(section: TurnRenderModel["process"], open: boolean, action?: HTMLElement): {
+  private footerActions(sessionId: string | undefined, turnId: string, outputCopy: HTMLButtonElement): HTMLElement {
+    const actions = this.host.document.createElement("div");
+    actions.className = "turn-footer-actions";
+    actions.append(
+      outputCopy,
+      this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
+        if (sessionId) this.host.retryTurn(sessionId, turnId);
+      }, true),
+      this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, () => {
+        if (sessionId) this.host.forkFromTurn(sessionId, turnId);
+      }, true),
+      this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, TURN_ADD_TO_INPUT_ACTION.label, () => {
+        if (sessionId) this.host.addTurnToInput(sessionId, turnId);
+      }, true),
+      this.actionButton(TURN_COPY_ACTION.icon, TURN_COPY_ACTION.label, () => {
+        if (sessionId) this.host.copyTurn(sessionId, turnId);
+      }, true),
+      this.actionButton(TURN_DELETE_ACTION.icon, TURN_DELETE_ACTION.label, () => {
+        if (sessionId) this.host.deleteTurn(sessionId, turnId);
+      }, true)
+    );
+    return actions;
+  }
+
+  private section(section: TurnRenderModel["process"]): {
     disclosure: HTMLDetailsElement;
     body: HTMLElement;
     meta: HTMLElement;
     summary: HTMLElement;
   } {
-    const view = renderTurnSection(domUiAdapter(this.host.document), section, [], open, action);
+    const view = renderTurnSection(domUiAdapter(this.host.document), section);
     // Legacy hooks still identify cached turns.
     view.disclosure.classList.add("output-turn-section");
     return { ...view, disclosure: view.disclosure as HTMLDetailsElement };
@@ -371,7 +368,6 @@ export class TranscriptView {
   /** Show the changes and link matching file mentions in the answer. */
   setChanges(turn: OutputTurnElements, sessionId: string | undefined, turnId: string, files: readonly TurnChange[]): void {
     turn.changes.hidden = files.length === 0;
-    if (files.length) turn.diffAction.hidden = false;
     const document = this.host.document;
     const rows = files.map((file) => {
       const item = document.createElement("tr");

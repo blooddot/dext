@@ -746,24 +746,14 @@ describe("sidebar panel layout", () => {
     expect(transcript).toMatch(/TURN_COPY_INPUT_ACTION\.icon[\s\S]*?this\.host\.copyInput\(source\)/);
     expect(main).toMatch(/copyInput: \(source\) => \{ void clipboard\.write\(source\); \}/);
     expect(transcript).toContain("summary.append(runningIcon, chevron, title,");
-    const actionOrder = [...transcript.matchAll(/this\.actionButton\((TURN_\w+_ACTION)\.icon/g)].map((match) => match[1]);
-    expect(actionOrder.slice(0, 7)).toEqual([
-      "TURN_EDIT_ACTION", "TURN_RETRY_ACTION", "TURN_FORK_ACTION", "TURN_COPY_INPUT_ACTION", "TURN_COPY_ACTION", "TURN_ADD_TO_INPUT_ACTION", "TURN_DELETE_ACTION"
-    ]);
-    // A changed-file row carries the same action outside that toolbar, one per file.
-    expect(actionOrder.slice(7)).toEqual(["TURN_ADD_TO_INPUT_ACTION"]);
-    // A turn that recorded its changed files opens the same diff from the live
-    // toolbar, ahead of edit and retry.
-    expect(transcript.indexOf("diffAction.hidden = !options.diff")).toBeLessThan(transcript.indexOf("TURN_EDIT_ACTION.icon"));
-    expect(transcript).toMatch(/actionButton\("diff", "Open changed files"[\s\S]*?this\.host\.openTurnDiff\(sessionId, turnId\)/);
-    expect(main).toContain("...(record.changedFiles !== undefined ? { diff: true } : {})");
+    expect(transcript).toContain("this.host.openTurnDiff(sessionId, turnId, file.path)");
     expect(main).toMatch(/openTurnDiff: \(sessionId, turnId, path\) =>[\s\S]*?type: "openTurnDiff", sessionId, turnId/);
     expect(sidebar).toMatch(/case "openTurnDiff":[\s\S]*?dext\.history\.openTurnDiff[\s\S]*?sessionId: request\.sessionId, turnId: request\.turnId, \.\.\.\(request\.path/);
     // Each row can add that file's changed lines to Input.
     expect(main).toMatch(/addTurnChangeToInput: \(sessionId, turnId, path\) =>[\s\S]*?type: "addTurnChangeToInput"/);
     expect(sidebar).toMatch(/case "addTurnChangeToInput":[\s\S]*?dext\.history\.addTurnChangeToDext[\s\S]*?path: request\.path/);
     expect(await source("src/features/conversations/presentation/historyRender.ts")).toContain("dext.history.addTurnChangeToDext");
-    expect(transcript).toMatch(/body\.append\(todos\.element, questions\.element, process\.disclosure, output\.section, changes\)/);
+    expect(transcript).toMatch(/body\.append\(todos\.element, questions\.element, process\.disclosure, output\.section, changes, footer\)/);
     expect(main).toContain("if (record.changedFiles !== undefined) transcript.setChanges(turn, sessionId, record.id, turnChanges(record))");
     // Clicking another file of the same turn switches the shown diff in that tab:
     // VS Code matches multi-diff editors on the source URI, one per turn.
@@ -806,21 +796,14 @@ describe("sidebar panel layout", () => {
     expect(stored).toMatchObject({ id: turnId, mode: "plan", input: "retry me" });
     expect(active.turns.at(-1)?.id).toBe(turnId);
     h.dispose();
-    // Hovering any row above the answer keeps the bar reachable, since the bar
-    // sits in the Worked row; hovering the Output must not raise it.
-    expect(css).toMatch(/\.output-turn:has\(> \.output-turn-body > :not\(\[data-turn-section="output"\]\):hover\) \.output-turn-actions,[\s\S]*?opacity: 1;/);
+    // The title itself stays free of controls even when the turn folds.
+    expect(transcript).toContain("process.summary.append(inputActions)");
     expect(css).not.toMatch(/\.output-turn:hover \.output-turn-actions/);
     // A mouse click must not leave the bar pinned open via focus.
     expect(css).not.toContain(".output-turn:focus-within");
     expect(css).not.toContain(".history-record:focus-within");
     expect(history).toContain('<summary title="Right-click for turn actions">');
     expect(css).toMatch(/\.history-record:hover \.history-turn-actions,[\s\S]*?opacity: 1;/);
-    // An open turn parks its actions in the Worked row, clear of the prompt and
-    // of any question card above it, so the row owns the space while it shows.
-    // It is flat there: the bordered card is taller than the row's line, so it
-    // would grow the row on hover and shift every row below it.
-    expect(css).toMatch(/\.turn-section > summary > \.output-turn-actions \{[\s\S]*?position: static;[\s\S]*?display: none;[\s\S]*?padding: 0;[\s\S]*?border: 0;/);
-    expect(transcript).toMatch(/disclosure\.open \? process\.summary : summary/);
     expect(css).toMatch(/\.history-record-body > \.history-turn-actions \{[\s\S]*?top: 4px;[\s\S]*?transform: none;/);
     expect(history).toContain('<summary title="Right-click for conversation actions">');
   });
