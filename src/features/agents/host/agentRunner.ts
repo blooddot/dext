@@ -905,7 +905,19 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       ? { type: "control_response", response: { subtype: "success", request_id: requestId, response: value.response } }
       : { type: "control_response", response: { subtype: "error", request_id: requestId, error: value.error } });
   };
+  // A pipe write only confirms delivery to the OS. Claude echoes the original
+  // UUID with --replay-user-messages when it consumes an input.
+  let responseText: string | undefined;
+  const instructions = new Map<string, { resolve(): void; reject(error: Error): void }>();
+  const userFrame = (input: typeof media) => ({
+    type: "user", parent_tool_use_id: null,
+    message: { role: "user", content: [{ type: "text", text: input.text }, ...input.images.map(({ data, mimeType }) =>
+      ({ type: "image", source: { type: "base64", media_type: mimeType, data } }))] }
+  });
+  child.stdin.on("error", (error) => { if (!resultSeen) fail(error); });
   const closeInputs = (): void => {
+    for (const item of instructions.values()) item.reject(new Error("Claude ended without confirming the instruction."));
+    instructions.clear();
     for (const pending of open.values()) pending.abort();
     open.clear();
   };
@@ -925,7 +937,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       rejectTurn(new Error("Claude did not return the required structured output."));
       return;
     }
-    resolveTurn(structured ?? extractConversationText(stdout, "claude"));
+    resolveTurn(structured ?? responseText ?? extractConversationText(stdout, "claude"));
   };
 
   /** Answer one control request through the same Dext surfaces the other
@@ -1000,6 +1012,11 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     if (frame.type === "assistant" && !frame.parent_tool_use_id && sessionId && typeof frame.uuid === "string") {
       request.metadata.onAgentTurnId?.("claude", sessionId, frame.uuid);
     }
+    if (frame.type === "user" && typeof frame.uuid === "string" && instructions.has(frame.uuid)) {
+      instructions.get(frame.uuid)?.resolve();
+      instructions.delete(frame.uuid);
+      return;
+    }
     if (frame.type === "control_request") {
       const requestId = typeof frame.request_id === "string" ? frame.request_id : undefined;
       const control = record(frame.request);
@@ -1027,12 +1044,15 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     }
     if (frame.type === "result") {
       if (request.outputSchema && record(frame.structured_output)) structured = JSON.stringify(frame.structured_output);
-      resultSeen = true;
       resultError = claudeFailure(line);
+      if (typeof frame.result === "string") responseText = frame.result;
       // This frame carries the turn's only billed usage report, and the shared
       // parser never sees it because the control loop consumes it here.
       const usageEvent = parseClaudeStreamLine(line);
       if (usageEvent) request.onEvent?.(usageEvent);
+      // Keep stdin open if this result raced an unacknowledged instruction.
+      if (instructions.size && !resultError) return;
+      resultSeen = true;
       // The CLI stays alive for more input, so the turn ends with stdin. A failed
       // result still ends it; the close handler reports the reason.
       child.stdin.end();
@@ -1083,7 +1103,16 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   if (controller.signal.aborted) abort();
 
   try {
-    write({ type: "user", message: { role: "user", content: [{ type: "text", text: media.text }, ...media.images.map(({ data, mimeType }) => ({ type: "image", source: { type: "base64", media_type: mimeType, data } }))] }, parent_tool_use_id: null });
+    write(userFrame(media));
+    if (!request.outputSchema) request.metadata.registerSteer?.(async (text, imagePaths = []) => {
+      const input = await imageInput(request, true, false, text, imagePaths);
+      if (finished || resultSeen || controller.signal.aborted || child.stdin.destroyed || !child.stdin.writable) throw new Error("This Claude turn has ended.");
+      const uuid = randomUUID();
+      await new Promise<void>((resolve, reject) => {
+        instructions.set(uuid, { resolve, reject });
+        write({ ...userFrame(input), uuid, session_id: reportedSession });
+      });
+    });
     return await completed;
   } finally {
     if (settle) clearTimeout(settle);
@@ -1723,7 +1752,8 @@ export class CliAgentRunner implements AgentRunner {
     if (request.profile.provider === "claude" && ((request.metadata.requestAgentInput && request.metadata.ui) || request.metadata.imagePaths?.length || request.outputSchema)) {
       return runClaudeConversation({ ...request, input }, {
         command,
-        args: claudeControlArguments(claudeOptions, request.outputSchema ? [...cliArguments, "--json-schema", JSON.stringify(request.outputSchema)] : cliArguments),
+        args: claudeControlArguments(claudeOptions, request.outputSchema ? [...cliArguments, "--json-schema", JSON.stringify(request.outputSchema)]
+          : request.metadata.registerSteer ? [...cliArguments, "--replay-user-messages"] : cliArguments),
         env: await this.processEnvironment(command, request),
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
         onSession: reportSession

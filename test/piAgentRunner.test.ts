@@ -38,6 +38,29 @@ async function setup(flags: string[] = [], supportsAppend = false, plugins: () =
   return { root, runner: create(), create, request, log };
 }
 describe("Pi conversation runner", { timeout: 30000 }, () => {
+  it("passes a trusted image to native Pi steering", async () => {
+    const h = await setup();
+    const path = join(h.root, "steer.png");
+    const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+    await writeFile(path, bytes);
+    let sent: Promise<void> | undefined;
+    const reply = await h.runner.runConversation(h.request("fixture:hang", {
+      metadata: { agentSessionId: "chat", registerSteer: send => { sent = send("Inspect", [path]); } }
+    }));
+    await sent;
+    expect(JSON.parse(reply)).toEqual([{ type: "image", mimeType: "image/png", data: bytes.toString("base64") }]);
+  });
+
+  it("steers an active prompt without starting a second one", async () => {
+    const h = await setup();
+    let sent: Promise<void> | undefined;
+    const reply = await h.runner.runConversation(h.request("fixture:hang", {
+      metadata: { agentSessionId: "chat", registerSteer: send => { sent = send("Keep the tests"); } }
+    }));
+    await sent;
+    expect(reply).toBe("Keep the tests");
+  });
+
   it("exposes the sandbox only for trusted interactive Ask and drops it on a switch to Plan", async () => {
     const h = await setup();
     vi.spyOn(sandbox, "piSandboxCommand").mockReturnValue("local-codex");

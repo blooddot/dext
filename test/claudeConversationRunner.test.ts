@@ -32,6 +32,23 @@ function setup(overrides: Partial<AgentConversationRequest> = {}, answer: string
 }
 
 describe("Claude control-protocol arguments", () => {
+  it("waits for the instruction replay and returns Claude's redirected answer", async () => {
+    const { metadata, run, events } = setup();
+    let sent: Promise<void> | undefined;
+    metadata.registerSteer = send => { sent = send("Check both files"); };
+    expect(await run("wait-for-steer")).toBe("Check both files");
+    await expect(sent).resolves.toBeUndefined();
+    expect(events.at(-1)?.usage).toMatchObject({ inputTokens: 17, outputTokens: 5, contextTokens: 10, contextWindowTokens: 100 });
+  });
+
+  it("rejects unconfirmed steering when Claude terminates with an error", async () => {
+    const { metadata, run } = setup();
+    let rejection: Promise<void> | undefined;
+    metadata.registerSteer = send => { rejection = expect(send("reject-steer")).rejects.toThrow("without confirming"); };
+    await expect(run("wait-for-steer")).rejects.toThrow("Rejected");
+    await rejection;
+  });
+
   it("preserves a long schema result separately from diagnostics and records the assistant fork boundary", async () => {
     const { request, run, events } = setup({ outputSchema: { type: "object" } });
     const record = vi.fn();

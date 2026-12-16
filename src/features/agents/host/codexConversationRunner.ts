@@ -85,6 +85,15 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     if (finished) return;
     finished = true; clearInputs(); rejectTurn(error);
   };
+  const modelId = request.model || request.profile.defaults?.model;
+  const selected = request.profile.modelOptions?.find((item) => modelId ? item.id === modelId : item.isDefault);
+  const steer = async (text: string, imagePaths: string[] = []): Promise<void> => {
+    const media = await imageInput(request, selected?.supportsImages === true, true, text, imagePaths);
+    if (finished || controller.signal.aborted) throw new Error("This Codex turn has ended.");
+    await connection.request("turn/steer", {
+      threadId, expectedTurnId: turnId, input: [{ type: "text", text: media.text, text_elements: [] }, ...media.paths]
+    });
+  };
   const ask = async (key: string, input: AgentInputRequest, rpcId?: string | number): Promise<void> => {
     if (!request.metadata.requestAgentInput || !input.questions.length) { if (rpcId !== undefined) connection.reject(rpcId); return; }
     const pending = { controller: new AbortController(), request: input };
@@ -267,9 +276,6 @@ export async function runCodexConversation(request: AgentConversationRequest, op
         if (object(effective?.config).developer_instructions === null) native = "install";
       }
     }
-    const optionsList = request.profile.modelOptions ?? [];
-    const modelId = request.model || request.profile.defaults?.model;
-    const selected = optionsList.find((item) => modelId ? item.id === modelId : item.isDefault);
     const media = await imageInput(request, selected?.supportsImages === true, true);
     let delivery = conversationInstructionDelivery(media.text, request.conversationInstructions, native);
     const method = options.resumeId ? "thread/resume" : forkFrom ? "thread/fork" : "thread/start";
@@ -313,6 +319,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     if (context) options.onThread(threadId, context.baseline);
     turnId ||= stringValue(object(turn.turn).id);
     timeout.toolFinished("connection-startup");
+    if (turnId && !finished) request.metadata.registerSteer?.(steer);
     const result = await completed;
     if (!result) throw new Error("Codex returned no response.");
     if (turnId) request.metadata.onAgentTurnId?.("codex", threadId, turnId);

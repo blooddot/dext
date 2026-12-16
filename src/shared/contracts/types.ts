@@ -362,6 +362,8 @@ export interface ExecutionMetadata {
   onAgentWake?: (report: AgentWakeReport) => void;
   /** A plan task report from a provider tool that mirrors the dext-todo comment. */
   planTodo?: (report: unknown) => void;
+  /** Available only while the provider accepts instructions for this exact turn. */
+  registerSteer?: (send: (text: string, imagePaths?: string[]) => Promise<void>) => void;
   requestAgentInput?: (request: AgentInputRequest, signal: AbortSignal) => Promise<AgentInputAnswers | null>;
   /** Expand attachment references only for the text sent back to the provider. */
   resolveAnswerReferences?: (text: string) => string;

@@ -515,6 +515,12 @@ export class PiAgentRunner implements AgentRunner {
       const accepted = piObject(await session.transport.request("prompt", { message: skillInput(session.skills, input), ...(media.images.length ? { images: media.images } : {}) }, 30000, controller.signal));
       if (accepted.disposition === "handled") { active.done = true; throw new Error("Pi handled this input without starting a Dext conversation turn."); }
       if (accepted.disposition !== "started") throw new Error("Pi unexpectedly queued this Dext turn.");
+      const running = session;
+      request.metadata.registerSteer?.(async (message, imagePaths = []) => {
+        const extra = await imageInput(request, running.state.model?.supportsImages === true, false, message, imagePaths);
+        if (running.active !== active || active?.done || controller.signal.aborted) throw new Error("This Pi turn has ended.");
+        await running.transport.request("steer", { message: extra.text, ...(extra.images.length ? { images: extra.images } : {}) }, 30000, controller.signal);
+      });
       await completed;
       try { active.events.setStats(await session.transport.request("get_session_stats", {}, 1000, controller.signal)); } catch { /* Do not lose a completed answer because optional statistics failed. */ }
       session.state = stateFrom(await session.transport.request("get_state", {}, 1000, controller.signal));

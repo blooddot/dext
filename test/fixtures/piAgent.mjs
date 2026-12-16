@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 const args = process.argv.slice(2), option = (key) => args[args.indexOf(key) + 1];
 if (args.includes("--version")) { process.stdout.write("1.4.0\n"); process.exit(0); }
-const models = [{ provider: "test", id: "flash", reasoning: true, contextWindow: 1000 }, { provider: "other", id: "plain", reasoning: false, contextWindow: 1000 }];
+const models = [{ provider: "test", id: "flash", input: ["text", "image"], reasoning: true, contextWindow: 1000 }, { provider: "other", id: "plain", reasoning: false, contextWindow: 1000 }];
 let model = models[0], thinkingLevel = "high", input = 0, output = 0, contextTokens = 0, retryTimer;
 let sessionFile = args.includes("--no-session") ? undefined : args.includes("--session") ? option("--session") : args.includes("--session-dir") ? join(option("--session-dir"), `${randomUUID()}.jsonl`) : undefined;
 if (args.includes("--session")) {
@@ -91,6 +91,12 @@ async function receive(request) {
   if (request.type === "set_thinking_level") { thinkingLevel = request.level; return reply(); }
   if (request.type === "get_session_stats") return reply({ tokens: { input, output, cacheRead: 0, cacheWrite: 0, total: input + output }, contextUsage: { tokens: contextTokens, contextWindow: 1000 } });
   if (["clear_queue", "abort_retry", "abort"].includes(request.type)) { clearTimeout(retryTimer); reply({}); if (request.type === "abort") send({ type: "agent_settled", aborted: true }); return; }
+  if (request.type === "steer") {
+    reply({});
+    message(request.images ? JSON.stringify(request.images) : request.message);
+    send({ type: "agent_settled", aborted: false });
+    return;
+  }
   if (request.type === "prompt") {
     const text = request.message;
     if (sessionFile && args.includes("--fixture-entries")) {

@@ -40,6 +40,17 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
 }
 
 describe("Codex interactive conversations over stdio", () => {
+  it("routes a new instruction to the active thread and exact turn", async () => {
+    const { request, run } = setup("steer");
+    let sent: Promise<void> | undefined;
+    request.metadata.registerSteer = send => { sent = send("Keep the tests"); };
+    const reply = await run();
+    await sent;
+    expect(JSON.parse(reply.slice("Received: ".length))).toEqual({
+      threadId: "thread-1", expectedTurnId: "turn-1", input: [{ type: "text", text: "Keep the tests", text_elements: [] }]
+    });
+  });
+
   it.each([true, false])("only forks a historical cut when lastTurnId is supported (%s)", async (supported) => {
     const { request, run } = setup("config");
     vi.spyOn(CodexConversationConnection.prototype, "supportsField").mockResolvedValue(supported);
@@ -52,15 +63,19 @@ describe("Codex interactive conversations over stdio", () => {
     expect(record).toHaveBeenCalledWith("codex", "thread-1", "turn-1");
   });
 
-  it.each([true, false])("uses a localImage only for a visual model (%s)", async (supportsImages) => {
+  it.each([["config", true], ["config", false], ["steer", true], ["steer", false]] as const)(
+    "sends a native image via %s only for a visual model (%s)", async (scenario, supportsImages) => {
     const dir = await mkdtemp(resolve(tmpdir(), "dext-test-image-"));
     try {
       const path = resolve(dir, "image.png");
       await writeFile(path, Buffer.from("89504e470d0a1a0a", "hex"));
-      const { request, run } = setup("config", { workspaceTrusted: true, model: "selected" });
+      const { request, run } = setup(scenario, { workspaceTrusted: true, model: "selected" });
       request.profile.modelOptions = [{ id: "selected", label: "Selected", supportsImages, reasoningEfforts: [], serviceTiers: [], speedTiers: [] }];
-      request.metadata.imagePaths = [path];
+      let sent: Promise<void> | undefined;
+      if (scenario === "steer") request.metadata.registerSteer = send => { sent = send("Inspect", [path]); };
+      else request.metadata.imagePaths = [path];
       const result = configReply(await run());
+      await sent;
       if (supportsImages) expect(result.input[1]).toEqual({ type: "localImage", path });
       else expect(result.input).toHaveLength(1);
       expect(result.input[0]!.text.includes(path)).toBe(!supportsImages);

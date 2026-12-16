@@ -55,6 +55,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     notify("turn/started", { turn: { id: "turn-1", status: "inProgress" } });
     send({ id, result: { turn: { id: "turn-1" } } });
+    if (scenario === "steer") continue;
     if (scenario === "skills") { finish(JSON.stringify({ extraRoots, ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
     if (scenario.startsWith("approval-")) {
       const kind = scenario.slice(9);
@@ -107,7 +108,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (params.expectedTurnId !== "turn-1") process.exit(4);
     if (scenario === "steer-fails") { send({ id, error: { message: "Turn no longer accepts answers" } }); continue; }
     send({ id, result: { turnId: "turn-1" } });
-    setTimeout(() => finish(params.input[0].text), 20);
+    if (scenario === "steer") finish(JSON.stringify(params));
+    else setTimeout(() => finish(params.input[0].text), 20);
   } else if (method === "turn/interrupt") { send({ id, result: {} }); process.exit(0); }
   else send({ id, error: { message: "Unknown fixture request" } });
 }

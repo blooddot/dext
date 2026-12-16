@@ -91,6 +91,19 @@ lines.on("line", (line) => {
   }
   if (frame.type !== "user") return;
   const input = (frame.message?.content ?? []).map((block) => block.text ?? "").join("").trim();
+  if (input === "wait-for-steer") return;
+  if (frame.uuid) {
+    if (input === "reject-steer") {
+      send({ type: "result", subtype: "error", session_id: sessionId, is_error: true, result: "Rejected" });
+      return;
+    }
+    send({ type: "result", subtype: "success", result: "previous", usage: { input_tokens: 10, output_tokens: 2 } });
+    send({ ...frame, isReplay: true, session_id: sessionId });
+    send({ type: "assistant", message: { role: "assistant", model: "fixture", usage: { input_tokens: 7, output_tokens: 3 } } });
+    send({ type: "result", subtype: "success", result: input, session_id: sessionId,
+      usage: { input_tokens: 7, output_tokens: 3 }, modelUsage: { fixture: { contextWindow: 100 } } });
+    return;
+  }
   void (async () => {
     send({ type: "system", subtype: "init", session_id: sessionId, tools: ["AskUserQuestion", "Write"] });
     let answer;
