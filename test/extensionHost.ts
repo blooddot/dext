@@ -5,6 +5,7 @@ import { openDextFileReference, openWorkspaceFileReference } from "../src/platfo
 import type { DextStorage } from "../src/platform/vscode/dextStorage.js";
 import { clipboardFileReferences } from "../src/platform/vscode/clipboardFiles.js";
 import { attachmentFileReference, clipboardFileReference, fileAttachment, pastedSelection, rememberSelection, selectionAttachment, terminalSelection, type SelectionTarget } from "../src/platform/vscode/attachments.js";
+import { problemReferences, type ProblemTarget } from "../src/platform/vscode/selectionActions.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -66,6 +67,7 @@ async function runHostChecks(): Promise<void> {
   assert.ok(commands.includes("dext.triggerSuggest"), "Suggest command is registered.");
   assert.ok(commands.includes("dext.triggerParameterHints"), "Parameter hints command is registered.");
   assert.ok(commands.includes("dext.addSelectionToChat"), "Selection attachment command is registered.");
+  assert.ok(commands.includes("dext.addProblemToChat"), "Problem action is registered.");
   assert.ok(commands.includes("dext.addTerminalSelectionToChat"), "Terminal selection action is registered.");
   assert.ok(commands.includes("dext.copySelectionWithContext"), "Context copy command is registered.");
   assert.ok(commands.includes("dext.copyFilePathWithFiles"), "Explorer file copy command is registered.");
@@ -113,6 +115,23 @@ async function runHostChecks(): Promise<void> {
   const clearedHovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", file, editor.selection.active);
   assert.ok(!clearedHovers?.flatMap((hover) => hover.contents).some((content) =>
     typeof content !== "string" && "value" in content && content.value.includes("command:dext.addSelectionToChat?")), "Clearing the selection removes the hover action.");
+  const diagnostics = vscode.languages.createDiagnosticCollection("dext-hover-test");
+  try {
+    const problem = new vscode.Diagnostic(new vscode.Range(1, 2, 1, 6), "Fixture error", vscode.DiagnosticSeverity.Error);
+    problem.source = "fixture";
+    problem.code = 7008;
+    diagnostics.set(file, [problem]);
+    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", file, new vscode.Position(1, 3));
+    const link = hovers.flatMap(hover => hover.contents)
+      .find((part): part is vscode.MarkdownString => typeof part !== "string" && "value" in part && part.value.includes("command:dext.addProblemToChat?"));
+    assert.deepEqual(link?.isTrusted, { enabledCommands: ["dext.addProblemToChat"] });
+    const encoded = /command:dext.addProblemToChat\?([^\s]+)/.exec(link.value)?.[1];
+    assert.ok(encoded, "A diagnostic hover offers Add to Dext without a selection.");
+    const [problemTarget] = JSON.parse(decodeURIComponent(encoded)) as ProblemTarget[];
+    assert.deepEqual(await problemReferences(problemTarget!), ["@package.json#L2,3-L2,7 error fixture 7008 Fixture error"]);
+  } finally {
+    diagnostics.dispose();
+  }
   editor.selection = new vscode.Selection(0, 0, 0, 1);
   try {
     await vscode.commands.executeCommand("copyFilePath", file);

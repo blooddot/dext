@@ -40,6 +40,14 @@ export interface SelectionTarget {
   range: Range;
 }
 
+/** Opening a hover link can move focus and decode the URI a second time,
+ * including the %3A after a Windows drive letter. Prefer an exact match. */
+export function hoverDocument(uri: string): vscode.TextDocument | undefined {
+  const documents = vscode.workspace.textDocuments;
+  return documents.find(document => document.uri.toString() === uri)
+    ?? documents.find(document => decodeURIComponent(document.uri.toString()) === uri);
+}
+
 function rangeValue(range: vscode.Range): Range {
   return {
     start: { line: range.start.line, character: range.start.character },

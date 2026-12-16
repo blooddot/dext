@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   enabled: true,
   workspace: true,
   focused: true,
+  diagnostics: [] as VSCode.Diagnostic[],
   editor: undefined as VSCode.TextEditor | undefined,
   selectionChanged: undefined as ((event: Partial<VSCode.TextEditorSelectionChangeEvent>) => void) | undefined,
   configurationChanged: undefined as ((event: Partial<VSCode.ConfigurationChangeEvent>) => void) | undefined,
@@ -52,6 +53,8 @@ vi.mock("vscode", () => {
   const disposable = () => ({ dispose: state.disposed });
   return {
     Position, Range, Selection,
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+    FileType: { File: 1, Directory: 2 },
     TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
     Hover: class {
       readonly contents: VSCode.MarkdownString[];
@@ -61,6 +64,7 @@ vi.mock("vscode", () => {
     Uri: { parse: (value: string) => ({ toString: () => value }) },
     commands: { executeCommand: state.execute },
     languages: {
+      getDiagnostics: () => state.diagnostics,
       registerHoverProvider: (...args: unknown[]) => { state.registered(...args); return disposable(); },
       registerCodeLensProvider: state.codeLensRegistered
     },
@@ -72,6 +76,9 @@ vi.mock("vscode", () => {
       onDidChangeWindowState: (listener: typeof state.windowChanged) => { state.windowChanged = listener; return disposable(); }
     },
     workspace: {
+      get textDocuments() { return [state.document]; },
+      fs: { stat: async () => ({ type: 1 }) },
+      asRelativePath: () => "src/app.ts",
       getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === "selectionActions.enabled" ? state.enabled : fallback }),
       getWorkspaceFolder: () => state.workspace ? {} : undefined,
       openTextDocument: () => Promise.resolve(state.document),
@@ -83,7 +90,7 @@ vi.mock("vscode", () => {
 });
 
 import * as vscode from "vscode";
-import { DextSelectionActions } from "../src/platform/vscode/selectionActions.js";
+import { DextSelectionActions, problemReferences, type ProblemTarget } from "../src/platform/vscode/selectionActions.js";
 import { pastedSelection, selectionAttachment, type SelectionTarget } from "../src/platform/vscode/attachments.js";
 
 function document(languageId = "typescript", version = 3): VSCode.TextDocument {
@@ -109,6 +116,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.execute.mockResolvedValue(undefined);
   state.enabled = state.workspace = state.focused = true;
+  state.diagnostics = [];
   state.document = document();
   state.editor = {
     document: state.document,
@@ -119,6 +127,48 @@ beforeEach(() => {
 });
 
 afterEach(() => { provider.dispose(); vi.useRealTimers(); });
+
+describe("problem Add to Dext overlay", () => {
+  const position = new vscode.Position(1, 4);
+  const range = new vscode.Range(1, 3, 1, 5);
+
+  beforeEach(() => {
+    state.editor!.selection = new vscode.Selection(0, 0, 0, 0);
+    state.diagnostics = [
+      { range, severity: vscode.DiagnosticSeverity.Error, source: "ts", code: 7008, message: "Implicit any" },
+      { range, severity: vscode.DiagnosticSeverity.Warning, source: "lint", code: { value: "unused", target: state.document!.uri }, message: "Unused" },
+      { range, severity: vscode.DiagnosticSeverity.Information, message: "Suggestion" },
+      { range: new vscode.Range(3, 0, 3, 2), severity: vscode.DiagnosticSeverity.Error, message: "Elsewhere" }
+    ];
+  });
+
+  it("adds only errors and warnings under the pointer with a navigable file range", async () => {
+    const action = provider.provideHover(state.document!, position);
+    const content = action!.contents[0] as VSCode.MarkdownString;
+    expect(content.isTrusted).toEqual({ enabledCommands: ["dext.addProblemToChat"] });
+    const args = /command:dext.addProblemToChat\?([^\s]+)/.exec(content.value)![1]!;
+    const problem = (JSON.parse(decodeURIComponent(args)) as ProblemTarget[])[0]!;
+    state.editor = undefined;
+    expect(await problemReferences(problem)).toEqual([
+      "@src/app.ts#L2,4-L2,6 error ts 7008 Implicit any",
+      "@src/app.ts#L2,4-L2,6 warning lint unused Unused"
+    ]);
+    expect(provider.provideHover(state.document!, new vscode.Position(1, 6))).toBeUndefined();
+  });
+
+  it("resolves a Windows file URI decoded by the hover command", async () => {
+    Object.assign(state.document!, { uri: { toString: () => "file:///c%3A/repo/a%20b.ts" } });
+    const target = { uri: "file:///c:/repo/a b.ts", version: 3, line: 1, character: 4 };
+    expect(await problemReferences(target)).toHaveLength(2);
+  });
+
+  it.each(["fixed", "edited"])("rejects a link after the problem was %s", async change => {
+    const problem = { uri: state.document!.uri.toString(), version: 3, line: 1, character: 4 };
+    if (change === "fixed") state.diagnostics = [];
+    else state.document = document("typescript", 4);
+    await expect(problemReferences(problem)).rejects.toThrow("This problem has changed");
+  });
+});
 
 describe("selection Add to Dext overlay", () => {
   it("answers hover queries in an inactive window without automatically opening a popup", async () => {

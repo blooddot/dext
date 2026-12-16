@@ -34,7 +34,7 @@ import { appearanceColorStyle } from "./platform/vscode/appearanceColors.js";
 import { parseDextAppearanceRequest } from "./platform/webviewProtocol.js";
 import { DELETE_CONFIRMATION_DETAIL, TURN_DELETE_CONFIRMATION, TURN_RETRY_CONFIRMATION } from "./features/conversations/presentation/turnPresentation.js";
 import { fileAttachment, type SelectionTarget } from "./platform/vscode/attachments.js";
-import { DextSelectionActions } from "./platform/vscode/selectionActions.js";
+import { DextSelectionActions, problemReferences, type ProblemTarget } from "./platform/vscode/selectionActions.js";
 let activeApplication: DextApplication | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -882,6 +882,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.addSelectionToChat(target);
         await focusSidebar();
         sidebar.showChat();
+      })
+    ),
+    vscode.commands.registerCommand("dext.addProblemToChat", (target: ProblemTarget) =>
+      reportCommandError(async () => {
+        sidebar.insertReferences(await problemReferences(target));
+        await focusSidebar();
       })
     ),
     vscode.commands.registerCommand("dext.addTerminalSelectionToChat", () =>

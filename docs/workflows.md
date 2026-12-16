@@ -271,6 +271,8 @@ Selecting code in any editor, inside or outside the workspace, shows **Add to De
 
 Press Ctrl+C (Cmd+C on macOS) on files in Explorer/Open Editors, an editor tab, or inside a file with no text selected, then Ctrl+V in Dext Input to insert references to the original paths. Multiple files and image files are supported without creating attachments. A visible editor hover keeps VS Code's normal content-copy shortcut. Ctrl+Shift+V pastes plain text rather than a reference. VS Code keeps its own copy wherever it has one: an Explorer copy still pastes the files themselves — into this window's Explorer or another one — and a file editor with nothing selected still copies the line. Only Open Editors and the editor tab area, which have no copy shortcut of their own, receive the path text — a tab that renders a webview panel keeps its own copy of the selection. Set `dext.copyFilePathOnCopy` to `false` to stop staging file paths on copy.
 
+Hover over an editor error or warning and click **Add to Dext** to insert its file range, severity, source, code and message into the draft. If multiple errors or warnings overlap at the pointer, Dext adds them together.
+
 Select terminal output and click **Add to Dext** in the terminal toolbar or context menu to attach the selected text as a log. Ctrl+Shift+C (Cmd+C on macOS) copies the output for pasting into Dext later. Ctrl+C still interrupts the running command.
 
 The token stays readable text in the submitted input, and Dext never inlines file contents into the prompt: the Agent reads the referenced file itself. `ask`, `agent`, `plan` and `template` all accept these tokens in `input`.
