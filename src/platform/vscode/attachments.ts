@@ -16,6 +16,24 @@ export interface AttachmentSnapshot {
   text: string;
 }
 
+/** Copy Selection can silently do nothing if the terminal selection disappeared.
+ * Keep old clipboard text out of the new attachment and restore it for Add. */
+export async function terminalSelection(action: "add" | "copy"): Promise<string> {
+  if (!vscode.window.activeTerminal) throw new Error("Select terminal output first.");
+  const clipboard = vscode.env.clipboard;
+  const previous = await clipboard.readText();
+  if (previous) await clipboard.writeText("");
+  let text = "";
+  try {
+    await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
+    text = await clipboard.readText();
+    if (!text) throw new Error("Select terminal output first.");
+    return text;
+  } finally {
+    if ((action === "add" || !text) && await clipboard.readText() === text) await clipboard.writeText(previous);
+  }
+}
+
 export interface SelectionTarget {
   uri: string;
   version: number;

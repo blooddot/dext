@@ -261,7 +261,7 @@ const result = await agent({ input: "实现所需的修改" });
 
 在资源管理器、“打开的编辑器”列表、文件标签或没有文字选区的文件正文中按 Ctrl+C（macOS 为 Cmd+C），再到 Dext Input 按 Ctrl+V，即可插入原文件路径的引用。支持多文件和图片文件，不会生成附件。编辑器悬浮提示显示时，Ctrl+C 保留 VS Code 原本的内容复制行为。Ctrl+Shift+V 粘贴纯文本而不是引用。凡是 VS Code 自己有复制行为的地方都保持原样：资源管理器里复制后仍可把文件本身粘贴到资源管理器——同一窗口或另一个窗口都行，文件正文没有选区时仍复制整行；只有“打开的编辑器”和编辑区标签这类本身没有复制快捷键的位置才只写入路径文本，渲染 webview 面板的标签里 Ctrl+C 仍复制选中的文字。将 `dext.copyFilePathOnCopy` 设为 `false`，可停止复制时暂存文件路径。
 
-选中终端输出后按 Ctrl+Shift+C（macOS 为 Cmd+C）会复制并把这段输出附加到 Dext Input；Ctrl+C 仍交给 shell，因此仍能中断正在运行的命令。
+选中终端输出，点击终端标题栏或右键菜单中的 **Add to Dext**，即可把选中的文字作为日志附件加入草稿。也可以按 Ctrl+Shift+C（macOS 为 Cmd+C）复制，再到 Dext 输入框粘贴。Ctrl+C 仍可中断正在运行的命令。
 
 标记在提交的输入中保持可读文本，Dext 不会把文件内容展开进提示词，由 Agent 自行读取引用的文件。`ask`、`agent`、`plan`、`template` 的 `input` 都接受这些标记。
 

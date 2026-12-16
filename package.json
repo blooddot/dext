@@ -241,6 +241,11 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "dext.addTerminalSelectionToChat",
+        "title": "Add to Dext",
+        "icon": "$(comment-discussion)"
+      },
+      {
         "command": "dext.copySelectionWithContext",
         "title": "Dext: Copy Selection with Context",
         "icon": "$(copy)"
@@ -512,6 +517,10 @@
           "when": "false"
         },
         {
+          "command": "dext.addTerminalSelectionToChat",
+          "when": "false"
+        },
+        {
           "command": "dext.copySelectionWithContext",
           "when": "false"
         },
@@ -586,7 +595,19 @@
           "group": "dext@2"
         }
       ],
+      "terminal/context": [
+        {
+          "command": "dext.addTerminalSelectionToChat",
+          "when": "terminalTextSelected",
+          "group": "3_edit@1.5"
+        }
+      ],
       "view/title": [
+        {
+          "command": "dext.addTerminalSelectionToChat",
+          "when": "view == terminal && terminalTextSelected",
+          "group": "navigation@1"
+        },
         {
           "command": "dext.workspaceTrustedStatus",
           "when": "view == dext.sidebar && dext.workspaceTrusted",

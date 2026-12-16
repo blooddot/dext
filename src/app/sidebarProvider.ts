@@ -33,6 +33,7 @@ directoryAttachment,
 fileAttachment,
 pastedSelection,
 selectionAttachment,
+terminalSelection,
 type SelectionTarget
 } from "../platform/vscode/attachments.js";
 import { clipboardFileReferences, copyFilePathKeepingFiles, copyFilePathKeepingLine } from "../platform/vscode/clipboardFiles.js";
@@ -705,12 +706,14 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.attachments.stageFileCopy(path, clipboardText, this.application.storage.attachmentByteLimit());
   }
 
-  /** Terminal text has no VS Code document URI. Save a bounded snapshot as a
-   * Dext-owned log and stage its @attachment token for the next ordinary paste. */
+  async addTerminalSelectionToChat(): Promise<void> {
+    const text = await terminalSelection("add");
+    const attachment = await this.storeTextAttachment("terminal", text);
+    this.postWhenReady({ type: "insertFileReferences", expressions: [`@${attachment.relativePath}`] });
+  }
+
   async copyTerminalSelectionWithContext(): Promise<void> {
-    await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
-    const text = await vscode.env.clipboard.readText();
-    if (!text) throw new Error("Select terminal output before copying it with context.");
+    const text = await terminalSelection("copy");
     const attachment = await this.storeTextAttachment("terminal", text);
     this.attachments.stageClipboard(text, {
       payload: attachment.relativePath,

@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   document: undefined as VSCode.TextDocument | undefined,
   workspace: true,
   clipboard: "",
+  terminalSelection: "",
   commands: [] as string[],
   warnings: [] as string[],
   selection: { isEmpty: false, start: { line: 1, character: 0 }, end: { line: 4, character: 0 } },
@@ -14,6 +15,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("vscode", () => ({
   window: {
+    activeTerminal: {},
     get activeTextEditor() { return state.editor; },
     showWarningMessage: (message: string) => { state.warnings.push(message); }
   },
@@ -26,7 +28,12 @@ vi.mock("vscode", () => ({
       this.end = { line: endLine, character: endCharacter };
     }
   },
-  commands: { executeCommand: async (command: string) => { state.commands.push(command); } },
+  commands: { executeCommand: async (command: string) => {
+    state.commands.push(command);
+    if (command === "workbench.action.terminal.copySelection" && state.terminalSelection) {
+      state.clipboard = state.terminalSelection;
+    }
+  } },
   workspace: {
     getWorkspaceFolder: () => state.workspace ? {} : undefined,
     asRelativePath: (uri: VSCode.Uri) => uri.toString().replace("file:///repo/", ""),
@@ -55,6 +62,7 @@ let attachments: AttachmentStore;
 beforeEach(() => {
   state.workspace = true;
   state.clipboard = selectedText;
+  state.terminalSelection = "";
   state.commands = [];
   state.warnings = [];
   state.selections = [state.selection];
@@ -162,6 +170,41 @@ describe("workspace text selection clipboard references", () => {
     // The primary selection alone is not what a multi-cursor copy means, so
     // nothing is staged for the next paste.
     expect(attachments.clipboardReference(selectedText)).toBeUndefined();
+  });
+});
+
+describe("terminal selections", () => {
+  const relativePath = ".dext-global/attachments/terminal-0123456789abcdef01234567.log";
+  const save = vi.fn();
+  const insert = vi.fn();
+
+  beforeEach(() => {
+    save.mockReset().mockResolvedValue({ relativePath });
+    insert.mockClear();
+    Object.assign(sidebar, { storeTextAttachment: save, postWhenReady: insert });
+  });
+
+  it("inserts the selected output directly as a log and restores the previous clipboard text", async () => {
+    state.terminalSelection = "one\r\n  two";
+    await sidebar.addTerminalSelectionToChat();
+    expect(save).toHaveBeenCalledExactlyOnceWith("terminal", state.terminalSelection);
+    expect(insert).toHaveBeenCalledExactlyOnceWith({ type: "insertFileReferences", expressions: ["@" + relativePath] });
+    expect(state.clipboard).toBe(selectedText);
+  });
+
+  it("rejects a vanished selection without attaching old clipboard text", async () => {
+    await expect(sidebar.addTerminalSelectionToChat()).rejects.toThrow("Select terminal output first");
+    expect(save).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+    expect(state.clipboard).toBe(selectedText);
+  });
+
+  it("keeps the copy shortcut available for a later paste without inserting twice", async () => {
+    state.terminalSelection = "some output";
+    await sidebar.copyTerminalSelectionWithContext();
+    expect(state.clipboard).toBe(state.terminalSelection);
+    expect(attachments.clipboardReference(state.clipboard)?.payload).toBe(relativePath);
+    expect(insert).not.toHaveBeenCalled();
   });
 });
 

@@ -97,6 +97,15 @@ describe("Dext package manifest", () => {
       .toEqual(["dext.copyTerminalSelectionWithContext"]);
   });
 
+  it("offers Add to Dext in the terminal toolbar and context menu only with selected text", async () => {
+    const { commands, menus } = (await manifest()).contributes!;
+    const command = "dext.addTerminalSelectionToChat";
+    expect(commands).toContainEqual(expect.objectContaining({ command, title: "Add to Dext" }));
+    expect(menus?.["terminal/context"]).toContainEqual({ command, when: "terminalTextSelected", group: "3_edit@1.5" });
+    expect(menus?.["view/title"]).toContainEqual({ command, when: "view == terminal && terminalTextSelected", group: "navigation@1" });
+    expect(menus?.commandPalette).toContainEqual({ command, when: "false" });
+  });
+
   it("binds the everyday conversation commands and scopes stop to a running turn", async () => {
     const keybindings = (await manifest()).contributes?.keybindings ?? [];
     expect(keybindings).toContainEqual({ command: "dext.focus", key: "ctrl+alt+d", mac: "cmd+alt+d" });

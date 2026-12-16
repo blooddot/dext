@@ -884,6 +884,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         sidebar.showChat();
       })
     ),
+    vscode.commands.registerCommand("dext.addTerminalSelectionToChat", () =>
+      reportCommandError(async () => {
+        await sidebar.addTerminalSelectionToChat();
+        await focusSidebar();
+        sidebar.showChat();
+      })
+    ),
     vscode.commands.registerCommand("dext.copySelectionWithContext", () =>
       reportCommandError(() => sidebar.copySelectionWithContext())
     ),

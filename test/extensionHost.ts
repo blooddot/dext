@@ -4,7 +4,7 @@ import { DextApplication } from "../src/app/application.js";
 import { openDextFileReference, openWorkspaceFileReference } from "../src/platform/vscode/contextHost.js";
 import type { DextStorage } from "../src/platform/vscode/dextStorage.js";
 import { clipboardFileReferences } from "../src/platform/vscode/clipboardFiles.js";
-import { attachmentFileReference, clipboardFileReference, fileAttachment, pastedSelection, rememberSelection, selectionAttachment, type SelectionTarget } from "../src/platform/vscode/attachments.js";
+import { attachmentFileReference, clipboardFileReference, fileAttachment, pastedSelection, rememberSelection, selectionAttachment, terminalSelection, type SelectionTarget } from "../src/platform/vscode/attachments.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -66,6 +66,7 @@ async function runHostChecks(): Promise<void> {
   assert.ok(commands.includes("dext.triggerSuggest"), "Suggest command is registered.");
   assert.ok(commands.includes("dext.triggerParameterHints"), "Parameter hints command is registered.");
   assert.ok(commands.includes("dext.addSelectionToChat"), "Selection attachment command is registered.");
+  assert.ok(commands.includes("dext.addTerminalSelectionToChat"), "Terminal selection action is registered.");
   assert.ok(commands.includes("dext.copySelectionWithContext"), "Context copy command is registered.");
   assert.ok(commands.includes("dext.copyFilePathWithFiles"), "Explorer file copy command is registered.");
   assert.ok(commands.includes("dext.copyFilePathWithLine"), "Editor file copy command is registered.");
@@ -215,6 +216,7 @@ async function runHostChecks(): Promise<void> {
       await vscode.window.showTextDocument(document);
     }
     await userDataPlanTest();
+    if (clipboardBaseline) await terminalSelectionTest();
   } finally {
     await vscode.env.clipboard.writeText(originalClipboard);
   }
@@ -748,6 +750,30 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
     panel.dispose();
     assert.ok(directory.startsWith(join(tmpdir(), "dext-monaco-host-")));
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function terminalSelectionTest(): Promise<void> {
+  const output = new vscode.EventEmitter<string>();
+  const text = "Dext terminal selection";
+  const terminal = vscode.window.createTerminal({
+    name: "Dext selection test",
+    pty: { onDidWrite: output.event, open: () => output.fire(text), close: () => {} }
+  });
+  try {
+    terminal.show();
+    await eventually(async () => {
+      if (vscode.window.activeTerminal !== terminal) return false;
+      await vscode.commands.executeCommand("workbench.action.terminal.selectAll");
+      await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
+      return (await vscode.env.clipboard.readText()).trim() === text;
+    }, "selected output in the test terminal");
+    await vscode.env.clipboard.writeText("previous clipboard");
+    assert.equal((await terminalSelection("add")).trim(), text);
+    assert.equal(await vscode.env.clipboard.readText(), "previous clipboard");
+  } finally {
+    terminal.dispose();
+    output.dispose();
   }
 }
 
