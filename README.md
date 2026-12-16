@@ -26,7 +26,7 @@ Plan execution checks reported task progress after every response and continues 
 
 User cancellation displays `Stopped`; explicit external blockers covering every remaining task display `Blocked`. Three consecutive rounds without new completed tasks or new tool activity, or the 64-round execution ceiling, stop with `Incomplete` and preserve the plan. A normal Agent return no longer implies completion. Final verification relies on the Agent inspecting the implementation and checks; task reports alone cannot independently prove correctness.
 
-Add files and selections as context, revisit conversations in History, and record a conversation as a starting workflow. Code mode runs TypeScript in a Node kernel and provides API completion, parameter hints, diagnostics, and typed result fields.
+Add files and selections as context and revisit conversations in History. Code mode runs TypeScript in a Node kernel and provides API completion, parameter hints, diagnostics, and typed result fields.
 
 Drag files from the VS Code Explorer, hold **Shift**, and release over the highlighted Dext input to insert file references at the drop position. You can drag multiple selected files together.
 
@@ -103,7 +103,7 @@ const answer = await analyze("Explain task filtering and its tests");
 console.log(answer.text);
 ```
 
-Project APIs require a trusted workspace. You can also right-click a History entry and choose **Record Conversation as Dext Workflow** to generate a starting point for editing. See the [workflow and API reference](docs/workflows.md) for composition, Skills, rules, and UI confirmations.
+Project APIs require a trusted workspace. See the [workflow and API reference](docs/workflows.md) for composition, Skills, rules, and UI confirmations.
 
 Dext generates the `dext` type declaration into your project — `.dext/api/dext.d.ts`, plus a small `.dext/tsconfig.json` that maps `dext` at it and `.dext/package.json` that marks the directory as ESM and declares the `@types/node` its API files compile against — and keeps all three current on every API reload. Every path in them is relative, so commit them: `.dext/api/*.ts` and the composer report diagnostics in the **Problems** panel as you type, and a teammate or CI can type-check without Dext installed. See [Generated types](docs/workflows.md#generated-types).
 

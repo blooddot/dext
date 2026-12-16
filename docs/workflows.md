@@ -6,7 +6,7 @@ English | [简体中文](workflows.zh-CN.md)
 
 Compose calls in Code mode and save repeated workflows as project APIs. This reference covers the TypeScript module a Code turn runs, built-in APIs, code references, custom APIs, Skills, and conversation history.
 
-[Workflow language](#workflow-language) · [Built-in API](#built-in-api) · [Templates](#templates) · [File and selection references](#file-and-selection-references) · [Custom APIs and Skills](#custom-apis-and-skills) · [Conversation history and workflow recording](#conversation-history-and-workflow-recording) · [Imports, Skills, and rules](#imports-skills-and-rules) · [Custom result types](#custom-result-types) · [Execution and previews](#execution-and-previews)
+[Workflow language](#workflow-language) · [Built-in API](#built-in-api) · [Templates](#templates) · [File and selection references](#file-and-selection-references) · [Custom APIs and Skills](#custom-apis-and-skills) · [Conversation history](#conversation-history) · [Imports, Skills, and rules](#imports-skills-and-rules) · [Custom result types](#custom-result-types) · [Execution and previews](#execution-and-previews)
 
 ## Workflow language
 
@@ -367,9 +367,8 @@ The build also writes `dist/dext.d.ts` — the same declaration without any proj
 
 VS Code's own TypeScript service then gives completion, hover, F12 and diagnostics in `.dext/api/*.ts`, and Monaco is handed the same declaration in memory for the composer. There is no separate API checker: **Dext: Reload APIs** refreshes the declaration and reloads the registry.
 
-## Conversation history and workflow recording
 
-A conversation can be turned into a starting point instead of being written from scratch: right-click a Dext History entry and choose **Record Conversation as Dext Workflow**. Each successful turn becomes a step, a prompt repeated across turns becomes an entry-function parameter, a confirmation the conversation went through becomes a `ui.confirm` call, and a Code-mode turn is left as a comment. The file is written under `.dext/api` and opened for editing; it is a TypeScript skeleton to revise, not a finished API.
+## Conversation history
 
 Dext History is scoped to the current VS Code workspace. Conversations,
 favorites, names, and open conversation tabs are restored after restarting VS

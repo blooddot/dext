@@ -7,7 +7,6 @@ import { createApiReferenceSource } from "./features/workflow/host/apiReference.
 import { describeApiSource } from "./features/workflow/host/apiSource.js";
 import { describeApiFlow } from "./features/workflow/host/apiFlow.js";
 import { redactedMcpUrl } from "./features/mcp/host/mcpRegistry.js";
-import { recordWorkflow } from "./features/workflow/domain/workflowRecorder.js";
 import { skillEntryId, type ResourceEditorDataSource } from "./features/resources/contracts/resourceDocuments.js";
 import type { ResourcePage, ResourceScope } from "./features/resources/contracts/resourceSession.js";
 import { ResourceBrowserProvider } from "./features/resources/host/resourceBrowserProvider.js";
@@ -473,32 +472,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await sidebar.renameConversation(sessionId, name);
     historyPanel.refresh();
   };
-  /** Writes the recorded skeleton into `.dext/api` and opens it, because the file
-   * is meant to be edited before it is trusted. A name already in use gets a
-   * numbered suffix rather than overwriting an API someone else wrote. */
-  const recordConversation = async (session: DextHistorySession): Promise<void> => {
-    const target = vscode.workspace.workspaceFolders?.[0];
-    if (!target || !application.isTrustedLocalWorkspace()) {
-      throw new Error("Recording a conversation as a workflow requires a trusted local workspace.");
-    }
-    const recorded = recordWorkflow(session.turns);
-    const directory = vscode.Uri.joinPath(target.uri, ".dext", "api");
-    await vscode.workspace.fs.createDirectory(directory);
-    let file = vscode.Uri.joinPath(directory, recorded.fileName);
-    for (let suffix = 2; suffix < 100; suffix += 1) {
-      try {
-        await vscode.workspace.fs.stat(file);
-      } catch {
-        break;
-      }
-      file = vscode.Uri.joinPath(directory, `${recorded.apiId}_${suffix}.ts`);
-    }
-    await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(recorded.source));
-    await application.reload();
-    await sidebar.refresh();
-    const document = await vscode.workspace.openTextDocument(file);
-    await vscode.window.showTextDocument(document, { preview: false });
-  };
   // A conversation tab may still be unsaved, so it is addressed by id rather
   // than looked up in history.
   const tabSessionId = (context?: ConversationContext): string => {
@@ -771,9 +744,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await focusSidebar();
         sidebar.showChat();
       })
-    ),
-    vscode.commands.registerCommand("dext.history.recordWorkflow", (context?: ConversationContext) =>
-      reportCommandError(async () => recordConversation(await historySession(context)))
     ),
     vscode.commands.registerCommand("dext.history.copyConversation", (context?: ConversationContext) =>
       reportCommandError(async () => {

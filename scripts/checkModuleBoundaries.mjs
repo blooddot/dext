@@ -155,8 +155,7 @@ export const removedModulePaths = [
   "src/core/syntaxParser.ts",
   "src/core/templateRender.ts",
   "src/core/types.ts",
-  "src/core/uiForm.ts",
-  "src/core/workflowRecorder.ts"
+  "src/core/uiForm.ts"
 ];
 
 const forbiddenRootDirectories = ["src/core/", "src/modules/", "src/utils/", "src/common/", "src/base/"];

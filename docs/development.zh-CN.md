@@ -75,7 +75,6 @@ MCP 初始化从 `package.json` 读取客户端名称和版本。协议版本分
 - `src/features/workflow/host/runtime.ts`：确定性执行器白名单。
 - `src/features/workflow/domain/dextApiTypes.ts`：由注册表推导的 `dext` 声明与 `.dext/tsconfig.json` 工程。
 - `src/features/agents/host/agentRunner.ts`：Codex / Claude CLI 的结构化执行适配。
-- `src/features/workflow/domain/workflowRecorder.ts`：从对话生成 TypeScript API 骨架。
 - `src/shared/` 是跨 feature 的公共内核（`contracts/`、`protocol/`、`lib/`）；`src/platform/` 是按环境分区的适配层（`vscode/`、`node/`、`browser/`、`editor-tabs/`、`webviewProtocol.ts`）。`src/core/` 已不存在。
 - `src/webview/codeEditor.ts`：Code 编辑器（Monaco、引用投影与文件拖放）。
 

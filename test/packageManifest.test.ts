@@ -235,19 +235,6 @@ describe("Dext package manifest", () => {
     expect(titles.get("dext.history.renameConversation")).toBe("Rename Conversation");
   });
 
-  it("offers recording a conversation as a workflow only where a file can be written", async () => {
-    const value = await manifest();
-    const entry = (value.contributes?.menus?.["webview/context"] ?? [])
-      .find((item) => item.command === "dext.history.recordWorkflow");
-    expect(entry?.when).toContain("webviewSection == 'session'");
-    expect(entry?.when).not.toContain("webviewSection == 'turn'");
-    // Writing into `.dext/api` needs a trusted workspace, so the action is not
-    // offered where it would only be able to fail.
-    expect(entry?.when).toContain("dext.workspaceTrusted");
-    const titles = new Map((value.contributes?.commands ?? []).map((item) => [item.command, item.title]));
-    expect(titles.get("dext.history.recordWorkflow")).toBe("Record Conversation as Dext Workflow");
-  });
-
   it("does not contribute retired inline completion settings or commands", async () => {
     const value = await manifest();
     const properties = value.contributes?.configuration?.properties ?? {};

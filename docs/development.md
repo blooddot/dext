@@ -75,7 +75,6 @@ MCP initialization reads the client name and version from `package.json`. Protoc
 - `src/features/workflow/host/runtime.ts`: deterministic executor allowlist.
 - `src/features/workflow/domain/dextApiTypes.ts`: the generated `dext` declaration and the `.dext/tsconfig.json` project, both derived from the registry.
 - `src/features/agents/host/agentRunner.ts`: structured Codex/Claude CLI adapter boundary.
-- `src/features/workflow/domain/workflowRecorder.ts`: History conversation to a TypeScript API skeleton.
 - `src/shared/` is the cross-feature kernel (`contracts/`, `protocol/`, `lib/`); `src/platform/` holds environment adapters (`vscode/`, `node/`, `browser/`, `editor-tabs/`, `webviewProtocol.ts`). `src/core/` no longer exists.
 - `src/webview/codeEditor.ts`: the Code editor (Monaco, the reference projections, and file drops).
 

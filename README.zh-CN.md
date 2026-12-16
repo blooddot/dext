@@ -26,7 +26,7 @@ Dext 是一款支持 AI 对话与类型化工作流的 Visual Studio Code 插件
 
 用户停止显示 `Stopped`，所有剩余任务都有明确外部阻塞时显示 `Blocked`；连续三轮没有新增完成项或新工具活动，或达到单次 64 轮上限时显示 `Incomplete` 并保留计划。普通回答结束不再等于计划完成。最终自动验证依赖 Agent 检查代码与测试并报告结果，宿主不能仅凭任务勾选独立证明实现正确。
 
-你可以将文件和代码选区加入上下文，在 History 中继续对话，并从对话生成起始工作流。Code 模式在 Node 内核中运行 TypeScript，并提供 API 补全、参数提示、诊断和类型化结果字段。
+你可以将文件和代码选区加入上下文，也可以在 History 中继续对话。Code 模式在 Node 内核中运行 TypeScript，并提供 API 补全、参数提示、诊断和类型化结果字段。
 
 从 VS Code 文件资源管理器拖动文件时，按住 **Shift**，在 Dext 输入框高亮后松开鼠标，即可在落点插入文件引用（ref）。支持多选文件一起拖入。
 
@@ -103,7 +103,7 @@ const answer = await analyze("解释任务筛选逻辑和相关测试");
 console.log(answer.text);
 ```
 
-项目 API 需要受信任的工作区。你也可以右键 History 条目，选择 **Record Conversation as Dext Workflow**，生成起始文件后继续编辑。组合调用、Skills、规则和交互确认见[工作流与 API 参考](docs/workflows.zh-CN.md)。
+项目 API 需要受信任的工作区。组合调用、Skills、规则和交互确认见[工作流与 API 参考](docs/workflows.zh-CN.md)。
 
 Dext 会把 `dext` 类型声明生成到你的项目里——`.dext/api/dext.d.ts`，加上把 `dext` 映射到它的 `.dext/tsconfig.json` 和把该目录标记为 ESM、并声明其 API 文件编译所需的 `@types/node` 的 `.dext/package.json`——并在每次重新加载 API 时保持三者最新。这些文件里的路径全是相对路径，可以放心提交：`.dext/api/*.ts` 和输入区会在编辑时把诊断写入 **Problems** 面板，队友和 CI 在没装 Dext 的情况下也能做类型检查。详见[生成的类型](docs/workflows.zh-CN.md#生成的类型)。
 

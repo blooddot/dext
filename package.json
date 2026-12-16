@@ -117,10 +117,6 @@
         "title": "Delete This Turn from Dext"
       },
       {
-        "command": "dext.history.recordWorkflow",
-        "title": "Record Conversation as Dext Workflow"
-      },
-      {
         "command": "dext.history.copyConversation",
         "title": "Copy Conversation as Markdown"
       },
@@ -424,10 +420,6 @@
           "when": "false"
         },
         {
-          "command": "dext.history.recordWorkflow",
-          "when": "false"
-        },
-        {
           "command": "dext.history.copyConversation",
           "when": "false"
         },
@@ -706,11 +698,6 @@
           "command": "dext.history.forkConversation",
           "when": "webviewId == 'dext.history' && webviewSection == 'session'",
           "group": "2_conversation@2"
-        },
-        {
-          "command": "dext.history.recordWorkflow",
-          "when": "webviewId == 'dext.history' && webviewSection == 'session' && dext.workspaceTrusted",
-          "group": "2_conversation@7"
         },
         {
           "command": "dext.history.copyConversation",
