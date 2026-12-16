@@ -56,6 +56,10 @@ export async function imageInput(request: AgentConversationRequest, enabled: boo
   const images: ImageInput[] = [];
   const paths: { type: "localImage"; path: string }[] = [];
   const fallback: string[] = [];
+  // A steer can arrive during tool execution. Only the initial prompt is
+  // part of startup, never reset the phase for a follow-up message.
+  const initialImages = imagePaths === request.metadata.imagePaths && imagePaths?.length;
+  if (initialImages) request.metadata.onTurnPhase?.("attachments");
   for (const path of new Set(imagePaths)) {
     const mimeType = IMAGE_TYPES[extname(path).toLowerCase()];
     // An attachment can expire between composition and dispatch.
@@ -66,6 +70,7 @@ export async function imageInput(request: AgentConversationRequest, enabled: boo
     else if (image) images.push(image);
     else fallback.push(path);
   }
+  if (initialImages) request.metadata.onTurnPhase?.("startup");
   const text = fallback.length ? input + "\n\nDext attachment files (read-only):\n- " + fallback.join("\n- ") : input;
   return { text, images, paths };
 }

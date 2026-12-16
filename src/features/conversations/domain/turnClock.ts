@@ -1,0 +1,153 @@
+import type { AgentStreamEvent, AgentToolKind, TurnPhase, TurnTiming, TurnWaitReason } from "../../../shared/contracts/types.js";
+
+interface ToolCall {
+  kind: AgentToolKind;
+  label: string;
+  start: number;
+}
+
+function toolKind(event: AgentStreamEvent): AgentToolKind {
+  if (event.toolKind && event.toolKind !== "step") return event.toolKind;
+  // Some CLIs supply a tool name without a kind. Never infer it from output.
+  const name = event.title?.toLowerCase() ?? "";
+  if (name.startsWith("mcp__")) return "mcp";
+  if (["bash", "powershell", "shell"].includes(name)) return "command";
+  if (["read", "edit", "write", "multiedit", "glob", "grep"].includes(name)) return "file";
+  if (["websearch", "webfetch", "web_search", "web_fetch"].includes(name)) return "web";
+  return "step";
+}
+
+/** One elapsed-time ledger. Charge each interval once, prioritizing a
+ * blocking wait over tools, and tools over agent or local processing. */
+export class TurnClock {
+  private readonly totals: TurnTiming = { agentMs: 0, toolMs: 0, waitingMs: 0, localMs: 0 };
+  private readonly tools = new Map<string, ToolCall>();
+  private readonly completed = new Set<string>();
+  private readonly waiting = new Map<string, TurnWaitReason>();
+  private readonly messages = new Map<string, number>();
+  private phase: TurnPhase = "other";
+  private last: number;
+
+  constructor(private readonly start: number, model?: string) {
+    this.last = start;
+    if (model) this.totals.model = model;
+  }
+
+  private tick(): void {
+    const now = Math.max(this.last, Date.now());
+    const elapsed = now - this.last;
+    if (!elapsed) return;
+    this.last = now;
+    const totals = this.totals;
+    if (this.waiting.size) {
+      // A permission dialog also produces a generic form event.
+      const reasons = [...this.waiting.values()];
+      const reason = reasons.includes("approval") ? "approval" : reasons.includes("input") ? "input"
+        : reasons.includes("form") ? "form" : "retry";
+      totals.waitingMs += elapsed;
+      totals.waits ??= {};
+      totals.waits[reason] = (totals.waits[reason] ?? 0) + elapsed;
+    } else if (this.tools.size) {
+      totals.toolMs += elapsed;
+    } else if (this.phase === "startup" || this.phase === "agent") {
+      totals.agentMs += elapsed;
+      if (this.phase === "startup") totals.startupMs = (totals.startupMs ?? 0) + elapsed;
+    } else {
+      totals.localMs += elapsed;
+      totals.local ??= {};
+      totals.local[this.phase] = (totals.local[this.phase] ?? 0) + elapsed;
+    }
+  }
+
+  enter(phase: TurnPhase): void {
+    this.tick();
+    this.phase = phase;
+  }
+
+  agent(active: boolean): void {
+    this.enter(active ? "agent" : "other");
+    if (active) {
+      this.totals.rounds = (this.totals.rounds ?? 0) + 1;
+      delete this.totals.finalAnswerMs;
+    } else {
+      // A cancelled call still contributed elapsed time, but has no measured end.
+      for (const call of this.tools.values()) this.finishTool(call, false);
+      this.tools.clear();
+      this.completed.clear();
+      this.waiting.clear();
+      this.messages.clear();
+    }
+  }
+
+  input(id: string, waiting: boolean, reason: TurnWaitReason = "input"): void {
+    this.tick();
+    if (waiting) this.waiting.set(id, reason);
+    else this.waiting.delete(id);
+  }
+
+  private finishTool(call: ToolCall, done: boolean): void {
+    const stats = this.totals.tools!;
+    // While this call was active the tool clock advanced on every non-wait
+    // interval. No per-event iteration over concurrent calls is needed.
+    const ms = this.totals.toolMs - call.start;
+    stats.groups[call.kind]!.ms += ms;
+    if (!done || !ms) return;
+    stats.slowest.push({ label: call.label, ms });
+    stats.slowest.sort((a, b) => b.ms - a.ms);
+    stats.slowest.length = Math.min(3, stats.slowest.length);
+  }
+
+  private tool(id: string, event: AgentStreamEvent): void {
+    if (this.completed.has(id)) return;
+    const call = this.tools.get(id);
+    if (event.done) {
+      this.completed.add(id);
+      if (call) {
+        this.finishTool(call, true);
+        this.tools.delete(id);
+      }
+    } else if (!call) {
+      const kind = toolKind(event);
+      const label = event.title?.trim().split(/\r?\n/, 1)[0]?.slice(0, 100) || "Tool";
+      this.tools.set(id, { kind, label, start: this.totals.toolMs });
+      const stats = this.totals.tools ??= { groups: {}, peak: 0, slowest: [] };
+      const group = stats.groups[kind] ??= { calls: 0, ms: 0 };
+      group.calls++;
+      stats.peak = Math.max(stats.peak, this.tools.size);
+    }
+  }
+
+  observe(event: AgentStreamEvent): void {
+    if (event.phase === "input") {
+      const form = event.uiInteraction;
+      if (form) this.input("form:" + form.requestId, form.status === "waiting", "form");
+      return;
+    }
+    if (event.phase !== "message" && event.phase !== "reasoning" && event.phase !== "tool") return;
+    this.tick();
+    const text = event.text.trim().length > 0;
+    if (this.totals.rounds && (text || (event.phase === "tool" && event.id))) {
+      this.totals.firstResponseMs ??= this.last - this.start;
+    }
+    if (event.phase === "tool" && event.id) this.tool(event.id, event);
+    if (event.phase !== "message") return;
+    if (text) this.totals.firstTextMs ??= this.last - this.start;
+    if (!event.id) return;
+    if (event.done) {
+      const first = this.messages.get(event.id);
+      if (event.finalAnswer && first !== undefined) this.totals.finalAnswerMs = this.last - first;
+      this.messages.delete(event.id);
+    } else if (text && !this.messages.has(event.id)) {
+      this.messages.set(event.id, this.last);
+    }
+  }
+
+  snapshot(): TurnTiming {
+    this.tick();
+    const result = structuredClone(this.totals);
+    if (result.tools) {
+      for (const call of this.tools.values()) result.tools.groups[call.kind]!.ms += result.toolMs - call.start;
+    }
+    return result;
+  }
+}

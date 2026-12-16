@@ -136,6 +136,11 @@ export function createConversationServices(dependencies: ConversationSetupDepend
     plans,
     events,
     notifier: {
+      timing: (sessionId, turnId, timing) => {
+        if (sessionId === dependencies.activeSessionId() && !dependencies.disposed()) {
+          void dependencies.post({ type: "turnTiming", sessionId, turnId, timing });
+        }
+      },
       steering: (sessionId, turnId, available) => {
         void dependencies.post({ type: "steering", sessionId, turnId, available });
       },
@@ -183,6 +188,7 @@ export function createConversationServices(dependencies: ConversationSetupDepend
           sessionId,
           value: false,
           turnId,
+          ...(turn?.timing ? { timing: turn.timing } : {}),
           ...(changes.length ? { changes } : {})
         });
       }

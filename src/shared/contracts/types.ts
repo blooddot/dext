@@ -357,6 +357,10 @@ export interface ExecutionMetadata {
   onAgentSessionId?: (provider: string, sessionId: string, baseline?: NativeConversationBaseline) => void;
   signal?: AbortSignal;
   onAgentEvent?: (event: AgentStreamEvent) => void;
+  /** Host-only lifecycle signals. They never enter the rendered transcript. */
+  onTurnPhase?: (phase: TurnPhase) => void;
+  onTurnWait?: (id: string, reason: TurnWaitReason, active: boolean) => void;
+  startCodeTool?: (kind: AgentToolKind, title: string) => () => void;
   /** A run Pi started on its own after the turn settled, so its output is not
    * dropped. Absent means such a run is not recorded. */
   onAgentWake?: (report: AgentWakeReport) => void;
@@ -431,7 +435,7 @@ export interface PlanAcceptanceItem {
   checked: boolean;
 }
 
-export type AgentToolKind = "command" | "file" | "image" | "step";
+export type AgentToolKind = "command" | "file" | "image" | "step" | "mcp" | "web";
 
 /** Token counts reported by a provider for one completed agent turn. Cached
  * input is diagnostic metadata only and is never added to the total twice.
@@ -450,6 +454,32 @@ export interface AgentTokenUsage {
   contextTokens?: number;
   /** Total context window (`usage_update.size`), when the provider reports it. */
   contextWindowTokens?: number;
+}
+
+export type LocalTurnPhase = "context" | "skills" | "attachments" | "changes" | "other";
+export type TurnPhase = LocalTurnPhase | "startup" | "agent";
+export type TurnWaitReason = "input" | "approval" | "retry" | "form";
+
+/** Only the four top-level buckets add up to elapsed time. Tool subtotals
+ * count simultaneous calls individually and exclude blocking waits. */
+export interface TurnTiming {
+  agentMs: number;
+  toolMs: number;
+  waitingMs: number;
+  localMs: number;
+  firstTextMs?: number;
+  firstResponseMs?: number;
+  finalAnswerMs?: number;
+  startupMs?: number;
+  rounds?: number;
+  local?: Partial<Record<LocalTurnPhase, number>>;
+  waits?: Partial<Record<TurnWaitReason, number>>;
+  tools?: {
+    peak: number;
+    groups: Partial<Record<AgentToolKind, { calls: number; ms: number }>>;
+    slowest: { label: string; ms: number }[];
+  };
+  model?: string;
 }
 
 export interface AgentStreamEvent {
@@ -472,6 +502,8 @@ export interface AgentStreamEvent {
   files?: string[];
   replace?: boolean;
   done?: boolean;
+  /** Set only when the provider identifies the final answer. */
+  finalAnswer?: boolean;
   eventType?: string;
   usage?: AgentTokenUsage;
   /** Complete provider-reported snapshot; an empty list clears the panel. */

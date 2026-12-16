@@ -264,6 +264,8 @@ export class AgentTraceView {
       command: "terminal",
       file: "diff",
       image: "file-media",
+      mcp: "plug",
+      web: "globe",
       step: "circle-small-filled"
     };
     const icon = glyphs[kind];

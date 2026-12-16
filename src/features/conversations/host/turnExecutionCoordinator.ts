@@ -1,3 +1,4 @@
+import { TurnClock } from "../domain/turnClock.js";
 import { randomBytes } from "node:crypto";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
@@ -5,10 +6,13 @@ import type {
   AgentInputAnswers,
   AgentInputRequest,
   AgentStreamEvent,
+  AgentToolKind,
   AgentWakeReport,
   InputExecutionResponse,
   McpProcessEvent,
   PlanExecutionOutcome,
+  TurnPhase,
+  TurnWaitReason,
   UiInteraction
 } from "../../../shared/contracts/types.js";
 import { DextRunError, ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
@@ -40,6 +44,8 @@ import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault
 /** A run Pi started on its own after the turn settled, for example because a
  * background subagent finished and woke it with the result. */
 interface Wake {
+  clock: TurnClock;
+  timer: ReturnType<typeof setInterval> | undefined;
   turnId: string; startedAt: number; label: string;
   events: AgentStreamEvent[]; controller: AbortController;
 }
@@ -163,17 +169,19 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
   /** Reports a provider run that started after its turn settled. */
   private agentWake(sessionId: string, report: AgentWakeReport): void {
     if (!this.options.sessions.session(sessionId)) return;
-    const wake = this.wakes.get(sessionId);
+    let wake = this.wakes.get(sessionId);
     if (report.state === "notice") {
       if (!wake) this.startWake(sessionId, wakeLabel(report.text));
       return;
     }
     // A late report after a stopped or dropped wake has nothing left to record.
-    if (!wake) {
-      if (report.state === "event") this.startWake(sessionId, "Background activity");
+    if (!wake && report.state === "event") wake = this.startWake(sessionId, "Background activity");
+    if (!wake) return;
+    if (report.state === "event") {
+      wake.clock.observe(report.event);
+      this.options.events.append(sessionId, wake.events, report.event);
       return;
     }
-    if (report.state === "event") { this.options.events.append(sessionId, wake.events, report.event); return; }
     void this.finishWake(sessionId, wake, report.text, report.error);
   }
 
@@ -183,7 +191,12 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
    * dropped; recording it needs a per-conversation wake queue. */
   private startWake(sessionId: string, label: string): Wake | undefined {
     if (this.activeExecutions.has(sessionId)) return undefined;
-    const wake: Wake = { turnId: randomBytes(12).toString("hex"), startedAt: Date.now(), label, events: [], controller: new AbortController() };
+    const startedAt = Date.now();
+    const clock = new TurnClock(startedAt);
+    clock.agent(true);
+    const turnId = randomBytes(12).toString("hex");
+    const timer = this.watchTiming(sessionId, turnId, clock);
+    const wake: Wake = { turnId, startedAt, clock, timer, label, events: [], controller: new AbortController() };
     this.wakes.set(sessionId, wake);
     const snapshot: ExecutionSnapshot = { sessionId, turnId: wake.turnId, mode: "agent", source: label, startedAt: wake.startedAt };
     this.activeExecutions.set(sessionId, { ...snapshot, controller: wake.controller, events: wake.events });
@@ -196,12 +209,16 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
   private async finishWake(sessionId: string, wake: Wake, text: string, error?: string): Promise<void> {
     if (this.wakes.get(sessionId) !== wake) return; // Already settled.
     this.wakes.delete(sessionId);
+    clearInterval(wake.timer);
     let saved: DextHistoryRecord | undefined;
     try {
       const session = this.options.sessions.session(sessionId);
       if (!session || (!error && !text.trim())) return;
+      wake.clock.agent(false);
+      wake.clock.enter("changes");
       const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events));
       const turnContext: TurnRecordContext = {
+        timing: wake.clock.snapshot(),
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
         ...(changed?.length ? { changedFiles: changed } : {})
       };
@@ -258,12 +275,20 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     for (const execution of this.activeExecutions.values()) execution.controller.abort();
   }
 
-  uiInteraction(sessionId: string, turnId: string, events: AgentStreamEvent[]): UiInteraction {
-    return this.options.interactions.uiInteraction(sessionId, turnId, (event) => this.options.events.append(sessionId, events, event));
+  uiInteraction(sessionId: string, turnId: string, events: AgentStreamEvent[], clock?: TurnClock): UiInteraction {
+    return this.options.interactions.uiInteraction(sessionId, turnId, (event) => {
+      clock?.observe(event);
+      this.options.events.append(sessionId, events, event);
+    });
   }
 
   requestAgentInput(sessionId: string, turnId: string, request: AgentInputRequest, signal: AbortSignal): Promise<AgentInputAnswers | null> {
     return this.options.interactions.requestAgentInput(sessionId, turnId, request, signal);
+  }
+
+  private watchTiming(sessionId: string, turnId: string, clock: TurnClock): ReturnType<typeof setInterval> | undefined {
+    const notify = this.options.notifier.timing;
+    return notify && setInterval(() => notify(sessionId, turnId, clock.snapshot()), 1000);
   }
 
   async execute(session: DextHistorySession, mode: "agent" | "ask" | "plan" | "code", source: string, options: ExecuteTurnOptions = {}): Promise<void> {
@@ -320,6 +345,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     const { planRun, todoProgress, planExecution } = plan;
     const controller = new AbortController();
     const startedAt = Date.now();
+    const clock = new TurnClock(startedAt, selection.model || profile?.defaults?.model);
     this.activeExecutions.set(sessionId, {
       sessionId, turnId, source, startedAt, mode,
       ...(executionPlanPath ? { planPath: executionPlanPath } : {}),
@@ -335,9 +361,14 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     let saved: DextHistoryRecord | undefined;
     let outcome: PlanExecutionOutcome | undefined = planExecution?.planOutcome;
     let providerTurn: DextHistoryRecord["providerTurn"];
+    const timer = this.watchTiming(sessionId, turnId, clock);
     const recordContext = async (): Promise<TurnRecordContext> => {
+      clock.enter("changes");
       const changed = await this.options.changedFiles?.(startedAt, sessionId, turnId, writtenPaths(events));
+      clock.enter("other");
+      clearInterval(timer);
       return {
+        timing: clock.snapshot(),
         ...planExecution,
         ...(providerTurn ? { providerTurn } : {}),
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
@@ -353,7 +384,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         const initial = todoProgress.initial();
         this.options.events.append(sessionId, events, initial);
       }
+      clock.enter("context");
       const priorConversation = conversationContext(session.turns);
+      clock.enter("other");
       // The turn this one follows decides whether the provider session still
       // holds Skill instructions that the current empty scope must withdraw.
       const metadata = {
@@ -381,16 +414,20 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         // this conversation, so a later Plan turn only repeats the protocol.
         ...(mode === "plan" && session.turns.some((turn) => turn.mode === "plan") ? { planRuleDelivered: true } : {}),
         signal: controller.signal,
-        ui: this.uiInteraction(sessionId, turnId, events),
+        ui: this.uiInteraction(sessionId, turnId, events, clock),
         ...(mode === "ask" && !session.resource ? { interactiveAsk: true } : {}),
-        requestAgentInput: (request: AgentInputRequest, signal: AbortSignal) =>
-          this.requestAgentInput(sessionId, turnId, request, signal),
+        requestAgentInput: async (request: AgentInputRequest, signal: AbortSignal) => {
+          if (request.blocking) clock.input(request.id, true);
+          try { return await this.requestAgentInput(sessionId, turnId, request, signal); }
+          finally { if (request.blocking) clock.input(request.id, false); }
+        },
         ...(mode === "plan" && executionPlanPath ? { planPath: executionPlanPath } : {}),
         ...(executePlan ? { executePlan: true } : {}),
         ...(todoProgress ? { planTodo: (report: unknown) => {
           for (const update of todoProgress.report(report)) this.options.events.append(sessionId, events, update);
         } } : {}),
         onAgentEvent: (event: AgentStreamEvent) => {
+          clock.observe(event);
           planRun?.observe(event);
           const scoped = planRun ? { ...event, id: `plan-round-${planRun.rounds}:${event.id ?? "stream"}` } : event;
           const updates = todoProgress ? todoProgress.consume(scoped) : [event];
@@ -441,6 +478,17 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           } } : {}),
           ...(metadata.planTodo ? { planTodo: (report: unknown) => { if (acceptingEvents) metadata.planTodo?.(report); } } : {}),
           onAgentEvent: (event: AgentStreamEvent) => { if (acceptingEvents) metadata.onAgentEvent(event); },
+          onTurnPhase: (phase: TurnPhase) => { if (acceptingEvents && mode !== "code") clock.enter(phase); },
+          onTurnWait: (id: string, reason: TurnWaitReason, active: boolean) => {
+            if (acceptingEvents) clock.input(id, active, reason);
+          },
+          ...(mode === "code" ? { startCodeTool: (toolKind: AgentToolKind, title: string) => {
+            const id = randomBytes(12).toString("hex");
+            if (acceptingEvents) clock.observe({ phase: "tool", id, toolKind, title, text: "" });
+            return () => {
+              if (acceptingEvents) clock.observe({ phase: "tool", id, done: true, text: "" });
+            };
+          } } : {}),
           onMcpEvent: (event: McpProcessEvent) => { if (acceptingEvents) metadata.onMcpEvent(event); },
           onAgentSessionId: (provider: string, id: string, nativeBaseline?: NativeConversationBaseline) => {
             if (acceptingEvents) metadata.onAgentSessionId(provider, id, nativeBaseline);
@@ -454,6 +502,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           ...(forkAt ? { conversationForkAt: forkAt } : {}),
           ...(forkFrom ? { conversationForkFrom: forkFrom } : {}) };
         if (planRun?.verifying) roundSource = planRun.prompt(taskSource, "", channel);
+        clock.agent(mode !== "code");
         try {
           if (session.resource) {
             const generated = await this.options.host.draftResource(session.resource, roundSource, roundMetadata);
@@ -467,6 +516,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
               : await this.options.host.executeConversation(mode, roundSource, roundMetadata, conversationTurn);
           }
         } finally {
+          clock.agent(false);
           acceptingEvents = false;
           if (running.steer) {
             delete running.steer;
@@ -542,6 +592,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       await this.options.sessions.postConversationState();
       await this.options.notifier.failed(sessionId, turnId, error instanceof Error ? error.message : String(error), planExecution?.planOutcome, response);
     } finally {
+      clearInterval(timer);
       this.options.events.flush();
       const active = this.activeExecutions.get(sessionId);
       if (active?.turnId === turnId) this.activeExecutions.delete(sessionId);

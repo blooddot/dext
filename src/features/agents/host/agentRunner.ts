@@ -1129,6 +1129,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   if (controller.signal.aborted) abort();
 
   try {
+    request.metadata.onTurnPhase?.("agent");
     write(userFrame(media));
     if (!request.outputSchema) request.metadata.registerSteer?.(async (text, imagePaths = []) => {
       const input = await imageInput(request, true, false, text, imagePaths);
@@ -1694,7 +1695,9 @@ export class CliAgentRunner implements AgentRunner {
 
   async runConversation(request: AgentConversationRequest): Promise<string> {
     if (request.profile.provider === "claude" && request.skills?.length) {
+      request.metadata.onTurnPhase?.("skills");
       const skills = await prepareNativeSkills("claude", request.skills);
+      request.metadata.onTurnPhase?.("startup");
       try { return await this.runConversationNow(request, skills); }
       finally { await skills.dispose(); }
     }
@@ -1794,6 +1797,7 @@ export class CliAgentRunner implements AgentRunner {
         )
       : claudeConversationArguments(claudeOptions, cliArguments);
     const processEnv = await this.processEnvironment(command, request);
+    request.metadata.onTurnPhase?.("agent");
     const controller = new AbortController();
     const timeout = agentTimeout(controller, this.timeoutMs, this.idleTimeoutMs);
     const cancel = (): void => controller.abort(new ExecutionCancelledError());

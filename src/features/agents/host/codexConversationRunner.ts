@@ -235,6 +235,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     if (controller.signal.aborted) throw controller.signal.reason;
     await connection.start(options.command, codexAppServerArguments(request.cliArguments ?? [], request.mcpServers ?? []), request.cwd, options.env);
     if (request.skills?.length) {
+      request.metadata.onTurnPhase?.("skills");
       skills = await prepareNativeSkills("codex", request.skills);
       await connection.request("skills/extraRoots/set", { extraRoots: skills.files.map((file) => dirname(file.path)) });
       const { data } = await connection.request("skills/list", { cwds: [request.cwd], forceReload: true });
@@ -252,6 +253,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
         if (!name) throw new Error(`Codex did not register Skill '${file.id}' from ${file.path}.`);
         file.name = name;
       }
+      request.metadata.onTurnPhase?.("startup");
     }
     const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
     const config = { cwd: request.cwd, approvalPolicy: manualReview ? "on-request" : "never",
@@ -311,6 +313,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     const messageText = context ? media.text : delivery.input;
     const input = prior ? `${prior}\n\nNew user message:\n${messageText}` : messageText;
     const explicit = skills?.files.filter((file) => file.explicit).map(({ name, path }) => ({ type: "skill", name, path })) ?? [];
+    request.metadata.onTurnPhase?.("agent");
     const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths, ...explicit],
       // An empty map clears the client context. Omitting it keeps the old value.
       ...(context ? { additionalContext: context.value ? { dext_language: { kind: "application", value: context.value } } : {} } : {}),

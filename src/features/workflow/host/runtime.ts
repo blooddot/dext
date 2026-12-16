@@ -932,7 +932,9 @@ export class DextRuntime implements WorkflowRuntime {
     // remaining input is the task that follows it.
     const root = this.workspaceRoot;
     const ids = [...new Set((metadata.skills ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 64);
+    metadata.onTurnPhase?.("skills");
     const skills = await this.resolveSkills(ids, profile.provider, root, metadata, metadata.skillLoading === "on-demand", metadata.commandSkillId);
+    metadata.onTurnPhase?.("context");
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
       throw new Error("Commands require a trusted local workspace.");
@@ -965,6 +967,7 @@ export class DextRuntime implements WorkflowRuntime {
     const selectedServiceTier = metadata.serviceTier ?? (sameSelectedAgent ? this.agentSelection.serviceTier : undefined);
     const selectedPreset = metadata.agentPreset ?? (sameSelectedAgent ? this.agentSelection.agentPreset : undefined);
     const onEvent = metadata.onAgentEvent ? guardPlanDocumentEvents(metadata.onAgentEvent) : undefined;
+    metadata.onTurnPhase?.("startup");
     let response = await this.agentRunner.runConversation({
       ...(outputSchema ? { outputSchema } : {}),
       ...(metadata.planTodo ? { planTodo: metadata.planTodo } : {}),
@@ -992,6 +995,7 @@ export class DextRuntime implements WorkflowRuntime {
       ...(metadata.signal ? { signal: metadata.signal } : {}),
       ...(onEvent ? { onEvent } : {})
     });
+    metadata.onTurnPhase?.("other");
     if (structuredReport) {
       const report: unknown = JSON.parse(response);
       if (!report || typeof report !== "object" || !("text" in report) || typeof report.text !== "string") {

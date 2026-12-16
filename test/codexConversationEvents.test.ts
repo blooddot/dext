@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { CodexTurnUsage, codexConversationEvent, codexInputQuestions } from "../src/features/agents/domain/codexConversationEvents.js";
 describe("Codex App Server event presentation", () => {
+  it.each([["webSearch", "web"], ["mcpToolCall", "mcp"]])("identifies %s calls for tool timing", (type, kind) => {
+    expect(codexConversationEvent("item/started", { item: { id: "tool", type } })).toMatchObject({ toolKind: kind, done: false });
+  });
+  it("marks only explicit final answers for stream timing", () => {
+    const item = { id: "answer", type: "agentMessage", text: "text" };
+    expect(codexConversationEvent("item/completed", { item: { ...item, phase: "final_answer" } })?.finalAnswer).toBe(true);
+    expect(codexConversationEvent("item/completed", { item: { ...item, phase: "commentary" } })?.finalAnswer).toBeUndefined();
+  });
   it("retains native option labels, descriptions and secret fields", () => {
     expect(codexInputQuestions([{ id: "one", header: "Pick", question: "Which?", isSecret: true, options: [{ label: "A", description: "First" }] }]))
       .toEqual([{ id: "one", header: "Pick", question: "Which?", isSecret: true, options: [{ label: "A", description: "First" }] }]);

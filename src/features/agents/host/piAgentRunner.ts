@@ -266,6 +266,9 @@ export class PiAgentRunner implements AgentRunner {
       return;
     }
     if (frame.type === "message_start") delete active.retryError;
+    if (frame.type === "auto_retry_start" || frame.type === "auto_retry_end") {
+      active.request.metadata.onTurnWait?.("pi:retry", "retry", frame.type === "auto_retry_start");
+    }
     if (frame.type === "auto_retry_end" && frame.success === false) active.retryError = piText(frame.finalError, "Pi retries exhausted.");
     this.emit(active, frame);
     if (frame.type === "agent_settled") {
@@ -512,6 +515,7 @@ export class PiAgentRunner implements AgentRunner {
       const input = session.fresh ? bootstrappedConversationInput(request.metadata.conversationContext, message) : message;
       if (sandbox) active.sandbox = sandbox;
       session.fresh = false; timeout.toolFinished("startup");
+      request.metadata.onTurnPhase?.("agent");
       const accepted = piObject(await session.transport.request("prompt", { message: skillInput(session.skills, input), ...(media.images.length ? { images: media.images } : {}) }, 30000, controller.signal));
       if (accepted.disposition === "handled") { active.done = true; throw new Error("Pi handled this input without starting a Dext conversation turn."); }
       if (accepted.disposition !== "started") throw new Error("Pi unexpectedly queued this Dext turn.");

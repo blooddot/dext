@@ -522,6 +522,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       let abortListener: (() => void) | undefined;
       try {
         prompting = true;
+        request.metadata.onTurnPhase?.("agent");
         const result = await Promise.race([
           // The turn watchdog handles total and idle limits. A fixed RPC timer
           // here would still terminate a long turn that is actively streaming.

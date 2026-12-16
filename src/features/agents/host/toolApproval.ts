@@ -1,4 +1,5 @@
 import { UI_LIMITS, uiCallForm } from "../../../shared/contracts/uiForm.js";
+import { randomUUID } from "node:crypto";
 import type { AgentConversationRequest } from "./agentRunner.js";
 
 /** Internal previews also use Ask and can have a UI. */
@@ -37,6 +38,8 @@ export async function approveToolCall(request: AgentConversationRequest, title: 
     : "This call can exceed Ask's read-only access and may change files.";
   const message = warning + "\n\n" + fields.map(approvalDetail).join("\n\n");
   if (!fields.length || message.length > UI_LIMITS.text || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return false;
+  const waitId = "approval:" + randomUUID();
+  request.metadata.onTurnWait?.(waitId, "approval", true);
   try {
     const answer = await ui.form(uiCallForm("confirm", {
       presentation: "inline", label: title, message, confirm_label: "Allow once", cancel_label: "Deny"
@@ -45,5 +48,7 @@ export async function approveToolCall(request: AgentConversationRequest, title: 
   } catch {
     // Cancellation or losing the conversation surface never grants access.
     return false;
+  } finally {
+    request.metadata.onTurnWait?.(waitId, "approval", false);
   }
 }

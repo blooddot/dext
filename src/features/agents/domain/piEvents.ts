@@ -93,7 +93,9 @@ export class PiEvents {
       this.stopReason = typeof message.stopReason === "string" ? message.stopReason : "";
       this.error = ["error", "aborted"].includes(this.stopReason) ? piText(message.errorMessage, `Pi assistant ${this.stopReason}.`) : undefined;
       this.finalText = contentText(message.content, "text");
-      return [this.message("message", this.finalText, true), ...(contentText(message.content, "thinking") ? [this.message("reasoning", contentText(message.content, "thinking"), true)] : []),
+      const answer = this.message("message", this.finalText, true);
+      if (this.stopReason === "stop") answer.finalAnswer = true;
+      return [answer, ...(contentText(message.content, "thinking") ? [this.message("reasoning", contentText(message.content, "thinking"), true)] : []),
         ...(this.usage() ? [{ phase: "status" as const, text: "", usage: this.usage()! }] : [])];
     }
     if (record.type.startsWith("tool_execution_")) {

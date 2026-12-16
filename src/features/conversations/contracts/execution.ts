@@ -11,6 +11,7 @@ import type {
   InputExecutionResponse,
   PlanAcceptanceItem,
   PlanExecutionOutcome,
+  TurnTiming,
   UiInteraction
 } from "../../../shared/contracts/types.js";
 import type { DextHistoryRecord, DextHistorySession } from "./history.js";
@@ -102,6 +103,7 @@ export interface ConversationSessionPort {
 
 /** Everything the coordinator publishes, without owning the IPC channel. */
 export interface TurnNotifier {
+  timing?: (sessionId: string, turnId: string, timing: TurnTiming) => void;
   steering?: (sessionId: string, turnId: string, available: boolean) => void;
   started: (snapshot: ExecutionSnapshot) => Promise<void>;
   executed: (sessionId: string, turnId: string, response: InputExecutionResponse) => Promise<void>;

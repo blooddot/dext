@@ -1,5 +1,5 @@
 import type { ResourceDocument, ResourceSession, ResourceTarget } from "../../resources/contracts/resourceSession.js";
-import type { AgentStreamEvent, AgentTodoItem, ConversationSkillLoading, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, TurnTiming, AgentTodoItem, ConversationSkillLoading, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "../../../shared/contracts/conversationInstructions.js";
 
 /** Persisted conversation shape. This contract is safe to import from the
@@ -66,6 +66,7 @@ export interface DextHistoryRecord {
   resourceSource?: ResourceSourceKind;
   /** Workspace-relative paths this turn wrote, bounded; no diff content. */
   changedFiles?: string[];
+  timing?: TurnTiming;
 }
 
 /** The Plan context fields a turn stores with its record. */
@@ -73,7 +74,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "providerTurn">
+  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">
   & Pick<DextHistorySession, "initialSkillLoading">;
 
 export interface DextHistorySession {

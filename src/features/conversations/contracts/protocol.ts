@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CONVERSATION_SKILL_LOADING_MODES } from "../../../shared/contracts/types.js";
-import type { AgentStreamEvent, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, TurnTiming, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import { UI_LIMITS, uiFormResultSchema } from "../../../shared/contracts/uiForm.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
@@ -181,6 +181,7 @@ export type ConversationWebviewResponse =
   | { type: "execution"; sessionId: string; turnId: string; response: InputExecutionResponse }
   | { type: "executionFailed"; sessionId: string; turnId: string; message: string; planOutcome?: PlanExecutionOutcome; response?: InputExecutionResponse }
   | { type: "agentEvent"; sessionId: string; event: AgentStreamEvent }
+  | { type: "turnTiming"; sessionId: string; turnId: string; timing: TurnTiming }
   | { type: "focusAgentInput"; sessionId: string; turnId: string; requestId: string; kind: "agent" | "ui" }
   | { type: "agentEvents"; sessionId: string; events: AgentStreamEvent[]; switchId?: number }
-  | { type: "executing"; queued?: true; canSteer?: boolean; sessionId: string; value: boolean; turnId: string; source?: string; mode?: "agent" | "ask" | "plan" | "code"; planPath?: string; executePlan?: boolean; startedAt?: number; switchId?: number; hostInitiated?: true; changes?: TurnChange[] };
+  | { type: "executing"; queued?: true; canSteer?: boolean; sessionId: string; value: boolean; turnId: string; source?: string; mode?: "agent" | "ask" | "plan" | "code"; planPath?: string; executePlan?: boolean; startedAt?: number; switchId?: number; hostInitiated?: true; timing?: TurnTiming; changes?: TurnChange[] };

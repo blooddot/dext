@@ -71,7 +71,7 @@ export function codexConversationEvent(method: string, params: Record<string, un
   const common = { id: text(item.id), replace: true, done: method === "item/completed", eventType: method };
   if (item.type === "agentMessage") {
     if (item.delivery === "async" && codexInputQuestions(item.questions, true).length) return undefined;
-    return { ...common, phase: "message", text: text(item.text) };
+    return { ...common, phase: "message", text: text(item.text), ...(item.phase === "final_answer" ? { finalAnswer: true } : {}) };
   }
   if (item.type === "reasoning") return { ...common, phase: "reasoning", text: (Array.isArray(item.summary) && item.summary.length
     ? item.summary : Array.isArray(item.content) ? item.content : []).map(text).join("\n\n") };
@@ -84,7 +84,8 @@ export function codexConversationEvent(method: string, params: Record<string, un
       ...(files.length ? { files } : {}) };
   }
   if (["mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView"].includes(text(item.type))) {
-    return { ...common, phase: "tool", toolKind: item.type === "imageView" ? "image" : "step",
+    return { ...common, phase: "tool", toolKind: item.type === "imageView" ? "image"
+      : item.type === "mcpToolCall" ? "mcp" : item.type === "webSearch" ? "web" : "step",
       title: text(item.tool) || text(item.type), text: text(item.path) || text(item.query) || JSON.stringify(item.result ?? item.arguments ?? item.status ?? "") };
   }
   return undefined;

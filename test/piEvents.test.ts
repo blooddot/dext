@@ -11,7 +11,7 @@ describe("Pi event snapshots", () => {
     const events = new PiEvents("turn"); events.consume({ type: "message_start", message: { role: "assistant" } });
     const first = events.consume({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hello" } })[0]!;
     const final = events.consume({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Hello world" }], stopReason: "stop" } })[0]!;
-    expect(final).toMatchObject({ id: first.id, text: "Hello world", replace: true, done: true });
+    expect(final).toMatchObject({ id: first.id, text: "Hello world", replace: true, done: true, finalAnswer: true });
     expect(events.finalText).toBe("Hello world");
   });
   it("deduplicates message usage, counts cache once, and uses only this turn's stats delta", () => {

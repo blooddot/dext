@@ -851,7 +851,15 @@ export class DextApplication {
     metadata: Readonly<ExecutionMetadata>,
     context: readonly CodeRef[]
   ): Promise<RuntimeResponse> {
-    const response = await this.runtime.execute(invocation, context, metadata);
+    const method = invocation.method;
+    const finish = method.startsWith("mcp.") ? metadata.startCodeTool?.("mcp", method)
+      : method === "terminal" ? metadata.startCodeTool?.("command", method) : undefined;
+    let response: RuntimeResponse;
+    try {
+      response = await this.runtime.execute(invocation, context, metadata);
+    } finally {
+      finish?.();
+    }
     if (invocation.method !== "plan") return response;
     const result = response.result;
     if (result.kind !== "plan" || !result.text.trim()) return response;
@@ -1740,7 +1748,9 @@ export class DextApplication {
     if (resource.type === "skill" && !resource.target) resource.origin = "describe";
     const images: string[] = [];
     const structured = this.runtime.supportsConversationSchema?.(metadata) === true;
+    metadata.onTurnPhase?.("attachments");
     const prompt = resourcePrompt(resource, this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined), structured);
+    metadata.onTurnPhase?.("context");
     const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
     const response = structured
       ? await this.runtime.executeConversation("ask", prompt, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
@@ -2043,7 +2053,9 @@ export class DextApplication {
     context: Readonly<ConversationTurnContext> = { outputLanguage: this.outputLanguage() ?? null }
   ): Promise<InputExecutionResponse> {
     const images: string[] = [];
+    metadata.onTurnPhase?.("attachments");
     let prompt = this.storage.attachmentPrompt(input, this.workspaceTrusted && !metadata.executePlan ? images : undefined);
+    metadata.onTurnPhase?.("context");
     let expectedPlanHash: string | undefined;
     if (mode === "plan" && metadata.planPath && !metadata.executePlan) {
       const target = this.planUri(metadata.planPath);

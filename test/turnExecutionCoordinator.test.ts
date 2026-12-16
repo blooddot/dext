@@ -12,6 +12,28 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it("publishes one live snapshot per second and stops on a failed Code turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = createConversationHarness({
+        executeInput: async (_source, metadata) => {
+          const finish = metadata.startCodeTool!("mcp", "mcp.find");
+          vi.advanceTimersByTime(1250);
+          finish();
+          throw new Error("MCP unavailable");
+        }
+      });
+      await h.seed([conversation("live")]);
+      await h.coordinator.execute(h.controller.session("live")!, "code", "invoke");
+      vi.advanceTimersByTime(2000);
+      const snapshots = h.messages.filter(message => message.type === "turnTiming");
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]?.timing).toMatchObject({ toolMs: 1000, tools: { groups: { mcp: { calls: 1, ms: 1000 } } } });
+      expect((await h.history.sessions())[0]?.turns[0]).toMatchObject({
+        error: "MCP unavailable", timing: { toolMs: 1250, tools: { slowest: [{ label: "mcp.find", ms: 1250 }] } }
+      });
+    } finally { vi.useRealTimers(); }
+  });
   it.each(["ask", "agent"] as const)("marks only composer Ask as interactive when starting %s", async mode => {
     const seen: Readonly<ExecutionMetadata>[] = [];
     const h = createConversationHarness({ executeConversation: async (_mode, _source, metadata) => {
@@ -190,6 +212,72 @@ describe("TurnExecutionCoordinator", () => {
     await h.controller.open((await h.history.session(branch.id))!);
     await h.coordinator.execute(h.controller.active(), "agent", "branch");
     expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ conversationForkAt: "provider-turn", conversationForkFrom: "thread" });
+  });
+
+  it("stores non-overlapping wall time for parallel tools and the first answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = createConversationHarness({
+        executeConversation: async (_mode, _source, metadata): Promise<InputExecutionResponse> => {
+          vi.advanceTimersByTime(100);
+          metadata.onAgentEvent?.({ phase: "message", text: "starting" });
+          metadata.onAgentEvent?.({ phase: "tool", id: "a", text: "" });
+          vi.advanceTimersByTime(40);
+          metadata.onAgentEvent?.({ phase: "tool", id: "b", text: "" });
+          vi.advanceTimersByTime(50);
+          metadata.onAgentEvent?.({ phase: "tool", id: "a", text: "", done: true });
+          vi.advanceTimersByTime(60);
+          metadata.onAgentEvent?.({ phase: "tool", id: "b", text: "", done: true });
+          vi.advanceTimersByTime(80);
+          metadata.onAgentEvent?.({ phase: "message", text: "done" });
+          return { kind: "workflow", executions: [] };
+        }
+      });
+      await h.seed([conversation("session")]);
+      await h.coordinator.execute(h.controller.session("session")!, "agent", "prompt");
+      expect((await h.history.sessions())[0]?.turns[0]?.timing).toMatchObject({
+        agentMs: 180, toolMs: 150, localMs: 0, waitingMs: 0, firstTextMs: 100, firstResponseMs: 100,
+        tools: { peak: 2, groups: { step: { calls: 2, ms: 200 } }, slowest: [{ ms: 110 }, { ms: 90 }] }
+      });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("saves startup, retry, local preparation and response milestones without charging a wait to its tool", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = createConversationHarness({
+        executeConversation: async (_mode, _source, metadata) => {
+          metadata.onTurnPhase?.("skills");
+          vi.advanceTimersByTime(10);
+          metadata.onTurnPhase?.("startup");
+          vi.advanceTimersByTime(40);
+          metadata.onTurnPhase?.("agent");
+          vi.advanceTimersByTime(100);
+          metadata.onAgentEvent?.({ phase: "reasoning", text: "progress" });
+          metadata.onAgentEvent?.({ phase: "tool", toolKind: "mcp", id: "t", title: "Lookup", text: "" });
+          vi.advanceTimersByTime(20);
+          metadata.onTurnWait?.("confirm", "approval", true);
+          vi.advanceTimersByTime(200);
+          metadata.onTurnWait?.("confirm", "approval", false);
+          metadata.onAgentEvent?.({ phase: "tool", id: "t", text: "", done: true });
+          metadata.onTurnWait?.("retry", "retry", true);
+          vi.advanceTimersByTime(30);
+          metadata.onTurnWait?.("retry", "retry", false);
+          metadata.onAgentEvent?.({ phase: "message", id: "m", text: "answer" });
+          vi.advanceTimersByTime(50);
+          metadata.onAgentEvent?.({ phase: "message", id: "m", text: "answer", done: true, finalAnswer: true });
+          return { kind: "workflow" as const, executions: [] };
+        }
+      });
+      await h.seed([conversation("measured")]);
+      await h.coordinator.execute(h.controller.session("measured")!, "agent", "inspect");
+      expect((await h.history.sessions())[0]?.turns[0]?.timing).toMatchObject({
+        agentMs: 190, toolMs: 20, waitingMs: 230, localMs: 10, local: { skills: 10 },
+        startupMs: 40, rounds: 1, firstResponseMs: 150, firstTextMs: 400, finalAnswerMs: 50,
+        waits: { approval: 200, retry: 30 },
+        tools: { groups: { mcp: { calls: 1, ms: 20 } }, slowest: [{ label: "Lookup", ms: 20 }] }
+      });
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps the provider task list in an Agent turn", async () => {
