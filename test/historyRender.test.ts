@@ -20,6 +20,23 @@ function processBody(html: string): string {
 }
 
 describe("Dext history rendering", () => {
+  it("keeps the local date and 24-hour time for sessions and turns in History and Markdown", () => {
+    const start = new Date(2026, 11, 16, 21, 18, 25);
+    const next = new Date(2026, 11, 17, 0, 5, 3);
+    const turn = { id: "turn", createdAt: next.getTime(), input: "Ask", output: "Done", process: [] };
+    const session = { id: "session", createdAt: start.getTime(), updatedAt: next.getTime(), turns: [turn] };
+
+    const html = renderHistorySession(session);
+    const markdown = conversationMarkdown(session);
+
+    const sessionTime = `${start.toLocaleDateString()} 21:18:25`;
+    const turnTime = `${next.toLocaleDateString()} 00:05:03`;
+    expect(html).toContain(`history-session-time">${sessionTime}</span>`);
+    expect(html).toContain(`history-record-time">${turnTime}</span>`);
+    expect(markdown).toContain(`# Dext conversation — ${sessionTime}\n`);
+    expect(markdown).toContain(`## Turn 1 — ${turnTime}\n`);
+  });
+
   it("replays ordered display trees without linkifying URLs or changed paths in a script tree", () => {
     const execution = (result: RuntimeResponse["result"]): RuntimeResponse => ({
       invocation: { kind: "invocation", method: "ui.render", source: "code", arguments: [] },

@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { formatTurnTokenUsage, presentTurn, resultCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION, TURN_RENAME_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
+import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION, TURN_RENAME_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
 import type { DextResult } from "../src/shared/contracts/types.js";
 import { TurnTitle } from "../src/features/conversations/browser/turnTitle.js";
 
 describe("turn title presentation", () => {
+  it.each([
+    [0, "00:05:03"],
+    [9, "09:05:03"],
+    [12, "12:05:03"],
+    [21, "21:05:03"]
+  ] as const)("shows local hour %i with a two-digit 24-hour clock", (hour, expected) => {
+    expect(formatTurnTime(new Date(2026, 11, 16, hour, 5, 3))).toBe(expected);
+  });
+
   it("keeps the shared Process and Output presentation stable", () => {
     expect(presentTurn({ durationMs: 1_234 })).toEqual({
       process: { kind: "process", detail: "Worked 1s234ms" },

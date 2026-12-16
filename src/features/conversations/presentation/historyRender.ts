@@ -15,7 +15,7 @@ import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptan
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
   TURN_RENAME_ACTION, TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
-  presentTurnMode, resultCopyText, type TurnRenderModel
+  formatTurnTime, presentTurnMode, resultCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { agentMessageCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace } from "../domain/agentTraceReplay.js";
@@ -352,7 +352,8 @@ function parsedResponse(record: DextHistoryRecord): InputExecutionResponse | und
 }
 
 function dateLabel(timestamp: number): string {
-  return new Date(timestamp).toLocaleString();
+  const date = new Date(timestamp);
+  return `${date.toLocaleDateString()} ${formatTurnTime(date)}`;
 }
 
 const TURN_ACTION_HINT = "Right-click for turn actions";

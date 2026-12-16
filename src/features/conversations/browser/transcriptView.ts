@@ -19,6 +19,7 @@ import {
   TURN_FORK_ACTION,
   TURN_RENAME_ACTION,
   TURN_RETRY_ACTION,
+  formatTurnTime,
   presentTurn,
   presentTurnMode,
   type TurnRenderModel
@@ -176,7 +177,7 @@ export class TranscriptView {
     const chevron = TraceChevron(adapter);
     const time = document.createElement("span");
     time.className = "output-turn-time";
-    time.textContent = new Date(createdAt).toLocaleTimeString();
+    time.textContent = formatTurnTime(new Date(createdAt));
     const titleName = TraceTitle(adapter, [], { class: "output-turn-title-name" });
     const title = TraceTitle(adapter, [titleName], { class: "output-turn-title" });
     const sourceLabel = inputReferenceDisplayText(source);

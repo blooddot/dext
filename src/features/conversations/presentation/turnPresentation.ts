@@ -20,6 +20,11 @@ export const TURN_RETRY_CONFIRMATION = "Retry this turn? Any write actions may r
 
 export type TurnMode = "agent" | "ask" | "plan" | "code";
 
+/** Local HH:mm:ss without a day period or time zone. */
+export function formatTurnTime(date: Date): string {
+  return date.toTimeString().slice(0, 8);
+}
+
 export function turnModeLabel(mode?: TurnMode): string {
   return mode ? { agent: "Agent", ask: "Ask", plan: "Plan", code: "Code" }[mode] : "Unknown";
 }
