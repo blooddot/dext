@@ -56,9 +56,13 @@ try {
     // naming its reference, so count references rather than spans.
     window.chips=(root)=>new Set([...root.querySelectorAll('.dext-ref-chip')].map(chip=>(chip.className.match(/ref-open-([0-9]+)/)??[])[1]).filter((index)=>index!==undefined)).size;
     window.waitChips=(root,expected)=>new Promise((done)=>{const deadline=Date.now()+5000;const check=()=>{const count=chips(root);if(count===expected||Date.now()>deadline)done(count);else setTimeout(check,25);};check();});
-    window.clipboardStub={read:async()=>undefined};
-    window.formFiles={resolve:async(paths)=>paths.map(path=>'@'+path.split('/').pop()),attach:async()=>'.dext-global/attachments/p.png',onError:(error)=>{throw error;},referenceField:(options)=>new ReferenceUI.ReferenceField(formFiles,clipboardStub,options)};
-    window.createView=()=>{const view=new InteractionUI.AgentInputView((id,answers)=>replies.push({id,answers}),(state,result)=>replies.push({id:state.requestId,result}),'test',{get:key=>saved[key],set:(key,draft)=>{saved[key]=draft}},formFiles);document.getElementById('turn').append(view.element);view.setRunning(true);return view;};
+    window.clipboardStub={read:async()=>undefined,write:async text=>{window.copied=text;return true;}};
+    window.createField=options=>new ReferenceUI.ReferenceField({
+      clipboard:clipboardStub,resolveDroppedFiles:async paths=>paths.map(path=>'@'+path.split('/').pop()),
+      attach:async()=>({relativePath:'.dext-global/attachments/p.png',name:'p.png',webviewUri:'data:,'}),
+      onError:error=>{throw error;}
+    },options);
+    window.createView=()=>{const view=new InteractionUI.AgentInputView((id,answers)=>replies.push({id,answers}),(state,result)=>replies.push({id:state.requestId,result}),'test',{get:key=>saved[key],set:(key,draft)=>{saved[key]=draft}},createField);document.getElementById('turn').append(view.element);view.setRunning(true);return view;};
     window.view=createView();window.state=(id,form)=>({sessionId:'session',turnId:'turn',requestId:id,status:'waiting',form});`);
   const foundationCss = await readFile("media/ui.css", "utf8");
   const pageCss = (await readFile("media/styles.css", "utf8")).replace('@import "./ui.css";', () => foundationCss);
@@ -79,7 +83,7 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll(':popover-open').length`), 0);
   await evaluate(`view.element.querySelector('input[type=radio]').focus()`); await key("ArrowRight", 39);
   await evaluate(`view.element.querySelector('input[type=checkbox]').focus()`); await key(" ", 32);
-  await fillField(`view.element.querySelector('.interaction-reference-field textarea')`, "  notes", true);
+  await fillField(`view.element.querySelector('.interaction-reference-field:not(.interaction-reference-line) textarea')`, "  notes", true);
   assert.equal(await evaluate(`view.element.querySelector('button[type=submit]').disabled`), false);
   assert.equal(await evaluate(`view.element.querySelector('button[type=submit]')===mixedSubmit`), true, "validation refresh retains the original action button");
   await evaluate(`view.element.querySelector('.interaction-select > button').click();view.suspend();`);
@@ -183,11 +187,19 @@ try {
   assert.equal(await evaluate(`view.focusRequest('ui','input')`), false, "answered requests cannot be focused again");
   await evaluate(`view.updateUi({...inputState,status:'submitted',answers:replies.at(-1).result.answers});
     window.radioState=state('custom-radio',InteractionUI.uiCallForm('radio',{label:'Radio',options:['a','b'],allow_custom:true,presentation:'inline'}));view.updateUi(radioState);
-    {const input=view.element.querySelector('input[aria-label="Radio — Your answer"]');input.value='  custom  ';input.dispatchEvent(new Event('input'));input.closest('form').requestSubmit();}`);
+    window.customRadio=view.element.querySelector('.interaction-options .interaction-reference-field textarea');`);
+  await fillField("customRadio", "discard this");
+  await evaluate(`customRadio.closest('form').querySelector('input[type=radio]').click()`);
+  assert.equal(await evaluate(`customRadio.closest('form').querySelector('input[type=radio]').checked`), true);
+  assert.equal(await evaluate(`saved['test:ui:custom-radio'].answer.custom`), undefined);
+  await fillField("customRadio", "  custom  ");
+  await evaluate(`customRadio.closest('form').requestSubmit()`);
   assert.deepEqual(await evaluate(`replies.at(-1).result.answers.answer`), { type: "radio", selected: [], custom: "  custom  " });
   await evaluate(`view.updateUi({...radioState,status:'submitted',answers:replies.at(-1).result.answers});
     window.checkState=state('custom-checkbox',InteractionUI.uiCallForm('checkbox',{label:'Checks',options:['a','b'],allow_custom:true,presentation:'inline'}));view.updateUi(checkState);
-    {const input=view.element.querySelector('input[aria-label="Checks — Your answer"]');input.value='extra';input.dispatchEvent(new Event('input'));input.closest('form').querySelector('input[type=checkbox]').click();input.closest('form').requestSubmit();}`);
+    window.customCheck=view.element.querySelector('.interaction-options .interaction-reference-field textarea');`);
+  await fillField("customCheck", "extra");
+  await evaluate(`customCheck.closest('form').querySelector('input[type=checkbox]').click();customCheck.closest('form').requestSubmit()`);
   assert.deepEqual(await evaluate(`replies.at(-1).result.answers.answer`), { type: "checkbox", selected: ["a"], custom: "extra" });
   await evaluate(`view.updateUi({...checkState,status:'submitted',answers:replies.at(-1).result.answers});`);
   for (const presentation of ["inline", "dialog"]) {
@@ -412,25 +424,27 @@ try {
   }
   // A field answer is text, so dropped files and pasted images both arrive as
   // `@path` at the caret the reader left behind.
-  await evaluate(`window.fileHost={resolve:async(paths)=>paths.map(path=>'@'+path.split('/').pop()),attach:async()=>'.dext/attachments/p.png',onError:(error)=>{throw error;}};
-    window.fileForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Files',fields:[{id:'note',type:'input',label:'Note',multiline:true}]}),()=>{},{},()=>{},fileHost);
+  await evaluate(`window.fileForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Files',fields:[{id:'note',type:'input',label:'Note',multiline:true}]}),()=>{},{},draft=>{window.fileDraft=draft;},createField);
     document.body.append(fileForm.element);window.noteField=fileForm.element.querySelector('textarea');noteField.focus();`);
   await evaluate(`{const data=new DataTransfer();data.setData('text/uri-list','file:///repo/a.ts');
     noteField.dispatchEvent(new DragEvent('dragover',{dataTransfer:data,bubbles:true,cancelable:true}));
     noteField.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));}`);
-  assert.equal(await evaluate(`new Promise(resolve=>setTimeout(()=>resolve(noteField.value),50))`), "@a.ts ");
+  assert.equal(await evaluate(`waitChips(fileForm.element,1)`),1);
+  assert.equal(await evaluate(`fileDraft.note.value`), "@a.ts ");
   await evaluate(`{const data=new DataTransfer();data.items.add(new File(['x'],'p.png',{type:'image/png'}));
     noteField.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));}`);
-  assert.equal(await evaluate(`new Promise(resolve=>setTimeout(()=>resolve(noteField.value),50))`), "@a.ts @.dext/attachments/p.png ");
-  assert.equal(await evaluate(`noteField.classList.contains('file-drop-active')`), false);
-  await evaluate(`fileForm.element.remove()`);
-  // The same field with the chip surface: the answer keeps the full path, the
-  // reader sees the Composer's chip.
+  assert.equal(await evaluate(`waitChips(fileForm.element,2)`),2);
+  const expectedSource = "@a.ts @.dext-global/attachments/p.png ";
+  assert.equal(await evaluate(`fileDraft.note.value`), expectedSource);
+  assert.equal(await evaluate(`!!fileForm.element.querySelector('.file-drop-active')`), false);
+  await key("a",65,2);
+  await evaluate(`noteField.dispatchEvent(new ClipboardEvent('copy',{clipboardData:new DataTransfer(),bubbles:true,cancelable:true}))`);
+  assert.equal(await evaluate(`window.copied`),expectedSource,"copy decodes the complete references instead of exposing Monaco tokens");
+  await evaluate(`fileForm.disable();fileForm.element.remove()`);
   const attachment = ".dext-global/attachments/6ba0ee58244ae270b77dd205.png";
   const codeReference = "src/review.ts#L3,1-L4,2";
   const feedback = `除了要滚动到对应天赋树节点外，还要打开那个节点的气泡说明 @${attachment} ，代码见 @${codeReference}`;
-  await evaluate(`window.chipFiles={resolve:async(paths)=>paths.map(path=>'@'+path.split('/').pop()),attach:async()=>'.dext-global/attachments/p.png',onError:(error)=>{throw error;}};
-    window.chipForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Review',presentation:'dialog',fields:[{id:'feedback',type:'input',label:'补充说明',required:false,multiline:true}],actions:[{id:'revise',label:'补充说明，重新制定方案',requires:['feedback'],primary:true}]}),(result)=>{window.chipReply=result;},{feedback:{type:'input',value:${JSON.stringify(feedback)}}},()=>{},{...chipFiles,referenceField:(options)=>new ReferenceUI.ReferenceField(chipFiles,clipboardStub,options)});
+  await evaluate(`window.chipForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Review',presentation:'dialog',fields:[{id:'feedback',type:'input',label:'补充说明',required:false,multiline:true}],actions:[{id:'revise',label:'补充说明，重新制定方案',requires:['feedback'],primary:true}]}),(result)=>{window.chipReply=result;},{feedback:{type:'input',value:${JSON.stringify(feedback)}}},()=>{},createField);
     window.chipDialog=new InteractionUI.InteractionDialog(chipForm);document.body.append(chipDialog.element);chipDialog.open();window.chipEditor=chipForm.element.querySelector('.interaction-reference-field');`);
   assert.equal(await evaluate(`waitChips(chipEditor,2)`), 2, "attachment and code references each render one chip");
   assert.equal(await evaluate(`[...chipEditor.querySelectorAll('.dext-ref-chip')].some(chip=>chip.textContent.includes('review.ts 3-4'))`), true, "a code reference shows its compact label");
@@ -481,7 +495,7 @@ try {
   await evaluate(`chipDialog.element.remove()`);
   // A composed plain-text answer must not paint Monaco's clipped 1px IME textarea
   // across the line: only a reference draft needs that workaround, prose does not.
-  await evaluate(`window.plainForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Plain',fields:[{id:'note',type:'input',label:'补充说明',multiline:true}]}),()=>{},{},()=>{},{...chipFiles,referenceField:(options)=>new ReferenceUI.ReferenceField(chipFiles,clipboardStub,options)});
+  await evaluate(`window.plainForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Plain',fields:[{id:'note',type:'input',label:'补充说明',multiline:true}]}),()=>{},{},()=>{},createField);
     document.body.append(plainForm.element);window.plainEditor=plainForm.element.querySelector('.interaction-reference-field');`);
   await evaluate("new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
   await evaluate(`plainEditor.querySelector('textarea').focus()`);

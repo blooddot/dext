@@ -3,7 +3,7 @@ import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteract
 import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { InteractionForm, type InteractionFileHost } from "./interactionForm.js";
+import { InteractionForm, type CreateReferenceField } from "./interactionForm.js";
 import { InteractionDialog, interactionFullscreen } from "./interactionDialog.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
 
@@ -24,7 +24,7 @@ export class AgentInputView {
   private readonly drafts = new Map<string, UiFormAnswers>();
   constructor(private readonly respond: (requestId: string, answers: AgentInputAnswers | null) => void,
     private readonly respondUi: (state: UiInteractionState, result: UiFormResult) => void = () => {},
-    private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly files?: InteractionFileHost) {
+    private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly createReferenceField?: CreateReferenceField) {
     this.element.className = "agent-inputs"; this.element.hidden = true;
     this.element.setAttribute("aria-label", "Questions and interactions");
   }
@@ -93,7 +93,7 @@ export class AgentInputView {
         const answers = { ...result.answers };
         for (const field of card.form.fields) if (field.secret) delete answers[field.id];
         this.put({ ...card, status: result.status, answers, action: result.action, element: document.createElement("section") });
-      }, this.drafts.get(key) ?? this.store?.get(key) ?? {}, save, this.files);
+      }, this.drafts.get(key) ?? this.store?.get(key) ?? {}, save, this.createReferenceField);
       card.control = form;
       if (card.form.presentation === "dialog") {
         const dialog = new InteractionDialog(form); card.dialog = dialog;

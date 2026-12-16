@@ -76,7 +76,8 @@ MCP initialization reads the client name and version from `package.json`. Protoc
 - `src/features/workflow/domain/dextApiTypes.ts`: the generated `dext` declaration and the `.dext/tsconfig.json` project, both derived from the registry.
 - `src/features/agents/host/agentRunner.ts`: structured Codex/Claude CLI adapter boundary.
 - `src/shared/` is the cross-feature kernel (`contracts/`, `protocol/`, `lib/`); `src/platform/` holds environment adapters (`vscode/`, `node/`, `browser/`, `editor-tabs/`, `webviewProtocol.ts`). `src/core/` no longer exists.
-- `src/webview/codeEditor.ts`: the Code editor (Monaco, the reference projections, and file drops).
+- `src/webview/referenceEditor.ts` manages Monaco, reference chips, clipboard operations, drops, attachment pastes and focus for **Add to Dext**. Each editor owns its model and undo history.
+- `src/webview/codeEditor.ts` adds the main composer's submission shortcuts, TypeScript services and diagnostics. `src/webview/referenceField.ts` handles plain-text queue edits and form answers, including single-line submission. Passwords use native inputs.
 
 ### Layer vocabulary
 

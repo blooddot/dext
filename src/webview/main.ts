@@ -36,11 +36,12 @@ import { markdownCodeCopy } from "../shared/lib/markdownCopy.js";
 import { dextMarkdown } from "../shared/lib/markdown.js";
 import { ClipboardClient } from "./clipboardClient.js";
 import { DextCodeEditor } from "./codeEditor.js";
-import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, findImageItem, findVideoItem, isFileDrag } from "../platform/browser/fileDrop.js";
+import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, isFileDrag } from "../platform/browser/fileDrop.js";
 import { FileDropClient } from "./fileDropClient.js";
 import { ImageAttachments } from "./imageAttachments.js";
 import { McpAssistantView } from "./mcpAssistantView.js";
 import { ReferenceField } from "./referenceField.js";
+import { ReferenceEditorFocus } from "./referenceEditor.js";
 import { colorizeCodeBlocks, colorizeSource } from "./sourceHighlight.js";
 
 import type { HarnessPresetOption } from "../features/agents/contracts/agent.js";
@@ -59,7 +60,7 @@ import { ConversationBrowser, ConversationViewStore, conversationSignature } fro
 import { enableConversationTabDrag } from "../features/conversations/browser/conversationTabDrag.js";
 import { renderConversationTabs, selectRenderedConversationTab } from "../features/conversations/browser/conversationTabs.js";
 import { bindMenuKeys, focusMenuItem, focusMenuSelection, setTabSelected } from "../platform/browser/navigationBindings.js";
-import type { InteractionFileHost } from "../features/conversations/browser/interactionForm.js";
+import type { InteractionReferenceFieldOptions } from "../features/conversations/browser/interactionForm.js";
 import { OutputScrollController } from "../features/conversations/browser/outputScrollController.js";
 import { planActions, renderPlanToolbar as renderPlanToolbarView } from "../features/conversations/browser/planControls.js";
 import { QueuedTurns, type QueuedTurn } from "../features/conversations/browser/queuedTurn.js";
@@ -352,9 +353,12 @@ const attachments = new ImageAttachments({
   removeReference: (relativePath) => editor.removeFileReference(relativePath),
   onChanged: () => persistComposerDraft()
 });
-/** Form fields awaiting a stored image, keyed by the request that asked for it. */
-const pendingFormImages = new Map<number, (relativePath: string) => void>();
-let nextFormImage = 0;
+type PastedAttachment = Extract<WebviewResponse, { type: "imageAttachment" }>;
+const pendingAttachments = new Map<number, {
+  resolve(attachment: PastedAttachment): void;
+  reject(error: Error): void;
+}>();
+let nextAttachmentId = 0;
 function readImageData(file: File): Promise<{ data: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -367,21 +371,38 @@ function readImageData(file: File): Promise<{ data: string; mimeType: string }> 
     reader.readAsDataURL(file);
   });
 }
-/** A form answer is text, so an attached image arrives as the stored @path. */
-async function attachFormImage(file: File): Promise<string> {
+async function storePastedAttachment(file: File): Promise<PastedAttachment> {
+  if (file.type.startsWith("video/") && file.size > MAX_PASTED_VIDEO_BYTES) {
+    throw new Error("A pasted video must be " + MAX_PASTED_VIDEO_BYTES / (1024 * 1024) + " MB or smaller. Drop the file instead.");
+  }
   const image = await readImageData(file);
-  return new Promise((resolve) => {
-    const requestId = ++nextFormImage;
-    pendingFormImages.set(requestId, resolve);
+  return new Promise((resolve, reject) => {
+    const requestId = ++nextAttachmentId;
+    pendingAttachments.set(requestId, { resolve, reject });
     vscode.postMessage({ type: "pasteImage", requestId, ...image });
   });
 }
 
+const referenceFocus = new ReferenceEditorFocus();
+const referenceServices = {
+  clipboard,
+  focusTracker: referenceFocus,
+  attach: storePastedAttachment,
+  onOpenReference: openInputReference,
+  onError: renderError
+};
+
+function createReferenceField(options: InteractionReferenceFieldOptions): ReferenceField {
+  return new ReferenceField({
+    ...referenceServices, resolveDroppedFiles: paths => fileDrop.resolve(paths, true)
+  }, options);
+}
+
+document.addEventListener("focusin", event => {
+  if (event.target instanceof HTMLInputElement && event.target.type === "password") referenceFocus.reset();
+});
+
 function createTurnQuestions(turnId: string, sessionId: string | undefined): AgentInputView {
-  const formFiles: InteractionFileHost = {
-    resolve: (paths) => fileDrop.resolve(paths), attach: attachFormImage, onError: renderError,
-    referenceField: (options) => new ReferenceField(formFiles, clipboard, options)
-  };
   return new AgentInputView((requestId, answers) => {
     if (sessionId) vscode.postMessage({ type: "agentInputResponse", sessionId, turnId, requestId, answers });
   }, (state, response) => vscode.postMessage({ type: "uiResponse", sessionId: state.sessionId, turnId: state.turnId, requestId: state.requestId, response }),
@@ -395,7 +416,7 @@ function createTurnQuestions(turnId: string, sessionId: string | undefined): Age
       while (JSON.stringify(entries).length > 200000) entries.shift();
       vscode.setState({ ...vscode.getState(), interactionDrafts: Object.fromEntries(entries) });
     }
-  }, formFiles);
+  }, createReferenceField);
 }
 
 const transcript = new TranscriptView({
@@ -552,11 +573,11 @@ const editor = new DextCodeEditor({
   parent: elements.codeEditor,
   workerUri: document.querySelector<HTMLMetaElement>('meta[name="dext-editor-worker"]')!.content,
   dropTarget: elements.inputShell,
-  clipboard,
+  ...referenceServices,
+  onAttachment: image => attachments.add(image.relativePath, image.webviewUri, image.name),
   files: fileSearch,
   resolveDroppedFiles: (paths) => fileDrop.resolve(paths),
   onRun: run,
-  onOpenReference: openInputReference,
   onDiagnosticsChanged(counts) {
     problemCounts = counts;
     hasErrors = counts.errors > 0;
@@ -571,7 +592,6 @@ const editor = new DextCodeEditor({
     persistComposerDraft();
     updateRunState();
   },
-  onError: renderError,
   // The host pushes the types too; asking means a Webview that missed that message
   // still gets a working editor instead of one that silently completes nothing.
   requestComposerTypes: () => vscode.postMessage({ type: "composerTypes" }),
@@ -2261,6 +2281,7 @@ function restoreComposerDraft(sessionId: string): void {
 }
 
 function scheduleComposerDraftRestore(sessionId: string, switchId?: number): void {
+  referenceFocus.reset();
   requestAnimationFrame(() => {
     if (browser.activeId !== sessionId) return;
     if (switchId !== undefined && switchId !== browser.switchId) return;
@@ -2479,7 +2500,10 @@ elements.uiDialog.addEventListener("cancel", (event) => {
   cancelUi();
 });
 elements.uiDialogForm.addEventListener("submit", (event) => event.preventDefault());
-elements.attachFiles.addEventListener("click", () => vscode.postMessage({ type: "chooseFiles" }));
+elements.attachFiles.addEventListener("click", () => {
+  referenceFocus.reset();
+  vscode.postMessage({ type: "chooseFiles" });
+});
 let composerCollapsed = false;
 function setComposerCollapsed(collapsed: boolean): void {
   composerCollapsed = collapsed;
@@ -2528,26 +2552,6 @@ document.addEventListener("keydown", (event) => {
   closeComposerExtras();
   closeComposerMenus();
 });
-elements.inputShell.addEventListener("paste", (event) => {
-  const video = findVideoItem(event.clipboardData);
-  const file = video?.getAsFile() ?? findImageItem(event.clipboardData)?.getAsFile();
-  if (!video && !file) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (video && (!file || file.size > MAX_PASTED_VIDEO_BYTES)) {
-    // Dropping the file copies it in the host, so this is where a pasted video
-    // that is too big still has a way through.
-    renderError(new Error(file
-      ? `A pasted video must be ${MAX_PASTED_VIDEO_BYTES / (1024 * 1024)} MB or smaller. Drop the file instead: a dropped file is copied, not encoded.`
-      : "The pasted video could not be read from the clipboard. Drop the file instead."));
-    return;
-  }
-  if (!file) return;
-  void readImageData(file)
-    .then((image) => vscode.postMessage({ type: "pasteImage", ...image }))
-    .catch(renderError);
-}, true);
-
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
   if (clipboard.accept(message) || fileSearch.accept(message) || fileDrop.accept(message)) return;
@@ -2572,7 +2576,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     updateRunState();
   }
   if (message.type === "insertFileReferences") {
-    editor.insertFileReferences(message.expressions);
+    referenceFocus.target(editor).insertFileReferences(message.expressions);
   }
   if (message.type === "insertAnnotations") {
     // The annotation tab composed this block; keep the caret in Input so the
@@ -2582,11 +2586,16 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     persistComposerDraft();
     editor.focus();
   }
+  if (message.type === "attachmentFailed") {
+    pendingAttachments.get(message.requestId)?.reject(new Error(message.message));
+    pendingAttachments.delete(message.requestId);
+    return;
+  }
   if (message.type === "imageAttachment") {
-    const waiting = message.requestId === undefined ? undefined : pendingFormImages.get(message.requestId);
-    if (message.requestId !== undefined) pendingFormImages.delete(message.requestId);
-    if (waiting) waiting(message.relativePath);
-    else {
+    if (message.requestId !== undefined) {
+      pendingAttachments.get(message.requestId)?.resolve(message);
+      pendingAttachments.delete(message.requestId);
+    } else {
       attachments.add(message.relativePath, message.webviewUri, message.name);
       editor.insertFileReferences([`@${message.relativePath}`]);
     }
@@ -2796,7 +2805,6 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     // waiting for, so the pending wait ends here.
     if (message.sessionId) pendingBuilds.delete(message.sessionId);
     else pendingBuilds.clear();
-    pendingFormImages.clear();
     if (message.sessionId && resourceSessions.has(message.sessionId)) {
       resourcePending.delete(message.sessionId);
       resourceErrors.set(message.sessionId, message.message);
@@ -2812,7 +2820,8 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     editor.setValue(message.source);
     editor.focus();
   }
-  if (message.type === "focusEditor" || message.type === "focusInput") editor.focus();
+  if (message.type === "focusEditor") editor.focus();
+  if (message.type === "focusInput") referenceFocus.target(editor).focus();
   if (message.type === "triggerSuggest") editor.triggerSuggest();
   if (message.type === "triggerParameterHints") editor.triggerParameterHints();
 });

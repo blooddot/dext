@@ -130,6 +130,26 @@ describe("Codex interactive conversations over stdio", () => {
     expect(onThread).toHaveBeenCalledWith("thread-1");
     expect(events.filter((e) => e.userInput).map((e) => e.userInput!.status)).toEqual(["waiting", "answered"]);
   });
+  it.each(["blocking", "async"])("expands attachments for %s replies and keeps the original answer in history", async scenario => {
+    const { run, request, events } = setup(scenario);
+    const source = "@.dext-global/attachments/0123456789abcdef01234567.png";
+    request.metadata.requestAgentInput = async input => ({ [input.questions[0]!.id]: { answers: [source] } });
+    request.metadata.resolveAnswerReferences = text => text + "\n- /storage/image.png";
+
+    const reply = await run();
+
+    expect(reply).toContain(source + "\n- /storage/image.png");
+    const answered = events.find(event => event.userInput?.status === "answered")?.userInput;
+    expect(answered?.answers?.[answered.questions[0]!.id]?.answers).toEqual([source]);
+  });
+  it.each([["secret", "private"], ["blocking", "No"]])("does not resolve references in %s passwords or option labels", async (scenario, answer) => {
+    const { run, request } = setup(scenario);
+    request.metadata.requestAgentInput = async () => ({ q1: { answers: [answer] } });
+    request.metadata.resolveAnswerReferences = vi.fn(() => "unexpected");
+
+    expect(await run()).toBe("Received: " + answer);
+    expect(request.metadata.resolveAnswerReferences).not.toHaveBeenCalled();
+  });
   it("steers asynchronous answers without duplicating the plain Process question", async () => {
     const { run, events, request } = setup("async");
     expect(await run()).toContain("Does it highlight?\nNo");

@@ -1,4 +1,4 @@
-import { imageInput } from "./imageInput.js";
+import { imageInput, providerAnswers } from "./imageInput.js";
 import { dirname, resolve } from "node:path";
 import { prepareNativeSkills, type NativeSkills } from "./nativeSkills.js";
 import { randomUUID } from "node:crypto";
@@ -96,10 +96,10 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       emitInput(input, "waiting");
       const answers = await reply;
       if (finished || pending.controller.signal.aborted) return;
-      if (rpcId !== undefined) connection.respond(rpcId, { answers: answers ?? {} });
-      else if (answers) {
-        await connection.request("turn/steer", { threadId, expectedTurnId: turnId,
-          input: [{ type: "text", text: input.questions.map((q) => `${q.question}\n${answers[q.id]?.answers.join("\n") ?? ""}`).join("\n\n"), text_elements: [] }] });
+      const replyAnswers = answers && providerAnswers(request.metadata, input.questions, answers);
+      if (rpcId !== undefined) connection.respond(rpcId, { answers: replyAnswers ?? {} });
+      else if (replyAnswers) {
+        await steer(input.questions.map((q) => q.question + "\n" + (replyAnswers[q.id]?.answers.join("\n") ?? "")).join("\n\n"));
       }
       if (!finished && !pending.controller.signal.aborted) emitInput(input, answers ? "answered" : "dismissed", answers ?? undefined);
     } catch (error) {

@@ -2061,7 +2061,11 @@ export class DextApplication {
         prompt
       ].join("\n");
     }
-    const response = await this.runtime.executeConversation(mode, prompt, images.length ? { ...metadata, imagePaths: images } : metadata, context);
+    const response = await this.runtime.executeConversation(mode, prompt, {
+      ...metadata,
+      ...(images.length ? { imagePaths: images } : {}),
+      resolveAnswerReferences: text => this.storage.attachmentPrompt(text)
+    }, context);
     const save = mode === "plan" && !metadata.executePlan;
     const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash) : response;
     return {

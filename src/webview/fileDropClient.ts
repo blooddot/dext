@@ -10,7 +10,7 @@ export class FileDropClient {
 
   constructor(private readonly post: (request: WebviewRequest) => void) {}
 
-  resolve(paths: string[]): Promise<string[]> {
+  resolve(paths: string[], referenceOnly = false): Promise<string[]> {
     if (paths.length > 100 || paths.some((path) => path.length > 8192)) {
       return Promise.reject(new Error("Drop at most 100 files with paths shorter than 8193 characters."));
     }
@@ -21,7 +21,7 @@ export class FileDropClient {
         reject(new Error("Resolving dropped files timed out. Try dropping them again."));
       }, 15000);
       this.pending.set(requestId, { resolve, reject, timer });
-      this.post({ type: "resolveDroppedFiles", requestId, paths });
+      this.post({ type: "resolveDroppedFiles", requestId, paths, ...(referenceOnly ? { referenceOnly } : {}) });
     });
   }
 

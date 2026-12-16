@@ -76,7 +76,8 @@ MCP 初始化从 `package.json` 读取客户端名称和版本。协议版本分
 - `src/features/workflow/domain/dextApiTypes.ts`：由注册表推导的 `dext` 声明与 `.dext/tsconfig.json` 工程。
 - `src/features/agents/host/agentRunner.ts`：Codex / Claude CLI 的结构化执行适配。
 - `src/shared/` 是跨 feature 的公共内核（`contracts/`、`protocol/`、`lib/`）；`src/platform/` 是按环境分区的适配层（`vscode/`、`node/`、`browser/`、`editor-tabs/`、`webviewProtocol.ts`）。`src/core/` 已不存在。
-- `src/webview/codeEditor.ts`：Code 编辑器（Monaco、引用投影与文件拖放）。
+- `src/webview/referenceEditor.ts` 统一处理 Monaco 初始化、引用标签、剪贴板、文件拖放、附件粘贴和 **Add to Dext** 焦点路由。每个输入框都有独立的模型和撤销记录。
+- `src/webview/codeEditor.ts` 为主输入框提供发送快捷键、TypeScript 语言服务和诊断。`src/webview/referenceField.ts` 负责队列编辑和表单回答，支持单行提交。密码字段使用原生输入框。
 
 ### 层级词表
 

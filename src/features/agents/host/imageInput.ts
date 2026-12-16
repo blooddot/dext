@@ -1,6 +1,22 @@
 import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import type { AgentConversationRequest } from "./agentRunner.js";
+import type { AgentInputAnswers, AgentInputQuestion, ExecutionMetadata } from "../../../shared/contracts/types.js";
+
+/** Native replies carry strings. Preserve the compact answer for history and
+ * never reinterpret passwords or provider-defined option labels as files. */
+export function providerAnswers(metadata: Readonly<ExecutionMetadata>, questions: readonly AgentInputQuestion[], answers: AgentInputAnswers): AgentInputAnswers {
+  const expand = metadata.resolveAnswerReferences;
+  if (!expand) return answers;
+  const result = { ...answers };
+  for (const question of questions) {
+    const answer = answers[question.id];
+    if (!answer || question.isSecret) continue;
+    result[question.id] = { answers: answer.answers.map(text =>
+      question.options.some(option => option.label === text) ? text : expand(text)) };
+  }
+  return result;
+}
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"

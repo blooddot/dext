@@ -372,6 +372,8 @@ VS Code's own TypeScript service then gives completion, hover, F12 and diagnosti
 
 Pi clones the current session or forks before the next user message when Dext can verify a saved turn boundary. Otherwise Dext restores the selected visible history.
 
+To add context to a queued edit or an answer, click in that field first. Paste an image, video or copied code selection, drop files, or use **Add to Dext** from the editor or Explorer. The field shows a chip for each reference. This also works for custom answers under single- and multiple-choice questions. Passwords stay plain password fields. Click the main input to direct new references there again.
+
 ## Conversation history
 
 Enter at least two characters to search conversations, turn titles, prompts, replies and errors. Select a snippet to open the matching turn and highlight visible matches. Each conversation shows five hits at a time. Choose **Show more matches** for the next group.

@@ -1,4 +1,5 @@
 import type { AgentConversationRequest } from "./agentRunner.js";
+import { providerAnswers } from "./imageInput.js";
 import type { AgentInputAnswers, AgentInputQuestion } from "../../../shared/contracts/types.js";
 import type { AgentTimeout } from "../domain/agentTimeout.js";
 import { piObject, piText, type PiUiRequest } from "../contracts/pi.js";
@@ -17,7 +18,8 @@ export async function piQuestion(request: AgentConversationRequest, id: string, 
     const reply = respond(input, signal); publish("waiting");
     const answers = await reply;
     if (signal.aborted || !answers) { publish("dismissed"); return { status: "cancelled" }; }
-    publish("answered", answers); return { status: "answered", answers };
+    publish("answered", answers);
+    return { status: "answered", answers: providerAnswers(request.metadata, questions, answers) };
   } catch { publish("dismissed"); return { status: "cancelled" }; }
   finally { timeout.toolFinished(`question:${id}`); }
 }

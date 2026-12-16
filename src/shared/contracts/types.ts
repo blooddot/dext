@@ -363,6 +363,8 @@ export interface ExecutionMetadata {
   /** A plan task report from a provider tool that mirrors the dext-todo comment. */
   planTodo?: (report: unknown) => void;
   requestAgentInput?: (request: AgentInputRequest, signal: AbortSignal) => Promise<AgentInputAnswers | null>;
+  /** Expand attachment references only for the text sent back to the provider. */
+  resolveAnswerReferences?: (text: string) => string;
   /** Process output emitted while an MCP tool is running. */
   onMcpEvent?: (event: McpProcessEvent) => void;
   /** Only a user-initiated Ask in the conversation composer may request exceptions. */

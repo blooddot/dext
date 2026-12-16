@@ -1,4 +1,4 @@
-import { imageInput } from "./imageInput.js";
+import { imageInput, providerAnswers } from "./imageInput.js";
 import { z } from "zod";
 import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { randomUUID } from "node:crypto";
@@ -359,7 +359,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       const answers = await reply;
       if (signal.aborted) { publish("dismissed"); return undefined; }
       publish(answers ? "answered" : "dismissed", answers ?? undefined);
-      return answers;
+      return answers && providerAnswers(request.metadata, questions, answers);
     } catch { if (published) publish("dismissed"); return undefined; }
     finally { session.timeout?.toolFinished(key); }
   }

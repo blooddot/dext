@@ -1055,7 +1055,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // A dropped video is copied into the attachments directory: the
           // annotation tab and the agent both need a Dext-owned file, and a copy
           // keeps a large video off the Webview's base64 bridge.
-          const copied = await this.copyDroppedVideos(request.paths);
+          const copied = await this.copyDroppedVideos(request.paths, request.referenceOnly);
           const references = copied.remaining.length
             ? await clipboardFileReferences(copied.remaining.join("\n"))
             : [];
@@ -1278,6 +1278,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         }
       }
     } catch (error) {
+      if (request.type === "pasteImage" && request.requestId !== undefined) {
+        await this.post({ type: "attachmentFailed", requestId: request.requestId, message: error instanceof Error ? error.message : String(error) });
+        return;
+      }
       await this.post({
         type: "error",
         ...("sessionId" in request && request.sessionId ? { sessionId: request.sessionId } : {}),
@@ -1509,7 +1513,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   /** A dropped video is copied, not referenced: the annotation tab needs a file
    * Dext can reach and the base64 bridge is only for the clipboard. */
-  private async copyDroppedVideos(paths: readonly string[]): Promise<{ expressions: string[]; remaining: string[] }> {
+  private async copyDroppedVideos(paths: readonly string[], referenceOnly = false): Promise<{ expressions: string[]; remaining: string[] }> {
     const expressions: string[] = [];
     const remaining: string[] = [];
     for (const path of paths) {
@@ -1526,7 +1530,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       const attachment = await this.copyAttachment(uri);
       expressions.push(`@${attachment.relativePath}`);
       const view = this.view;
-      if (view) {
+      if (view && !referenceOnly) {
         this.postWhenReady({
           type: "imageAttachment",
           relativePath: attachment.relativePath,

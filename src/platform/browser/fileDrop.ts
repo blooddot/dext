@@ -11,6 +11,8 @@ export function fileSelectionDropEffect(allowed: DataTransfer["effectAllowed"]):
   }
 }
 
+const dropTargets = new WeakSet<EventTarget>();
+
 /** Capture drops on a dedicated target control before child controls consume
  * them. Returning true lets the caller claim the event. */
 export function bindFileDropTarget(target: HTMLElement, handlers: {
@@ -18,11 +20,16 @@ export function bindFileDropTarget(target: HTMLElement, handlers: {
   drop(event: DragEvent): boolean;
   leave: () => void;
 }): () => void {
+  // A nested reference editor owns its drops even when the outer composer
+  // receives the capture event first.
+  dropTargets.add(target);
+  const owns = (event: DragEvent) => event.composedPath().find(node => dropTargets.has(node)) === target;
   const over = (event: DragEvent) => {
+    if (!owns(event)) { handlers.leave(); return; }
     if (handlers.dragover(event)) event.stopPropagation();
   };
   const drop = (event: DragEvent) => {
-    if (handlers.drop(event)) event.stopPropagation();
+    if (owns(event) && handlers.drop(event)) event.stopPropagation();
   };
   const leave = (event: DragEvent) => {
     if (!event.relatedTarget || !target.contains(event.relatedTarget as Node)) handlers.leave();
@@ -35,6 +42,7 @@ export function bindFileDropTarget(target: HTMLElement, handlers: {
   window?.addEventListener("dragend", handlers.leave);
   window?.addEventListener("blur", handlers.leave);
   return () => {
+    dropTargets.delete(target);
     target.removeEventListener("dragenter", over, { capture: true });
     target.removeEventListener("dragover", over, { capture: true });
     target.removeEventListener("drop", drop, { capture: true });

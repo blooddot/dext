@@ -72,6 +72,7 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chooseFiles") }),
   z.object({
     type: z.literal("resolveDroppedFiles"),
+    referenceOnly: z.boolean().optional(),
     requestId: z.number().int().nonnegative(),
     paths: z.array(z.string().min(1).max(8192).regex(/^[^\r\n]+$/)).min(1).max(100)
   }),
@@ -85,7 +86,7 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
     type: z.literal("pasteImage"),
     data: z.string().min(1),
     mimeType: z.string().min(1),
-    /** A form field waiting for the image; the composer sends none. */
+    /** Identifies the paste in the editor that requested it. */
     requestId: z.number().int().nonnegative().optional()
   }),
   z.object({ type: z.literal("deleteImageAttachment"), relativePath: z.string().min(1) }),
@@ -181,6 +182,7 @@ export type WebviewResponse =
   | { type: "inputKind"; kind: "empty" | "workflow" | "invalid" }
   | { type: "insertFileReferences"; expressions: string[] }
   | { type: "imageAttachment"; relativePath: string; webviewUri: string; name: string; requestId?: number }
+  | { type: "attachmentFailed"; requestId: number; message: string }
   /** The image-annotator tab hands the block it composed back to the composer. */
   | { type: "insertAnnotations"; text: string; previous?: string }
   | { type: "clipboardWriteResult"; requestId: number; success: boolean }

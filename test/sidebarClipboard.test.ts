@@ -86,6 +86,15 @@ beforeEach(() => {
   });
 });
 
+it("returns a failed media paste to the requesting editor", async () => {
+  const receiver = sidebar as unknown as { receive(message: unknown): Promise<void> };
+  await receiver.receive({ type: "pasteImage", requestId: 17, mimeType: "image/unsupported", data: "YQ==" });
+
+  expect(post).toHaveBeenCalledWith({
+    type: "attachmentFailed", requestId: 17, message: expect.stringContaining("Unsupported attachment format")
+  });
+});
+
 async function paste(purpose: "code" | "text" = "code") {
   await (sidebar as unknown as { receive(message: unknown): Promise<void> }).receive({
     type: "clipboardRead", requestId: 1, purpose

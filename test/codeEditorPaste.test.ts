@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock('../src/webview/monacoTheme.js', () => ({ applyMonacoTheme: vi.fn() }));
 vi.mock('../src/webview/monacoEnvironment.js', () => ({ monaco: {} }));
-import { pasteEventText } from "../src/webview/codeEditor.js";
+import { pasteEventText } from "../src/webview/referenceEditor.js";
 
 describe("editor paste events", () => {
   it("returns multi-line plain text from the browser paste event unchanged", () => {

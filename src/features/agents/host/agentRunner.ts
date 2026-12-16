@@ -1,4 +1,4 @@
-import { imageInput } from "./imageInput.js";
+import { imageInput, providerAnswers } from "./imageInput.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -938,7 +938,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       const asked = claudeAskUserQuestion(control.input);
       if (!asked || !request.metadata.requestAgentInput) return { subtype: "error", error: "Dext cannot render this question." };
       const answers = await request.metadata.requestAgentInput({ id: randomUUID(), questions: asked.questions, blocking: true }, signal);
-      const mapped = claudeAnswerMap(asked.questions, asked.texts, answers);
+      const mapped = claudeAnswerMap(asked.questions, asked.texts, answers && providerAnswers(request.metadata, asked.questions, answers));
       return mapped ? { subtype: "success", response: { behavior: "allow", updatedInput: { ...record(control.input), answers: mapped } } }
         : { subtype: "success", response: { behavior: "deny", message: "The user dismissed the question." } };
     }
