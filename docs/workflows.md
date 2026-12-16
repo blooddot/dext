@@ -372,6 +372,8 @@ Pi clones the current session or forks before the next user message when Dext ca
 
 ## Conversation history
 
+Enter at least two characters to search conversations, turn titles, prompts, replies and errors. Select a snippet to open the matching turn and highlight visible matches. Each conversation shows five hits at a time. Choose **Show more matches** for the next group.
+
 Dext History is scoped to the current VS Code workspace. Conversations,
 favorites, names, and open conversation tabs are restored after restarting VS
 Code, but are not shared with other projects.

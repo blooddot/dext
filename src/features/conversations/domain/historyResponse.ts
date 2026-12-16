@@ -31,7 +31,7 @@ export function turnSearchText(record: Pick<DextHistoryRecord, "title" | "input"
     const text = (execution.result as { text?: unknown }).text;
     if (typeof text === "string") parts.push(text);
   }
-  return parts.join("\n").toLowerCase();
+  return parts.join("\n");
 }
 
 /** Decode lazily when a turn is opened; never rewrite or truncate saved output. */

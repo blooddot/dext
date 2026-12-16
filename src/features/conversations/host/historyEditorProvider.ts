@@ -20,10 +20,13 @@ const HISTORY_SEARCH_READS = 4;
 const HISTORY_SEARCH_CACHE_ENTRIES = 256;
 const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
 
+interface SearchTurn { id: string; content: string }
+interface SearchHit { turnId: string; number: number; snippet: string }
+
 export class DextHistoryPanel implements vscode.Disposable {
   static readonly viewType = "dext.history";
   private panel: vscode.WebviewPanel | undefined;
-  private readonly searchTexts = new Map<string, { version: string; texts: string[]; chars: number }>();
+  private readonly searchTexts = new Map<string, { version: string; texts: SearchTurn[]; chars: number }>();
   private searchCacheChars = 0;
   private searchRevision = 0;
   private pendingSearch: string | undefined;
@@ -201,9 +204,9 @@ export class DextHistoryPanel implements vscode.Disposable {
     }
   }
 
-  private async collectSearchMatches(query: string, revision: number): Promise<Record<string, number>> {
+  private async collectSearchMatches(query: string, revision: number): Promise<Record<string, SearchHit[]>> {
     const needle = query.trim().toLocaleLowerCase();
-    const matches: Record<string, number> = {};
+    const matches: Record<string, SearchHit[]> = {};
     if (needle.length < 2) return matches;
     const summaries = this.history.summaries(true).filter(({ turnCount }) => turnCount > 0);
     let cursor = 0;
@@ -211,8 +214,14 @@ export class DextHistoryPanel implements vscode.Disposable {
       while (revision === this.searchRevision && cursor < summaries.length) {
         const { id, updatedAt, turnCount, contentVersion } = summaries[cursor++]!;
         const texts = await this.searchTextsFor(id, contentVersion ?? `${updatedAt}:${turnCount}`, revision);
-        const hits = texts.filter((text) => text.includes(needle)).length;
-        if (hits > 0) matches[id] = hits;
+        const hits: SearchHit[] = [];
+        texts.forEach(({ id: turnId, content }, index) => {
+          const offset = content.toLocaleLowerCase().indexOf(needle);
+          if (offset < 0) return;
+          const snippet = content.slice(Math.max(0, offset - 42), offset + Math.min(needle.length, 100) + 68).replace(/\s+/g, " ");
+          hits.push({ turnId, number: index + 1, snippet });
+        });
+        if (hits.length) matches[id] = hits;
       }
     };
     await Promise.all(Array.from({ length: Math.min(HISTORY_SEARCH_READS, summaries.length) }, scan));
@@ -226,7 +235,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     this.searchTexts.delete(sessionId);
   }
 
-  private async searchTextsFor(sessionId: string, version: string, revision: number): Promise<string[]> {
+  private async searchTextsFor(sessionId: string, version: string, revision: number): Promise<SearchTurn[]> {
     const cached = this.searchTexts.get(sessionId);
     if (cached?.version === version) {
       this.searchTexts.delete(sessionId);
@@ -236,8 +245,8 @@ export class DextHistoryPanel implements vscode.Disposable {
     this.removeCachedSearch(sessionId);
     const session = await this.history.session(sessionId).catch(() => undefined);
     if (!session || revision !== this.searchRevision) return [];
-    const texts = session.turns.map((turn) => turnSearchText(turn));
-    const chars = texts.reduce((size, text) => size + text.length, 0);
+    const texts = session.turns.map((turn) => ({ id: turn.id, content: turnSearchText(turn) }));
+    const chars = texts.reduce((size, text) => size + text.content.length, 0);
     if (chars <= HISTORY_SEARCH_CACHE_CHARS) {
       while (this.searchTexts.size >= HISTORY_SEARCH_CACHE_ENTRIES || this.searchCacheChars + chars > HISTORY_SEARCH_CACHE_CHARS) {
         this.removeCachedSearch(this.searchTexts.keys().next().value!);
@@ -325,7 +334,76 @@ export class DextHistoryPanel implements vscode.Disposable {
       requestedQuery = undefined;
       vscode.postMessage({ type: 'cancelHistorySearch' });
     };
+    let destination;
+    const revealHit = (row) => {
+      if (destination?.row !== row || row.dataset.historyLoaded !== 'true') return;
+      const { turnId, query } = destination;
+      destination = undefined;
+      const record = [...row.querySelectorAll('.history-record')].find(item => item.dataset.turnId === turnId);
+      if (!record) return;
+      record.open = true;
+      const walker = document.createTreeWalker(record, NodeFilter.SHOW_TEXT);
+      let anchor = record;
+      const ranges = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.parentElement?.getClientRects().length) continue;
+        const text = node.data.toLocaleLowerCase();
+        for (let offset = text.indexOf(query); offset >= 0 && offset + query.length <= node.length; offset = text.indexOf(query, offset + query.length)) {
+          const range = new Range();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + query.length);
+          if (!ranges.length) anchor = node.parentElement;
+          ranges.push(range);
+        }
+      }
+      if (window.CSS?.highlights) CSS.highlights.set('history-hit', new Highlight(...ranges));
+      record.querySelector('summary')?.focus({ preventScroll: true });
+      anchor.scrollIntoView({ block: 'center' });
+    };
+    const showHits = (row, hits, needle) => {
+      const list = row.querySelector(':scope > .history-hits') || row.nextElementSibling;
+      if (list?.classList.contains('history-hits')) list.remove();
+      if (!hits.length) return;
+      const results = document.createElement('div');
+      results.className = 'history-hits';
+      if (row.open) row.querySelector('.history-session-body').before(results);
+      else row.after(results);
+      let count = 0;
+      const more = document.createElement('button');
+      more.textContent = 'Show more matches';
+      const append = () => {
+        more.remove();
+        for (const hit of hits.slice(count, count + 5)) {
+          const button = document.createElement('button');
+          button.className = 'history-hit';
+          const label = document.createElement('strong');
+          label.textContent = 'Turn ' + hit.number;
+          const snippet = document.createElement('span');
+          const index = hit.snippet.toLocaleLowerCase().indexOf(needle);
+          if (index >= 0) {
+            const mark = document.createElement('mark');
+            mark.textContent = hit.snippet.slice(index, index + needle.length);
+            snippet.append(hit.snippet.slice(0, index), mark, hit.snippet.slice(index + needle.length));
+          } else snippet.textContent = hit.snippet;
+          button.append(label, snippet);
+          button.title = hit.snippet;
+          button.onclick = () => {
+            destination = { row, turnId: hit.turnId, query: needle };
+            row.open = true;
+            revealHit(row);
+          };
+          results.append(button);
+          count++;
+        }
+        if (count < hits.length) results.append(more);
+      };
+      more.onclick = append;
+      append();
+    };
     const filterSessions = () => {
+      destination = undefined;
+      window.CSS?.highlights?.delete('history-hit');
       const input = document.querySelector('[data-history-search]');
       if (!input) return;
       const query = input.value.trim();
@@ -334,7 +412,9 @@ export class DextHistoryPanel implements vscode.Disposable {
       const matched = query === hostQuery;
       let visible = 0;
       document.querySelectorAll('[data-history-search-text]').forEach((row) => {
-        const hits = needle === '' || !matched ? 0 : hostHits.get(row.getAttribute('data-history-search-id') || '') || 0;
+        const results = matched && needle ? hostHits.get(row.getAttribute('data-history-search-id')) ?? [] : [];
+        const hits = results.length;
+        showHits(row, results, needle);
         const local = needle !== '' && (row.getAttribute('data-history-search-text') || '').includes(needle);
         row.hidden = needle !== '' && !local && hits === 0;
         const badge = row.querySelector('[data-history-search-hits]');
@@ -416,6 +496,13 @@ export class DextHistoryPanel implements vscode.Disposable {
     });
     document.addEventListener('toggle', (event) => {
       const target = event.target instanceof HTMLDetailsElement ? event.target : null;
+      if (target?.classList.contains('history-session')) {
+        const hits = target.open ? target.nextElementSibling : target.querySelector(':scope > .history-hits');
+        if (hits?.classList.contains('history-hits')) {
+          if (target.open) target.querySelector('.history-session-body').before(hits);
+          else target.after(hits);
+        }
+      }
       if (!target?.open || target.dataset.historyLazy !== 'true' || target.dataset.historyLoaded === 'true' || target.dataset.historyLoading === 'true') return;
       const sessionId = target.dataset.historySessionId;
       if (!sessionId) return;
@@ -464,6 +551,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       renderDiagrams(body);
       target.dataset.historyLoaded = 'true';
       delete target.dataset.historyLoading;
+      revealHit(target);
     });
   </script>
 </body>

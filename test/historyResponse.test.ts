@@ -51,9 +51,8 @@ describe("historical result compatibility", () => {
     const text = turnSearchText({ ...record, title: "Rename me", error: "it broke" });
     // Only the stored response carries the reply, so the question alone cannot match it.
     expect(text).toContain("第一项");
-    expect(text).toContain("rename me");
+    expect(text).toContain("Rename me");
     expect(text).toContain("it broke");
-    expect(text).toBe(text.toLowerCase());
     expect(turnSearchText({ input: "plain", output: "Plain response" }).trim()).toBe("plain");
   });
 

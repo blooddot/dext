@@ -858,6 +858,22 @@ main {
   font: inherit;
 }
 
+.history-hits { margin: 0 0 6px 24px; }
+.history-hits button {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  text-align: left;
+}
+.history-hits button:hover { background: var(--vscode-list-hoverBackground); }
+.history-hit strong { white-space: nowrap; font-weight: 500; color: var(--vscode-textLink-foreground); }
+.history-hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-hit mark { background: var(--vscode-editor-findMatchHighlightBackground); color: inherit; }
+::highlight(history-hit) { background-color: var(--vscode-editor-findMatchHighlightBackground); }
+
 .history-search:focus { outline: 1px solid var(--vscode-focusBorder); }
 
 .history-content {

@@ -212,7 +212,7 @@ describe("History turn action routing", () => {
     panel.refresh();
     state.receive?.({ type: "searchHistory", query: "retryPolicy" });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
-      type: "historySearchResults", query: "retryPolicy", matches: { "session-2": 1 }
+      type: "historySearchResults", query: "retryPolicy", matches: { "session-2": [{ turnId: "turn-2", number: 1, snippet: expect.stringContaining("retryPolicy") }] }
     }));
     // A one-character query stays local, so the host reports no server-side hits.
     state.post.mockClear();
@@ -226,7 +226,7 @@ describe("History turn action routing", () => {
     const read = vi.spyOn(history, "session");
     state.receive?.({ type: "searchHistory", query: "before refresh" });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
-      type: "historySearchResults", query: "before refresh", matches: { "session-2": 1 }
+      type: "historySearchResults", query: "before refresh", matches: { "session-2": [{ turnId: "turn-2", number: 1, snippet: expect.stringContaining("before refresh") }] }
     }));
     expect(read).toHaveBeenCalledTimes(2);
 
@@ -235,7 +235,7 @@ describe("History turn action routing", () => {
     panel.refresh();
     state.receive?.({ type: "searchHistory", query: "after refresh" });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
-      type: "historySearchResults", query: "after refresh", matches: { "session-2": 1 }
+      type: "historySearchResults", query: "after refresh", matches: { "session-2": [{ turnId: "turn-3", number: 2, snippet: expect.stringContaining("after refresh") }] }
     }));
     expect(read).toHaveBeenCalledExactlyOnceWith("session-2");
   });
@@ -278,11 +278,16 @@ describe("History turn action routing", () => {
     const listeners = new Map<string, (event: unknown) => void>();
     const windowListeners = new Map<string, (event: unknown) => void>();
     const posted: unknown[] = [];
+    const record = { dataset: { turnId: "b" }, open: false, querySelector: () => null, scrollIntoView: vi.fn() };
+    const buttons: { onclick?: () => void }[] = [];
     const row = (text: string, id: string) => {
       const hits = { hidden: true, textContent: "" };
       return {
         hidden: false,
         hits,
+        open: false, dataset: { historyLoaded: "true" },
+        querySelectorAll: () => [record],
+        after: vi.fn(),
         getAttribute: (name: string) => name === "data-history-search-text" ? text
           : name === "data-history-search-id" ? id : null,
         querySelector: (selector: string) => selector === "[data-history-search-hits]" ? hits : null
@@ -294,11 +299,18 @@ describe("History turn action routing", () => {
     let debounced: (() => void) | undefined;
     const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(state.html)![1]!;
     runInNewContext(script, {
+      NodeFilter: { SHOW_TEXT: 4 },
       acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posted.push(message) }),
       document: {
         addEventListener: (type: string, callback: (event: unknown) => void) => listeners.set(type, callback),
         querySelector: (selector: string) => selector === "[data-history-search]" ? input
           : selector === "[data-history-search-empty]" ? empty : null,
+        createTreeWalker: () => ({ nextNode: () => false }),
+        createElement: (tag: string) => {
+          const element: { append: unknown; remove: unknown; onclick?: () => void } = { append: vi.fn(), remove: vi.fn() };
+          if (tag === "button") buttons.push(element);
+          return element;
+        },
         querySelectorAll: (selector: string) => selector === "[data-history-search-text]" ? rows : []
       },
       window: {
@@ -315,12 +327,17 @@ describe("History turn action routing", () => {
     debounced!();
     expect(posted).toContainEqual({ type: "searchHistory", query: "AUTH" });
     // A result for a query the reader has already moved past changes nothing.
-    windowListeners.get("message")!({ data: { type: "historySearchResults", query: "AUT", matches: { "session-2": 3 } } });
+    windowListeners.get("message")!({ data: { type: "historySearchResults", query: "AUT", matches: { "session-2": Array(3).fill({ snippet: "auth", turnId: "b", number: 1 }) } } });
     expect(rows.map((item) => item.hidden)).toEqual([false, true]);
-    windowListeners.get("message")!({ data: { type: "historySearchResults", query: "AUTH", matches: { "session-2": 3 } } });
+    windowListeners.get("message")!({ data: { type: "historySearchResults", query: "AUTH", matches: { "session-2": Array(3).fill({ snippet: "auth", turnId: "b", number: 1 }) } } });
     expect(rows.map((item) => item.hidden)).toEqual([false, false]);
     expect(rows[1]!.hits.hidden).toBe(false);
     expect(rows[1]!.hits.textContent).toBe("3 turns");
+    buttons[1]!.onclick!();
+    expect(rows[1]!.open).toBe(true);
+    expect(record.open).toBe(true);
+    expect(record.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    rows[1]!.open = false;
     input.value = "missing";
     listeners.get("input")!({ target: input });
     expect(rows.map((item) => item.hidden)).toEqual([true, true]);
