@@ -18,7 +18,12 @@ describe("plan task progress without native task tools", () => {
     expect(planTodoInstruction(items)).toContain('"id":"plan-1"');
     expect(planTodoInstruction(items)).toContain("<!-- dext-todo:");
     expect(planTodoInstruction(items, "tool")).toContain("Call dext_update_todos");
-    expect(planTodoInstruction(items, "schema")).not.toContain("<!-- dext-todo:");
+  });
+
+  it("uses only remaining task IDs in the live example and keeps the schema for final statuses", () => {
+    const instruction = planTodoInstruction(planTodoItems("## Tasks\n- [x] Done\n- [ ] Check"), "schema");
+    expect(instruction).toContain('<!-- dext-todo: {"updates":[{"id":"plan-2","status":"completed"}]} -->');
+    expect(instruction).toContain("Return all final statuses in updates");
   });
 
   it("only accepts explicitly identified native tasks and preserves verification as a separate step", () => {

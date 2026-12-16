@@ -56,6 +56,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     notify("turn/started", { turn: { id: "turn-1", status: "inProgress" } });
     send({ id, result: { turn: { id: "turn-1" } } });
     if (scenario === "steer") continue;
+    if (scenario === "plan-progress") {
+      notify("item/completed", { item: { type: "agentMessage", id: "step", phase: "commentary",
+        text: '<!-- dext-todo: {"updates":[{"id":"plan-1","status":"completed"}]} -->' } });
+      finish("private final answer");
+      continue;
+    }
     if (scenario === "skills") { finish(JSON.stringify({ extraRoots, ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
     if (scenario.startsWith("approval-")) {
       const kind = scenario.slice(9);

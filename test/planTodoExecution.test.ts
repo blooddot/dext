@@ -4,6 +4,37 @@ import type { DextHistorySession } from "../src/features/conversations/contracts
 import { createConversationHarness } from "./conversationHarness.js";
 
 describe("Plan execution task initialization", () => {
+  it.each(["codex", "claude", "deepseek-harness"] as const)("publishes %s progress from the instructed comment before the round returns", async (provider) => {
+    const harness = createConversationHarness({
+      profiles: [{ id: provider, provider, label: provider, command: provider, models: [] }],
+      selection: { profileId: provider }
+    });
+    await harness.controller.open({ id: "session", createdAt: 1, updatedAt: 1, turns: [], planStatus: "running", activePlanPath: "a.plan.md" });
+    const session = harness.controller.session("session")!;
+    session.planStatus = "running";
+    const snapshots: string[][] = [];
+    harness.executeConversation.mockImplementation(async (_mode, source, metadata) => {
+      const marker = source.match(/<!-- dext-todo: .*? -->/)?.[0];
+      if (!marker) throw new Error("Missing live progress instruction");
+      const verifying = source.includes("FINAL VERIFICATION");
+      if (!verifying) {
+        metadata.onAgentEvent?.({ phase: "message", id: "step", text: "Checked. " + marker, done: true });
+        snapshots.push(harness.coordinator.active("session")?.events[0]?.todos?.map(item => item.status) ?? []);
+      }
+      const report = verifying ? { verification: "passed" } : { updates: [{ id: "plan-2", status: "completed" }] };
+      if (provider === "deepseek-harness") {
+        metadata.onAgentEvent?.({ phase: "message", id: "report", text: `<!-- dext-todo: ${JSON.stringify(report)} -->` });
+      } else metadata.planTodo?.(report);
+      return { kind: "workflow", executions: [] };
+    });
+
+    await harness.coordinator.execute(session, "plan", "## Tasks\n1. [ ] Inspect\n2. [ ] Verify", { planPath: "a.plan.md", executePlan: true });
+
+    expect(snapshots).toEqual([["completed", "in_progress"]]);
+    expect(session.turns[0]?.planOutcome?.status).toBe("completed");
+    expect(session.turns[0]?.process.filter(event => event.phase === "message").map(event => event.text)).toContain("Checked. ");
+  });
+
   it("publishes task rows before calling the agent and saves explicit progress without protocol comments", async () => {
     const source = "# Old plan\n## Tasks\n1. [ ] Inspect\n2. [ ] Verify";
     const initial: DextHistorySession = {
@@ -79,7 +110,10 @@ describe("Plan execution task initialization", () => {
     expect(session.activePlanPath).toBe("old.plan.md");
   });
   it("takes the same task report from the provider's update tool, without a protocol comment", async () => {
-    const harness = createConversationHarness();
+    const harness = createConversationHarness({
+      profiles: [{ id: "pi", provider: "pi", label: "Pi", command: "pi", models: [] }],
+      selection: { profileId: "pi" }
+    });
     await harness.controller.open({ id: "session", createdAt: 1, updatedAt: 1, turns: [], planStatus: "running", activePlanPath: "a.plan.md" });
     const session = harness.controller.session("session")!;
     session.planStatus = "running";
@@ -98,6 +132,7 @@ describe("Plan execution task initialization", () => {
     await harness.coordinator.execute(session, "plan", "## Tasks\n1. [ ] Inspect\n2. [ ] Verify", { planPath: "a.plan.md", executePlan: true });
 
     expect(harness.executeConversation).toHaveBeenCalledTimes(2);
+    expect(harness.executeConversation.mock.calls[0]?.[1]).toContain("dext_update_todos");
     expect(session.turns[0]?.planOutcome?.status).toBe("completed");
     expect(session.planProgress?.todos.map((item) => item.status)).toEqual(["completed", "completed"]);
   });

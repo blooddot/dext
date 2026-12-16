@@ -20,6 +20,18 @@ const questions = [{ question: "Which one?", header: "Confirm", multiSelect: fal
 ] }];
 
 const scenarios = {
+  async "plan-progress"() {
+    const marker = '<!-- dext-todo: {"updates":[{"id":"plan-1","status":"completed"}]} -->';
+    send({ ...message("assistant", [{ type: "text", text: marker }]), parent_tool_use_id: "child" });
+    send(message("assistant", [
+      { type: "thinking", thinking: marker },
+      { type: "text", text: "Private draft <!-- dext-todo: malformed -->" + marker },
+      { type: "tool_use", name: "Read", id: "read", input: { file_path: "example" } }
+    ]));
+    send(message("assistant", [{ type: "tool_use", name: "StructuredOutput", id: "output", input: { text: marker } }]));
+    send({ type: "result", subtype: "success", session_id: sessionId,
+      structured_output: { text: "Done", updates: [], blocked: [], verification: "pending" } });
+  },
   async question() {
     send(message("assistant", [{ type: "tool_use", id: "tool-1", name: "AskUserQuestion", input: { questions } }]));
     const answer = await ask({ subtype: "can_use_tool", tool_name: "AskUserQuestion", display_name: "AskUserQuestion",

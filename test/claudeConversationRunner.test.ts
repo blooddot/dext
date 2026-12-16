@@ -49,6 +49,20 @@ describe("Claude control-protocol arguments", () => {
     await rejection;
   });
 
+  it("reports only the main Claude assistant's progress before the next tool while hiding schema drafts", async () => {
+    const reports: unknown[] = [];
+    const { run, events } = setup({ mode: "plan", outputSchema: { type: "object" },
+      planTodo: report => reports.push({ report, beforeRead: !events.some(event => event.title === "Read") }) });
+
+    const result = await run("plan-progress");
+
+    expect(reports).toEqual([{ report: { updates: [{ id: "plan-1", status: "completed" }] }, beforeRead: true }]);
+    expect(events.some(event => event.title === "Read")).toBe(true);
+    expect(events.some(event => event.phase === "message")).toBe(false);
+    expect(JSON.stringify(events)).not.toContain("dext-todo");
+    expect(JSON.parse(result)).toEqual({ text: "Done", updates: [], blocked: [], verification: "pending" });
+  });
+
   it("preserves a long schema result separately from diagnostics and records the assistant fork boundary", async () => {
     const { request, run, events } = setup({ outputSchema: { type: "object" } });
     const record = vi.fn();

@@ -40,6 +40,17 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
 }
 
 describe("Codex interactive conversations over stdio", () => {
+  it("forwards Plan commentary with a schema while keeping the final answer out of the trace", async () => {
+    const { run, events } = setup("plan-progress", { mode: "plan" });
+
+    const result = await run({ outputSchema: { type: "object" } });
+
+    expect(events.filter(event => event.phase === "message")).toEqual([
+      expect.objectContaining({ id: "step", done: true, text: expect.stringContaining("<!-- dext-todo:") })
+    ]);
+    expect(result).toBe("Received: private final answer");
+  });
+
   it("routes a new instruction to the active thread and exact turn", async () => {
     const { request, run } = setup("steer");
     let sent: Promise<void> | undefined;

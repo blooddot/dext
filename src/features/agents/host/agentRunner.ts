@@ -12,6 +12,7 @@ import type { AgentMcpServer, AgentPermission, AgentProfile, AgentSkill } from "
 import type { AxMethodContract } from "../domain/axAdapter.js";
 import type { AgentStreamEvent, AgentStreamPhase, AgentTokenUsage, AgentInputAnswers, AgentInputQuestion, ExecutionMetadata, RegisteredCallable, ResolvedInvocation } from "../../../shared/contracts/types.js";
 import { ClaudeTodoTracker, isClaudeTodoTool } from "../domain/agentTodoTracking.js";
+import { planTodoReports } from "../../conversations/domain/planTodoProgress.js";
 import { elicitationFormQuestions, elicitationFormResponse } from "../domain/elicitationForm.js";
 import { uiCallForm } from "../../../shared/contracts/uiForm.js";
 import { cliCompletion } from "../domain/cliCompletion.js";
@@ -59,7 +60,7 @@ export interface AgentExecutionRequest {
 /** A chat turn can carry a host-owned document schema while retaining session state. */
 export interface AgentConversationRequest {
   outputSchema?: object;
-  /** Plan task reports from a provider tool; absent outside plan execution. */
+  /** Explicit task reports from a provider tool or hidden message during plan execution. */
   planTodo?: (report: unknown) => void;
   skills?: readonly AgentSkill[];
   workspaceTrusted?: boolean;
@@ -1014,6 +1015,16 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     if (sessionId && sessionId !== reportedSession) { reportedSession = sessionId; options.onSession(sessionId); }
     if (frame.type === "assistant" && !frame.parent_tool_use_id) {
       const message = record(frame.message);
+      // Schema mode suppresses chat events below. Read only the main assistant's
+      // complete text blocks, even when a tool call shares the same message.
+      if (request.outputSchema && request.planTodo) {
+        const content = message?.content;
+        const text = Array.isArray(content)
+          ? claudeContentText(content.filter(block => record(block)?.type === "text")) : content;
+        if (typeof text === "string") {
+          for (const { report } of planTodoReports(text)) request.planTodo(report);
+        }
+      }
       const usage = agentTokenUsage(message?.usage);
       if (usage?.inputTokens !== undefined && typeof message?.model === "string") {
         lastContext = { model: message.model, tokens: usage.inputTokens + (usage.outputTokens ?? 0) };
