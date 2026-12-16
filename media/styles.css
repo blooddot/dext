@@ -1660,21 +1660,53 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
 }
 .input-error-close { flex: 0 0 auto; color: inherit; }
 
-/* The message waiting for the running turn: a plain composer row whose references
-   stay the chips they were in the Input. */
 .queued-turn {
   display: flex;
+  flex-direction: column;
   flex: 0 0 auto;
-  align-items: flex-start;
-  gap: 8px;
+  max-height: 144px;
+  overflow: auto;
   margin: 0 0 6px;
-  padding: 6px 9px;
+  padding: 5px 9px 2px;
   border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
   border-radius: 4px;
   color: var(--vscode-descriptionForeground);
-  font: var(--vscode-editor-font-size, 12px)/1.4 var(--vscode-editor-font-family);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
+.queued-row { display: flex; flex: none; gap: 4px; align-items: center; }
+.queued-row[draggable=true] { cursor: grab; }
+.queued-message {
+  color: var(--vscode-foreground);
+  padding: 5px;
+  margin-inline: -5px;
+}
+.queued-message + .queued-message {
+  border-top: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, currentColor 18%, transparent));
+}
+.queued-message:is(:hover, :focus-within) {
+  background: var(--vscode-list-hoverBackground);
+}
+.queued-row .icon-button { width: 22px; height: 22px; color: var(--vscode-descriptionForeground); }
+.queued-row .icon-button:hover { color: var(--vscode-foreground); }
+.queued-tools .icon-button.codicon-trash:hover:not(:disabled) { color: var(--vscode-errorForeground); }
+.queued-steer .codicon-reply { transform: scaleX(-1); }
+.queued-tools { display: inline-flex; opacity: 0; }
+.queued-message:hover .queued-tools,
+.queued-message:focus-within .queued-tools { opacity: 1; }
+@media (hover: none) {
+  .queued-tools { opacity: 1; }
+}
+.queued-grip {
+  flex: 0 0 10px;
+  height: 15px;
+  margin-right: 3px;
+  opacity: .55;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 / 5px 5px;
+}
+.queued-row .interaction-reference-field { flex: 1; min-width: 0; height: 72px; }
+.queued-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 .queued-turn[hidden] { display: none; }
 .queued-turn-label {
   flex: 1;

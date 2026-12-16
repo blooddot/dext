@@ -28,11 +28,16 @@ const conversationSchemaList = [
     type: z.literal("executeInput"),
     mode: z.enum(["agent", "ask", "plan", "code"]),
     source: z.string().min(1),
+    queuedAgent: z.object({ profileId: z.string(), model: z.string(), reasoningEffort: z.string(), speed: z.string(), serviceTier: z.string() }).optional(),
     planPath: z.string().min(1).max(512).optional(),
     resourceSource: z.enum(["describe", "import"]).optional(),
     // A queued message is sent from another tab, so it names the conversation
     // the host must run instead of relying on the one on screen.
     sessionId: z.string().min(1).max(128).optional()
+  }),
+  z.object({
+    type: z.literal("steer"), sessionId: z.string().min(1), turnId: z.string().min(1),
+    source: z.string().trim().min(1)
   }),
   z.object({ type: z.literal("stopExecution"), turnId: z.string().min(1) }),
   z.object({
@@ -135,6 +140,9 @@ export interface ConversationSummary {
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
   | MarkdownImageResponse
+  | { type: "steering"; sessionId: string; turnId: string; available: boolean }
+  | { type: "steerResult"; sessionId: string; turnId: string; error?: string }
+  | { type: "queueRejected"; sessionId: string; message: string }
   | { type: "outputSession"; session: DextHistorySession; switchId?: number; hostInitiated?: true }
   | { type: "turnRenamed"; sessionId: string; turnId: string; title?: string; displayTitle: string }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }
@@ -177,4 +185,4 @@ export type ConversationWebviewResponse =
   | { type: "agentEvent"; sessionId: string; event: AgentStreamEvent }
   | { type: "focusAgentInput"; sessionId: string; turnId: string; requestId: string; kind: "agent" | "ui" }
   | { type: "agentEvents"; sessionId: string; events: AgentStreamEvent[]; switchId?: number }
-  | { type: "executing"; sessionId: string; value: boolean; turnId: string; source?: string; mode?: "agent" | "ask" | "plan" | "code"; planPath?: string; executePlan?: boolean; startedAt?: number; switchId?: number; hostInitiated?: true; changes?: TurnChange[] };
+  | { type: "executing"; queued?: true; canSteer?: boolean; sessionId: string; value: boolean; turnId: string; source?: string; mode?: "agent" | "ask" | "plan" | "code"; planPath?: string; executePlan?: boolean; startedAt?: number; switchId?: number; hostInitiated?: true; changes?: TurnChange[] };

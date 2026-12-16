@@ -82,7 +82,8 @@ import { registerSlashCommandProvider } from "./monacoSlashCommands.js";
 
 interface WebviewState {
   interactionDrafts?: Record<string, UiFormAnswers>;
-  queuedTurns?: Record<string, QueuedTurn>;
+  queuedTurns?: Record<string, QueuedTurn | QueuedTurn[]>;
+  pausedQueues?: string[];
 }
 
 interface VsCodeApi {
@@ -167,9 +168,6 @@ const elements = {
   composerCollapse: element<HTMLButtonElement>("composer-collapse"),
   run: element<HTMLButtonElement>("run"),
   queuedTurn: element<HTMLElement>("queued-turn"),
-  queuedTurnLabel: element<HTMLElement>("queued-turn-label"),
-  queuedTurnEdit: element<HTMLButtonElement>("queued-turn-edit"),
-  queuedTurnWithdraw: element<HTMLButtonElement>("queued-turn-withdraw"),
   runLabel: element<HTMLElement>("run-label"),
   problems: element<HTMLButtonElement>("problems"),
   resultSection: element<HTMLElement>("result-section"),
@@ -187,6 +185,10 @@ const elements = {
 const browser = new ConversationBrowser();
 const drafts = new ComposerDraftStore();
 const queuedTurns = new QueuedTurns();
+const steerableTurns = new Set<string>();
+const steerOnMac = navigator.platform.startsWith("Mac");
+const sendingInstructions = new Map<string, string>();
+const queueErrors = new Map<string, string>();
 /** The user-owned acceptance list each conversation has stored. The host owns it:
  * this cache only mirrors `planProgress`, so a toggle the host rejects cannot stay
  * visible in the panel. */
@@ -384,6 +386,7 @@ async function storePastedAttachment(file: File): Promise<PastedAttachment> {
 }
 
 const referenceFocus = new ReferenceEditorFocus();
+let queueEditor: ReferenceField | undefined;
 const referenceServices = {
   clipboard,
   focusTracker: referenceFocus,
@@ -698,7 +701,6 @@ function updateRunState(): void {
   elements.inputShell.classList.toggle("conversation-mode", !codeMode);
   renderPlanToolbar();
   renderResourceToolbar();
-  renderQueuedTurn();
   editor.setPlaceholder(composerPlaceholder(resource));
   syncTurnActions();
 }
@@ -707,7 +709,14 @@ function updateRunState(): void {
 function composerPlaceholder(resource: ResourceSession | undefined): string {
   // The run button is Stop while a turn runs, so the composer has to say the
   // next message waits rather than looking ready to send.
-  if (executing) return stopping ? "Stopping…" : "Working… Enter queues next, Stop cancels";
+  if (executing) {
+    if (stopping) return "Stopping…";
+    const queueKey = sidebarState?.settings?.submitOnEnter === false ? (steerOnMac ? "⌘Enter" : "Ctrl+Enter") : "Enter";
+    const steerKey = steerOnMac ? "⌘⇧Enter" : "Ctrl+Shift+Enter";
+    return canSteer() && inputMode !== "code"
+      ? queueKey + " to queue · " + steerKey + " to steer"
+      : "Working… " + queueKey + " queues next, Stop cancels";
+  }
   if (resource) {
     return pristineNewSkill(resource) && resourceSource === "import"
       ? "Paste a GitHub URL"
@@ -751,22 +760,173 @@ function stopExecution(): void {
   stopping = true;
   vscode.postMessage({ type: "stopExecution", turnId: activeTurnId });
   updateRunState();
+  renderQueuedTurn();
 }
 
-/** The message waiting for the running turn, if any ([queuedTurns] alone does not
- * redraw the row). */
+function canSteer(): boolean {
+  return executing && !stopping && activeExecutionSessionId === browser.activeId
+    && !!activeTurnId && steerableTurns.has(activeTurnId);
+}
+
+function steerDraft(): void {
+  const sessionId = browser.activeId;
+  const source = editor.source;
+  if (!sessionId || !activeTurnId || !canSteer() || !source.trim()
+    || sendingInstructions.has(activeTurnId) || queuedTurns.pending(sessionId)) return;
+  sendingInstructions.set(activeTurnId, source);
+  clearInputError();
+  renderQueuedTurn();
+  vscode.postMessage({ type: "steer", sessionId, turnId: activeTurnId, source });
+}
+
+function queuedSteerButton(sessionId: string, index: number): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "icon-button queued-steer";
+  const busy = queuedTurns.steeringIndex(sessionId) === index;
+  button.title = busy ? "Sending instruction…" : "Steer the running turn";
+  button.setAttribute("aria-label", button.title);
+  button.disabled = queuedTurns.pending(sessionId) || !activeTurnId || sendingInstructions.has(activeTurnId);
+  button.setAttribute("aria-busy", String(busy));
+  const icon = document.createElement("i");
+  icon.className = busy ? "codicon codicon-loading codicon-modifier-spin" : "codicon codicon-reply";
+  icon.setAttribute("aria-hidden", "true");
+  button.append(icon);
+  button.onclick = () => {
+    if (!activeTurnId || !canSteer() || sendingInstructions.has(activeTurnId)) return;
+    const turn = queuedTurns.steer(sessionId, index, activeTurnId);
+    if (!turn) return;
+    queueErrors.delete(sessionId);
+    persistQueuedTurns();
+    renderQueuedTurn();
+    vscode.postMessage({ type: "steer", sessionId, turnId: activeTurnId, source: turn.source });
+  };
+  return button;
+}
+
 function renderQueuedTurn(): void {
-  const turn = browser.activeId ? queuedTurns.peek(browser.activeId) : undefined;
-  elements.queuedTurn.hidden = !turn;
-  const text = (turn?.source ?? "").replace(/\s+/g, " ").trim();
-  elements.queuedTurnLabel.replaceChildren(...inputReferenceDisplayParts(text).map(queuedTurnPreview));
-  elements.queuedTurnLabel.title = text;
+  const id = browser.activeId ?? "";
+  const list = queuedTurns.list(id);
+  const panel = elements.queuedTurn;
+  if (queueEditor) {
+    if (panel.dataset.session === id && list.length && queueEditor.element.isConnected) return;
+    queueEditor.disable();
+    queueEditor = undefined;
+  }
+  panel.hidden = !list.length;
+  if (!list.length) {
+    panel.replaceChildren();
+    return;
+  }
+  panel.dataset.session = id;
+  const refresh = () => {
+    panel.replaceChildren();
+    persistQueuedTurns();
+    renderQueuedTurn();
+  };
+  const action = (label: string, icon: string, click: () => void): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-button codicon codicon-" + icon;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.disabled = queuedTurns.pending(id);
+    button.onclick = click;
+    return button;
+  };
+  const header = document.createElement("div");
+  header.className = "queued-row";
+  const title = document.createElement("span");
+  title.className = "queued-turn-label";
+  title.textContent = (queuedTurns.isPaused(id) ? "Queue paused" : "Queued") + " · " + list.length;
+  header.append(title);
+  if (queuedTurns.isPaused(id)) {
+    header.append(action("Resume queue", "play", () => {
+      queueErrors.delete(id);
+      queuedTurns.resume(id);
+      refresh();
+      flushQueuedTurn();
+    }));
+  } else header.append(action("Pause queue", "debug-pause", () => { queuedTurns.pause(id); refresh(); }));
+  header.append(action("Clear queue", "clear-all", () => {
+    queuedTurns.delete(id);
+    queueErrors.delete(id);
+    refresh();
+  }));
+  panel.replaceChildren(header);
+  const error = queueErrors.get(id);
+  if (error) {
+    const reason = document.createElement("div");
+    reason.textContent = error;
+    reason.className = "queued-error";
+    panel.append(reason);
+  }
+  let dragged = -1;
+  list.forEach((turn, index) => {
+    const row = document.createElement("div");
+    row.className = "queued-row queued-message";
+    row.draggable = list.length > 1 && !queuedTurns.pending(id);
+    if (list.length > 1) {
+      const grip = document.createElement("span");
+      grip.className = "queued-grip";
+      grip.title = "Drag to reorder";
+      row.append(grip);
+    }
+    row.ondragstart = event => {
+      dragged = index;
+      event.dataTransfer?.setData("application/x-dext-queue", String(index));
+    };
+    row.ondragover = event => { if (dragged >= 0) event.preventDefault(); };
+    row.ondragend = () => { dragged = -1; };
+    row.ondrop = event => {
+      if (dragged < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      queuedTurns.move(id, dragged, index);
+      refresh();
+    };
+    const label = document.createElement("span");
+    label.className = "queued-turn-label";
+    label.append(...inputReferenceDisplayParts(turn.source).map(queuedTurnPreview));
+    label.title = [turn.mode, turn.queuedAgent?.profileId, turn.queuedAgent?.model, turn.source].filter(Boolean).join(" · ");
+    row.append(label);
+    const tools = document.createElement("span");
+    tools.className = "queued-tools";
+    if (canSteer() && turn.mode !== "code" && !turn.resourceSource) tools.append(queuedSteerButton(id, index));
+    tools.append(action("Edit queued message", "edit", () => {
+      queuedTurns.pause(id);
+      persistQueuedTurns();
+      title.textContent = "Editing queued message";
+      for (const button of panel.querySelectorAll("button")) button.disabled = true;
+      const saveButton = action("Save", "check", () => {
+        const source = input.value().trim();
+        if (!source) return;
+        turn.source = source;
+        refresh();
+      });
+      const input = createReferenceField({
+        ariaLabel: "Edit queued message", value: turn.source, required: true, multiline: true,
+        onChange: () => { saveButton.disabled = !input.value().trim(); }
+      });
+      queueEditor = input;
+      for (const item of panel.querySelectorAll<HTMLElement>(".queued-row")) item.draggable = false;
+      row.replaceChildren(input.element, saveButton, action("Cancel", "close", refresh));
+      row.scrollIntoView({ block: "nearest" });
+      input.focus();
+    }), action("Withdraw queued message", "trash", () => {
+      queuedTurns.remove(id, index);
+      queueErrors.delete(id);
+      refresh();
+    }));
+    row.append(tools);
+    panel.append(row);
+  });
 }
 
 /** The queued preview names a reference the way the turn's own prompt chip does,
  * not as the @path it is stored as. */
 function queuedTurnPreview(part: InputReferenceDisplayPart): Node {
-  if (part.kind === "text") return document.createTextNode(part.value);
+  if (part.kind === "text") return document.createTextNode(part.value.replace(/\s+/g, " "));
   const { reference } = part;
   return createFileReferenceChip({
     document,
@@ -777,7 +937,7 @@ function queuedTurnPreview(part: InputReferenceDisplayPart): Node {
 }
 
 function persistQueuedTurns(): void {
-  vscode.setState({ ...vscode.getState(), queuedTurns: queuedTurns.toRecord() });
+  vscode.setState({ ...vscode.getState(), queuedTurns: queuedTurns.toRecord(), pausedQueues: queuedTurns.pausedIds() });
 }
 
 /** One payload builder for Send and Queue, so a queued message carries the same
@@ -796,13 +956,15 @@ function queuedTurnBlocked(): boolean {
 
 function queueTurn(): void {
   const sessionId = browser.activeId;
-  if (!sessionId || !editor.source.trim() || queuedTurnBlocked()) return;
-  if (queuedTurns.peek(sessionId)) {
-    renderInputError("A message is already queued. Withdraw or edit it first.");
-    return;
-  }
+  if (!sessionId || !editor.source.trim() || sendingInstructions.get(activeTurnId ?? "") === editor.source || queuedTurnBlocked()) return;
   clearInputError();
-  queuedTurns.queue(sessionId, nextTurn(editor.source.trim()));
+  const turn = nextTurn(editor.source.trim());
+  const selection = sidebarState?.agentSelection;
+  if (selection) turn.queuedAgent = {
+    profileId: selection.profileId ?? "", model: selection.model ?? "",
+    reasoningEffort: selection.reasoningEffort ?? "", speed: selection.speed ?? "", serviceTier: selection.serviceTier ?? ""
+  };
+  queuedTurns.queue(sessionId, turn);
   clearSubmittedInput();
   persistQueuedTurns();
   renderQueuedTurn();
@@ -811,10 +973,10 @@ function queueTurn(): void {
 /** Sends the queued message once its conversation is idle. The message names
  * that conversation, so a background tab sends without being on screen. */
 function flushQueuedTurn(): void {
-  for (const [sessionId, turn] of queuedTurns.entries()) {
-    const canSend = !runningConversationIds.has(sessionId)
-      && !(executing && activeExecutionSessionId === sessionId);
-    if (!queuedTurns.take(sessionId, canSend)) continue;
+  for (const sessionId of queuedTurns.sessions()) {
+    if (runningConversationIds.has(sessionId) || (executing && activeExecutionSessionId === sessionId)) continue;
+    const turn = queuedTurns.dispatch(sessionId);
+    if (!turn) continue;
     persistQueuedTurns();
     renderQueuedTurn();
     vscode.postMessage({ type: "executeInput", sessionId, ...turn });
@@ -1464,6 +1626,7 @@ function selectConversation(sessionId: string): void {
   activeTurnId = undefined;
   activeExecutionSessionId = undefined;
   updateRunState();
+  renderQueuedTurn();
   clearVisibleConversation();
   const cached = conversationViewCache.get(sessionId);
   if (cached) renderOutputSessionRef(sessionId, cached.signature, switchId);
@@ -1472,11 +1635,13 @@ function selectConversation(sessionId: string): void {
 
 function closeConversation(sessionId: string): void {
   if (runningConversationIds.has(sessionId)) return;
-  if (drafts.hasUnsent(sessionId)) {
+  if (drafts.hasUnsent(sessionId) || queuedTurns.list(sessionId).length) {
     const title = [...elements.conversationTabs.querySelectorAll<HTMLElement>(".conversation-tab")]
       .find((tab) => tab.dataset.sessionId === sessionId)?.title ?? "this conversation";
-    openConfirmationDialog(`Discard the unsent draft in “${title}” and close it?`, () => {
+    openConfirmationDialog(`Discard unsent messages in “${title}” and close it?`, () => {
       drafts.delete(sessionId);
+      queuedTurns.delete(sessionId);
+      persistQueuedTurns();
       vscode.postMessage({ type: "closeConversation", sessionId });
     });
     return;
@@ -1507,6 +1672,7 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
     if (conversation.running) runningConversationIds.add(conversation.id);
   }
   queuedTurns.retain(sessions.map((conversation) => conversation.id));
+  persistQueuedTurns();
   // The next scoped `executing` message installs the selected conversation's
   // turn id. Clear the previous one even when both tabs happen to be running,
   // otherwise Stop can briefly target the conversation we just left.
@@ -1517,6 +1683,7 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
     activeExecutionSessionId = undefined;
   }
   updateRunState();
+  renderQueuedTurn();
   const activeTab = renderConversationTabs({
     document,
     container: elements.conversationTabs,
@@ -2294,24 +2461,14 @@ function clearSubmittedInput(): void {
 }
 
 elements.run.addEventListener("click", () => (executing ? stopExecution() : run()));
-elements.queuedTurnEdit.addEventListener("click", () => {
-  const sessionId = browser.activeId;
-  const turn = sessionId ? queuedTurns.peek(sessionId) : undefined;
-  if (!sessionId || !turn) return;
-  queuedTurns.delete(sessionId);
-  persistQueuedTurns();
-  editor.setValue(turn.source);
-  editor.focus();
-  renderQueuedTurn();
-  updateRunState();
-});
-elements.queuedTurnWithdraw.addEventListener("click", () => {
-  if (!browser.activeId) return;
-  queuedTurns.delete(browser.activeId);
-  persistQueuedTurns();
-  renderQueuedTurn();
-  updateRunState();
-});
+// Leave Monaco's insert-line-before shortcut intact outside a steerable draft.
+elements.codeEditor.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || !event.shiftKey || event.altKey || event.isComposing || !canSteer() || inputMode === "code" || !editor.source.trim()) return;
+  if (steerOnMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) steerDraft();
+}, true);
 elements.dismissInputError.addEventListener("click", () => {
   clearInputError();
   editor.focus();
@@ -2322,12 +2479,8 @@ elements.planTarget.addEventListener("click", () => {
 });
 elements.planChoose.addEventListener("click", () => vscode.postMessage({ type: "choosePlan" }));
 elements.planBuild.addEventListener("click", () => {
-  const planBuildRunning = planStatus === "running" && executing;
-  if (planBuildRunning) {
-    if (!activeTurnId || stopping) return;
-    stopping = true;
-    vscode.postMessage({ type: "stopExecution", turnId: activeTurnId });
-    updateRunState();
+  if (planStatus === "running" && executing) {
+    stopExecution();
     return;
   }
   if (!activePlanPath || executing) return;
@@ -2555,6 +2708,58 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       transcript.get(message.turnId)?.title.rename(message.title, message.displayTitle);
     }
     conversationViewCache.get(message.sessionId)?.turns.get(message.turnId)?.title.rename(message.title, message.displayTitle);
+  }
+  if (message.type === "steering") {
+    if (message.available) steerableTurns.add(message.turnId);
+    else steerableTurns.delete(message.turnId);
+    if (message.turnId === activeTurnId) {
+      renderQueuedTurn();
+      editor.setPlaceholder(composerPlaceholder(activeResource()));
+    }
+    return;
+  }
+  if (message.type === "steerResult") {
+    if (queuedTurns.acknowledge(message.sessionId, !message.error, message.turnId)) {
+      if (message.error) queueErrors.set(message.sessionId, message.error);
+      persistQueuedTurns();
+      renderQueuedTurn();
+      if (!message.error) flushQueuedTurn();
+      return;
+    }
+    const sent = sendingInstructions.get(message.turnId);
+    sendingInstructions.delete(message.turnId);
+    if (message.sessionId === browser.activeId) {
+      if (message.error) renderInputError(message.error);
+      else if (sent === editor.source) clearSubmittedInput();
+      renderQueuedTurn();
+    } else if (!message.error && sent && drafts.draft(message.sessionId)?.source === sent) {
+      drafts.delete(message.sessionId);
+      vscode.postMessage({ type: "composerDraft", sessionId: message.sessionId, source: "", attachments: [] });
+    }
+    return;
+  }
+  if (message.type === "queueRejected") {
+    if (!queuedTurns.acknowledge(message.sessionId, false)) return;
+    queueErrors.set(message.sessionId, message.message);
+    persistQueuedTurns();
+    renderQueuedTurn();
+    return;
+  }
+  if (message.type === "executing") {
+    if (message.value) {
+      if (message.canSteer) steerableTurns.add(message.turnId);
+      if (message.queued && queuedTurns.acknowledge(message.sessionId, true)) {
+        persistQueuedTurns();
+        renderQueuedTurn();
+      }
+    } else steerableTurns.delete(message.turnId);
+  }
+  if (message.type === "executionFailed" || (message.type === "execution" && message.response.executions.some(
+    item => item.result.kind === "plan" && item.result.planOutcome && item.result.planOutcome.status !== "completed"
+  ))) {
+    queuedTurns.pause(message.sessionId);
+    persistQueuedTurns();
+    renderQueuedTurn();
   }
   if (message.type === "state") {
     lastSidebarState = message.state;
@@ -2796,6 +3001,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       syncJumpToLatest();
     }
     updateRunState();
+    renderQueuedTurn();
     if (!executing) flushQueuedTurn();
   }
   if (message.type === "error") {
@@ -2830,9 +3036,10 @@ window.addEventListener("unload", () => {
   scroll.dispose();
   clipboard.dispose();
   fileDrop.dispose();
+  queueEditor?.disable();
   editor.destroy();
 });
 
-queuedTurns.replace(vscode.getState()?.queuedTurns ?? {});
+queuedTurns.replace(vscode.getState()?.queuedTurns ?? {}, vscode.getState()?.pausedQueues);
 updateRunState();
 vscode.postMessage({ type: "ready" });

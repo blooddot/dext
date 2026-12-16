@@ -12,7 +12,7 @@ import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 const host = vi.hoisted(() => ({ executeCommand: vi.fn().mockResolvedValue(undefined), showInformationMessage: vi.fn() }));
 vi.mock("vscode", () => ({
   commands: host, window: host, extensions: { getExtension: () => undefined },
-  workspace: { workspaceFolders: [] }
+  workspace: { workspaceFolders: [], getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) }
 }));
 
 class MemoryState {
@@ -142,6 +142,43 @@ describe("shared History and Conversation actions", () => {
     await backgroundTurn;
   });
 
+  it("steers only the requested live turn and records the accepted instruction", async () => {
+    const history = new DextHistoryStore(new MemoryHistoryBackend());
+    await history.addSuccess("prompt", [], { kind: "workflow", executions: [] }, "active", "agent", "turn-1");
+    const preferences = new DextConversationPreferences(new MemoryState() as never);
+    await preferences.setConversationLayout({ openConversationIds: ["active"], activeConversationId: "active" });
+    const send = vi.fn().mockResolvedValue(undefined);
+    let finish!: () => void;
+    const executeConversation = vi.fn(async (_mode: string, _source: string, metadata: ExecutionMetadata) => {
+      metadata.registerSteer?.(send);
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { kind: "workflow" as const, executions: [] };
+    });
+    const storage = { globalStorageUri: { fsPath: "/global-storage" }, attachmentPrompt: (source: string) => source };
+    const { internals, messages } = sidebarFixture({ history, preferences, application: { executeConversation, storage } });
+    const running = internals.receive({ type: "executeInput", mode: "agent", source: "start", sessionId: "active" });
+    await vi.waitFor(() => expect(messages.some(message => message.type === "steering" && message.available)).toBe(true));
+    const turnId = messages.find(message => message.type === "steering")!.turnId;
+    const request = { type: "steer", sessionId: "active", turnId, source: "add a test" };
+    try {
+      await internals.receive({ ...request, turnId: "old" });
+      await internals.receive({ ...request, sessionId: "elsewhere" });
+      await internals.receive(request);
+      expect(send).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledWith("add a test", []);
+      expect(messages).toContainEqual({ type: "steerResult", sessionId: "active", turnId });
+    } finally {
+      finish();
+      await running;
+    }
+    await internals.receive(request);
+    expect(send).toHaveBeenCalledOnce();
+    expect(messages.at(-1)).toMatchObject({ type: "steerResult", error: expect.stringContaining("no longer accepts") });
+    expect((await history.sessions())[0]!.turns.at(-1)!.process).toContainEqual(
+      expect.objectContaining({ title: "User instruction", text: "add a test" })
+    );
+  });
+
   it("runs a queued message in the conversation it names, not the one on screen", async () => {
     const history = new DextHistoryStore(new MemoryHistoryBackend());
     await history.addSuccess("prompt", [], { kind: "workflow", executions: [] }, "active", "agent", "turn-1");
@@ -159,6 +196,7 @@ describe("shared History and Conversation actions", () => {
     await internals.receive({ type: "executeInput", mode: "agent", source: "queued", sessionId: "background" });
 
     expect(executeConversation).toHaveBeenCalledOnce();
+    expect(messages).toContainEqual(expect.objectContaining({ type: "executing", sessionId: "background", queued: true, value: true }));
     expect(controller.active().id).toBe("active");
     expect(controller.session("background")?.turns.map((turn) => turn.input)).toEqual(["other", "queued"]);
     expect(controller.session("active")?.turns.map((turn) => turn.input)).toEqual(["prompt"]);
@@ -166,7 +204,7 @@ describe("shared History and Conversation actions", () => {
     // A message for a conversation that is no longer open is refused rather
     // than silently running in the one on screen.
     await internals.receive({ type: "executeInput", mode: "agent", source: "stale", sessionId: "closed" });
-    expect(messages.some((message) => message.type === "error" && message.message === "This conversation is no longer open.")).toBe(true);
+    expect(messages.some((message) => message.type === "queueRejected" && message.sessionId === "closed" && message.message === "This conversation is no longer open.")).toBe(true);
     expect(controller.session("active")?.turns.map((turn) => turn.input)).toEqual(["prompt"]);
   });
 

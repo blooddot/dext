@@ -800,12 +800,27 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           this.logComposer(`applied by the input: ${request.builtins} built-in name(s), ${request.modules} API module(s)`);
           break;
         }
+        case "steer": {
+          const { sessionId, turnId } = request;
+          try {
+            const images: string[] = [];
+            const text = this.application.storage.attachmentPrompt(request.source, images);
+            await this.conversation.coordinator.steer(sessionId, turnId, text, images);
+            await this.post({ type: "steerResult", sessionId, turnId });
+          } catch (error) {
+            await this.post({ type: "steerResult", sessionId, turnId, error: error instanceof Error ? error.message : String(error) });
+          }
+          break;
+        }
         case "executeInput": {
           // A queued message can arrive while another tab is on screen, so it
           // names the conversation it was typed in.
-          const target = request.sessionId ? this.sessionInMap(request.sessionId) : this.activeSession;
-          if (!target) throw new Error("This conversation is no longer open.");
-          await this.run(request.mode, request.source, request.planPath, false, request.resourceSource, target);
+          try {
+            await this.run(request.mode, request.source, request.planPath, false, request.resourceSource, request.sessionId, request.queuedAgent);
+          } catch (error) {
+            if (!request.sessionId) throw error;
+            await this.post({ type: "queueRejected", sessionId: request.sessionId, message: error instanceof Error ? error.message : String(error) });
+          }
           break;
         }
         case "resourceOptions":
@@ -1294,10 +1309,15 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async run(mode: "agent" | "ask" | "plan" | "code", source: string, planPath?: string, executePlan = false, resourceSource?: "describe" | "import", session = this.activeSession): Promise<void> {
+  private async run(mode: "agent" | "ask" | "plan" | "code", source: string, planPath?: string, executePlan = false, resourceSource?: "describe" | "import",
+    queuedSessionId?: string, queuedAgent?: Pick<AgentSelection, "profileId" | "model" | "reasoningEffort" | "speed" | "serviceTier">): Promise<void> {
     await this.conversation.controller.hydrate();
+    const session = queuedSessionId ? this.sessionInMap(queuedSessionId) : this.activeSession;
+    if (!session) throw new Error("This conversation is no longer open.");
     await this.conversation.coordinator.execute(session, mode, normalizeInputReferenceSource(source), {
       ...(planPath !== undefined ? { planPath } : {}),
+      ...(queuedAgent ? { queuedAgent } : {}),
+      ...(queuedSessionId ? { queued: true } : {}),
       executePlan,
       ...(resourceSource ? { resourceSource } : {})
     });
@@ -1339,6 +1359,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       value: true,
       turnId: execution.turnId,
       source: execution.source,
+      ...(execution.steer ? { canSteer: true } : {}),
       mode: execution.mode,
       startedAt: execution.startedAt,
       ...(execution.planPath ? { planPath: execution.planPath } : {}),
@@ -1685,11 +1706,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           Tab(htmlUiAdapter, false, { id: "resource-source-import", "data-resource-source": "import" }, ["Import"])
         ]).html}
         <section id="input-shell" class="input-panel unified-input">
-          <div id="queued-turn" class="queued-turn" role="status" aria-live="polite" hidden>
-            <span id="queued-turn-label" class="queued-turn-label"></span>
-            <button id="queued-turn-edit" class="icon-button" type="button" title="Edit queued message (sends with the current Agent and model)" aria-label="Edit queued message"><i class="codicon codicon-edit" aria-hidden="true"></i></button>
-            <button id="queued-turn-withdraw" class="icon-button" type="button" title="Withdraw queued message" aria-label="Withdraw queued message"><i class="codicon codicon-close" aria-hidden="true"></i></button>
-          </div>
+          <div id="queued-turn" class="queued-turn" aria-label="Queued messages" hidden></div>
           ${Inline(htmlUiAdapter, [], { attributes: {
             id: "attachment-bar", class: "attachment-bar hidden", "aria-label": "Image attachments", "data-gap": false
           } }).html}

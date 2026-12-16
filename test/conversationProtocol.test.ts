@@ -17,7 +17,8 @@ describe("conversation protocol", () => {
     // The removed Code continue request is no longer part of the union; retry is.
     expect(types).not.toContain("continueTurn");
     expect(types).toContain("retryTurn");
-    expect(types).toHaveLength(28);
+    expect(types).toContain("steer");
+    expect(types).toHaveLength(29);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -29,6 +30,7 @@ describe("conversation protocol", () => {
       { type: "resolveMarkdownImage", source: "C:/workspace/screenshot.png" },
       { type: "executeInput", mode: "agent", source: "hello" },
       { type: "executeInput", mode: "agent", source: "queued", sessionId: "session" },
+      { type: "steer", sessionId: "session", turnId: "turn", source: "also check TypeScript" },
       { type: "stopExecution", turnId: "turn" },
       { type: "buildPlan", planPath: ".dext/plans/a.plan.md" },
       { type: "correctPlan", planPath: ".dext/plans/a.plan.md" },

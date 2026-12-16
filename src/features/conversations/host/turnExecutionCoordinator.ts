@@ -117,6 +117,8 @@ export interface TurnExecutionCoordinatorOptions {
 }
 
 export interface ExecuteTurnOptions {
+  queued?: true;
+  queuedAgent?: Pick<AgentSelection, "profileId" | "model" | "reasoningEffort" | "speed" | "serviceTier">;
   planPath?: string;
   executePlan?: boolean;
   /** Creation mode a resource draft was requested from. Defaults to describe. */
@@ -224,6 +226,17 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     }
   }
 
+  async steer(sessionId: string, turnId: string, text: string, imagePaths: string[] = []): Promise<void> {
+    const execution = this.activeExecutions.get(sessionId);
+    if (!execution?.steer || execution.turnId !== turnId || execution.controller.signal.aborted) {
+      throw new Error("This turn no longer accepts instructions. Queue the message for a new turn.");
+    }
+    await execution.steer(text, imagePaths);
+    this.options.events.append(sessionId, execution.events, {
+      phase: "tool", toolKind: "step", solo: true, title: "User instruction", text, done: true
+    });
+  }
+
   abortTurn(turnId: string): void {
     for (const execution of this.activeExecutions.values()) {
       if (execution.turnId === turnId) this.stop(execution);
@@ -263,9 +276,11 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     if (this.activeExecutions.has(sessionId)) {
       throw new Error("Wait for this conversation's current Dext turn to finish before running another one.");
     }
-    const selection = this.options.selection(sessionId);
-    const profile = this.options.host.profiles().find((candidate) => candidate.id === selection.profileId)
-      ?? this.options.host.profiles()[0];
+    const selection = { ...this.options.selection(sessionId), ...options.queuedAgent };
+    const profiles = this.options.host.profiles();
+    const selectedProfile = profiles.find((candidate) => candidate.id === selection.profileId);
+    if (options.queuedAgent?.profileId && !selectedProfile) throw new Error("The queued Agent is no longer available.");
+    const profile = selectedProfile ?? profiles[0];
     // Skills and commands belong to a conversation turn, never to Code or a
     // resource draft. Resolve the command once so every Plan round sees the
     // same expanded instruction.
@@ -312,7 +327,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       controller, events
     });
     await this.options.sessions.postConversationState();
-    await this.options.notifier.started({ sessionId, turnId, mode, source, startedAt, ...(executionPlanPath ? { planPath: executionPlanPath } : {}), ...(executePlan ? { executePlan: true } : {}) });
+    await this.options.notifier.started({ sessionId, turnId, mode, source, startedAt, ...(options.queued ? { queued: true } : {}), ...(executionPlanPath ? { planPath: executionPlanPath } : {}), ...(executePlan ? { executePlan: true } : {}) });
     let failed = false;
     let cancelled = false;
     let queuedPlan: { path: string; hash: string } | undefined;
@@ -417,7 +432,13 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         providerTurn = undefined;
         const baseline = profile ? session.providerInstructionBaselines?.[profile.provider] : undefined;
         let acceptingEvents = true;
+        const running = this.activeExecutions.get(sessionId)!;
         const roundMetadata = { ...metadata,
+          ...(useConversationSkills ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
+            if (!acceptingEvents || controller.signal.aborted) return;
+            running.steer = send;
+            this.options.notifier.steering?.(sessionId, turnId, true);
+          } } : {}),
           ...(metadata.planTodo ? { planTodo: (report: unknown) => { if (acceptingEvents) metadata.planTodo?.(report); } } : {}),
           onAgentEvent: (event: AgentStreamEvent) => { if (acceptingEvents) metadata.onAgentEvent(event); },
           onMcpEvent: (event: McpProcessEvent) => { if (acceptingEvents) metadata.onMcpEvent(event); },
@@ -445,7 +466,13 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
               ? await this.options.host.executeInput(roundSource, roundMetadata)
               : await this.options.host.executeConversation(mode, roundSource, roundMetadata, conversationTurn);
           }
-        } finally { acceptingEvents = false; }
+        } finally {
+          acceptingEvents = false;
+          if (running.steer) {
+            delete running.steer;
+            this.options.notifier.steering?.(sessionId, turnId, false);
+          }
+        }
         if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         if (!planRun || !todoProgress || !planExecution) break;
         const answers: string[] = [];

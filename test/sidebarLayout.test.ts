@@ -116,7 +116,9 @@ describe("sidebar panel layout", () => {
     const html = await source("src/app/sidebarProvider.ts");
     const main = await source("src/webview/main.ts");
     expect(html).toMatch(/id="input-shell"[\s\S]*id="queued-turn"[\s\S]*id: "attachment-bar"/);
-    expect(html).toMatch(/id="queued-turn-label"[\s\S]*id="queued-turn-edit"[\s\S]*id="queued-turn-withdraw"/);
+    expect(html).not.toContain('id="steer"');
+    expect(main).toContain("Edit queued message");
+    expect(main).toContain("Withdraw queued message");
     // No second button for queueing: Enter is the only way in, as in Cursor and Codex.
     expect(html).not.toContain('id="queue-turn"');
     expect(main).not.toContain("elements.queueTurn");

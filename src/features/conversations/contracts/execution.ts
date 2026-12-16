@@ -23,6 +23,7 @@ export type ConversationMode = "agent" | "ask" | "plan" | "code";
  * event or a stale webview callback compares against this snapshot, never
  * against the currently visible conversation. */
 export interface ExecutionSnapshot {
+  queued?: true;
   sessionId: string;
   turnId: string;
   mode: ConversationMode;
@@ -33,6 +34,7 @@ export interface ExecutionSnapshot {
 }
 
 export interface ActiveExecution extends ExecutionSnapshot {
+  steer?: (text: string, imagePaths?: string[]) => Promise<void>;
   controller: AbortController;
   /** Buffered events, replayed when the user returns to this conversation. */
   events: AgentStreamEvent[];
@@ -100,6 +102,7 @@ export interface ConversationSessionPort {
 
 /** Everything the coordinator publishes, without owning the IPC channel. */
 export interface TurnNotifier {
+  steering?: (sessionId: string, turnId: string, available: boolean) => void;
   started: (snapshot: ExecutionSnapshot) => Promise<void>;
   executed: (sessionId: string, turnId: string, response: InputExecutionResponse) => Promise<void>;
   failed: (sessionId: string, turnId: string, message: string, planOutcome?: PlanExecutionOutcome, response?: InputExecutionResponse) => Promise<void>;

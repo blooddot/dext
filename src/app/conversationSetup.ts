@@ -136,6 +136,9 @@ export function createConversationServices(dependencies: ConversationSetupDepend
     plans,
     events,
     notifier: {
+      steering: (sessionId, turnId, available) => {
+        void dependencies.post({ type: "steering", sessionId, turnId, available });
+      },
       started: async (snapshot) => {
         await dependencies.turnStarted?.(snapshot.turnId);
         await dependencies.post({
@@ -144,6 +147,7 @@ export function createConversationServices(dependencies: ConversationSetupDepend
           value: true,
           turnId: snapshot.turnId,
           source: snapshot.source,
+          ...(snapshot.queued ? { queued: true } : {}),
           startedAt: snapshot.startedAt,
           mode: snapshot.mode,
           ...(snapshot.planPath ? { planPath: snapshot.planPath } : {}),

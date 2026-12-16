@@ -89,7 +89,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').getAttribute('aria-checked')`), 'true');
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), false);
   await key("Escape", 27);
-  await evaluate(`host({type:'imageAttachment',relativePath:'.dext-global/attachments/layout.png',name:'layout.png',webviewUri:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="skyblue"/></svg>'});`);
+  const attachImage = () => evaluate(`host({type:'imageAttachment',relativePath:'.dext-global/attachments/layout.png',name:'layout.png',webviewUri:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="skyblue"/></svg>'});`);
+  await attachImage();
   await settle();
   const after = await bounds();
   fits(after, 'Plan with image');
@@ -312,4 +313,254 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   const reviewShot = await send('Page.captureScreenshot');
   await writeFile(join(artifacts, 'diff-reviews.png'), Buffer.from(reviewShot.data, 'base64'));
   console.log('PASS repeat Add to Input keeps inline review chips and editable comments');
+  await evaluate(`host({type:'state',state:layoutState});
+    window.running={type:'executing',value:true,sessionId:'active',turnId:'live',mode:'plan',source:'initial'};
+    host(running);window.draft=source=>host({type:'setInput',source}); draft('first');`);
+  await settle();
+  await key('Enter', 13);
+  await evaluate(`draft('second')`);
+  await key('Enter', 13);
+  const labels = () => evaluate(`[...document.querySelectorAll('.queued-turn-label')].map(el=>el.textContent)`);
+  assert.deepEqual(await labels(), ['Queued · 2', 'first', 'second']);
+  assert.equal(await evaluate(`document.querySelector('#steer, .queued-steer') === null`), true);
+  const toggleSteer = async available => {
+    await evaluate(`host({type:'steering',sessionId:'active',turnId:'live',available:${available}})`);
+    await settle();
+  };
+  const assertSteerFits = async label => {
+    const baseline = await bounds();
+    await toggleSteer(true);
+    const visible = await bounds();
+    fits(visible, label);
+    assert.deepEqual(visible.editor, baseline.editor, label + ' keeps the editor in place');
+    assert.deepEqual(visible.attachments, baseline.attachments, label + ' keeps the attachment strip in place');
+    assert.equal(await evaluate(`[...document.querySelectorAll('.queued-steer')].every(button=>{
+      const r=button.getBoundingClientRect();
+      const edit=button.closest('.queued-message').querySelector('[title="Edit queued message"]').getBoundingClientRect();
+      return button.textContent==='' && button.querySelector('.codicon-reply')
+        && button.title==='Steer the running turn' && button.getAttribute('aria-label')===button.title
+        && r.width===edit.width && r.height===edit.height
+        && r.bottom<=document.querySelector('#code-editor').getBoundingClientRect().top
+        && button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    })`), true, label + ' keeps Steer clickable above the composer');
+    assert.equal(await evaluate(`document.querySelectorAll('.queued-steer').length`), 2);
+    await toggleSteer(false);
+  };
+  await assertSteerFits('Queue without attachment');
+  assert.equal(await evaluate(`!!document.querySelector('.queued-tools [title="Withdraw queued message"].codicon-trash')`), true);
+  await toggleSteer(true);
+  const visibleActions = () => evaluate(`[...document.querySelectorAll('.queued-message')].map(row=>
+    [...row.querySelectorAll('button')].filter(button=>button.checkVisibility({opacityProperty:true})).length)`);
+  const firstLabel = () => evaluate(`document.querySelector('.queued-message .queued-turn-label').getBoundingClientRect().toJSON()`);
+  const labelBeforeHover = await firstLabel();
+  assert.deepEqual(await visibleActions(), [0, 0], 'Queue actions stay hidden at rest');
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: labelBeforeHover.x + 2, y: labelBeforeHover.y + 2 });
+  await settle();
+  assert.deepEqual(await visibleActions(), [3, 0], 'Only the hovered message shows Steer, Edit and Withdraw');
+  assert.deepEqual(await firstLabel(), labelBeforeHover, 'Revealing actions keeps the message in place');
+  const trash = await evaluate(`{
+    document.documentElement.style.setProperty('--vscode-errorForeground','#ff4444');
+    const box = document.querySelector('.queued-tools .codicon-trash').getBoundingClientRect();
+    ({x:box.x+box.width/2,y:box.y+box.height/2});
+  }`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...trash });
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.queued-tools .codicon-trash')).color`), 'rgb(255, 68, 68)');
+  await evaluate(`document.documentElement.style.removeProperty('--vscode-errorForeground')`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await settle();
+  assert.deepEqual(await visibleActions(), [0, 0], 'Leaving the row hides all three actions');
+  await evaluate(`document.querySelector('#queued-turn [title="Clear queue"]').focus()`);
+  await key('Tab', 9);
+  assert.deepEqual(await visibleActions(), [3, 0], 'Keyboard focus reveals the same actions');
+  await toggleSteer(false);
+  await attachImage();
+  for (const [width, height] of [[320, 360], [570, 360], [900, 620]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await settle();
+    await assertSteerFits('Queue with attachment at ' + width);
+  }
+  await evaluate(`document.querySelector('.image-attachment-remove').click(); draft('third')`);
+  await key('Enter', 13);
+  await toggleSteer(true);
+  await evaluate(`draft('third');document.querySelectorAll('.queued-steer')[2].click()`);
+  await settle();
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='steer').source`), 'third');
+  assert.equal(await evaluate(`document.querySelectorAll('.queued-steer:disabled').length`), 3);
+  assert.equal(await evaluate(`document.querySelectorAll('.queued-steer')[2].getAttribute('aria-busy')`), 'true');
+  await evaluate(`host({type:'steerResult',sessionId:'active',turnId:'live',error:'refused'})`);
+  assert.deepEqual(await labels(), ['Queue paused · 3','first','second','third']);
+  assert.equal(await evaluate(`document.querySelector('.queued-error').textContent`), 'refused');
+  await evaluate(`document.querySelectorAll('.queued-steer')[2].click();
+    host({type:'steerResult',sessionId:'active',turnId:'live'})`);
+  await settle();
+  assert.deepEqual(await labels(), ['Queue paused · 2','first','second']);
+  assert.equal(await evaluate(`document.querySelector('#code-editor .view-lines').textContent.trim()`), 'third');
+  await evaluate(`{
+    document.querySelector('[title="Resume queue"]').click();
+    const rows=document.querySelectorAll('.queued-message'), dataTransfer=new DataTransfer();
+    rows[1].dispatchEvent(new DragEvent('dragstart',{dataTransfer,bubbles:true}));
+    rows[0].dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+  }`);
+  assert.deepEqual(await labels(), ['Queued · 2','second','first']);
+  await evaluate(`draft('check @problems');host({type:'focusInput'})`);
+  await settle();
+  const modifiers = await evaluate(`navigator.platform.startsWith('Mac') ? 12 : 10`);
+  for (const type of ['keyDown','keyUp']) {
+    await send('Input.dispatchKeyEvent', {type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers});
+  }
+  await settle();
+  const instruction = await evaluate(`sent.findLast(m=>m.type==='steer')`);
+  assert.equal(instruction.turnId, 'live');
+  assert.equal(instruction.source, 'check @problems');
+  assert.equal(await evaluate(`document.querySelectorAll('.queued-steer:disabled').length`), 2);
+  await evaluate(`host({type:'steerResult',sessionId:'active',turnId:'live'});
+    host({...running,value:false})`);
+  await settle();
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='executeInput')?.source`), 'second');
+  await evaluate(`host({...running,turnId:'next',source:'second',queued:true});
+    host({type:'executionFailed',sessionId:'active',turnId:'next',message:'failed'});
+    host({...running,turnId:'next',value:false})`);
+  assert.equal(await evaluate(`document.querySelector('.queued-turn-label').textContent`), 'Queue paused · 1');
+  await evaluate(`document.querySelector('[title="Resume queue"]').click()`);
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='executeInput')?.source`), 'first');
+  console.log('PASS queued messages, literal draft text, steering acknowledgement and failure pause');
+  await evaluate(`host({...running,turnId:'edit',source:'first',queued:true,canSteer:true});draft('edit me')`);
+  await key('Enter', 13);
+  await evaluate(`draft('main');document.querySelector('[title="Edit queued message"]').click();
+    window.queueField=document.querySelector('#queued-turn .interaction-reference-field');
+    window.addToDext=expression=>{
+      document.activeElement.blur();
+      host({type:'insertFileReferences',expressions:[expression]});
+      host({type:'focusInput'});
+    };
+    window.pastePicture=async field=>{
+      const data=new DataTransfer(), offset=sent.length;
+      data.items.add(new File(['image'],'test.png',{type:'image/png'}));
+      field.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+      const deadline=performance.now()+3000;
+      while(performance.now()<deadline){
+        const request=sent.slice(offset).find(m=>m.type==='pasteImage');
+        if(request) return request.requestId;
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
+    };
+    window.imageReply=requestId=>host({type:'imageAttachment',requestId,relativePath:'.dext-global/attachments/0123456789abcdef01234567.png',webviewUri:'data:,',name:'test.png'});
+    addToDext('@src/queue.ts#L2,1-L3,2');
+    host({type:'insertReview',text:${JSON.stringify(review)}})`);
+  await settle();
+  assert.equal(await evaluate(`queueField.contains(document.activeElement)`),true);
+  const imageRequest = await evaluate('pastePicture(queueField)');
+  assert.equal(typeof imageRequest,'number');
+  await evaluate(`imageReply(${imageRequest});{
+    const data=new DataTransfer();
+    data.setData('text/plain','source');
+    queueField.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+    const request=sent.findLast(m=>m.type==='clipboardRead');
+    host({type:'clipboardReadResult',requestId:request.requestId,success:true,text:'source',
+      codeReference:{expression:'@src/paste.ts#L1,1-L2,3',payload:'src/paste.ts#L1,1-L2,3'}});
+  }`);
+  await settle();
+  await evaluate(`{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.setData('text/uri-list','file:///workspace/drop.ts');
+    queueField.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+    const request=sent.findLast(m=>m.type==='resolveDroppedFiles');
+    if(!request.referenceOnly)throw Error('Queue drop captured by composer');
+    host({type:'resolveDroppedFilesResult',requestId:request.requestId,expressions:['@src/drop.ts']});
+  }`);
+  await settle();
+  assert.equal(await evaluate(`queueField.querySelectorAll('.dext-ref-chip').length>=4`),true);
+  assert.equal(await evaluate(`document.querySelector('#code-editor .view-lines').textContent.trim()`),'main');
+  await evaluate(`document.querySelector('#queued-turn [title=Save]').click();
+    document.querySelector('#queued-turn .queued-steer').click()`);
+  const edited = await evaluate(`sent.findLast(m=>m.type==='steer').source`);
+  assert.ok(edited.includes(review), edited);
+  for (const text of ['edit me','@src/queue.ts#L2,1-L3,2','@src/paste.ts#L1,1-L2,3','@src/drop.ts','@.dext-global/attachments/0123456789abcdef01234567.png']) {
+    assert.ok(edited.includes(text), edited);
+  }
+  await evaluate(`host({type:'steerResult',sessionId:'active',turnId:'edit'});
+    host({type:'agentEvent',sessionId:'active',event:{phase:'input',text:'',userInput:{
+      id:'answer',blocking:true,status:'waiting',questions:[
+        {id:'plain',question:'Details',options:[]},
+        {id:'choice',question:'Choice',options:[{label:'Default'}]}
+      ]}}})`);
+  await settle();
+  await evaluate(`{
+    const [plain,choice]=document.querySelectorAll('.agent-input-card .interaction-reference-field');
+    plain.querySelector('textarea').focus();addToDext('@src/details.ts');
+    choice.closest('.interaction-options').querySelector('input[type=radio]').click();
+    choice.querySelector('textarea').focus();addToDext('@src/choice.ts#L1,1-L4,1');
+    window.answerField=choice;
+  }`);
+  const answerImage = await evaluate('pastePicture(answerField)');
+  assert.equal(typeof answerImage,'number');
+  await evaluate(`imageReply(${answerImage})`);
+  await settle();
+  assert.equal(await evaluate(`answerField.querySelectorAll('.dext-ref-chip').length>=2`),true);
+  await evaluate(`answerField.closest('form').requestSubmit()`);
+  const answers = await evaluate(`sent.findLast(m=>m.type==='agentInputResponse').answers`);
+  assert.deepEqual(answers.plain.answers,['@src/details.ts']);
+  assert.equal(answers.choice.answers.length,1);
+  assert.ok(answers.choice.answers[0].includes('@src/choice.ts#L1,1-L4,1'));
+  assert.ok(answers.choice.answers[0].includes('@.dext-global/attachments/0123456789abcdef01234567.png'));
+  assert.equal(await evaluate(`document.querySelector('#code-editor .view-lines').textContent.trim()`),'main');
+  await evaluate(`addToDext('@src/main.ts')`);
+  await settle();
+  assert.equal(await evaluate(`!!document.querySelector('#code-editor .dext-ref-chip')`),true);
+  await evaluate(`draft('keep queued')`);
+  await key('Enter',13);
+  await evaluate(`draft('keep draft');document.querySelector('[title="Edit queued message"]').click();
+    window.cancelField=document.querySelector('#queued-turn .interaction-reference-field')`);
+  const cancelledImage = await evaluate('pastePicture(cancelField)');
+  assert.equal(typeof cancelledImage,'number');
+  await evaluate(`document.querySelector('#code-editor textarea').focus();
+    addToDext('@src/back.ts');document.querySelector('#queued-turn [title=Cancel]').click();
+    imageReply(${cancelledImage})`);
+  await settle();
+  assert.equal(await evaluate(`document.querySelector('.queued-message .queued-turn-label').textContent`),'keep queued');
+  assert.equal(await evaluate(`document.querySelector('#code-editor .dext-ref-chip').textContent.includes('back.ts')`),true);
+  assert.equal(await evaluate(`document.querySelector('#attachment-bar .image-attachment')===null`),true);
+  console.log('PASS queued edits, plain and custom answers receive their own references and attachments');
+
+  const messageBorders = () => evaluate(`[...document.querySelectorAll('.queued-message')].map(row=>getComputedStyle(row).borderTopWidth)`);
+  assert.deepEqual(await messageBorders(), ['0px']);
+  await evaluate(`draft('@.dext-global/attachments/0123456789abcdef01234567.png Check the attached screenshot and the wrapping in the queue.')`);
+  await key('Enter', 13);
+  for (const width of [320, 820]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 620, deviceScaleFactor: 1, mobile: false });
+    await settle();
+    assert.deepEqual(await messageBorders(), ['0px', '1px']);
+    assert.equal(await evaluate(`{
+      const [first,second]=document.querySelectorAll('.queued-message');
+      const label=row=>row.querySelector('.queued-turn-label').getBoundingClientRect();
+      const line=second.getBoundingClientRect().top;
+      const chip=second.querySelector('.attachment-chip').getBoundingClientRect();
+      (line-label(first).bottom>=4 && label(second).top-line>=4 && chip.right<=label(second).right+1
+        && second.getBoundingClientRect().bottom<=document.querySelector('#queued-turn').getBoundingClientRect().bottom)
+    }`), true, 'the two previews have space on both sides of the divider at ' + width);
+  }
+  console.log('PASS adjacent queued messages are separated, including a wrapped attachment preview');
+
+  await evaluate(`draft('original');window.composer=document.querySelector('#code-editor')`);
+  const oldPaste = await evaluate('pastePicture(composer)');
+  assert.equal(typeof oldPaste,'number');
+  await evaluate(`draft('replacement');imageReply(${oldPaste})`);
+  await settle();
+  assert.equal(await evaluate(`composer.querySelector('.view-lines').textContent.trim()`),'replacement');
+  assert.equal(await evaluate(`document.querySelector('#attachment-bar .image-attachment')`),null);
+
+  const mainPaste = await evaluate('pastePicture(composer)');
+  await evaluate(`document.querySelector('[title="Edit queued message"]').click();
+    window.otherField=document.querySelector('#queued-turn .interaction-reference-field')`);
+  const otherPaste = await evaluate('pastePicture(otherField)');
+  assert.notEqual(mainPaste,otherPaste);
+  await evaluate(`host({type:'attachmentFailed',requestId:${otherPaste},message:'Attachment too large'})`);
+  await settle();
+  assert.equal(await evaluate(`document.querySelector('#input-error-message').textContent`),'Attachment too large');
+  await evaluate(`imageReply(${mainPaste})`);
+  await settle();
+  assert.equal(await evaluate(`!!document.querySelector('#attachment-bar .image-attachment') && !!composer.querySelector('.dext-ref-chip')`),true);
+  assert.equal(await evaluate(`otherField.contains(document.activeElement) && !otherField.querySelector('.dext-ref-chip')`),true);
+  console.log('PASS each paste belongs to its original editor and draft even after a different upload fails');
 });
