@@ -14,9 +14,9 @@ const renderer = ts.transpileModule(
 describe("Process copy payload", () => {
   it("is read when the reader asks for it, not once per replayed event", () => {
     const copyText = vi.fn(() => "whole timeline");
-    const setProcessCopy = vi.fn<(read: () => string, hasText: boolean) => void>();
+    const setProcessCopy = vi.fn<(read: () => string) => void>();
     const context = {
-      trace: { renderEvent: vi.fn(), copyText, hasCopyText: () => true },
+      trace: { renderEvent: vi.fn(), copyReader: () => copyText },
       transcript: { active: { setProcessCopy } },
       agentTokenUsage: undefined, agentProgressState: "Thinking",
       updateAgentProgress: vi.fn(), updateTurnTokenUsage: vi.fn()

@@ -65,8 +65,6 @@ class TraceStub {
     this.queue = [];
     this.renders.push(...queued);
   });
-  copyText = vi.fn(() => "Historical trace");
-  hasCopyText = vi.fn(() => true);
   commandCount = () => 0;
   editedFileCount = () => 0;
 }

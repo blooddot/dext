@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION, TURN_RENAME_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
+import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, turnOutputCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION, TURN_RENAME_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
 import type { DextResult } from "../src/shared/contracts/types.js";
 import { TurnTitle } from "../src/features/conversations/browser/turnTitle.js";
 
@@ -79,6 +79,49 @@ describe("turn title presentation", () => {
     expect(resultCopyText({ reported: true } as unknown as DextResult)).toBe("");
     expect(resultCopyText({ kind: "ask", text: "检查通过。" })).toBe("检查通过。");
     expect(resultCopyText({ kind: "mcpRaw", server: "files", tool: "read", content: "x" })).toContain('"tool": "read"');
+  });
+
+  it("reassembles stdout chunks without inserting whitespace inside a JSON string", () => {
+    const copied = turnOutputCopyText([
+      { method: "stdout", state: "success", stream: { channel: "stdout", text: '{"value":"fir' } },
+      { method: "stdout", state: "success", stream: { channel: "stdout", text: 'st"}\n' } }
+    ]);
+
+    expect(copied).toBe('{"value":"first"}\n');
+  });
+
+  it("copies visible step failures in order even when the workflow catches the error", () => {
+    const copied = turnOutputCopyText([
+      { method: "ask", state: "failed", error: "Timed out" },
+      { method: "agent", state: "cancelled" },
+      { method: "hidden", state: "failed", error: "Hidden", quiet: true },
+      { method: "stdout", state: "success", stream: { channel: "stdout", text: "Recovered" } }
+    ]);
+
+    expect(copied).toBe("ask failed\nTimed out\n\nagent cancelled\n\nRecovered");
+  });
+
+  it("keeps the visible status of an apply result", () => {
+    expect(resultCopyText({ kind: "apply", status: "conflict", summary: "File changed", files: [] }))
+      .toBe("conflict: File changed");
+  });
+
+  it("includes a host-reported conflict after the agent's own answer", () => {
+    const copied = turnOutputCopyText([{ method: "agent", state: "success", response: {
+      invocation: { kind: "invocation", method: "agent", source: "code", arguments: [] },
+      method: { id: "agent", title: "Agent", source: "builtin", kind: "command" },
+      result: { kind: "agent", text: "Updated" }, durationMs: 1,
+      patchApplication: { kind: "apply", status: "conflict", files: [], summary: "File changed" }
+    } }]);
+
+    expect(copied).toBe("Updated\n\nAuto-apply conflict: File changed");
+  });
+
+  it("copies the full JSON of a long MCP result even with fields resembling a UI answer", () => {
+    const result = { kind: "mcp.files" as const, type: "input", value: "x".repeat(21000), tail: "end" };
+    const copied = resultCopyText(result);
+    expect(copied.length).toBe(JSON.stringify(result, null, 2).length);
+    expect(JSON.parse(copied)).toEqual(result);
   });
 
   it("restores a stored name and preserves it when a Plan turn is hydrated", () => {

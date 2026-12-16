@@ -54,7 +54,7 @@ export interface OutputTurnElements {
   /** The whole-section copy controls live in the title bar. Their payloads are
    * filled in as the turn streams or when a stored turn is hydrated. */
   /** Read at click time: a long timeline must not be joined per event. */
-  setProcessCopy?: (read: () => string, hasText: boolean) => void;
+  setProcessCopy?: (read: (() => string) | undefined) => void;
   setOutputCopy?: (text: string) => void;
   hydrated?: boolean;
   hydrate?: () => void;
@@ -267,8 +267,10 @@ export class TranscriptView {
       planExecutionStatus, time);
     // Process and Output fill in as events stream, so their copy payloads are
     // read when clicked instead of being fixed at row creation.
-    let readProcessCopy = (): string => "";
-    const processCopy = this.host.copyLive(() => readProcessCopy());
+    let readProcessCopy: (() => string) | undefined;
+    const processCopy = this.host.copyLive(() => readProcessCopy?.() ?? "");
+    processCopy.title = "Copy process";
+    processCopy.setAttribute("aria-label", processCopy.title);
     processCopy.hidden = true;
     const outputCopyText = { value: "" };
     const outputCopy = this.host.copyLive(() => outputCopyText.value);
@@ -308,9 +310,9 @@ export class TranscriptView {
       output: output.body,
       changes,
       diffAction,
-      setProcessCopy: (read: () => string, hasText: boolean) => {
+      setProcessCopy: (read) => {
         readProcessCopy = read;
-        processCopy.hidden = !hasText;
+        processCopy.hidden = !read;
       },
       setOutputCopy: (text: string) => {
         outputCopyText.value = text;

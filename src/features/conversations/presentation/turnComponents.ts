@@ -1,6 +1,5 @@
 import type { ApplyResult, DextResult } from "../../../shared/contracts/types.js";
-import type { TurnModePresentation, TurnRenderModel } from "./turnPresentation.js";
-import { uiResultText } from "./uiInteractionPresentation.js";
+import { patchApplicationText, resultCopyText, type TurnModePresentation, type TurnRenderModel } from "./turnPresentation.js";
 import type { AgentMessagePresentation } from "./agentMessagePresentation.js";
 import { formatJsonOutput } from "../../../shared/lib/jsonOutput.js";
 import { renderUiView } from "../../../shared/lib/ui/uiViewPresentation.js";
@@ -87,28 +86,23 @@ export function renderTurnResult<E>(adapter: TurnResultAdapter<E>, result: DextR
   if (result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") {
     return [textOutput(result.text), ...(result.kind === "plan" && result.planPath ? [adapter.plan(result.planPath)] : [])];
   }
-  if (result.kind === "agent") return [
-    ...(result.text ? [textOutput(result.text)] : []),
-    ...(patchApplication ? [Alert(adapter, patchApplication.status === "applied"
-      ? `Automatically applied changes to ${patchApplication.files.length} file${patchApplication.files.length === 1 ? "" : "s"}.`
-      : `Auto-apply ${patchApplication.status}: ${patchApplication.summary}`, {
-      class: `patch-application ${patchApplication.status}`,
-      role: patchApplication.status === "conflict" ? "alert" : "status"
-    }, "div")] : result.patch ? [Alert(adapter, "Legacy patch ignored; no files were written when loading this conversation.", {
-      class: "patch-application ignored", role: "status"
-    }, "div")] : [])
-  ];
-  if (result.kind === "apply") return [adapter.markdown(`${result.status}: ${result.summary}`)];
-  // terminal 的返回值是给 API 读的，不进 Output；要给人看就由 API 自己 console.log。
-  if (result.kind === "terminal") return [];
-  if (result.kind === "ui") return [adapter.markdown(uiResultText(result))];
+  if (result.kind === "agent") {
+    const notice = patchApplicationText(result, patchApplication);
+    return [
+      ...(result.text ? [textOutput(result.text)] : []),
+      ...(notice ? [Alert(adapter, notice, {
+        class: `patch-application ${patchApplication?.status ?? "ignored"}`,
+        role: patchApplication?.status === "conflict" ? "alert" : "status"
+      }, "div")] : [])
+    ];
+  }
+  if (result.kind === "apply" || result.kind === "ui") return [adapter.markdown(resultCopyText(result))];
   if (result.kind === "view") {
     const tree = renderUiView(adapter, result);
     return tree === undefined ? [] : [tree];
   }
-  // 没有 kind 的普通返回值同样不进 Output：要给人看就由 API 自己 console.log。
-  const declared = typeof (result as { kind?: unknown }).kind === "string";
-  return declared ? [adapter.json(JSON.stringify(result, null, 2))] : [];
+  const json = resultCopyText(result);
+  return json ? [adapter.json(json)] : [];
 }
 
 export interface TurnMessageAdapter<E> extends UiRenderAdapter<E> {

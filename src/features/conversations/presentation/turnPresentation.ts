@@ -1,5 +1,5 @@
 import { formatDuration } from "../../../shared/lib/duration.js";
-import type { AgentStreamEvent, AgentTokenUsage, DextResult } from "../../../shared/contracts/types.js";
+import type { AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { uiResultText } from "./uiInteractionPresentation.js";
 import { uiViewText } from "../../../shared/lib/ui/uiViewPresentation.js";
 
@@ -75,16 +75,48 @@ export function formatTurnTokenUsage(usage?: AgentTokenUsage): string {
     : `${compactTokenCount(context)} context`;
 }
 
+/** The host's actual edit outcome accompanies the agent's own report. */
+export function patchApplicationText(result: AgentResult, application?: ApplyResult): string {
+  if (!application) return result.patch ? "Legacy patch ignored; no files were written when loading this conversation." : "";
+  return application.status === "applied"
+    ? `Automatically applied changes to ${application.files.length} file${application.files.length === 1 ? "" : "s"}.`
+    : `Auto-apply ${application.status}: ${application.summary}`;
+}
+
 /** The text a result's copy control should place on the clipboard. It follows the
  * same rules as `renderTurnResult`: a result Output does not show is not copied. */
-export function resultCopyText(result: DextResult): string {
-  if (result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "agent" || result.kind === "template") return result.text;
-  if (result.kind === "apply") return result.summary;
+export function resultCopyText(result: DextResult, application?: ApplyResult): string {
+  if (result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") return result.text;
+  if (result.kind === "agent") return [result.text, patchApplicationText(result, application)].filter(Boolean).join("\n\n");
+  if (result.kind === "apply") return `${result.status}: ${result.summary}`;
   // terminal 的返回值是给 API 读的，不进 Output，也就不进复制文本。
   if (result.kind === "terminal") return "";
   if (result.kind === "view") return uiViewText(result);
+  if (result.kind === "ui") return uiResultText(result);
   const declared = typeof (result as { kind?: unknown }).kind === "string";
-  return declared ? uiResultText(result) : "";
+  return declared ? JSON.stringify(result, null, 2) : "";
+}
+
+/** Keep console streams and API results in the same order as visible Output. */
+export function turnOutputCopyText(steps: readonly WorkflowStepResponse[], error?: string): string {
+  const parts: string[] = [];
+  let previousStream: WorkflowStepResponse["stream"];
+  for (const step of steps) {
+    if (step.quiet) continue;
+    if (step.stream) {
+      // The kernel can split a single write anywhere, including inside JSON.
+      if (previousStream?.channel === step.stream.channel) parts[parts.length - 1] += step.stream.text;
+      else parts.push(step.stream.text);
+    } else if (step.response) {
+      parts.push(resultCopyText(step.response.result, step.response.patchApplication));
+    } else {
+      const summary = [step.method, step.state, step.assignment].filter(Boolean).join(" ");
+      parts.push([summary, step.error].filter(Boolean).join("\n"));
+    }
+    previousStream = step.stream;
+  }
+  if (error) parts.push(error);
+  return parts.filter(Boolean).join("\n\n");
 }
 
 /** Usage events are snapshots. A snapshot that reports billed counts replaces

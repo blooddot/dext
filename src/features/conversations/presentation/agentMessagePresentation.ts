@@ -1,3 +1,5 @@
+import type { AgentStreamEvent } from "../../../shared/contracts/types.js";
+
 export interface AgentMessageDetail {
   text: string;
   tone: "error" | "warning" | "info";
@@ -189,7 +191,21 @@ export function presentAgentMessage(raw: string): AgentMessagePresentation {
   return { structured: true, kind, title, text, meta, details, changes, references, sections };
 }
 
-export function agentMessageCopyText(presentation: AgentMessagePresentation): string {
+/** Tool events can carry the command only in their title, even after completion. */
+export function processCopyText(events: Iterable<AgentStreamEvent>): string {
+  const rows: string[] = [];
+  for (const { phase, title, text } of events) {
+    if (phase === "tool") {
+      const showTitle = title && text.split(/\r?\n/, 1)[0] !== title;
+      rows.push(showTitle ? [title, text].filter(Boolean).join("\n") : text);
+    } else if (phase === "message" || phase === "reasoning") {
+      rows.push(agentMessageCopyText(presentAgentMessage(text)));
+    }
+  }
+  return rows.filter(Boolean).join("\n\n");
+}
+
+function agentMessageCopyText(presentation: AgentMessagePresentation): string {
   if (!presentation.structured) return presentation.text;
   const heading = [presentation.title, ...presentation.meta].filter(Boolean).join(" · ");
   const changes = presentation.changes.map((change) => `${change.uri}\n- ${change.before}\n+ ${change.after}`);

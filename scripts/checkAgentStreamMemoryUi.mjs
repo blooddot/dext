@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
-import { runLabChecks } from './monaco-ref-lab/check.mjs';
+import { runWebviewChecks } from './monaco-ref-lab/check.mjs';
+import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 
 // Production host stream -> production browser, including Process copy/replay.
 // Usage between every chunk reproduces the Pi pattern that defeated adjacency.
@@ -25,11 +26,9 @@ const wireCharacters = messages.reduce((sum, message) => sum + message.event.tex
 assert.equal(log.length, 3);
 assert.equal(wireCharacters, prose.length + tool.length);
 
-await runLabChecks(async ({ evaluate, settle, click }) => {
-  const template = await readFile('src/app/sidebarProvider.ts', 'utf8');
-  const body = template.slice(template.indexOf('<body>') + 6, template.lastIndexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');
-  await evaluate(`lab.production.destroy();document.querySelectorAll('link[rel="stylesheet"],style').forEach(el=>el.remove());
-    document.body.innerHTML=${JSON.stringify(body)};
+await runWebviewChecks(async ({ evaluate, settle, click }) => {
+  const body = await readSidebarBody();
+  await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
     window.messages=[]; window.host=m=>window.dispatchEvent(new MessageEvent('message',{data:m}));
     window.acquireVsCodeApi=()=>({postMessage:m=>{messages.push(m);if(m.type==='clipboardWrite')queueMicrotask(()=>host({type:'clipboardWriteResult',requestId:m.requestId,success:true}));},getState:()=>({}),setState:()=>{}});`);
@@ -42,16 +41,24 @@ await runLabChecks(async ({ evaluate, settle, click }) => {
     for(const message of ${JSON.stringify(messages)})host(message);`);
   await settle();
   const verify = async () => {
-    assert.equal(await evaluate(`document.querySelectorAll('.agent-trace-message').length`), 1);
-    assert.equal(await evaluate(`document.querySelectorAll('.agent-trace-command').length`), 1);
-    assert.equal(await evaluate(`document.querySelector('.agent-trace-command-body').textContent`), tool);
-    await click('[data-turn-section="process"] > summary .output-copy');
-    assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), `${prose}\n\n${tool}`);
+    const row = '[data-turn-id="turn"]';
+    await evaluate(`messages.length=0;document.querySelector('${row} [data-turn-section="process"]').open=true`);
+    await settle();
+    assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-message').length`), 1);
+    assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-command').length`), 1);
+    assert.equal(await evaluate(`document.querySelector('${row} .agent-trace-command-body').textContent`), tool);
+    await click(`${row} [data-turn-section="process"] > summary .output-copy`);
+    assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), `${prose}\n\nRun\n${tool}`);
   };
   await verify();
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'turn'});
+    host({type:'executing',value:true,sessionId:'active',turnId:'second',source:'follow up',mode:'agent',startedAt:Date.now()});
+    host({type:'agentEvent',sessionId:'active',event:{phase:'message',id:'m',text:'Another turn',done:true}});
+    document.querySelector('[data-turn-id="turn"]').open=true;`);
+  await verify();
+  await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'second'});
     host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[{id:'turn',createdAt:1,input:'stream stress',mode:'agent',output:'',process:${JSON.stringify(log)}}]}});`);
   await settle();
   await verify();
-  console.log(`PASS 4,500 interleaved events: ${log.length} retained rows, ${wireCharacters} wire text characters; live and reopened Process copy exact`);
-}, false);
+  console.log(`PASS 4,500 interleaved events: ${log.length} retained rows, ${wireCharacters} wire text characters; live, previous and reopened Process copy exact`);
+});

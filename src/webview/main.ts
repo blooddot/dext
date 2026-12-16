@@ -13,7 +13,7 @@ import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 import {
   formatTurnTokenUsage,
   presentTurn,
-  resultCopyText,
+  turnOutputCopyText,
   updateTurnTokenUsage
 } from "../features/conversations/presentation/turnPresentation.js";
 import { RESOURCE_DIRECTORIES, RESOURCE_ICONS, RESOURCE_LABELS, type ResourceKind, type ResourceScope, type ResourceSession } from "../features/resources/contracts/resourceSession.js";
@@ -1664,7 +1664,8 @@ function renderExecution(response: RuntimeResponse): DocumentFragment {
   return fragment;
 }
 
-function renderResult(response: InputExecutionResponse): void {  const target = transcript.active?.output ?? elements.result;
+function renderResult(response: InputExecutionResponse, error?: string): void {
+  const target = transcript.active?.output ?? elements.result;
   target.replaceChildren();
   const entries: WorkflowStepResponse[] = response.steps ?? response.executions.map((execution) => ({
     method: execution.method.id,
@@ -1718,13 +1719,7 @@ function renderResult(response: InputExecutionResponse): void {  const target = 
     item.dataset.branch = String(step.branch + 1);
     fanOut.append(item);
   }
-  const outputCopy = entries.flatMap((step) => {
-    if (step.quiet) return [];
-    if (step.response) return [resultCopyText(step.response.result)];
-    if (step.stream) return [step.stream.text];
-    return [];
-  }).filter(Boolean).join("\n\n");
-  transcript.active?.setOutputCopy?.(outputCopy);
+  transcript.active?.setOutputCopy?.(turnOutputCopyText(entries, error));
   elements.resultSection.classList.remove("hidden");
 }
 
@@ -1742,10 +1737,10 @@ function renderInputError(message: unknown): void {
 function renderOutputError(message: unknown, response?: InputExecutionResponse): void {
   const text = message instanceof Error ? message.message : String(message);
   const target = transcript.active?.output ?? elements.result;
-  if (response) renderResult(response);
+  if (response) renderResult(response, text);
   else {
     target.replaceChildren();
-    transcript.active?.setOutputCopy?.("");
+    transcript.active?.setOutputCopy?.(text);
   }
   const summary = document.createElement("pre");
   summary.className = "error-output";
@@ -1901,7 +1896,7 @@ function renderAgentEvent(event: AgentStreamEvent): void {
   trace.renderEvent(event);
   // A getter: replaying a long turn calls this once per event, and joining the
   // whole timeline each time made hydration quadratic in its length.
-  transcript.active?.setProcessCopy?.(() => trace.copyText(), trace.hasCopyText());
+  transcript.active?.setProcessCopy?.(trace.copyReader());
 }
 
 function resetAgentTrace(): void {

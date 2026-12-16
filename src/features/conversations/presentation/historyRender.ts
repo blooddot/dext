@@ -15,10 +15,11 @@ import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptan
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
   TURN_RENAME_ACTION, TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
-  formatTurnTime, presentTurnMode, resultCopyText, type TurnRenderModel
+  formatTurnTime, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
-import { agentMessageCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
+import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace } from "../domain/agentTraceReplay.js";
+import { truncateMiddle, TRUNCATION_MARKER } from "../domain/truncation.js";
 import {
   contextReferenceLabel,
   inputReferenceDisplayParts,
@@ -221,13 +222,6 @@ function output(response: InputExecutionResponse, decorate: (html: string) => st
   }).join("");
 }
 
-function outputText(response: InputExecutionResponse): string {
-  return steps(response)
-    .filter((step) => !step.quiet && step.response)
-    .map((step) => resultCopyText(step.response!.result))
-    .filter(Boolean).join("\n\n");
-}
-
 function processMessage(text: string): string {
   return renderTurnMessage({
     ...htmlUiAdapter,
@@ -255,10 +249,14 @@ function commandRow(event: AgentStreamEvent, className = "process-command"): Htm
     { class: `history-disclosure ${className}` });
 }
 
+function processEvents(events: readonly AgentStreamEvent[]): AgentStreamEvent[] {
+  return prepareHistoryTrace(events)
+    .filter((event) => event.phase !== "status" && event.phase !== "todo" && event.phase !== "input");
+}
+
 function process(events: readonly AgentStreamEvent[]): { html: string; copyText: string } {
   const rows: HtmlFragment[] = [];
-  // Use the same stable-id replay that Conversation history restoration uses.
-  const replayEvents = prepareHistoryTrace(events);
+  const replayEvents = processEvents(events);
   let tools: AgentStreamEvent[] = [];
   let groupId: string | undefined;
   const flushTools = (): void => {
@@ -279,7 +277,6 @@ function process(events: readonly AgentStreamEvent[]): { html: string; copyText:
     groupId = undefined;
   };
   for (const event of replayEvents) {
-    if (event.phase === "status" || event.phase === "todo" || event.phase === "input") continue;
     if (event.phase === "tool") {
       if (event.solo) {
         flushTools();
@@ -297,13 +294,7 @@ function process(events: readonly AgentStreamEvent[]): { html: string; copyText:
   }
   flushTools();
   if (!rows.length) return { html: "", copyText: "" };
-  const copyText = replayEvents
-    .filter((event) => event.phase !== "status" && event.phase !== "todo" && event.phase !== "input")
-    .map((event) => event.phase === "tool"
-      ? event.text
-      : agentMessageCopyText(presentAgentMessage(event.text)))
-    .filter(Boolean)
-    .join("\n\n");
+  const copyText = processCopyText(replayEvents);
   return { html: Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html, copyText };
 }
 
@@ -399,7 +390,7 @@ export function renderHistoryRecord(
     renderTurnJson(htmlUiAdapter, record.output, { html: copyButton(record.output) })?.html
       ?? `<pre>${escapeHtml(record.output)}</pre>`);
   const errorHtml = record.error ? `<pre class="error">${escapeHtml(record.error)}</pre>` : "";
-  const outputCopy = response ? outputText(response) : record.error ? "" : record.output;
+  const outputCopy = response ? turnOutputCopyText(steps(response), record.error) : record.error || record.output;
   const context = sessionId
     ? ` ${contextAttribute({
       webviewSection: "turn",
@@ -501,36 +492,69 @@ export function renderHistorySession(session: DextHistorySession | DextHistorySu
   }).html;
 }
 
-export function historyTurnMarkdown(record: DextHistoryRecord, index = 0): string {
+interface TurnSections {
+  input: string;
+  trace: string;
+  output: string;
+}
+
+function turnSections(record: DextHistoryRecord, index: number): TurnSections {
   const response = parsedResponse(record);
-  const answer = response ? outputText(response) : record.error ? "" : record.output;
-  return [
+  const answer = response ? turnOutputCopyText(steps(response)) : record.error ? "" : record.output;
+  // Providers can also have streamed the final answer as a Process message.
+  const trace = processCopyText(processEvents(record.process)
+    .filter((event) => event.phase !== "message" || event.text !== answer));
+  const input = [
     `## Turn ${index + 1}${record.title ? ` — ${record.title}` : ""} — ${dateLabel(record.createdAt)}`,
     "### Input",
-    inputReferenceDisplayText(normalizeInputReferenceSource(record.input)),
+    normalizeInputReferenceSource(record.input)
+  ].join("\n\n");
+  const output = [
     ...(!record.error || answer ? ["### Output", answer] : []),
     ...(record.error ? ["### Error", record.error] : [])
   ].join("\n\n");
+  return { input, trace, output };
+}
+
+const PROCESS_HEADING = "\n\n### Process\n\n";
+
+function formatTurn({ input, trace, output }: TurnSections): string {
+  return input + (trace ? PROCESS_HEADING + trace : "") + "\n\n" + output;
+}
+
+export function historyTurnMarkdown(record: DextHistoryRecord, index = 0): string {
+  return formatTurn(turnSections(record, index));
 }
 
 export function conversationMarkdown(session: DextHistorySession): string {
-  const turns = session.turns.map(historyTurnMarkdown);
-  return [`# Dext conversation — ${dateLabel(session.createdAt)}`, ...turns].join("\n\n");
+  return formatConversation(session, session.turns.map(turnSections));
+}
+
+function formatConversation(session: DextHistorySession, turns: TurnSections[], limit = Infinity): string {
+  const header = `# Dext conversation — ${dateLabel(session.createdAt)}`;
+  // Reserve room for every input, answer and error before adding long tool logs.
+  let remaining = limit - header.length;
+  for (const { input, output } of turns) remaining -= input.length + output.length + 4; // Two blank lines.
+  const body = turns.map(({ input, trace, output }) => {
+    const available = remaining - PROCESS_HEADING.length;
+    if (trace.length > available) {
+      trace = available > TRUNCATION_MARKER.length
+        ? truncateMiddle(trace, available - TRUNCATION_MARKER.length) : "";
+    }
+    if (trace) remaining = available - trace.length;
+    return formatTurn({ input, trace, output });
+  });
+  const text = [header, ...body].join("\n\n");
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n\n… truncated`;
 }
 
 /** The transcript a History row saves as a read-only attachment and references
  * with `@`, so the input keeps a chip instead of the whole text. `turn`
  * narrows it to that one turn. */
 export function historyTranscript(session: DextHistorySession, turn?: DextHistoryRecord): string {
-  const single = turn && session.turns.includes(turn) ? turn : undefined;
-  const text = single
-    ? `# Dext conversation — ${dateLabel(session.createdAt)}\n\n${historyTurnMarkdown(single, session.turns.indexOf(single))}`
-    : conversationMarkdown(session);
-  // shortcut: one turn's output budget for the saved transcript; upgrade to a
-  // multi-file split when longer reviews are needed.
-  return text.length <= DEFAULT_HISTORY_LIMITS.maxOutputLength
-    ? text
-    : `${text.slice(0, DEFAULT_HISTORY_LIMITS.maxOutputLength)}\n\n… truncated`;
+  const index = turn ? session.turns.indexOf(turn) : -1;
+  const turns = turn && index >= 0 ? [turnSections(turn, index)] : session.turns.map(turnSections);
+  return formatConversation(session, turns, DEFAULT_HISTORY_LIMITS.maxOutputLength);
 }
 
 export function historyTokenStyles(): string {

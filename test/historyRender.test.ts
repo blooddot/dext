@@ -73,7 +73,7 @@ describe("Dext history rendering", () => {
     const failed = { ...record, error: "Stopped <after> displays" };
     const failedHtml = renderHistoryRecord(failed, "session");
     expect(failedHtml).toMatch(/data-script-view[^]*Display #1[^]*data-script-view[^]*Display #2[^]*<pre class="error">Stopped &lt;after&gt; displays/);
-    expect(historyTurnMarkdown(failed)).toMatch(/### Output\n\nDisplay #1[^]*Display #2[^]*### Error\n\nStopped <after> displays/);
+    expect(historyTurnMarkdown(failed)).toMatch(/### Output\n\nDisplay #1[^]*Between displays[^]*Display #2[^]*### Error\n\nStopped <after> displays/);
   });
   it("restores JSON from old raw output and serialized workflows without changing copied source", () => {
     const text = ' \r\n' + JSON.stringify({ 中文: '换行\n"引号" C:\\path **bold** <script>bad</script>' }) + '\r\n ';
@@ -399,6 +399,7 @@ describe("Dext history rendering", () => {
     };
     const html = renderHistoryRecord(record);
     expect(html).not.toContain("judged");
+    expect(historyTurnMarkdown(record)).not.toContain("judged");
     expect(html).not.toContain('<section class="history-execution execution-result">');
   });
 
@@ -541,6 +542,10 @@ describe("Dext history rendering", () => {
     expect(html).toContain("Brief.");
     expect(html).not.toContain("dext-plan");
     expect(html).not.toContain("Full plan");
+    const markdown = historyTurnMarkdown(record);
+    expect(markdown).not.toContain("Full plan");
+    expect(markdown).not.toContain("### Process");
+    expect(markdown).toContain("### Output\n\nBrief.");
   });
 
   it("uses Markdown paragraph and line-break rules for history Process messages", () => {
@@ -575,8 +580,43 @@ describe("Dext history rendering", () => {
     expect(html).toContain("Inspecting the workspace");
     expect(html).toContain("git status");
     expect(html).not.toContain("Ran 1 command");
+    expect(historyTurnMarkdown(record).match(/git status/g)).toHaveLength(1);
     expect(html).toContain('class="process-message agent-stream-item agent-trace-message"');
     expect(html).toMatch(/class="history-disclosure process-event(?: process-command-group)?"/);
+  });
+
+  it("copies command titles with their output and keeps commands with no output", () => {
+    const turn: DextHistoryRecord = {
+      id: "tools", createdAt: 1, input: "Check", output: "Done",
+      process: [
+        { phase: "message", id: "shared", text: "Checking" },
+        { phase: "tool", id: "shared", title: "git status", text: "" },
+        { phase: "tool", id: "shared", text: "clean" },
+        { phase: "tool", title: "git diff", text: "" }
+      ]
+    };
+
+    const html = renderHistoryRecord(turn);
+    const markdown = historyTurnMarkdown(turn);
+
+    expect(html).toContain('data-copy="Checking&#10;&#10;git status&#10;clean&#10;&#10;git diff"');
+    expect(markdown).toContain("### Process\n\nChecking\n\ngit status\nclean\n\ngit diff\n\n### Output");
+  });
+
+  it.each(["", "partial"])("copies the failure along with preceding output (%s) without repeating the Markdown error", (text) => {
+    const turn: DextHistoryRecord = {
+      id: "error", createdAt: 1, input: "Run", output: "", process: [], error: "Stopped"
+    };
+    if (text) turn.response = { kind: "workflow", executions: [], steps: [
+      { method: "stdout", state: "success", stream: { channel: "stdout", text } }
+    ] };
+
+    const html = renderHistoryRecord(turn);
+    const markdown = historyTurnMarkdown(turn);
+
+    expect(html).toContain(`data-copy="${text ? "partial&#10;&#10;" : ""}Stopped" title="Copy output"`);
+    expect(markdown.match(/Stopped/g)).toHaveLength(1);
+    expect(markdown).toContain("### Error\n\nStopped");
   });
 
   it("groups consecutive commands without moving them across process messages", () => {
@@ -714,6 +754,7 @@ describe("Dext history rendering", () => {
 
     const html = renderHistoryRecord(record);
     expect(html).toContain("Legacy patch ignored");
+    expect(historyTurnMarkdown(record)).toContain("Legacy patch ignored");
     expect(html).not.toContain("data-diff-mode=\"split\"");
     expect(html).not.toContain("export const greeting");
   });
@@ -750,6 +791,16 @@ describe("Dext history rendering", () => {
     // The prompt itself keeps a clickable chip with the same readable label.
     expect(html).toContain('class="attachment-chip turn-prompt-reference"');
     expect(html).toContain('data-open-file-reference="src/pathx.py#L55,1-L66,32"');
+    expect(historyTurnMarkdown(record)).toContain(record.input);
+  });
+
+  it("keeps the actual review selection and file references when exporting a turn", () => {
+    const input = ["```dext-review before src/old/view.ts#L4,1-L4,9", "old text", "```", "Compare @src/new/view.ts#L4,1-L4,9"].join("\n");
+    const turn = { id: "review", createdAt: 1, input, output: "Done", process: [] };
+    const session = { id: "session", createdAt: 1, updatedAt: 1, turns: [turn] };
+
+    expect(historyTranscript(session, turn)).toContain(input);
+    expect(conversationMarkdown(session)).toContain(input);
   });
 
   it("keeps ordinary prose and attachment references readable without syntax highlighting", () => {
@@ -902,6 +953,68 @@ describe("Dext history rendering", () => {
     expect(markdown).toContain('ask(input="explain")');
     expect(markdown).toContain("### Error");
     expect(markdown).toContain("cancelled");
+  });
+
+  it("includes console output in a Code turn reference even without API executions", () => {
+    const turn: DextHistoryRecord = {
+      id: "code", createdAt: 1, mode: "code", input: "console.log(value)", output: "", process: [],
+      response: { kind: "workflow", executions: [], steps: [
+        { method: "stdout", state: "success", stream: { channel: "stdout", text: "first\nsecond\n" } },
+        { method: "stderr", state: "success", stream: { channel: "stderr", text: "warning\n" } }
+      ] }
+    };
+    const session = { id: "session", createdAt: 1, updatedAt: 1, turns: [turn] };
+
+    const reference = historyTranscript(session, turn);
+
+    expect(reference).toContain("### Input\n\nconsole.log(value)\n\n### Output\n\nfirst\nsecond\n\n\nwarning\n");
+    expect(reference).toBe(historyTranscript(session));
+    expect(renderHistoryRecord(turn)).toContain('data-copy="first&#10;second&#10;&#10;&#10;warning&#10;"');
+  });
+
+  it("exports the replayed Process and partial console output before a turn failure", () => {
+    const turn: DextHistoryRecord = {
+      id: "failed", createdAt: 1, input: "Run", error: "Stopped",
+      process: [
+        { phase: "status", text: "Waiting" },
+        { phase: "message", id: "m", text: "Checking" },
+        { phase: "message", id: "m", text: " files" },
+        { phase: "tool", id: "t", text: "running" },
+        { phase: "input", text: "private answer" },
+        { phase: "tool", id: "t", text: "git status\nclean", replace: true },
+        { phase: "todo", text: "Pending" }
+      ],
+      output: JSON.stringify({ kind: "workflow", executions: [], steps: [
+        { method: "stdout", state: "success", stream: { channel: "stdout", text: "partial" } }
+      ] })
+    };
+    const session = { id: "session", createdAt: 1, updatedAt: 1, turns: [turn] };
+
+    const reference = historyTranscript(session, turn);
+
+    expect(reference.slice(reference.indexOf("### Input"))).toBe(
+      "### Input\n\nRun\n\n### Process\n\nChecking files\n\ngit status\nclean\n\n### Output\n\npartial\n\n### Error\n\nStopped");
+  });
+
+  it("keeps the answer in a reference when Process alone exceeds the attachment limit", () => {
+    const turn: DextHistoryRecord = {
+      id: "long", createdAt: 1, input: "Run", output: "final result",
+      process: [{ phase: "tool", text: "log".repeat(DEFAULT_HISTORY_LIMITS.maxOutputLength) + "finished" }]
+    };
+    const next = { id: "next", createdAt: 2, input: "Retry", output: "second result", process: [] };
+    const session = { id: "session", createdAt: 1, updatedAt: 2, turns: [turn, next] };
+
+    const reference = historyTranscript(session, turn);
+    const conversation = historyTranscript(session);
+
+    expect(reference.length).toBeLessThanOrEqual(DEFAULT_HISTORY_LIMITS.maxOutputLength);
+    expect(reference).toContain("### Process\n\nlog");
+    expect(reference).toContain("truncated");
+    expect(reference).toContain("finished\n\n### Output\n\nfinal result");
+    expect(reference).not.toContain("second result");
+    expect(conversation.length).toBeLessThanOrEqual(DEFAULT_HISTORY_LIMITS.maxOutputLength);
+    expect(conversation).toContain("### Output\n\nsecond result");
+    expect(conversationMarkdown(session)).not.toContain("truncated");
   });
 
   it("hands one turn or the whole conversation to the composer, capped", () => {

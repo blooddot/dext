@@ -1,5 +1,5 @@
 import type { AgentStreamEvent, AgentToolKind, WorkflowStepResponse } from "../../../shared/contracts/types.js";
-import { agentMessageCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
+import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
 import { renderTurnMessage } from "../presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
@@ -50,7 +50,7 @@ export interface AgentTraceSnapshot {
   commandIds: Set<string>;
   pendingRenders: Set<HTMLElement>;
   renderFrame: number | undefined;
-  copyTexts: Map<string, string>;
+  copyEvents: Map<string, AgentStreamEvent>;
   copySequence: number;
 }
 
@@ -70,9 +70,8 @@ export class AgentTraceView {
   private commandIds = new Set<string>();
   private pendingRenders = new Set<HTMLElement>();
   private renderFrame: number | undefined;
-  /** Copy payloads in rendered order, so the Process title bar can copy the
-   * timeline even while it is still streaming. */
-  private copyTexts = new Map<string, string>();
+  /** Copy payloads in rendered order, updated while the turn streams. */
+  private copyEvents = new Map<string, AgentStreamEvent>();
   private copySequence = 0;
 
   constructor(private readonly host: AgentTraceHost) {}
@@ -85,15 +84,11 @@ export class AgentTraceView {
     return this.editedUris.size;
   }
 
-  /** The whole Process timeline as plain text, in the order it was rendered.
-   * Joining it is O(timeline), so callers ask once, when the reader clicks. */
-  copyText(): string {
-    return [...this.copyTexts.values()].filter(Boolean).join("\n\n");
-  }
-
-  /** Whether there is anything to copy, without joining the timeline. */
-  hasCopyText(): boolean {
-    return this.copyTexts.size > 0;
+  /** Bind the reader to this turn even after reset or history replay.
+   * Joining a long timeline waits until the reader clicks. */
+  copyReader(): (() => string) | undefined {
+    const events = this.copyEvents;
+    return events.size ? () => processCopyText(events.values()) : undefined;
   }
 
   /** Detaches queued message renders so they cannot paint into a cached page. */
@@ -116,7 +111,7 @@ export class AgentTraceView {
     this.commandIds = new Set();
     this.pendingRenders = new Set();
     this.renderFrame = undefined;
-    this.copyTexts = new Map();
+    this.copyEvents = new Map();
     this.copySequence = 0;
     return previous;
   }
@@ -130,7 +125,7 @@ export class AgentTraceView {
     this.commandIds = snapshot.commandIds;
     this.pendingRenders = snapshot.pendingRenders;
     this.renderFrame = snapshot.renderFrame;
-    this.copyTexts = snapshot.copyTexts;
+    this.copyEvents = snapshot.copyEvents;
     this.copySequence = snapshot.copySequence;
   }
 
@@ -144,7 +139,7 @@ export class AgentTraceView {
       commandIds: this.commandIds,
       pendingRenders: this.pendingRenders,
       renderFrame: this.renderFrame,
-      copyTexts: this.copyTexts,
+      copyEvents: this.copyEvents,
       copySequence: this.copySequence
     };
   }
@@ -159,7 +154,7 @@ export class AgentTraceView {
     this.group = undefined;
     this.editedUris = new Set();
     this.commandIds = new Set();
-    this.copyTexts.clear();
+    this.copyEvents = new Map();
     this.copySequence = 0;
   }
 
@@ -186,12 +181,14 @@ export class AgentTraceView {
         command = this.createToolCommand(event, group?.body ?? panel, group);
         if (event.id) this.toolItems.set(event.id, command);
       }
-      const raw = event.replace ? event.text : `${command.body.textContent ?? ""}${event.text}`;
+      const copyKey = event.id ? `tool:${event.id}` : `event:${this.copySequence++}`;
+      const previous = this.copyEvents.get(copyKey);
+      const raw = event.replace ? event.text : (previous?.text ?? "") + event.text;
+      const title = event.title ?? previous?.title;
+      this.copyEvents.set(copyKey, { phase: "tool", text: raw, ...(title ? { title } : {}) });
       const code = command.body.querySelector("code");
       if (code) code.replaceChildren(this.host.terminal(raw));
       else command.body.textContent = raw;
-      const copyKey = event.id ? `id:${event.id}` : `event:${this.copySequence++}`;
-      this.copyTexts.set(copyKey, raw);
       command.label = event.title ?? command.label;
       command.summaryLabel.textContent = command.label;
       if (command.group) this.updateGroupLabel(command.group);
@@ -204,17 +201,16 @@ export class AgentTraceView {
       // of an earlier message leaves the trailing group open for more commands.
       this.group = undefined;
       item = this.createEventItem(event);
-      item.dataset.copyKey = event.id ? `id:${event.id}` : `event:${this.copySequence++}`;
       if (event.id) this.eventItems.set(event.id, item);
       panel.append(item);
     }
-    const copyKey = item.dataset.copyKey ?? `event:${this.copySequence++}`;
+    const copyKey = event.id ? `prose:${event.id}` : `event:${this.copySequence++}`;
     const body = item.querySelector<HTMLElement>(".agent-stream-text");
     if (body) {
       const raw = event.replace ? event.text : `${body.dataset.raw ?? ""}${event.text}`;
       body.dataset.raw = raw;
       if (event.done) item.dataset.final = "true";
-      this.copyTexts.set(copyKey, agentMessageCopyText(presentAgentMessage(raw)));
+      this.copyEvents.set(copyKey, { phase: event.phase, text: raw });
       this.scheduleMessageRender(item);
     }
     this.host.revealResult();
