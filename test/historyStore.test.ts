@@ -1,3 +1,4 @@
+import { appendAgentEvent } from "../src/features/conversations/domain/agentEventLog.js";
 import { uiCallForm } from "../src/shared/contracts/uiForm.js";
 import { describe, expect, it } from "vitest";
 import { DextHistoryStore } from "../src/features/conversations/host/historyStore.js";
@@ -196,13 +197,28 @@ describe("DextHistoryStore", () => {
     }, "session-2");
     const turn = (await store.sessions()).at(-1)?.turns.at(-1);
     expect(turn?.input).toBe("a".repeat(12));
-    expect(turn?.process[0]?.text).toBe(`${"b".repeat(6)}\n... output truncated ...\n${"b".repeat(6)}`);
+    expect(turn?.process[0]?.text).toBe(`${"b".repeat(6)}…${"b".repeat(5)}`);
 
     // Raising the limit takes effect on the next write, not the next window.
     limits.maxTurns = 10;
     limits.maxOutputLength = 100;
     await store.addSuccess("c".repeat(40), [], { kind: "workflow", executions: [] }, "session-2");
     expect((await store.sessions()).at(-1)?.turns.at(-1)?.input).toBe("c".repeat(40));
+  });
+
+  it.each([64_000, 64_001])("saves a live command of %i characters without a redundant attachment", async length => {
+    const backend = new MemoryHistoryBackend();
+    const store = memoryStore(backend);
+    const rows: Parameters<typeof appendAgentEvent>[0] = [];
+    const event = { phase: "tool" as const, id: "diff", text: "x".repeat(length) };
+    appendAgentEvent(rows, new Map(), event, 64_000);
+
+    const turn = await store.addSuccess("git.commit()", rows, { kind: "workflow", executions: [] });
+
+    expect(turn.process[0]?.text).toHaveLength(64_000);
+    expect(turn.process[0]?.text.includes("... output truncated ...")).toBe(length > 64_000);
+    expect(turn.spillPath).toBeUndefined();
+    expect(backend.spilled).toEqual([]);
   });
 
   it("keeps both ends of oversized text and hands the whole value to the spill writer", async () => {
@@ -217,7 +233,7 @@ describe("DextHistoryStore", () => {
     expect(turn.input.endsWith("end")).toBe(true);
     expect(turn.input).not.toContain("truncated");
     expect(turn.process[0]?.text.startsWith("head")).toBe(true);
-    expect(turn.process[0]?.text).toContain("\n... output truncated ...\n");
+    expect(turn.process[0]?.text).toContain("…");
     expect(turn.process[0]?.text.endsWith("tail")).toBe(true);
     expect(backend.spilled[0]).toContain(input);
     expect(backend.spilled[0]).toContain(text);
@@ -229,14 +245,13 @@ describe("DextHistoryStore", () => {
   it("bounds a value that already carries the truncation marker like any other", async () => {
     const backend = new MemoryHistoryBackend();
     const store = memoryStore(backend, () => ({ maxTurns: 10, maxOutputLength: 12 }));
-    // The event log bounds with the same limit, so a long line reaching the store
-    // usually already bears the marker; that must not exempt it from the limit.
+    // A literal marker in the source is ordinary content.
     const text = `head\n... output truncated ...\n${"middle".repeat(20)}tail`;
     await store.addSuccess("input", [{ phase: "status", text }], { kind: "workflow", executions: [] }, "session-1", "ask", "turn-2");
     const turn = (await store.sessions())[0]!.turns[0]!;
     expect(turn.process[0]?.text.length).toBeLessThan(text.length);
     expect(turn.process[0]?.text.startsWith("head\n.")).toBe(true);
-    expect(turn.process[0]?.text).toContain("\n... output truncated ...\n");
+    expect(turn.process[0]?.text).toContain("…");
     expect(turn.process[0]?.text.endsWith("tail")).toBe(true);
     expect(backend.spilled[0]).toContain(text);
     expect(turn.spillPath).toBe("/tmp/overflow.txt");

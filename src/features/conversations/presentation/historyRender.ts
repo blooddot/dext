@@ -539,7 +539,7 @@ function formatConversation(session: DextHistorySession, turns: TurnSections[], 
     const available = remaining - PROCESS_HEADING.length;
     if (trace.length > available) {
       trace = available > TRUNCATION_MARKER.length
-        ? truncateMiddle(trace, available - TRUNCATION_MARKER.length) : "";
+        ? truncateMiddle(trace, available) : "";
     }
     if (trace) remaining = available - trace.length;
     return formatTurn({ input, trace, output });
