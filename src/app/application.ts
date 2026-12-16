@@ -2009,11 +2009,14 @@ export class DextApplication {
   ): Promise<InputExecutionResponse> {
     const kernel = this.kernelHost();
     try {
+      metadata.onTurnPhase?.("context");
+      const context = await this.codeContext(source);
+      metadata.onTurnPhase?.("initialization");
       return await kernel.runSource(source, {
         execution: { ...metadata, ...(run.resourceSource ? { resourceSource: run.resourceSource } : {}) },
         ...(metadata.signal ? { signal: metadata.signal } : {}),
         apiRoots: this.apiRoots(),
-        context: await this.codeContext(source)
+        context
       });
     } finally {
       this.reservedKernels.delete(kernel);

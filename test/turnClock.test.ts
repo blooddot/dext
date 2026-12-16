@@ -5,6 +5,41 @@ describe("TurnClock", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
+  it("releases an interrupted call's tool and retry while another Code agent continues", () => {
+    const clock = new TurnClock(Date.now());
+    clock.enter("script");
+    clock.codePhase("one:", "startup");
+    clock.codePhase("one:", "skills");
+    clock.codePhase("one:", "startup");
+    clock.codePhase("one:", "agent");
+    clock.codePhase("two:", "agent");
+    clock.observe({ phase: "tool", id: "one:read", title: "Read", text: "" });
+    vi.advanceTimersByTime(40);
+    clock.input("one:retry", true, "retry");
+    vi.advanceTimersByTime(20);
+    clock.finishCodeCall("one:");
+    vi.advanceTimersByTime(60);
+    clock.finishCodeCall("two:");
+    vi.advanceTimersByTime(10);
+
+    expect(clock.snapshot()).toMatchObject({
+      agentCalls: 2, agentMs: 60, waitingMs: 20, toolMs: 40, local: { script: 10 },
+      tools: { groups: { file: { calls: 1, ms: 40 } }, slowest: [] }
+    });
+  });
+
+  it("does not treat a parallel script command as the Agent's first response", () => {
+    const clock = new TurnClock(Date.now());
+    clock.codePhase("one:", "agent");
+    clock.codeTool("shell", "command", "terminal", false);
+    vi.advanceTimersByTime(30);
+    clock.codeTool("shell", "command", "terminal", true);
+    vi.advanceTimersByTime(50);
+    clock.observe({ phase: "message", text: "ok" });
+
+    expect(clock.snapshot()).toMatchObject({ firstResponseMs: 80, agentMs: 50, toolMs: 30 });
+  });
+
   it("keeps only the three slowest completed calls and counts repeated updates once", () => {
     const clock = new TurnClock(Date.now());
     clock.agent(true);

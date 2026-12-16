@@ -1536,7 +1536,9 @@ export class CliAgentRunner implements AgentRunner {
     let skills: NativeSkills | undefined;
     try {
       if (request.profile.provider === "claude" && request.skills?.length) {
+        request.metadata.onTurnPhase?.("skills");
         skills = await prepareNativeSkills("claude", request.skills);
+        request.metadata.onTurnPhase?.("startup");
       }
       const fixed = request.structuredApi ? structuredApiInstructions("provider-schema") : undefined;
       const appended = fixed && request.profile.provider === "claude" &&
@@ -1548,7 +1550,10 @@ export class CliAgentRunner implements AgentRunner {
         : `Read the Dext JSON payload from stdin. ${["agent", "template"].includes(request.method.id) ? "" : "Values tagged kind=dext-result are prior typed API results; inspect their value field. "}${instruction} ${progressInstruction}\n\n${request.profile.provider === "codex" ? "" : "Dext JSON payload:\n"}${input}`;
       if (request.profile.provider === "codex" && (request.skills?.length || supportsCodexAppServer(extraArguments))) {
         const text = await runCodexConversation({
-          ...request, input: stdin, mode: "ask", metadata: {}, permission, allowWorkspaceWrite: Boolean(request.allowWorkspaceWrite)
+          ...request, input: stdin, mode: "ask",
+          // Code calls are stateless. Forward timing without linking the conversation session.
+          metadata: request.metadata.onTurnPhase ? { onTurnPhase: request.metadata.onTurnPhase } : {},
+          permission, allowWorkspaceWrite: Boolean(request.allowWorkspaceWrite)
         }, { command, env: processEnv, timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
           serviceTier, outputSchema, onThread: () => {} });
         return stripNullProperties(text);
@@ -1563,6 +1568,7 @@ export class CliAgentRunner implements AgentRunner {
         args = claudeCliArguments({ ...request, permission }, outputSchema, native ? appended : extraArguments);
         if (skills?.plugin) args.push("--plugin-dir", skills.plugin);
       }
+      request.metadata.onTurnPhase?.("agent");
       const result = await this.runStreamingCli({
         provider: request.profile.provider,
         label: request.profile.label,

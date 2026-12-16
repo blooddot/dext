@@ -58,6 +58,8 @@ export type DextKernelMessage =
     nativeTypescript: boolean;
     protocol: number;
   }
+  /** The loader and runtime are ready to evaluate the user's module. */
+  | { type: "scriptStart"; id: number }
   /** An API call that only the extension host can perform. */
   | { type: "request"; id: number; method: string; arguments: Record<string, DextJson> }
   /** A recorded step, sent as it happens so Output can follow along. */

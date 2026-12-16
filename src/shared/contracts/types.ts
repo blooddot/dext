@@ -307,6 +307,12 @@ export interface ResolvedInvocation {
   metadata: Readonly<ExecutionMetadata>;
 }
 
+/** Each in-flight kernel request has its own phase and provider event IDs. */
+export interface CodeCallTiming {
+  metadata: Required<Pick<ExecutionMetadata, "onTurnPhase" | "onTurnWait" | "onAgentEvent">>;
+  finish(): void;
+}
+
 export interface ExecutionMetadata {
   /** Internal: skip changes already written by the Agent during auto-apply. */
   autoApplyPatch?: boolean;
@@ -360,6 +366,7 @@ export interface ExecutionMetadata {
   /** Host-only lifecycle signals. They never enter the rendered transcript. */
   onTurnPhase?: (phase: TurnPhase) => void;
   onTurnWait?: (id: string, reason: TurnWaitReason, active: boolean) => void;
+  startCodeCall?: (id: number) => CodeCallTiming;
   startCodeTool?: (kind: AgentToolKind, title: string) => () => void;
   /** A run Pi started on its own after the turn settled, so its output is not
    * dropped. Absent means such a run is not recorded. */
@@ -456,7 +463,7 @@ export interface AgentTokenUsage {
   contextWindowTokens?: number;
 }
 
-export type LocalTurnPhase = "context" | "skills" | "attachments" | "changes" | "other";
+export type LocalTurnPhase = "initialization" | "script" | "context" | "skills" | "attachments" | "result" | "changes" | "other";
 export type TurnPhase = LocalTurnPhase | "startup" | "agent";
 export type TurnWaitReason = "input" | "approval" | "retry" | "form";
 
@@ -471,6 +478,7 @@ export interface TurnTiming {
   firstResponseMs?: number;
   finalAnswerMs?: number;
   startupMs?: number;
+  agentCalls?: number;
   rounds?: number;
   local?: Partial<Record<LocalTurnPhase, number>>;
   waits?: Partial<Record<TurnWaitReason, number>>;

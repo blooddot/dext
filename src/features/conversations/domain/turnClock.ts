@@ -25,6 +25,7 @@ export class TurnClock {
   private readonly completed = new Set<string>();
   private readonly waiting = new Map<string, TurnWaitReason>();
   private readonly messages = new Map<string, number>();
+  private readonly calls = new Map<string, { phase: TurnPhase; agent: boolean }>();
   private phase: TurnPhase = "other";
   private last: number;
 
@@ -49,14 +50,52 @@ export class TurnClock {
       totals.waits[reason] = (totals.waits[reason] ?? 0) + elapsed;
     } else if (this.tools.size) {
       totals.toolMs += elapsed;
-    } else if (this.phase === "startup" || this.phase === "agent") {
-      totals.agentMs += elapsed;
-      if (this.phase === "startup") totals.startupMs = (totals.startupMs ?? 0) + elapsed;
     } else {
-      totals.localMs += elapsed;
-      totals.local ??= {};
-      totals.local[this.phase] = (totals.local[this.phase] ?? 0) + elapsed;
+      const phase = this.activePhase();
+      if (phase === "startup" || phase === "agent") {
+        totals.agentMs += elapsed;
+        if (phase === "startup") totals.startupMs = (totals.startupMs ?? 0) + elapsed;
+      } else {
+        totals.localMs += elapsed;
+        totals.local ??= {};
+        totals.local[phase] = (totals.local[phase] ?? 0) + elapsed;
+      }
     }
+  }
+
+  /** Parallel requests share wall time. A running agent takes precedence
+   * over another agent starting up or a local API preparing its context. */
+  private activePhase(): TurnPhase {
+    let phase = this.phase;
+    for (const call of this.calls.values()) {
+      if (call.phase === "agent") return "agent";
+      if (phase !== "startup" && call.phase !== "script") phase = call.phase;
+    }
+    return phase;
+  }
+
+  codePhase(scope: string, phase: TurnPhase): void {
+    this.tick();
+    const call = this.calls.get(scope) ?? { phase, agent: false };
+    if (!call.agent && (phase === "startup" || phase === "agent")) {
+      call.agent = true;
+      this.totals.agentCalls = (this.totals.agentCalls ?? 0) + 1;
+    }
+    call.phase = phase;
+    this.calls.set(scope, call);
+  }
+
+  finishCodeCall(scope: string): void {
+    this.tick();
+    this.calls.delete(scope);
+    // A failed provider can leave a tool or retry open while its siblings run.
+    for (const [id, tool] of this.tools) {
+      if (!id.startsWith(scope)) continue;
+      this.finishTool(tool, false);
+      this.tools.delete(id);
+    }
+    for (const id of this.waiting.keys()) if (id.startsWith(scope)) this.waiting.delete(id);
+    for (const id of this.messages.keys()) if (id.startsWith(scope)) this.messages.delete(id);
   }
 
   enter(phase: TurnPhase): void {
@@ -73,6 +112,7 @@ export class TurnClock {
       // A cancelled call still contributed elapsed time, but has no measured end.
       for (const call of this.tools.values()) this.finishTool(call, false);
       this.tools.clear();
+      this.calls.clear();
       this.completed.clear();
       this.waiting.clear();
       this.messages.clear();
@@ -117,6 +157,12 @@ export class TurnClock {
     }
   }
 
+  /** A script's own terminal or MCP call is independent of Agent response milestones. */
+  codeTool(id: string, toolKind: AgentToolKind, title: string, done: boolean): void {
+    this.tick();
+    this.tool(id, { phase: "tool", toolKind, title, done, text: "" });
+  }
+
   observe(event: AgentStreamEvent): void {
     if (event.phase === "input") {
       const form = event.uiInteraction;
@@ -126,7 +172,7 @@ export class TurnClock {
     if (event.phase !== "message" && event.phase !== "reasoning" && event.phase !== "tool") return;
     this.tick();
     const text = event.text.trim().length > 0;
-    if (this.totals.rounds && (text || (event.phase === "tool" && event.id))) {
+    if ((this.totals.rounds || this.totals.agentCalls) && (text || (event.phase === "tool" && event.id))) {
       this.totals.firstResponseMs ??= this.last - this.start;
     }
     if (event.phase === "tool" && event.id) this.tool(event.id, event);

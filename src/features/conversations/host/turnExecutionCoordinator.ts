@@ -8,6 +8,7 @@ import type {
   AgentStreamEvent,
   AgentToolKind,
   AgentWakeReport,
+  CodeCallTiming,
   InputExecutionResponse,
   McpProcessEvent,
   PlanExecutionOutcome,
@@ -478,15 +479,35 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           } } : {}),
           ...(metadata.planTodo ? { planTodo: (report: unknown) => { if (acceptingEvents) metadata.planTodo?.(report); } } : {}),
           onAgentEvent: (event: AgentStreamEvent) => { if (acceptingEvents) metadata.onAgentEvent(event); },
-          onTurnPhase: (phase: TurnPhase) => { if (acceptingEvents && mode !== "code") clock.enter(phase); },
+          onTurnPhase: (phase: TurnPhase) => { if (acceptingEvents) clock.enter(phase); },
           onTurnWait: (id: string, reason: TurnWaitReason, active: boolean) => {
             if (acceptingEvents) clock.input(id, active, reason);
           },
-          ...(mode === "code" ? { startCodeTool: (toolKind: AgentToolKind, title: string) => {
+          ...(mode === "code" ? { startCodeCall: (id: number): CodeCallTiming => {
+            const scope = `code:${id}:`;
+            let active = true;
+            return {
+              metadata: {
+                onTurnPhase: phase => {
+                  if (active && acceptingEvents) clock.codePhase(scope, phase);
+                },
+                onTurnWait: (key, reason, waiting) => {
+                  if (active && acceptingEvents) clock.input(scope + key, waiting, reason);
+                },
+                onAgentEvent: event => {
+                  if (active && acceptingEvents) metadata.onAgentEvent(event.id ? { ...event, id: scope + event.id } : event);
+                }
+              },
+              finish: () => {
+                active = false;
+                if (acceptingEvents) clock.finishCodeCall(scope);
+              }
+            };
+          }, startCodeTool: (toolKind: AgentToolKind, title: string) => {
             const id = randomBytes(12).toString("hex");
-            if (acceptingEvents) clock.observe({ phase: "tool", id, toolKind, title, text: "" });
+            if (acceptingEvents) clock.codeTool(id, toolKind, title, false);
             return () => {
-              if (acceptingEvents) clock.observe({ phase: "tool", id, done: true, text: "" });
+              if (acceptingEvents) clock.codeTool(id, toolKind, title, true);
             };
           } } : {}),
           onMcpEvent: (event: McpProcessEvent) => { if (acceptingEvents) metadata.onMcpEvent(event); },
@@ -502,7 +523,8 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           ...(forkAt ? { conversationForkAt: forkAt } : {}),
           ...(forkFrom ? { conversationForkFrom: forkFrom } : {}) };
         if (planRun?.verifying) roundSource = planRun.prompt(taskSource, "", channel);
-        clock.agent(mode !== "code");
+        if (mode === "code") clock.enter("initialization");
+        else clock.agent(true);
         try {
           if (session.resource) {
             const generated = await this.options.host.draftResource(session.resource, roundSource, roundMetadata);

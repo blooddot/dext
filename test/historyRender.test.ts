@@ -443,6 +443,20 @@ describe("Dext history rendering", () => {
     expect(historyTurnMarkdown(record)).not.toContain("Time breakdown");
   });
 
+  it("shows Code agent calls and separates local initialization, script and result processing", () => {
+    const html = renderHistoryRecord({
+      id: "code", createdAt: 1, input: "code", output: "done", process: [],
+      timing: {
+        agentMs: 200, startupMs: 50, agentCalls: 2, toolMs: 0, waitingMs: 0,
+        localMs: 60, local: { initialization: 10, script: 30, result: 20 }
+      }
+    });
+    for (const label of ["Agent startup", "Agent execution", "Agent calls", "Code initialization", "Script execution", "Result processing"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain("Agent rounds");
+  });
+
   it("renders timing groups and escaped tool labels only in turn details", () => {
     const record: DextHistoryRecord = {
       id: "detailed", createdAt: 1, input: "time", output: "answer", process: [],

@@ -555,12 +555,14 @@ describe("CLI command resolution", () => {
       const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
       const base = request();
       const events: AgentStreamEvent[] = [];
+      const phases: string[] = [];
       const path = join(process.cwd(), "review", "SKILL.md");
       const answer = await runner.run({
         ...base, profile: { ...base.profile, command: process.execPath }, cwd: process.cwd(), structuredApi: true,
         skills: [{ id: "review", name: "review", path, revision: "1", explicit: true }],
-        metadata: { agentSessionId: "must-not-resume" }, onEvent: (event) => events.push(event)
+        metadata: { agentSessionId: "must-not-resume", onTurnPhase: phase => phases.push(phase) }, onEvent: (event) => events.push(event)
       });
+      expect(phases).toContain("agent");
       expect(JSON.parse(String(answer).slice("Received: ".length))).toMatchObject({
         ephemeral: true, outputSchema: codexOutputSchema(base.contract.outputJsonSchema),
         input: [{ type: "text", text: expect.stringContaining("Hello") }, { type: "skill", path, name: "native-0" }]

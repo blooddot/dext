@@ -34,8 +34,9 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
     Object.entries(values).flatMap(([label, ms]) => valid(ms) ? [line(label, shortDuration(ms))] : []);
   const agent = times({
     "Agent startup": timing.startupMs,
-    "After startup": valid(timing.startupMs) ? timing.agentMs - timing.startupMs : undefined
+    "Agent execution": valid(timing.startupMs) || timing.agentCalls ? timing.agentMs - (timing.startupMs ?? 0) : undefined
   });
+  if (valid(timing.agentCalls)) agent.push(line("Agent calls", String(timing.agentCalls)));
   if (valid(timing.rounds)) agent.push(line("Agent rounds", String(timing.rounds)));
   const tools: E[] = [];
   if (timing.tools) {
@@ -58,8 +59,10 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
     "Form input": timing.waits?.form, "Retry & recovery": timing.waits?.retry
   });
   const local = times({
+    "Code initialization": timing.local?.initialization, "Script execution": timing.local?.script,
     "Context preparation": timing.local?.context, "Skill loading": timing.local?.skills,
-    "Attachment processing": timing.local?.attachments, "Change detection": timing.local?.changes,
+    "Attachment processing": timing.local?.attachments, "Result processing": timing.local?.result,
+    "Change detection": timing.local?.changes,
     "Other local work": timing.local?.other
   });
   const slices = [

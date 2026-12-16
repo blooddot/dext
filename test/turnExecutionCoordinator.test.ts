@@ -12,6 +12,62 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it("charges overlapping Code calls once and keeps tools with identical provider IDs separate", async () => {
+    vi.useFakeTimers();
+    const h = createConversationHarness({
+      executeInput: async (_source, metadata) => {
+        vi.advanceTimersByTime(20);
+        metadata.onTurnPhase!("script");
+        vi.advanceTimersByTime(30);
+        const a = metadata.startCodeCall!(1);
+        a.metadata.onTurnPhase("startup");
+        vi.advanceTimersByTime(50);
+        a.metadata.onTurnPhase("agent");
+        vi.advanceTimersByTime(100);
+        const b = metadata.startCodeCall!(2);
+        b.metadata.onTurnPhase("startup");
+        vi.advanceTimersByTime(100);
+        b.metadata.onTurnPhase("agent");
+        const tool: AgentStreamEvent = { phase: "tool", id: "1", toolKind: "command", text: "" };
+        a.metadata.onAgentEvent(tool);
+        b.metadata.onAgentEvent(tool);
+        vi.advanceTimersByTime(100);
+        a.metadata.onTurnWait("retry", "retry", true);
+        vi.advanceTimersByTime(50);
+        a.metadata.onTurnWait("retry", "retry", false);
+        a.metadata.onAgentEvent({ ...tool, done: true });
+        vi.advanceTimersByTime(50);
+        b.metadata.onAgentEvent({ ...tool, done: true });
+        a.metadata.onTurnPhase("result");
+        vi.advanceTimersByTime(20);
+        a.finish();
+        a.metadata.onTurnPhase("startup");
+        vi.advanceTimersByTime(500);
+        b.metadata.onTurnPhase("result");
+        vi.advanceTimersByTime(30);
+        b.finish();
+        vi.advanceTimersByTime(50);
+        return { kind: "workflow", executions: [] };
+      }
+    });
+    try {
+      await h.seed([conversation("parallel")]);
+      await h.coordinator.execute(h.controller.active(), "code", "invoke");
+      expect(h.messages.find(message => message.type === "turnTiming")?.timing).toMatchObject({
+        agentMs: 750, toolMs: 150, waitingMs: 50, localMs: 50, agentCalls: 2
+      });
+      expect((await h.history.sessions())[0]?.turns[0]?.timing).toMatchObject({
+        agentMs: 770, agentCalls: 2, startupMs: 50, firstResponseMs: 300,
+        toolMs: 150, tools: { peak: 2, groups: { command: { calls: 2, ms: 250 } } },
+        waitingMs: 50, waits: { retry: 50 },
+        localMs: 130, local: { initialization: 20, script: 80, result: 30 }
+      });
+    } finally {
+      h.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("publishes one live snapshot per second and stops on a failed Code turn", async () => {
     vi.useFakeTimers();
     try {

@@ -84,6 +84,40 @@ function builtinRuntime(root: string): DextRuntime {
 }
 
 describe("Dext kernel host", () => {
+  it("records both parallel agent calls and the kernel script boundaries in a Code turn", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
+    runtime.setAgentSelection({ profileId: "codex" });
+    runtime.setAgentRunner({ run: async request => {
+      request.metadata.onTurnPhase?.("agent");
+      return { kind: "ask", text: "ok" };
+    } });
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const phases: string[] = [];
+    const h = createConversationHarness({
+      executeInput: (source, execution) => kernel.runSource(source, {
+        execution: { ...execution, onTurnPhase: phase => {
+          phases.push(phase);
+          execution.onTurnPhase?.(phase);
+        } }
+      })
+    });
+    try {
+      await h.seed([conversation("parallel")]);
+      await h.coordinator.execute(h.controller.active(), "code", [
+        'import { ask } from "dext";',
+        'await Promise.all([ask({ input: "a" }), ask({ input: "b" })]);'
+      ].join("\n"));
+      const record = (await h.history.session("parallel"))!.turns[0]!;
+      expect(record.error).toBeUndefined();
+      expect(record.timing?.agentCalls).toBe(2);
+      expect(phases).toEqual(["script", "result"]);
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("records an ask step plus stdout and stderr stream steps", { timeout: 30000 }, async () => {
     const root = await workspace();
     const calls: string[] = [];

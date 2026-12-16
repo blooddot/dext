@@ -503,6 +503,7 @@ export class DextRuntime implements WorkflowRuntime {
   ): Promise<RuntimeResponse> {
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     const started = performance.now();
+    metadata.onTurnPhase?.(invocation.method === "apply" ? "result" : "context");
     // Snapshot before the first await, like executeConversation: a configuration
     // change while skills, rules, or the template load must not split one call
     // across two language preferences. Code-mode Agent calls otherwise reach the
@@ -583,7 +584,9 @@ export class DextRuntime implements WorkflowRuntime {
         let skills: AgentSkill[] = [];
         if (CONVERSATION_METHODS.has(method.id)) {
           const ids = stringListArgument(resolved.arguments.skills, "skills");
+          if (ids.length) metadata.onTurnPhase?.("skills");
           skills = await this.resolveSkills(ids, profile.provider, this.workspaceRoot, metadata);
+          if (ids.length) metadata.onTurnPhase?.("context");
           const rules = stringListArgument(resolved.arguments.rules, "rules");
           const ruleInstructions: string[] = [];
           if (rules.length) {
@@ -624,7 +627,9 @@ export class DextRuntime implements WorkflowRuntime {
           const id = resolved.arguments.skill;
           if (typeof id !== "string" || !id.trim()) throw new Error("skill requires a skill name.");
           if (resolved.arguments.workspace) await workspaceCwd(this.workspaceRoot, resolved.arguments.workspace);
+          metadata.onTurnPhase?.("skills");
           skills = await this.resolveSkills([id], profile.provider, this.workspaceRoot, metadata);
+          metadata.onTurnPhase?.("context");
           const instruction = combineInstructions(metadata.instruction, languageInstruction);
           if (instruction) runnerMetadata = { ...metadata, instruction };
         }
@@ -633,6 +638,7 @@ export class DextRuntime implements WorkflowRuntime {
           ? await workspaceCwd(this.workspaceRoot, resolved.arguments.workspace)
           : this.workspaceRoot;
         const includePatch = method.id !== "template" && resolved.arguments.patch !== false;
+        metadata.onTurnPhase?.("startup");
         const raw = await this.agentRunner.run({
           profile,
           ...(skills.length ? { skills } : {}),
@@ -655,7 +661,9 @@ export class DextRuntime implements WorkflowRuntime {
           ...(metadata.signal ? { signal: metadata.signal } : {}),
           ...(onEvent ? { onEvent } : {})
         });
+        metadata.onTurnPhase?.("result");
         result = await this.resolveAgentResult({
+          onTurnWait: metadata.onTurnWait,
           kind: method.output.kind,
           raw,
           contract,
@@ -683,9 +691,11 @@ export class DextRuntime implements WorkflowRuntime {
         if (!handler) {
           throw new Error(`Executor '${method.executor.handler}' is not available.`);
         }
+        metadata.onTurnPhase?.(method.id === "apply" ? "result" : "script");
         result = await handler(resolved);
       }
     }
+    metadata.onTurnPhase?.("result");
     result = this.ax.validateOutput(contract, result);
     let patchApplication: ApplyResult | undefined;
     if (result.kind === "agent" && result.patch) {
@@ -786,6 +796,7 @@ export class DextRuntime implements WorkflowRuntime {
    * the workspace, and only for a reasonably sized raw output.
    */
   private async resolveAgentResult(context: {
+    onTurnWait: ExecutionMetadata["onTurnWait"];
     kind: string;
     raw: unknown;
     contract: AxMethodContract;
@@ -848,6 +859,7 @@ export class DextRuntime implements WorkflowRuntime {
     }
     const repair = this.resultRepair?.repair;
     if (repair && this.canAttemptRepair(context, rawText)) {
+      context.onTurnWait?.("result-repair", "retry", true);
       const repaired = await repair({
         kind: context.kind,
         raw: rawText,
@@ -860,7 +872,7 @@ export class DextRuntime implements WorkflowRuntime {
         ...(context.signal ? { signal: context.signal } : {}),
         ...(context.model ? { model: context.model } : {}),
         ...(context.onEvent ? { onEvent: this.repairEventSink(context.onEvent) } : {})
-      });
+      }).finally(() => context.onTurnWait?.("result-repair", "retry", false));
       if (repaired.result) {
         const inspected = this.ax.inspectOutput(context.contract, repaired.result);
         if (inspected.success) return inspected.data;

@@ -20,6 +20,7 @@ import { DextRunError, ExecutionCancelledError } from "../shared/protocol/execut
 import { dextWireStepSchema } from "../shared/contracts/schemas.js";
 import { toBoundaryJson } from "../shared/protocol/resultSerialization.js";
 import type {
+  CodeCallTiming,
   CodeRef,
   ExecutionMetadata,
   InputExecutionResponse,
@@ -304,6 +305,9 @@ export class DextKernelHost {
 
   private async onMessage(message: DextKernelMessage): Promise<void> {
     switch (message.type) {
+      case "scriptStart":
+        if (this.pending?.id === message.id) this.currentMetadata.onTurnPhase?.("script");
+        return;
       case "request":
         await this.onRequest(message.id, message.method, message.arguments);
         return;
@@ -313,6 +317,7 @@ export class DextKernelHost {
       case "runDone": {
         const pending = this.pending;
         if (!pending || pending.id !== message.id) return;
+        this.currentMetadata.onTurnPhase?.("result");
         this.pending = undefined;
         if (!message.ok) {
           pending.reject(runFailure(message.error ?? "The Dext run failed.", pending.steps));
@@ -337,10 +342,12 @@ export class DextKernelHost {
     const context = this.currentContext;
     const isCurrent = (): boolean => this.child === child && this.pending === run;
     let reply: DextHostMessage;
+    let call: CodeCallTiming | undefined;
     try {
       const response = await this.dispatch(() => {
         if (!isCurrent()) throw new ExecutionCancelledError();
-        return this.options.execute(this.invocation(method, args), metadata, context);
+        call = metadata.startCodeCall?.(id);
+        return this.options.execute(this.invocation(method, args), call ? { ...metadata, ...call.metadata } : metadata, context);
       });
       if (!isCurrent()) return;
       // The kernel receives JSON, so a result that cannot cross that boundary is
@@ -354,6 +361,8 @@ export class DextKernelHost {
       };
     } catch (error) {
       reply = { type: "response", requestId: id, error: errorMessage(error) };
+    } finally {
+      call?.finish();
     }
     try {
       if (isCurrent() && child.connected) child.send(reply);

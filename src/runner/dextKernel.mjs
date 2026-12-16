@@ -211,6 +211,7 @@ async function run(id, file, apiRoots) {
     const entry = pathToFileURL(path.resolve(file));
     entry.searchParams.set("dextRun", String(generation));
     try {
+      send({ type: "scriptStart", id });
       const module = await import(entry.href);
       const value = typeof module.main === "function" ? await module.main() : undefined;
       const settled = await settle();

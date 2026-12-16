@@ -1979,9 +1979,11 @@ describe("Dext result repair", () => {
       }
     });
 
-    await expect(runtime.execute(agentCall(false))).resolves.toMatchObject({
+    const onTurnWait = vi.fn();
+    await expect(runtime.execute(agentCall(false), [], { onTurnWait })).resolves.toMatchObject({
       result: { kind: "agent", text: "repaired" }
     });
+    expect(onTurnWait.mock.calls).toEqual([["result-repair", "retry", true], ["result-repair", "retry", false]]);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       kind: "agent",

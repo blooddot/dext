@@ -377,7 +377,9 @@ When Codex, Claude Code or Pi accepts live instructions, click the curved arrow 
 
 Expand **Turn details** below the answer for timing and token usage. Elapsed time updates every second during a run. Conversation and History show the saved breakdown after completion. Dext summarizes the measured percentages locally without calling a model.
 
-**Time breakdown** divides elapsed time among the agent and network, tool execution, blocking waits and local Dext work. Expand the rows for agent startup and rounds, tool counts and peak concurrency, reasons for waiting, context preparation, Skill loading, attachments and change detection. The bar counts overlapping tools once. Tool subtotals count each call separately and exclude blocking waits. The ranking shows up to three completed calls with measured durations.
+**Time breakdown** divides elapsed time among the agent and network, tool execution, blocking waits and local Dext work. Expand the rows for agent startup and execution time, tool counts and peak concurrency, reasons for waiting, context preparation, Skill loading, attachments and change detection. Code mode also shows the number of agent calls and breaks down local work further into Code initialization, script execution and result processing.
+
+The bar counts overlapping time once. Blocking waits take priority, followed by tools, the agent and local work. Tool subtotals count each call separately and exclude blocking waits. The ranking shows up to three completed calls with measured durations.
 
 **First response** measures time from the start of the turn to the first reasoning, text or tool activity. **First text** measures time to the first nonempty message. **Final answer stream** requires an explicitly identified final answer with streamed text. These measurements do not add to elapsed time. The context ring shows the latest reported occupancy. Cache and reasoning counts are included in the totals. Average output uses the entire turn duration. Costs, when available, are estimates. Details missing from older records or unavailable from a provider are omitted.
 

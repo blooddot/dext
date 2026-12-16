@@ -565,8 +565,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   console.log('PASS each paste belongs to its original editor and draft even after a different upload fails');
 
   await evaluate(`window.timing={agentMs:2000,toolMs:5000,localMs:100,waitingMs:900,firstTextMs:500,model:'fixture',
-      rounds:1,startupMs:200,firstResponseMs:330,finalAnswerMs:480,
-      local:{skills:40,changes:60},waits:{input:700,approval:200},
+      agentCalls:2,startupMs:200,firstResponseMs:330,finalAnswerMs:480,
+      local:{initialization:10,script:25,skills:20,result:15,changes:30},waits:{input:700,approval:200},
       tools:{peak:2,groups:{command:{calls:3,ms:4300},mcp:{calls:1,ms:1700}},
         slowest:[{label:'npm run check '+ 'long'.repeat(20),ms:2700},{label:'lookup',ms:1700}]}};
     host({type:'turnTiming',sessionId:'active',turnId:'edit',timing});
@@ -580,6 +580,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     host({type:'turnTiming',sessionId:'active',turnId:'edit',timing:{...timing,agentMs:2100}});
     host({type:'turnTiming',sessionId:'active',turnId:'old',timing:{...timing,agentMs:10000}});`);
   assert.equal(await evaluate(`document.querySelector('.turn-metrics summary').textContent.includes('8.1s')`),true);
+  assert.equal(await evaluate(`document.querySelector('[data-metric="agent"][open]').textContent.includes('Agent calls')`),true);
   assert.equal(await evaluate(`document.activeElement.matches('[data-metric="tool"][open] summary')`),true);
   await evaluate(`host({type:'executing',sessionId:'active',value:false,turnId:'edit',timing})`);
   assert.equal(await evaluate(`document.activeElement.matches('.turn-footer .turn-metrics[open] [data-metric="tool"] summary')`),true);
@@ -593,6 +594,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
       view.textContent.includes('1,234') && view.textContent.includes('First text') &&
         view.textContent.includes('Tool execution accounts for 62.5%') && view.textContent.includes('Peak concurrency') &&
         view.textContent.includes('Permission approval') && view.textContent.includes('Change detection') &&
+        ['Agent execution','Agent calls','Code initialization','Script execution','Result processing'].every(label=>view.textContent.includes(label)) &&
         view.scrollWidth <= view.clientWidth + 1 &&
         panels.length===2 && panels.every(p=>p.width>0 && p.right<=innerWidth) &&
         (panels[0].top===panels[1].top)===${width===800};
