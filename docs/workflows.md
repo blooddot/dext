@@ -368,6 +368,8 @@ The build also writes `dist/dext.d.ts` — the same declaration without any proj
 VS Code's own TypeScript service then gives completion, hover, F12 and diagnostics in `.dext/api/*.ts`, and Monaco is handed the same declaration in memory for the composer. There is no separate API checker: **Dext: Reload APIs** refreshes the declaration and reloads the registry.
 
 
+Pi clones the current session or forks before the next user message when Dext can verify a saved turn boundary. Otherwise Dext restores the selected visible history.
+
 ## Conversation history
 
 Dext History is scoped to the current VS Code workspace. Conversations,

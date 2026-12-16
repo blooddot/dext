@@ -1,6 +1,6 @@
 import { imageInput } from "./imageInput.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { constants, copyFile, open, mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { AgentModelOption, AgentProfile } from "../contracts/agent.js";
@@ -85,6 +85,40 @@ export async function prunePiSessions(directory: string, keepBytes = PI_SESSION_
 async function piRevision(path: string): Promise<string> {
   const file = await stat(path);
   return [file.size, file.mtimeMs].join(":");
+}
+
+// Pi's append-only session lets us locate the next user entry without
+// copying the whole conversation (including images) across RPC.
+async function piBoundary(path: string, offset: number): Promise<string> {
+  const file = await open(path, "r");
+  try {
+    const tail = Buffer.alloc(Math.min(offset, 4096));
+    const { bytesRead } = await file.read(tail, 0, tail.length, offset - tail.length);
+    if (bytesRead !== tail.length) throw new Error("Pi session changed while reading its boundary.");
+    return createHash("sha256").update(tail).digest("hex");
+  } finally { await file.close(); }
+}
+
+/** Pi forks BEFORE a user entry. Never silently include a later assistant
+ * response, or a branch whose saved boundary no longer matches. */
+async function piForkEntry(path: string, position: string): Promise<string | undefined> {
+  const [size, , digest] = position.split(":");
+  const offset = Number(size);
+  if (!digest || !Number.isSafeInteger(offset) || offset <= 0 || offset >= (await stat(path)).size
+    || await piBoundary(path, offset) !== digest) return undefined;
+  const file = await open(path, "r");
+  try {
+    for await (const line of file.readLines({ start: offset, autoClose: false })) {
+      if (!line.trim()) continue;
+      const entry = piObject(JSON.parse(line));
+      if (entry.type === "model_change" || entry.type === "thinking_level_change") continue;
+      if (entry.type === "message" && piObject(entry.message).role === "user" && typeof entry.id === "string") return entry.id;
+      break;
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  } finally { await file.close(); }
+  return undefined;
 }
 
 const stateFrom = (value: unknown): PiState => {
@@ -373,6 +407,7 @@ export class PiAgentRunner implements AgentRunner {
     const timeout = agentTimeout(controller, this.timeoutMs, this.idleTimeoutMs); timeout.toolStarted("startup");
     let session: Session | undefined;
     let active: Active | undefined;
+    let forkCopy: string | undefined;
     const onAbort = (): void => active?.reject(controller.signal.reason instanceof Error ? controller.signal.reason : new ExecutionCancelledError());
     controller.signal.addEventListener("abort", onAbort, { once: true });
     try {
@@ -395,13 +430,20 @@ export class PiAgentRunner implements AgentRunner {
       if (session && (session.binding !== binding || !session.transport.alive)) { await this.close(session); this.sessions.delete(key); session = undefined; }
       const revision = request.metadata.conversationForkAt;
       const fork = revision && request.metadata.conversationForkFrom;
+      let forkEntry: string | undefined;
+      let sourceRevision: string | undefined;
       const source = fork || (!request.metadata.conversationForkFrom && request.metadata.conversationProviderSessionId);
       if (!session && !resume && source) {
         const stored = decodePiSession(source);
         if (stored.binding === binding) {
           const path = await this.validateSession(stored.path);
           await validatePiSessionCwd(path);
-          if (!fork || await piRevision(path) === revision) resume = path;
+          sourceRevision = await piRevision(path);
+          if (!fork || revision?.split(":").slice(0, 2).join(":") === sourceRevision) resume = path;
+          else if (revision) {
+            forkEntry = await piForkEntry(path, revision);
+            if (forkEntry) resume = path;
+          }
         }
       }
       if (!session) {
@@ -428,17 +470,24 @@ export class PiAgentRunner implements AgentRunner {
             if (extra) { launch.extra = extra; launch.baseline = delivery.baseline; }
           }
         }
-        session = await this.open(request, command, binding, controller.signal, launch);
         if (fork && resume) {
-          // clone copies the current leaf. A changed session must use the
-          // selected visible history instead of silently inheriting later turns.
-          const result = piObject(await session.transport.request("clone", {}, 30000, controller.signal).catch((error: unknown) => {
+          // Pi can append model or thinking-level changes just by opening a
+          // session. Never let the fork process write to the original file.
+          const copy = join(dirname(resume), randomUUID() + ".jsonl");
+          await copyFile(resume, copy, constants.COPYFILE_EXCL);
+          forkCopy = copy;
+          launch.resume = copy;
+        }
+        session = await this.open(request, command, binding, controller.signal, launch);
+        if (fork && resume && forkCopy) {
+          const result = piObject(await session.transport.request(forkEntry ? "fork" : "clone", forkEntry ? { entryId: forkEntry } : {}, 30000, controller.signal).catch((error: unknown) => {
             if (error instanceof Error && /unknown command|unsupported command|not supported/i.test(error.message)) return { cancelled: true };
             throw error;
           }));
           const state = stateFrom(await session.transport.request("get_state", {}, 30000, controller.signal));
-          if (result.cancelled !== false || !state.sessionFile || await this.validateSession(state.sessionFile) === resume
-            || await piRevision(resume) !== revision) {
+          const branch = state.sessionFile && await this.validateSession(state.sessionFile);
+          if (result.cancelled !== false || !branch || branch === resume || branch === await realpath(forkCopy)
+            || await piRevision(resume) !== sourceRevision) {
             await this.close(session);
             delete launch.resume;
             session = await this.open(request, command, binding, controller.signal, launch);
@@ -475,7 +524,11 @@ export class PiAgentRunner implements AgentRunner {
       if (session.state.sessionFile && request.metadata.agentSessionId) {
         const path = await this.validateSession(session.state.sessionFile);
         const id = encodePiSession({ path, binding });
-        request.metadata.onAgentTurnId?.("pi", id, await piRevision(path));
+        if (request.metadata.onAgentTurnId) {
+          const position = await piRevision(path);
+          const digest = await piBoundary(path, Number(position.split(":")[0]));
+          request.metadata.onAgentTurnId("pi", id, position + ":" + digest);
+        }
         if (session.baseline) request.metadata.onAgentSessionId?.("pi", id, session.baseline);
         else request.metadata.onAgentSessionId?.("pi", id);
       }
@@ -485,6 +538,7 @@ export class PiAgentRunner implements AgentRunner {
       if (session) { session.wake = undefined; this.sessions.delete(key); await this.stop(session); }
       throw controller.signal.aborted ? controller.signal.reason : error;
     } finally {
+      if (forkCopy) await rm(forkCopy, { force: true }).catch(() => {});
       if (active) active.done = true;
       timeout.dispose(); controller.signal.removeEventListener("abort", onAbort); controller.abort(new ExecutionCancelledError());
       if (session) { session.active = undefined; session.transport.onActivity = undefined; session.bridge.clearTurn(); }

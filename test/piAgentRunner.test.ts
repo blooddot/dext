@@ -249,6 +249,21 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     const log = await h.log(); expect(log.some((entry) => entry.command === "prompt")).toBe(false);
     expect(log[0]?.startup).toContain("--no-session");
   });
+  it("forks before the next native user entry without replaying the visible history", async () => {
+    const h = await setup(["--fixture-entries"]);
+    let source = "", revision = "";
+    await h.runner.runConversation(h.request("original", { metadata: { agentSessionId: "chat",
+      onAgentTurnId: (_, id, position) => { source = id; revision = position; } } }));
+    await h.runner.runConversation(h.request("later"));
+    const original = await readFile(decodePiSession(source).path, "utf8");
+    const text = await h.runner.runConversation(h.request("branch", { metadata: {
+      agentSessionId: "old", conversationForkFrom: source, conversationForkAt: revision, conversationContext: "replayed"
+    } }));
+    expect(text).toBe("branch");
+    expect(await h.log()).toContainEqual({ command: "fork" });
+    expect(await readFile(decodePiSession(source).path, "utf8")).toBe(original);
+  });
+
   it("clones the matching Pi leaf into a new file and falls back when the source advances", async () => {
     const h = await setup();
     let source = "", revision = "", branch = "";

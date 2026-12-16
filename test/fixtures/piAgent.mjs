@@ -1,5 +1,5 @@
 import { connect } from "node:net";
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
@@ -9,10 +9,11 @@ const models = [{ provider: "test", id: "flash", reasoning: true, contextWindow:
 let model = models[0], thinkingLevel = "high", input = 0, output = 0, contextTokens = 0, retryTimer;
 let sessionFile = args.includes("--no-session") ? undefined : args.includes("--session") ? option("--session") : args.includes("--session-dir") ? join(option("--session-dir"), `${randomUUID()}.jsonl`) : undefined;
 if (args.includes("--session")) {
-  try { const stored = JSON.parse(readFileSync(sessionFile, "utf8")); model = stored.model; thinkingLevel = stored.thinkingLevel; input = stored.input; output = stored.output; }
+  try { const stored = JSON.parse(readFileSync(sessionFile, "utf8").trim().split("\n").at(-1)); model = stored.model; thinkingLevel = stored.thinkingLevel; input = stored.input; output = stored.output; }
   catch { process.stderr.write("invalid fixture session\n"); process.exit(1); }
+  if (args.includes("--fixture-entries")) appendFileSync(sessionFile, JSON.stringify({ type: "thinking_level_change" }) + "\n");
 }
-const persist = () => { if (sessionFile) { mkdirSync(dirname(sessionFile), { recursive: true }); writeFileSync(sessionFile, JSON.stringify({ model, thinkingLevel, input, output })); } };
+const persist = () => { if (sessionFile) { mkdirSync(dirname(sessionFile), { recursive: true }); appendFileSync(sessionFile, JSON.stringify({ model, thinkingLevel, input, output }) + "\n"); } };
 const log = (value) => { if (process.env.PI_FIXTURE_LOG) appendFileSync(process.env.PI_FIXTURE_LOG, `${JSON.stringify(value)}\n`); };
 log({ startup: args, pid: process.pid });
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
@@ -66,7 +67,14 @@ async function receive(request) {
     const commands = args.flatMap((arg, index) => arg === "--skill" ? [{ name: `skill:${basename(dirname(args[index + 1]))}` }] : []);
     return reply({ commands });
   }
-  if (request.type === "clone") {
+  if (request.type === "clone" || request.type === "fork") {
+    if (request.type === "fork") {
+      const entries = readFileSync(sessionFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
+      const index = entries.findIndex(entry => entry.id === request.entryId);
+      if (index < 1) return reply({ cancelled: true });
+      input = entries[index - 1].input;
+      output = entries[index - 1].output;
+    }
     sessionFile = join(dirname(sessionFile), randomUUID() + ".jsonl");
     persist();
     return reply({ cancelled: false });
@@ -85,6 +93,10 @@ async function receive(request) {
   if (["clear_queue", "abort_retry", "abort"].includes(request.type)) { clearTimeout(retryTimer); reply({}); if (request.type === "abort") send({ type: "agent_settled", aborted: true }); return; }
   if (request.type === "prompt") {
     const text = request.message;
+    if (sessionFile && args.includes("--fixture-entries")) {
+      mkdirSync(dirname(sessionFile), { recursive: true });
+      appendFileSync(sessionFile, JSON.stringify({ type: "message", id: randomUUID(), message: { role: "user", content: text } }) + "\n");
+    }
     if (text === "fixture:handled") return reply({ disposition: "handled" });
     if (text === "fixture:queued") return reply({ disposition: "queued" });
     reply({ disposition: "started" });
