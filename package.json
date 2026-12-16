@@ -52,6 +52,38 @@
         "title": "Dext: Focus Sidebar"
       },
       {
+        "command": "dext.review.comment",
+        "title": "Dext: Add Diff Comment",
+        "icon": "$(comment-add)"
+      },
+      {
+        "command": "dext.review.collect",
+        "title": "Dext: Add Review Comments to Input..."
+      },
+      {
+        "command": "dext.review.insert",
+        "title": "Add to Input",
+        "icon": "$(send)"
+      },
+      {
+        "command": "dext.review.save",
+        "title": "Save for Review"
+      },
+      {
+        "command": "dext.review.cancel",
+        "title": "Cancel"
+      },
+      {
+        "command": "dext.review.edit",
+        "title": "Edit Review Comment",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "dext.review.remove",
+        "title": "Remove Review Comment",
+        "icon": "$(trash)"
+      },
+      {
         "command": "dext.focus",
         "title": "Dext: Focus Input",
         "icon": "$(terminal)"
@@ -360,6 +392,12 @@
     ],
     "menus": {
       "commandPalette": [
+        { "command": "dext.review.insert", "when": "false" },
+        { "command": "dext.review.save", "when": "false" },
+        { "command": "dext.review.cancel", "when": "false" },
+        { "command": "dext.review.edit", "when": "false" },
+        { "command": "dext.review.remove", "when": "false" },
+        { "command": "dext.review.collect", "when": "dext.hasReviewComments" },
         {
           "command": "dext.triggerSuggest",
           "when": "false"
@@ -567,7 +605,19 @@
           "group": "navigation@1"
         }
       ],
+      "comments/comment/context": [
+        { "command": "dext.review.insert", "when": "comment == dextDraft", "group": "inline@1" },
+        { "command": "dext.review.save", "when": "comment == dextDraft", "group": "inline@2" },
+        { "command": "dext.review.cancel", "when": "comment == dextDraft", "group": "inline@3" }
+      ],
+      "comments/commentThread/title": [
+        { "command": "dext.review.insert", "when": "commentThread == dextReview", "group": "inline@1" },
+        { "command": "dext.review.edit", "when": "commentThread == dextReview", "group": "inline@2" },
+        { "command": "dext.review.remove", "when": "commentThread == dextReview", "group": "inline@3" }
+      ],
       "editor/context": [
+        { "command": "dext.review.comment", "when": "isInDiffEditor || activeEditor == workbench.editor.multiDiffEditor", "group": "dext@3" },
+        { "command": "dext.review.collect", "when": "dext.hasReviewComments", "group": "dext@4" },
         {
           "command": "dext.addSelectionToChat",
           "when": "editorHasSelection",
@@ -820,7 +870,7 @@
         "dext.selectionActions.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show **Add to Dext** in a floating editor hover near the selection's active cursor after selecting text in any workspace text file. Does not add lines or change the editor layout. Adds the selection to Input as a file reference. Changes take effect immediately; turning this off keeps the right-click menus available."
+          "markdownDescription": "Show **Add to Dext** beside selected text and **Comment** in diff editors. The floating menu keeps the editor layout unchanged. Turning this off keeps the right-click menus available."
         },
         "dext.copyFilePathOnCopy": {
           "type": "boolean",

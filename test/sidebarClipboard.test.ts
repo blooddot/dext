@@ -86,6 +86,16 @@ beforeEach(() => {
   });
 });
 
+it("inserts consecutive reviews verbatim without creating attachment files", () => {
+  const store = vi.fn();
+  const insert = vi.fn();
+  Object.assign(sidebar, { storeTextAttachment: store, postWhenReady: insert });
+  sidebar.insertReview("First");
+  sidebar.insertReview("Second");
+  expect(store).not.toHaveBeenCalled();
+  expect(insert.mock.calls).toEqual([[{ type: "insertReview", text: "First" }], [{ type: "insertReview", text: "Second" }]]);
+});
+
 it("returns a failed media paste to the requesting editor", async () => {
   const receiver = sidebar as unknown as { receive(message: unknown): Promise<void> };
   await receiver.receive({ type: "pasteImage", requestId: 17, mimeType: "image/unsupported", data: "YQ==" });

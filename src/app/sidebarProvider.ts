@@ -638,6 +638,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "insertFileReferences", expressions: [`@${attachment.relativePath}`] });
   }
 
+  insertReview(text: string): void {
+    this.postWhenReady({ type: "insertReview", text });
+  }
+
   async editTurnInput(sessionId: string, turnId: string): Promise<void> {
     await this.conversation.controller.hydrate();
     const execution = this.conversation.coordinator.active(sessionId);

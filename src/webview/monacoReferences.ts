@@ -95,12 +95,16 @@ export function referenceDecorations(projection: ReferenceProjection, model: Mon
     // A bounded label fits a narrow sidebar. The hover always exposes the full path.
     const characters = Array.from(full), width = (character: string) => character.codePointAt(0)! > 255 ? 2 : 1;
     const take = (values: string[], maximum: number) => { let total = 0; return values.filter(character => (total += width(character)) <= maximum); };
-    const half = Math.max(1, Math.floor((columns - 2) / 2));
-    const label = characters.reduce((sum, character) => sum + width(character), 0) > columns
-      ? take(characters, half).join("") + "…" + take([...characters].reverse(), half).reverse().join("") : full;
+    // Keep the range and diff side together when abbreviating a long file name.
+    const suffix = ref.reference.label && / \d+(?:-\d+)? \((?:before|after)\)$/.exec(full)?.[0];
+    const limit = Math.min(columns, suffix ? 30 : 20);
+    const half = Math.max(1, Math.floor((limit - 2) / 2));
+    const tail = Math.min(limit - 3, Math.max(half, suffix?.length ?? 0));
+    const label = characters.reduce((sum, character) => sum + width(character), 0) > limit
+      ? take(characters, limit - 2 - tail).join("") + "…" + take([...characters].reverse(), tail).reverse().join("") : full;
     return { range: { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column },
       options: { description: "dext-reference", inlineClassName: "dext-ref-source", inlineClassNameAffectsLetterSpacing: true,
-        stickiness: 1, hoverMessage: { value: ref.reference.payload },
+        stickiness: 1, hoverMessage: { value: ref.reference.label ? ref.reference.expression : ref.reference.payload },
         before: { content: ` ${label} × `.replaceAll(" ", "\u00a0"), inlineClassName: `dext-ref-chip ref-open-${index}`, cursorStops: 3 },
         // Monaco can omit the caret when an inline decoration ends at EOL and
         // only has injected content before its (hidden) source character.

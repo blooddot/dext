@@ -41,6 +41,7 @@ vi.mock("vscode", () => {
       }
     },
     extensions: { getExtension: () => undefined },
+    comments: { createCommentController: subscribe },
     window: {
       showWarningMessage: host.showWarningMessage,
       registerWebviewViewProvider: host.registerWebviewViewProvider.mockImplementation(subscribe),

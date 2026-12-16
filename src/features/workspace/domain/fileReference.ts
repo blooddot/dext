@@ -132,13 +132,61 @@ export function inputReferenceProjections(source: string): InputReferenceProject
   }));
 }
 
-/** Editor-only union. File attachment/CLI resolution continues to use atReferenceOccurrences. */
+/** A review chip carries the exact selected lines in readable Markdown. Its
+ * comment follows the closing fence and stays editable as ordinary text. */
+export function formatReviewSnapshot(path: string, range: Range, side: "before" | "after", code: string, turn?: string): string {
+  const { payload } = formatDextFileReference(path, range);
+  let fence = "```";
+  for (const match of code.matchAll(/`{3,}/g)) {
+    if (match[0].length >= fence.length) fence = match[0] + "`";
+  }
+  return [fence + "dext-review " + side + " " + payload + (turn ? " (turn " + turn + ")" : ""),
+    code.replace(/\r\n?/g, "\n"), fence, ""].join("\n");
+}
+
+function reviewSnapshots(source: string): ContextReferenceOccurrence[] {
+  const snapshots: ContextReferenceOccurrence[] = [];
+  if (!source.includes("```dext-review ")) return snapshots;
+  const header = /^(`{3,})dext-review (before|after) ([^\r\n]+#L\d+,\d+-L\d+,\d+)(?: \(turn [^\r\n]+\))?\n/gm;
+  let match;
+  while ((match = header.exec(source))) {
+    const [, fence, side, payload] = match;
+    const close = "\n" + fence + "\n";
+    const end = source.indexOf(close, header.lastIndex);
+    if (end < 0 || !payload) continue;
+    // Malformed pasted ranges stay visible as plain text.
+    let label: string;
+    try { label = compactFileReferenceLabel(payload); } catch { continue; }
+    header.lastIndex = end + close.length;
+    snapshots.push({
+      kind: "file", start: match.index, end: header.lastIndex, payload,
+      expression: source.slice(match.index, header.lastIndex),
+      label: label + " (" + side + ")"
+    });
+  }
+  return snapshots;
+}
+
+/** Preserve offsets while excluding quoted code from file and attachment discovery. */
+export function maskReviewSnapshots(source: string, snapshots = reviewSnapshots(source)): string {
+  if (!snapshots.length) return source;
+  let result = "";
+  let offset = 0;
+  for (const snapshot of snapshots) {
+    result += source.slice(offset, snapshot.start) + " ".repeat(snapshot.end - snapshot.start);
+    offset = snapshot.end;
+  }
+  return result + source.slice(offset);
+}
+
 export function contextReferenceOccurrences(source: string): ContextReferenceOccurrence[] {
-  return atReferenceOccurrences(source).sort((left, right) => left.start - right.start);
+  const snapshots = reviewSnapshots(source);
+  const references = atReferenceOccurrences(maskReviewSnapshots(source, snapshots));
+  return snapshots.length ? references.concat(snapshots).sort((a, b) => a.start - b.start) : references;
 }
 
 export function contextReferenceLabel(reference: ContextReferenceOccurrence): string {
-  return compactFileReferenceLabel(reference.payload);
+  return reference.label ?? compactFileReferenceLabel(reference.payload);
 }
 
 /** Presentation extracts real @tokens from readable source. Historical marker

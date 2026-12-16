@@ -293,4 +293,23 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     agentSelection:{...selection,model:''},agentProfiles:[{...menuState.agentProfiles[0],models:[],modelOptions:[]}]}});document.getElementById('model-control').click();`);
   assert.equal(await evaluate(`document.querySelector('#model-menu .composer-menu-empty').textContent`), 'No models are available for this Agent.');
   console.log('PASS menu structure, disabled and selected items, parent and child focus, and right/left/above clipping geometry');
+
+  await key('Escape', 27);
+  await send('Emulation.setDeviceMetricsOverride', { width: 380, height: 620, deviceScaleFactor: 1, mobile: false });
+  const review = '```dext-review after src/diffComments.ts#L102,1-L104,4 (turn t1)\nconst first = 1;\n```\n 这个改动什么意思';
+  const otherReview = '```dext-review before src/view.ts#L9,1-L9,10\nconst other = 2;\n```\n 保留这个判断';
+  await evaluate(`host({type:'setInput',source:'已有内容'});
+    host({type:'insertReview',text:${JSON.stringify(review)}});
+    host({type:'insertReview',text:${JSON.stringify(otherReview)}})`);
+  await settle();
+  const reviewSource = ['已有内容',review,otherReview].join('\n');
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='composerDraft').source`), reviewSource);
+  assert.equal(await evaluate(`document.querySelectorAll('#code-editor .dext-ref-chip').length`), 2);
+  const preview = await evaluate(`document.querySelector('#code-editor .view-lines').textContent`);
+  assert.match(preview, /102-104\s+\(after\).*9\s+\(before\)/s);
+  assert.match(preview, /已有内容.*\s这个改动什么意思.*\s保留这个判断/s);
+  assert.doesNotMatch(preview, /first =|other =|dext-review|attachments\/review-|Please address/);
+  const reviewShot = await send('Page.captureScreenshot');
+  await writeFile(join(artifacts, 'diff-reviews.png'), Buffer.from(reviewShot.data, 'base64'));
+  console.log('PASS repeat Add to Input keeps inline review chips and editable comments');
 });

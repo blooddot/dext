@@ -374,6 +374,12 @@ Pi clones the current session or forks before the next user message when Dext ca
 
 To add context to a queued edit or an answer, click in that field first. Paste an image, video or copied code selection, drop files, or use **Add to Dext** from the editor or Explorer. The field shows a chip for each reference. This also works for custom answers under single- and multiple-choice questions. Passwords stay plain password fields. Click the main input to direct new references there again.
 
+Select code in a Dext or Git diff and choose **Comment** in the floating menu. Type directly below the selection. You can also right-click and choose **Dext: Add Diff Comment**.
+
+- **Save for Review** keeps the comment beside the code. You can edit or delete it there. Comments last for the lifetime of the current extension process.
+- **Add to Input** or the paper plane puts each comment on its own line. The chip shows the file, line numbers and diff side. Hover to inspect the original code and edit the comment beside the chip. The snapshot travels in the message body without a separate attachment. The original comment stays in the diff with an **Added to Input** label. Edits to it leave earlier snapshots unchanged.
+- **Dext: Add Review Comments to Input...** collects new and edited comments. The picker opens only when multiple comments are pending.
+
 ## Conversation history
 
 Enter at least two characters to search conversations, turn titles, prompts, replies and errors. Select a snippet to open the matching turn and highlight visible matches. Each conversation shows five hits at a time. Choose **Show more matches** for the next group.

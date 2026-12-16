@@ -35,6 +35,22 @@ beforeEach(() => {
 const transcript = `conversation-${"a".repeat(24)}.md`;
 
 describe("Dext storage attachments", () => {
+  it("does not attach paths quoted in a diff snapshot but still resolves references in the comment", () => {
+    const code = "@.dext-global/attachments/" + "a".repeat(24) + ".png @file:///outside.ts";
+    const review = "```dext-review before src/a.ts#L1,1-L1,5\n" + code + "\n```\nExplain this";
+    const images: string[] = [];
+    expect(storage.attachmentPrompt(review, images)).toBe(review);
+    expect(images).toEqual([]);
+    const message = review + " @.dext-global/attachments/" + transcript;
+    expect(storage.attachmentPrompt(message)).toBe(message + "\n\nDext attachment files (read-only):\n- /store/attachments/" + transcript);
+    expect([...referencedAttachmentNames(message)]).toEqual([transcript]);
+  });
+
+  it.each(["context", "review"])("resolves a %s snapshot to its local attachment path", prefix => {
+    const name = prefix + "-" + "b".repeat(24) + ".md";
+    expect(storage.attachmentPrompt("Read @.dext-global/attachments/" + name)).toContain("- /store/attachments/" + name);
+  });
+
   it("hands an agent the path of a History transcript saved as an attachment", () => {
     expect(storage.attachmentPrompt(`Explain @.dext-global/attachments/${transcript}`))
       .toContain(`- /store/attachments/${transcript}`);

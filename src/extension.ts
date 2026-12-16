@@ -18,6 +18,7 @@ import { conversationMarkdown, conversationTitle, historyTranscript, historyTurn
 import { turnChanges, changedSpan } from "./features/conversations/domain/turnDiff.js";
 import { gitHeadUri } from "./platform/vscode/gitChanges.js";
 import { showMultiFileDiff, type DiffFile } from "./platform/vscode/multiFileDiff.js";
+import { DiffComments } from "./platform/vscode/diffComments.js";
 import { TurnSnapshots } from "./platform/vscode/turnSnapshots.js";
 import type { DextHistoryRecord, DextHistorySession } from "./features/conversations/contracts/history.js";
 import { DEFAULT_HISTORY_LIMITS } from "./features/conversations/contracts/history.js";
@@ -90,6 +91,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Same root the sidebar writes to; the class only holds the path.
   const snapshots = new TurnSnapshots(application.storage.globalStorageUri);
   const sidebar = new DextSidebarProvider(context.extensionUri, application, history, preferences, appearance);
+  const diffComments = new DiffComments();
+  context.subscriptions.push(diffComments);
   // Unified editor tabs: Resources and History all go through one manager so
   // a stable key can never open twice, whichever recovery path runs first.
   const editors: {
@@ -387,7 +390,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       watcher.onDidDelete(() => { void refreshMcpManifests(); })
     );
   }
-  const reportCommandError = async <T>(run: () => Promise<T>): Promise<T | undefined> => {
+  const reportCommandError = async <T>(run: () => Promise<T> | T): Promise<T | undefined> => {
     try {
       return await run();
     } catch (error) {
@@ -406,6 +409,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   await reportInvalidAgentCliConfiguration();
   const focusSidebar = async (): Promise<void> => {
     await vscode.commands.executeCommand("dext.sidebar.focus");
+  };
+  const insertReview = async (text: string): Promise<void> => {
+    await focusSidebar();
+    sidebar.insertReview(text);
   };
   // The History and sidebar webviews pass the right-clicked element's context
   // object.
@@ -662,6 +669,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await vscode.window.showTextDocument(vscode.Uri.file(path));
       })
     ),
+    vscode.commands.registerCommand("dext.review.comment", (target?: SelectionTarget | vscode.Uri) =>
+      reportCommandError(() => diffComments.add(target && "range" in target ? target : undefined))),
+    vscode.commands.registerCommand("dext.review.edit", (thread: vscode.CommentThread) => diffComments.edit(thread)),
+    vscode.commands.registerCommand("dext.review.save", (comment: vscode.Comment) => { diffComments.finish(comment, true); }),
+    vscode.commands.registerCommand("dext.review.cancel", (comment: vscode.Comment) => { diffComments.finish(comment, false); }),
+    vscode.commands.registerCommand("dext.review.insert", (target: vscode.CommentThread | vscode.Comment) =>
+      reportCommandError(() => diffComments.insert(target, insertReview))),
+    vscode.commands.registerCommand("dext.review.remove", (thread: vscode.CommentThread) => diffComments.remove(thread)),
+    vscode.commands.registerCommand("dext.review.collect", () => reportCommandError(() => diffComments.collect(insertReview))),
     vscode.commands.registerCommand("dext.history.openTurnDiff", (context?: ConversationContext) =>
       reportCommandError(async () => {
         const session = await historySession(context);
@@ -688,6 +704,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           return;
         }
         const title = `Dext turn — ${historyTurnTitle(turn)}`;
+        diffComments.remember(turn.id, files);
         await showMultiFileDiff(title, snapshots.turnDirectory(session.id, turn.id), files, context?.path);
       })
     ),

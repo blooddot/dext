@@ -1,7 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { ReferenceProjection } from "../src/webview/monacoReferences.js";
+import { formatReviewSnapshot, inputReferenceDisplayText } from "../src/features/workspace/domain/fileReference.js";
 
 describe("Monaco reference source mapping", () => {
+  it("keeps each diff snapshot atomic, leaving comments editable and nested code references inert", () => {
+    const range = { start: { line: 2, character: 0 }, end: { line: 4, character: 3 } };
+    const first = formatReviewSnapshot("src/old name.md", range, "before", "```ts\r\n@src/inner.ts\r\n```", "t1");
+    const second = formatReviewSnapshot("src/new.ts", range, "after", "one\ntwo\nend");
+    const source = first + "解释一下\n" + second + "Keep @src/other.ts";
+    const projection = new ReferenceProjection();
+    const view = projection.encode(source);
+    expect(projection.decode(view)).toBe(source);
+    expect(projection.references(view).map(ref => ref.reference.payload)).toEqual([
+      "src/old name.md#L3,1-L5,4", "src/new.ts#L3,1-L5,4", "src/other.ts"
+    ]);
+    expect(view.slice(1)).toMatch(/^解释一下\n.Keep /u);
+    expect(inputReferenceDisplayText(source)).toContain("old name.md 3-5 (before)");
+    expect(projection.decode(view.replace("解释一下", "Why?"))).toBe(source.replace("解释一下", "Why?"));
+    expect(projection.decode(view.slice(1))).toBe(source.slice(first.length));
+  });
+
+  it("leaves incomplete and reversed review ranges readable", () => {
+    const projection = new ReferenceProjection();
+    const malformed = "```dext-review after file.ts#L3,1-L1,2\ncode\n```\ntext\n```dext-review before a.ts#L1,1-L1,2\nopen";
+    expect(projection.encode(malformed)).toBe(malformed);
+  });
+
   it("projects mixed @ tokens atomically and keeps unrelated text verbatim", () => {
     const source = 'agent(input="修改 #TaskQuery[module%3Aone]，参考 @src/a.ts#L2,1-L3,2")';
     const projection = new ReferenceProjection();

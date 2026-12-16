@@ -69,6 +69,9 @@ async function runHostChecks(): Promise<void> {
   assert.ok(commands.includes("dext.triggerSuggest"), "Suggest command is registered.");
   assert.ok(commands.includes("dext.triggerParameterHints"), "Parameter hints command is registered.");
   assert.ok(commands.includes("dext.addSelectionToChat"), "Selection attachment command is registered.");
+  for (const action of ["comment", "insert", "save", "cancel", "edit", "remove", "collect"]) {
+    assert.ok(commands.includes("dext.review." + action), `Diff review action ${action} is registered.`);
+  }
   assert.ok(commands.includes("dext.addProblemToChat"), "Problem action is registered.");
   assert.ok(commands.includes("dext.addTerminalSelectionToChat"), "Terminal selection action is registered.");
   assert.ok(commands.includes("dext.copySelectionWithContext"), "Context copy command is registered.");

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   focused: true,
   diagnostics: [] as VSCode.Diagnostic[],
   editor: undefined as VSCode.TextEditor | undefined,
+  tab: { input: undefined as unknown },
   selectionChanged: undefined as ((event: Partial<VSCode.TextEditorSelectionChangeEvent>) => void) | undefined,
   configurationChanged: undefined as ((event: Partial<VSCode.ConfigurationChangeEvent>) => void) | undefined,
   activeChanged: undefined as (() => void) | undefined,
@@ -53,6 +54,9 @@ vi.mock("vscode", () => {
   const disposable = () => ({ dispose: state.disposed });
   return {
     Position, Range, Selection,
+    TabInputTextDiff: class {
+      constructor(readonly original: VSCode.Uri, readonly modified: VSCode.Uri) {}
+    },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
     FileType: { File: 1, Directory: 2 },
     TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
@@ -69,6 +73,7 @@ vi.mock("vscode", () => {
       registerCodeLensProvider: state.codeLensRegistered
     },
     window: {
+      tabGroups: { activeTabGroup: { activeTab: state.tab } },
       get activeTextEditor() { return state.editor; },
       get state() { return { focused: state.focused }; },
       onDidChangeTextEditorSelection: (listener: typeof state.selectionChanged) => { state.selectionChanged = listener; return disposable(); },
@@ -117,6 +122,7 @@ beforeEach(() => {
   state.execute.mockResolvedValue(undefined);
   state.enabled = state.workspace = state.focused = true;
   state.diagnostics = [];
+  state.tab.input = undefined;
   state.document = document();
   state.editor = {
     document: state.document,
@@ -171,6 +177,19 @@ describe("problem Add to Dext overlay", () => {
 });
 
 describe("selection Add to Dext overlay", () => {
+  it.each(["before", "after", "multi"])("offers Comment for the same captured %s diff selection", side => {
+    const uri = state.document!.uri;
+    const other = vscode.Uri.parse("file:///repo/old.ts");
+    const pair = side === "before" ? new vscode.TabInputTextDiff(uri, other) : new vscode.TabInputTextDiff(other, uri);
+    state.tab.input = side === "multi" ? { textDiffs: [pair] } : pair;
+    const action = hover()!.contents[0] as VSCode.MarkdownString;
+    expect(action.isTrusted).toEqual({ enabledCommands: ["dext.addSelectionToChat", "dext.review.comment"] });
+    const args = /\[Comment\]\(command:dext.review.comment\?([^\s]+)/.exec(action.value)![1]!;
+    expect(JSON.parse(decodeURIComponent(args))).toEqual([target()]);
+    state.tab.input = new vscode.TabInputTextDiff(other, other);
+    expect((hover()!.contents[0] as VSCode.MarkdownString).value).not.toContain("dext.review.comment");
+  });
+
   it("answers hover queries in an inactive window without automatically opening a popup", async () => {
     state.focused = false;
     expect(hover()).toBeDefined();

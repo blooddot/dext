@@ -2578,6 +2578,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   if (message.type === "insertFileReferences") {
     referenceFocus.target(editor).insertFileReferences(message.expressions);
   }
+  if (message.type === "insertReview") {
+    referenceFocus.target(editor).insertReview(message.text);
+  }
   if (message.type === "insertAnnotations") {
     // The annotation tab composed this block; keep the caret in Input so the
     // next keystroke continues the message the user is writing.

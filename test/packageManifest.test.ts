@@ -39,6 +39,18 @@ async function manifest(): Promise<PackageManifest> {
 }
 
 describe("Dext package manifest", () => {
+  it("offers a direct action in the diff editor and keeps the batch picker separate", async () => {
+    const { menus } = (await manifest()).contributes!;
+    expect(menus?.["comments/comment/context"]).toEqual([
+      { command: "dext.review.insert", when: "comment == dextDraft", group: "inline@1" },
+      { command: "dext.review.save", when: "comment == dextDraft", group: "inline@2" },
+      { command: "dext.review.cancel", when: "comment == dextDraft", group: "inline@3" }
+    ]);
+    expect(menus?.["comments/commentThread/title"]?.map(item => item.command))
+      .toEqual(["dext.review.insert", "dext.review.edit", "dext.review.remove"]);
+    expect(menus?.commandPalette).toContainEqual({ command: "dext.review.collect", when: "dext.hasReviewComments" });
+  });
+
   it("copies file paths only in resource views or file editors without a selection", async () => {
     const value = await manifest();
     const bindings = value.contributes?.keybindings?.filter((item) => item.command === "copyFilePath");

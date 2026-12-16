@@ -235,6 +235,14 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
 
   protected abstract referenceEdit(from: number, to: number, expressions: readonly string[]): SourceReplacement;
 
+  insertReview(text: string): void {
+    const { from, to } = this.selection();
+    const source = this.source;
+    const prefix = from && source[from - 1] !== "\n" ? "\n" : "";
+    const suffix = to < source.length && source[to] !== "\n" ? "\n" : "";
+    this.edit(from, to, prefix + text + suffix, prefix.length + text.length);
+  }
+
   insertFileReferences(expressions: readonly string[], position?: number, focus = true): void {
     if (this.destroyed || !expressions.length) return;
     const { from, to } = position === undefined ? this.selection() : { from: position, to: position };

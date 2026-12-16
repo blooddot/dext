@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { activeSelection, fileAttachment, hoverDocument, rememberSelection, type SelectionTarget } from "./attachments.js";
+import { activeDiff } from "./diffComments.js";
 
 export interface ProblemTarget {
   uri: string;
@@ -31,11 +32,12 @@ export async function problemReferences(target: ProblemTarget): Promise<string[]
   return entries;
 }
 
-function addHover(command: string, target: SelectionTarget | ProblemTarget, title: string, range: vscode.Range): vscode.Hover {
+function addHover(command: string, target: SelectionTarget | ProblemTarget, title: string, range: vscode.Range, diff = false): vscode.Hover {
   const args = encodeURIComponent(JSON.stringify([target]));
   const add = `[Add to Dext](command:${command}?${args} "${title}")`;
-  const content = new vscode.MarkdownString(add);
-  content.isTrusted = { enabledCommands: [command] };
+  const comment = `[Comment](command:dext.review.comment?${args} "Add a Dext comment on these lines")`;
+  const content = new vscode.MarkdownString(diff ? add + "  ·  " + comment : add);
+  content.isTrusted = { enabledCommands: diff ? [command, "dext.review.comment"] : [command] };
   return new vscode.Hover(content, range);
 }
 
@@ -93,7 +95,7 @@ export class DextSelectionActions implements vscode.HoverProvider, vscode.Dispos
       }
     };
     return addHover("dext.addSelectionToChat", target, "Add the selected text to Dext Input as a file reference",
-      new vscode.Range(position, position));
+      new vscode.Range(position, position), !!activeDiff(document.uri));
   }
 
   private refresh(show: boolean): void {

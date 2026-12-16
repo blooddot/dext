@@ -181,6 +181,7 @@ export type WebviewResponse =
   | { type: "mcpCreated"; name: string }
   | { type: "inputKind"; kind: "empty" | "workflow" | "invalid" }
   | { type: "insertFileReferences"; expressions: string[] }
+  | { type: "insertReview"; text: string }
   | { type: "imageAttachment"; relativePath: string; webviewUri: string; name: string; requestId?: number }
   | { type: "attachmentFailed"; requestId: number; message: string }
   /** The image-annotator tab hands the block it composed back to the composer. */
