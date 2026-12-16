@@ -37,7 +37,7 @@ function hydrate(
     // state renderStoredTurn reads.
     planAcceptanceBySession: new Map(sessionId && planPath && acceptance.length ? [[sessionId, { path: planPath, items: acceptance }]] : []),
     planLabelStates: new WeakMap(),
-    agentStream: undefined, agentRunStartedAt: undefined,
+    agentStream: undefined,
     resetAgentTrace: vi.fn(), renderAgentEvent: vi.fn(),
     withIsolatedAgentTrace: (_turn: unknown, render: () => void) => render(),
     document: { createElement: () => ({ append: vi.fn(), setAttribute: vi.fn() }) }, copyButton: vi.fn(),

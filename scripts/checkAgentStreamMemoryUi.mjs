@@ -40,6 +40,8 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     host({type:'executing',value:true,sessionId:'active',turnId:'turn',source:'stream stress',mode:'agent',startedAt:Date.now()});
     for(const message of ${JSON.stringify(messages)})host(message);`);
   await settle();
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id="turn"] [data-turn-section="process"] > summary').textContent`),
+    'Thinking · Ran 1 command', 'Repeated tool output and usage updates count the command once');
   const verify = async () => {
     const row = '[data-turn-id="turn"]';
     await evaluate(`messages.length=0;document.querySelector('${row} [data-turn-section="process"]').open=true`);

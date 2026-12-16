@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, turnOutputCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
+import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, turnOutputCopyText, turnUsage, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
 import type { DextResult } from "../src/shared/contracts/types.js";
 import { TurnTitle } from "../src/features/conversations/browser/turnTitle.js";
 
@@ -28,15 +28,22 @@ describe("turn title presentation", () => {
     expect(TURN_COPY_ACTION).toEqual({ icon: "markdown", label: "Copy turn as Markdown" });
   });
 
+  it.each([
+    [1000, "Worked"],
+    [0, "Worked 1s234ms"]
+  ] as const)("keeps the saved step duration only when the footer has no clock for %i ms", (agentMs, expected) => {
+    const timing = { agentMs, toolMs: 0, waitingMs: 0, localMs: 0 };
+    expect(presentTurn({ timing, durationMs: 1234 }).process.detail).toBe(expected);
+  });
+
   it("keeps the last reported usage through completion without summing snapshots", () => {
     const process = [
       { phase: "status" as const, text: "", usage: { totalTokens: 900 } },
       { phase: "status" as const, text: "", usage: { inputTokens: 1_000, cachedInputTokens: 800, outputTokens: 234 } },
       { phase: "message" as const, text: "Done" }
     ];
-    expect(presentTurn({ durationMs: 1_234, process }).process.detail)
-      .toBe("Worked 1s234ms · 1.2k tokens");
-    expect(presentTurn({ process }).process.detail).toBe("1.2k tokens");
+    expect(formatTurnTokenUsage(turnUsage(process))).toBe("1.2k tokens");
+    expect(presentTurn({ durationMs: 1_234 }).process.detail).toBe("Worked 1s234ms");
   });
 
   it("keeps billed usage when a later snapshot only carries context occupancy", () => {
@@ -44,13 +51,14 @@ describe("turn title presentation", () => {
       { phase: "status" as const, text: "", usage: { totalTokens: 900 } },
       { phase: "status" as const, text: "", usage: { contextTokens: 12_345, contextWindowTokens: 1_000_000 } }
     ];
-    expect(presentTurn({ process }).process.detail).toBe("900 tokens");
+    expect(turnUsage(process)).toEqual({ totalTokens: 900, contextTokens: 12_345, contextWindowTokens: 1_000_000 });
   });
 
   it.each([
     [{ totalTokens: 0 }, "0 tokens"],
     [{ totalTokens: 999 }, "999 tokens"],
     [{ totalTokens: 12_345, inputTokens: 1, outputTokens: 2 }, "12k tokens"],
+    [{ totalTokens: 4_300_000 }, "4.3M tokens"],
     [{ contextTokens: 12_345, contextWindowTokens: 1_000_000 }, "12k/1M context"],
     [{ contextTokens: 4_500 }, "4.5k context"],
     [{ contextTokens: 900 }, "900 context"],

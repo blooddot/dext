@@ -426,6 +426,45 @@ describe("Dext history rendering", () => {
     expect(html).not.toContain('&quot;kind&quot;: &quot;workflow&quot;');
   });
 
+  it("shows measured timing and provider details separately from the copied answer", () => {
+    const record: DextHistoryRecord = {
+      id: "metrics", createdAt: 1, input: "review", output: "done",
+      timing: { model: "<mock>", localMs: 100, toolMs: 600, waitingMs: 200, agentMs: 100, firstTextMs: 50 },
+      process: [{ phase: "status", text: "", usage: { inputTokens: 1250, cachedInputTokens: 500, cacheWriteTokens: 0,
+        outputTokens: 150, reasoningTokens: 35, contextTokens: 200, contextWindowTokens: 1000 } }]
+    };
+    const html = renderHistoryRecord(record);
+    expect(html).toContain("600ms · 60%");
+    expect(html).toContain("1,400");
+    expect(html).toContain("Cache write");
+    expect(html).toContain("20% context");
+    expect(html).toContain("&lt;mock&gt;");
+    expect(html).not.toContain("Estimated cost");
+    expect(historyTurnMarkdown(record)).not.toContain("Time breakdown");
+  });
+
+  it("renders timing groups and escaped tool labels only in turn details", () => {
+    const record: DextHistoryRecord = {
+      id: "detailed", createdAt: 1, input: "time", output: "answer", process: [],
+      timing: {
+        agentMs: 200, toolMs: 650, waitingMs: 149, localMs: 1,
+        startupMs: 50, firstResponseMs: 70, firstTextMs: 90, finalAnswerMs: 80, rounds: 1,
+        waits: { approval: 149 }, local: { changes: 1 },
+        tools: { peak: 2, groups: { command: { calls: 2, ms: 900 } }, slowest: [{ label: "<script>demo</script>", ms: 500 }] }
+      }
+    };
+    const html = renderHistoryRecord(record);
+    expect(html).toContain("Tool execution accounts for 65%");
+    expect(html).toContain("Agent startup");
+    expect(html).toContain("Commands (2)");
+    expect(html).toContain("Parallel calls overlap");
+    expect(html).toContain("&lt;script&gt;demo&lt;/script&gt;");
+    expect(html).toContain("Permission approval");
+    expect(html).toContain("Change detection");
+    expect(html).toContain("Final answer stream");
+    expect(historyTurnMarkdown(record)).not.toContain("demo");
+  });
+
   it("keeps elapsed time in Process and leaves Output to its result body", () => {
     const record: DextHistoryRecord = {
       id: "timing", createdAt: 1, input: "ask(input=\"hello\")",
@@ -440,8 +479,11 @@ describe("Dext history rendering", () => {
       }
     };
     const html = renderHistoryRecord(record);
-    expect(html).toContain('Worked 1s234ms · 1.2k tokens');
-    const output = html.slice(html.indexOf('data-turn-section="output"'));
+    expect(html).toContain('Worked 1s234ms');
+    expect(html.match(/1\.2k tokens/g)).toHaveLength(1);
+    expect(html.slice(html.indexOf('class="turn-metrics"'))).toContain('1.2k tokens');
+    expect(html).toContain('class="turn-metrics"');
+    const output = html.slice(html.indexOf('data-turn-section="output"'), html.indexOf('<details class="turn-metrics"'));
     expect(output).not.toContain("1s234ms");
     expect(output).not.toContain("tokens");
     // Output has no head of its own; the copy control floats over the answer.

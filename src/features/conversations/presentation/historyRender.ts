@@ -1,6 +1,7 @@
 import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
+import { turnMetrics } from "./turnMetrics.js";
 import { renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
@@ -15,7 +16,7 @@ import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptan
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
   TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
-  formatTurnTime, presentTurnMode, turnOutputCopyText, type TurnRenderModel
+  formatTurnTime, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace } from "../domain/agentTraceReplay.js";
@@ -378,7 +379,7 @@ export function renderHistoryRecord(
   // An executed Plan hides its prompt, so its Plan name is the row label.
   const nameHidden = !record.title && !executePlan;
   const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
-  const turn = presentTurn({ durationMs: duration, process: record.process });
+  const turn = presentTurn({ durationMs: duration, timing: record.timing });
   const processView = process(record.process);
   // History is read-only: the same rows render disabled checkboxes, so a
   // confirmed state stays visible without offering a control that cannot write.
@@ -413,7 +414,7 @@ export function renderHistoryRecord(
   });
   const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml }],
     outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
-  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${modeHtml}${planStatusHtml}<span class="history-meta history-record-time">${escapeHtml(dateLabel(record.createdAt))}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}</div></details>`;
+  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${modeHtml}${planStatusHtml}<span class="history-meta history-record-time">${escapeHtml(dateLabel(record.createdAt))}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line

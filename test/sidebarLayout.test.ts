@@ -581,11 +581,11 @@ describe("sidebar panel layout", () => {
     expect(css).toContain(".tok-keyword");
   });
 
-  it("shows provider token usage in Process only when the provider reports it", async () => {
+  it("updates the footer on both provider usage and live timing events", async () => {
     const main = await source("src/webview/main.ts");
     expect(main).toContain("let agentTokenUsage: AgentTokenUsage | undefined;");
-    expect(main).toMatch(/function renderAgentEvent[\s\S]*?if \(event\.usage\) agentTokenUsage = updateTurnTokenUsage\(agentTokenUsage, event\.usage\);/);
-    expect(main).toMatch(/function updateAgentProgress[\s\S]*?formatTurnTokenUsage\(agentTokenUsage\)/);
+    expect(main).toContain("transcript.active?.setMetrics?.(agentTokenUsage)");
+    expect(main).toMatch(/message\.type === "turnTiming"[\s\S]*?setMetrics\?\.\(agentTokenUsage, message\.timing\)/);
   });
 
   it("keeps Process as the only disclosure around the live agent timeline", async () => {
@@ -741,7 +741,8 @@ describe("sidebar panel layout", () => {
     expect(transcript).toMatch(/this\.actionButton\(TURN_EDIT_ACTION\.icon, TURN_EDIT_ACTION\.label, \(\) => \{[\s\S]*?this\.host\.edit\(source\)/);
     expect(main).toMatch(/retryTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "retryTurn", sessionId, turnId \}\)/);
     expect(main).toMatch(/forkFromTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "forkFromTurn", sessionId, turnId \}\)/);
-    expect(main).toMatch(/turn\.runningIcon\.hidden = !running;/);
+    expect(main).toContain("turn.setRunning(running)");
+    expect(transcript).toContain("runningIcon.hidden = !running");
     // The prompt keeps its own copy action, so copying the turn is not the only way out.
     expect(transcript).toMatch(/TURN_COPY_INPUT_ACTION\.icon[\s\S]*?this\.host\.copyInput\(source\)/);
     expect(main).toMatch(/copyInput: \(source\) => \{ void clipboard\.write\(source\); \}/);
@@ -1093,7 +1094,6 @@ describe("sidebar panel layout", () => {
 
   it("preserves the original start time when restoring a running conversation", async () => {
     const sidebar = await source("src/app/sidebarProvider.ts");
-    const main = await source("src/webview/main.ts");
     // The coordinator snapshots startedAt when the turn begins. Switching tabs
     // and restoring the live row reads that snapshot instead of restarting it.
     const execution = gatedExecution();
@@ -1120,8 +1120,6 @@ describe("sidebar panel layout", () => {
     expect(sidebar).toMatch(/turnId: execution\.turnId,[\s\S]*?startedAt: execution\.startedAt/);
     execution.release();
     await running;
-    expect(main).toMatch(/function startAgentProgress\(startedAt = Date\.now\(\)\)/);
-    expect(main).toMatch(/startAgentProgress\(message\.startedAt\)/);
     h.dispose();
   });
 

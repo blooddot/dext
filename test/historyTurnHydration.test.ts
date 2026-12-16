@@ -3,10 +3,9 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { readHistoryResponse } from "../src/features/conversations/domain/historyResponse.js";
-import { formatTurnTokenUsage, presentTurn } from "../src/features/conversations/presentation/turnPresentation.js";
+import { turnUsage, presentTurn } from "../src/features/conversations/presentation/turnPresentation.js";
 import { renderTurnResult } from "../src/features/conversations/presentation/turnComponents.js";
 import { domUiAdapter } from "../src/platform/browser/domUiAdapter.js";
-import { formatDuration } from "../src/shared/lib/duration.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 
 // The hydration path still lives in the webview entry, but its stateful parts
@@ -75,7 +74,7 @@ function harness() {
   const liveItem = { isConnected: true };
   const turn = {
     disclosure: new Disclosure(),
-    processDisclosure: { open: true }, processMeta: { textContent: "" },
+    processDisclosure: { open: true }, processMeta: { textContent: "" }, setMetrics: vi.fn(),
     todos: { setRunning: vi.fn(), setAcceptance: vi.fn() }, output: { append: vi.fn() }, hydrated: false
   };
   const record = { input: "Historical input", output: "Historical answer", process: [{ phase: "message", id: "shared", text: "Historical trace" }] as AgentStreamEvent[] };
@@ -88,12 +87,12 @@ function harness() {
     values: () => [liveTurn, turn].values()
   };
   const state = {
-    agentStream: { live: true }, agentRunStartedAt: 100, agentRunTimer: 42,
+    agentStream: { live: true },
     agentProgress: { textContent: "Thinking" }, agentProgressState: "Thinking", agentTokenUsage: { totalTokens: 300 },
     pendingAgentEventBatches: [{ sessionId: "session", events: [{ phase: "message", text: "live delta" }] }], agentEventBatchFrame: 2
   };
   const context = {
-    readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, formatDuration, formatTurnTokenUsage,
+    readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, turnUsage,
     ...state, turn, record, executing: true, trace, transcript,
     // The Webview's acceptance cache and plan-label state, mirroring the host.
     planAcceptanceBySession: new Map(), planLabelStates: new WeakMap(),
@@ -108,7 +107,7 @@ function harness() {
     updateAgentProgress: vi.fn(), syncJumpToLatest: vi.fn(),
     pinResultToBottom: vi.fn(), scrollResultToBottom: vi.fn(),
     requestAnimationFrame: (callback: () => void) => { const id = ++nextFrame; frames.set(id, callback); return id; },
-    cancelAnimationFrame: vi.fn((id: number) => frames.delete(id)), clearInterval: vi.fn()
+    cancelAnimationFrame: vi.fn((id: number) => frames.delete(id))
   };
   runInNewContext(`${renderer}
     turn.hydrate = () => hydrateStoredTurn(record, turn);
@@ -122,7 +121,8 @@ describe("expanding history while a turn is streaming", () => {
     const { context, state, turn } = harness();
     context.record.process.push({ phase: "status", text: "", usage: { totalTokens: 1_234 } });
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
-    expect(turn.processMeta.textContent).toBe("1.2k tokens");
+    expect(turn.processMeta.textContent).toBe("");
+    expect(turn.setMetrics).toHaveBeenCalledWith({ totalTokens: 1_234 }, undefined);
     expect(context.agentTokenUsage).toBe(state.agentTokenUsage);
   });
 
@@ -162,7 +162,6 @@ describe("expanding history while a turn is streaming", () => {
     expect(turn.output.append).toHaveBeenCalledWith("Historical answer");
     expect(turn.processDisclosure.open).toBe(false);
     for (const key of Object.keys(state) as Array<keyof typeof state>) expect(context[key], key).toBe(state[key]);
-    expect(context.clearInterval).not.toHaveBeenCalled();
     expect(context.transcript.active).toBe(liveTurn);
     expect(state.agentStream).toBeDefined();
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
@@ -178,7 +177,7 @@ describe("expanding history while a turn is streaming", () => {
     section.closest = () => turn.disclosure;
     context.event.target = section;
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
-    expect(context.renderAgentEvent).toHaveBeenCalledWith(context.record.process[0]);
+    expect(context.renderAgentEvent).toHaveBeenCalledWith(context.record.process[0], true);
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);
     expect(context.renderAgentEvent).toHaveBeenCalledOnce();
   });

@@ -67,7 +67,7 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
     session: stored, browser, conversationViewCache,
     executing: false, activeExecutionSessionId: undefined, activeTurnId: undefined,
     transcript,
-    outputTurns, agentRunTimer: undefined, clearInterval: vi.fn(),
+    outputTurns,
     elements: { result: { replaceChildren: vi.fn(), append: vi.fn() }, resultSection: { classList: { remove: vi.fn() } }, resultBody: { dataset: {} } },
     cacheRenderedConversation: vi.fn(), restoreCachedAgentRenders: vi.fn(), clearInputError: vi.fn(),
     // The Webview's mirror of the host's acceptance state; not part of this test.

@@ -26,6 +26,7 @@ const response = { kind: 'workflow', executions: [execution({ kind: 'ask', text:
 const usageEvents = [{ phase: 'status', text: '', usage: { totalTokens: 900 } },
   { phase: 'status', text: '', usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 234 } }];
 const commandEvent = { phase: 'tool', id: 'three', solo: true, text: command };
+const timing = { agentMs: 18300, toolMs: 0, waitingMs: 0, localMs: 0 };
 const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code', process: [
   ...usageEvents, { phase: 'message', text: 'Historical trace' }, commandEvent
 ], output: JSON.stringify(response) };
@@ -117,10 +118,60 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection}});
     host({type:'conversations',sessions:[{id:'active',title:'JSON',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});
     host({type:'executing',value:true,sessionId:'active',turnId:'t1',source:'structured output',mode:'code',startedAt:Date.now()});
-    host({type:'agentEvents',sessionId:'active',events:[...${JSON.stringify(usageEvents)},{phase:'message',id:'partial',text:'{"partial":'}]});`);
+    host({type:'turnTiming',sessionId:'active',turnId:'t1',timing:{...${JSON.stringify(timing)},agentMs:1000}});`);
+  assert.equal(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), '1s');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-output, .turn-footer')].map(el=>el.offsetHeight)`),
+    [0, 0], 'No empty output divider or footer while running');
+  await evaluate(`host({type:'agentEvents',sessionId:'active',events:[...${JSON.stringify(usageEvents)},{phase:'message',id:'partial',text:'{"partial":'}]});`);
   await settle();
   const processSummary = '[data-turn-section="process"] > summary';
-  assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /1\.2k tokens/, 'live usage');
+  const checkUsage = async label => {
+    const header = await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`);
+    assert.doesNotMatch(header, /tokens|context/i, label);
+    assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /1\.2k tokens/, label);
+    return header;
+  };
+  assert.equal(await checkUsage('live usage'), 'Thinking');
+  await evaluate(`{
+    const summary=document.querySelector('.turn-metrics > summary');
+    summary.click();
+    summary.focus();
+    host({type:'turnTiming',sessionId:'active',turnId:'t1',timing:${JSON.stringify(timing)}});
+    host({type:'agentEvent',sessionId:'active',event:{phase:'status',text:'',usage:{contextTokens:200,contextWindowTokens:1000}}});
+  }`);
+  await settle();
+  assert.equal(await evaluate(`document.activeElement.matches('.turn-metrics[open] > summary')`), true);
+  assert.deepEqual(await evaluate(`[...document.activeElement.querySelectorAll('span')].map(item=>item.textContent)`),
+    ['18.3s', '1.2k tokens', '20% context']);
+  assert.equal(await checkUsage('live timing and context'), 'Thinking');
+  const checkPanels = async (processOpen, metricsOpen) => {
+    assert.deepEqual(await evaluate(`['[data-turn-section="process"] > .turn-section-body','.metric-panels'].map(selector=>
+      document.querySelector(selector).getBoundingClientRect().height>0)`), [processOpen, metricsOpen]);
+  };
+  await checkPanels(false, true);
+  await click(processSummary);
+  await checkPanels(true, true);
+  for (const width of [760, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settle();
+    assert.ok(await evaluate(`{
+      const box = selector=>document.querySelector(selector).getBoundingClientRect();
+      const process = box('${processSummary}'), usage = box('.turn-metrics > summary');
+      const panel = box('.metric-panels'), timeline = box('[data-turn-section="process"] > .turn-section-body');
+      const spans = [...document.querySelectorAll('.turn-metrics > summary span')];
+      ${width === 760 ? 'process.top===usage.top && process.right<usage.left' : 'usage.top>=process.bottom'} &&
+        spans.every(el=>el.getBoundingClientRect().top===spans[0].getBoundingClientRect().top) &&
+        usage.right<=innerWidth && panel.right<=innerWidth && timeline.right<=innerWidth &&
+        panel.top>=usage.bottom && timeline.top>=panel.bottom
+    }`), 'Independent summaries and metrics above the timeline at ' + width);
+  }
+  await click('.turn-metrics > summary span');
+  await checkPanels(true, false);
+  await evaluate(`document.querySelector('${processSummary}').focus()`);
+  await key('Enter', 13);
+  await checkPanels(false, false);
+  await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
+  console.log('PASS live timing, independent disclosures, panel order and narrow layout');
   assert.equal(await evaluate(`document.querySelectorAll('.json-output').length`), 0, 'incomplete streaming output is not JSON');
   assert.ok(await evaluate(`document.getElementById('result').textContent.includes('{"partial":')`), 'incomplete stream stays visible');
   assert.equal(await evaluate(`document.querySelectorAll('.agent-stream-item .markdown-diagram').length`), 0, 'a streaming row renders no diagram mid-fence');
@@ -146,6 +197,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       standalone:document.querySelectorAll('.agent-stream-panel > .agent-trace-command').length};
   })()`);
   assert.deepEqual(commandState, { title: 'Tools', grouped: 2, standalone: 1 });
+  assert.equal(await checkUsage('live commands'), 'Thinking · Ran 3 commands');
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[{phase:'tool',id:'one',groupId:'tools',text:' + more'}]});`);
   await settle();
   assert.deepEqual(await evaluate(`({
@@ -157,11 +209,32 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click('.turn-section-body > [title="Copy process"]');
   assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`))
     .includes('First\nstart + more\n\nSecond\nother\n\nFollowing the group'), 'Tool and message sharing an id both survive Process copy');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'read',toolKind:'file',text:'Read one.ts'}})`);
+  assert.equal(await checkUsage('read and repeated command output'), 'Thinking · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts'],text:'Edit'}})`);
+  assert.equal(await checkUsage('first edit'), 'Thinking · Edited 1 file · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts','two.ts'],text:'Done',done:true}});
+    host({type:'agentEvent',sessionId:'active',event:{phase:'status',text:'Checking'}})`);
+  assert.equal(await checkUsage('status retains counts'), 'Checking · Edited 2 files · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'reasoning',text:'Reviewing results'}})`);
+  assert.equal(await checkUsage('thinking resumes'), 'Thinking · Edited 2 files · Ran 3 commands');
+  for (const width of [760, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await evaluate(`{
+      const header = document.querySelector('${processSummary} .turn-section-meta');
+      const usage = document.querySelector('.turn-metrics > summary').getBoundingClientRect();
+      const process = header.parentElement.getBoundingClientRect();
+      header.scrollWidth<=header.clientWidth+1 && header.scrollHeight<=header.clientHeight+1 &&
+        ${width === 760 ? 'process.top===usage.top && process.right<usage.left' : 'usage.top>=process.bottom'}
+    }`), 'Counts fit beside Thinking at ' + width);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
   console.log('PASS live trace grouping, streaming append, disclosure identity and keyboard focus');
-  await evaluate(`host({type:'execution',sessionId:'active',turnId:'t1',response:${JSON.stringify(response)}});
+  await evaluate(`host({type:'agentEvents',sessionId:'active',events:[{phase:'status',text:'Finishing'}]});
+    host({type:'execution',sessionId:'active',turnId:'t1',response:${JSON.stringify(response)}});
     host({type:'executing',value:false,sessionId:'active',turnId:'t1'});`);
   await settle();
-  assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /Worked .*1\.2k tokens/, 'completed usage');
+  assert.equal(await checkUsage('completed usage'), 'Worked · Edited 2 files · Ran 3 commands');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section="input"]')`), null, 'no Input section');
   const checkTurnActions = async () => {
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-section > summary button')].map(b=>b.title)`),
@@ -231,12 +304,27 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     }
   };
   await checkWidths('#result-body,.json-output,.agent-trace-command,.turn-footer');
+  const footerSummary = '.turn-footer .turn-metrics > summary';
+  assert.equal(await evaluate(`document.querySelector('${footerSummary} .codicon-chevron-down')`), null);
+  await click(footerSummary);
+  await checkPanels(true, true);
+  await key('Enter', 13);
+  await checkPanels(true, false);
+  for (const width of [760, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate(`{
+      const actions=document.querySelector('.turn-footer-actions').getBoundingClientRect();
+      const usage=document.querySelector('.turn-metrics > summary').getBoundingClientRect();
+      ${width === 760 ? 'usage.top===actions.top && usage.left>=actions.right' : 'usage.top>=actions.bottom'}
+    }`), true, 'Action and usage alignment at ' + width);
+  }
   console.log('PASS live JSON folding, literal strings, exact copy, full command and 760/480/320px layout');
 
   // Re-open the persisted workflow through Conversation's actual hydration path.
-  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(record)}]}});`);
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing })}]}});`);
   await settle();
-  assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /Worked 4ms · 1\.2k tokens/, 'reopened usage');
+  assert.equal(await checkUsage('reopened usage'), 'Worked');
+  assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /18\.3s/);
   await checkTurnActions();
   console.log('PASS live and reopened input, process and six keyboard-accessible footer icons');
   assert.equal(await evaluate(`document.querySelector('.json-output-text').textContent`), displayed);
@@ -382,9 +470,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       assert.deepEqual(await evaluate(`messages.findLast(message=>message.type==='stopExecution')`), { type: 'stopExecution', turnId: turn.id });
     }
     await evaluate(`host({type:'executionFailed',sessionId:'active',turnId:${id},message:${JSON.stringify(turn.error)},response:${JSON.stringify(partialView)}});
-      host({type:'executing',value:false,sessionId:'active',turnId:${id}});`);
+      host({type:'executing',value:false,sessionId:'active',turnId:${id},timing:${JSON.stringify(timing)}});`);
     assert.deepEqual(await evaluate(interruptedOutput(turn.id)), expectedOutput(turn));
     await checkInterruptedCopy(turn);
+    assert.ok(await evaluate(`document.querySelector('[data-turn-id="${turn.id}"] .turn-footer .turn-metrics > summary').offsetHeight>0`),
+      'Restore footer after ' + turn.id);
   }
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:${JSON.stringify(interruptedTurns)}}});`);
   await evaluate(`document.querySelectorAll('details[data-turn-id]').forEach(turn=>turn.open=true)`);
@@ -411,11 +501,13 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const historyScript = historyProvider.slice(historyScriptStart, historyProvider.indexOf('</script>', historyScriptStart));
   await evaluate(`document.body.innerHTML='<section class="history-view"><div class="history-content" id="history-fixture"></div></section>';`);
   await evaluate(`(()=>{${historyScript}})()`);
-  for (const saved of [record, { ...record, output: raw }]) {
+  for (const saved of [{ ...record, timing }, record, { ...record, output: raw }]) {
     const html = renderHistoryRecord(JSON.parse(JSON.stringify(saved)));
     await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(html)};
       document.querySelectorAll('details').forEach(el=>el.open=true);`);
-    assert.match(await evaluate(`document.querySelector(${JSON.stringify(processSummary)}).textContent`), /1\.2k tokens/, 'History usage including records without duration');
+    const header = await checkUsage('History usage including records without duration');
+    if (saved.timing) assert.equal(header, 'Worked');
+    else if (saved === record) assert.equal(header, 'Worked 4ms');
     assert.ok(await evaluate(`document.querySelector('[data-turn-section="process"] > summary [data-copy]') !== null`), 'history process copy');
     assert.ok(await evaluate(`document.querySelector('[data-turn-section="output"] > [data-copy]') !== null`), 'history answer copy');
     assert.equal(await evaluate(`document.querySelector('pre.json-output-text > code').textContent`), displayed);

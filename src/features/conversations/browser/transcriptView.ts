@@ -24,6 +24,8 @@ import {
   type TurnRenderModel
 } from "../presentation/turnPresentation.js";
 import { renderTurnMode, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { turnMetrics } from "../presentation/turnMetrics.js";
+import type { AgentTokenUsage, TurnTiming } from "../../../shared/contracts/types.js";
 import { TurnTitle } from "./turnTitle.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { TraceChevron, TraceDescription, TraceTitle } from "../../../shared/lib/ui/content/traceComponents.js";
@@ -33,8 +35,7 @@ import { Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 export interface OutputTurnElements {
   disclosure: HTMLDetailsElement;
   title: TurnTitle;
-  /** The spinner that owns the leading slot while this turn runs. */
-  runningIcon: HTMLElement;
+  setRunning(running: boolean): void;
   planExecutionStatus?: HTMLElement;
   /** The plan this turn executed; the Webview only shows the acceptance group on
    * the turn that owns the conversation's stored progress. */
@@ -49,6 +50,7 @@ export interface OutputTurnElements {
   changes: HTMLElement;
   /** Read at click time: a long timeline must not be joined per event. */
   setProcessCopy?: (read: (() => string) | undefined) => void;
+  setMetrics?: (usage?: AgentTokenUsage, timing?: TurnTiming) => void;
   setOutputCopy?: (text: string) => void;
   hydrated?: boolean;
   hydrate?: () => void;
@@ -259,7 +261,11 @@ export class TranscriptView {
     const changes = this.changesTable();
     const footer = document.createElement("div");
     footer.className = "turn-footer";
-    footer.append(this.footerActions(sessionId, turnId, outputCopy));
+    // Keep actions outside the replaceable usage snapshot during streaming.
+    const metrics = document.createElement("div");
+    let activity: HTMLDivElement | undefined;
+    let latestTiming: TurnTiming | undefined;
+    footer.append(this.footerActions(sessionId, turnId, outputCopy), metrics);
     body.append(todos.element, questions.element, process.disclosure, output.section, changes, footer);
     const disclosure = Disclosure(adapter, summary, [body], {
       class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
@@ -268,7 +274,26 @@ export class TranscriptView {
     const turn: OutputTurnElements = {
       disclosure,
       title: turnTitle,
-      runningIcon,
+      setRunning: (running) => {
+        if (running === Boolean(activity)) return;
+        const focus = document.activeElement;
+        runningIcon.hidden = !running;
+        footer.hidden = running;
+        // Move the same disclosures so streaming updates keep their open state.
+        if (running) {
+          activity = document.createElement("div");
+          activity.className = "turn-activity";
+          process.disclosure.replaceWith(activity);
+          activity.append(process.disclosure, metrics);
+        } else {
+          activity?.replaceWith(process.disclosure);
+          activity = undefined;
+          footer.append(metrics);
+        }
+        if (focus instanceof HTMLElement && (metrics.contains(focus) || process.summary.contains(focus))) {
+          focus.focus({ preventScroll: true });
+        }
+      },
       planExecutionStatus,
       ...(options.planPath ? { planPath: options.planPath } : {}),
       process: process.body,
@@ -278,6 +303,26 @@ export class TranscriptView {
       questions,
       output: output.body,
       changes,
+      setMetrics: (usage, timing) => {
+        if (timing) latestTiming = timing;
+        const [next] = turnMetrics(adapter, usage, latestTiming);
+        const current = metrics.firstElementChild;
+        if (!current || !next) {
+          metrics.replaceChildren(...(next ? [next] : []));
+          return;
+        }
+        // Keep the disclosure open and its summary focused across usage updates.
+        current.firstElementChild!.replaceChildren(...next.firstElementChild!.childNodes);
+        let focus: HTMLElement | undefined;
+        for (const section of current.querySelectorAll<HTMLDetailsElement>("details[data-metric]")) {
+          const replacement = next.querySelector<HTMLDetailsElement>(`details[data-metric="${section.dataset.metric}"]`);
+          if (!replacement) continue;
+          replacement.open = section.open;
+          if (section.contains(document.activeElement)) focus = replacement.querySelector("summary") ?? undefined;
+        }
+        current.lastElementChild!.replaceWith(next.lastElementChild!);
+        focus?.focus({ preventScroll: true });
+      },
       setProcessCopy: (read) => {
         readProcessCopy = read;
         processCopy.hidden = !read;

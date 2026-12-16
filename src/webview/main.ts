@@ -11,10 +11,9 @@ import { Button } from "../shared/lib/ui/input/nativeControls.js";
 import { TraceCollapsible, TraceCollapsibleContent, TraceIcon, TraceTitle } from "../shared/lib/ui/content/traceComponents.js";
 import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 import {
-  formatTurnTokenUsage,
   presentTurn,
   turnOutputCopyText,
-  updateTurnTokenUsage
+  turnUsage, updateTurnTokenUsage
 } from "../features/conversations/presentation/turnPresentation.js";
 import { RESOURCE_DIRECTORIES, RESOURCE_ICONS, RESOURCE_LABELS, type ResourceKind, type ResourceScope, type ResourceSession } from "../features/resources/contracts/resourceSession.js";
 import { FileSearchClient } from "../features/workspace/browser/fileSearchClient.js";
@@ -30,7 +29,6 @@ import type {
   WorkflowStepResponse
 } from "../shared/contracts/types.js";
 import type { UiFormAnswers } from "../shared/contracts/uiForm.js";
-import { formatDuration } from "../shared/lib/duration.js";
 import { MAX_PASTED_VIDEO_BYTES } from "../shared/lib/attachmentStore.js";
 import { markdownCodeCopy } from "../shared/lib/markdownCopy.js";
 import { dextMarkdown } from "../shared/lib/markdown.js";
@@ -341,10 +339,7 @@ function activeResource(): ResourceSession | undefined { return resourceSessions
 let restoringDraft = false;
 const runningConversationIds = new Set<string>();
 let agentStream: HTMLElement | undefined;
-let agentRunStartedAt = 0;
-let agentRunTimer: ReturnType<typeof setInterval> | undefined;
-let agentProgress: HTMLElement | undefined;
-let agentProgressState = "Thinking";
+let agentProgress: { element: HTMLElement; label: string } | undefined;
 let agentTokenUsage: AgentTokenUsage | undefined;
 let pendingAgentEventBatches: Array<{ sessionId: string; events: AgentStreamEvent[] }> = [];
 let agentEventBatchFrame: number | undefined;
@@ -462,7 +457,6 @@ const trace = new AgentTraceView({
   codeBlock: (text) => codeBlock(text),
   terminal: (text) => terminalText(text),
   panel: () => agentStreamPanel(),
-  progressState: () => agentProgressState,
   updateProgress: (label) => updateAgentProgress(label),
   revealResult: () => elements.resultSection.classList.remove("hidden"),
   requestFrame: (callback) => requestAnimationFrame(callback),
@@ -520,8 +514,6 @@ function clearVisibleConversation(): void {
   pendingAgentInputFocus = undefined;
   scroll.beginSwitch();
   cacheRenderedConversation();
-  if (agentRunTimer) clearInterval(agentRunTimer);
-  agentRunTimer = undefined;
   resetAgentTrace();
   clearInputError();
   for (const turn of transcript.values()) turn.questions?.suspend();
@@ -551,7 +543,6 @@ function focusPendingAgentInput(): void {
   requestAnimationFrame(() => {
     if (target !== pendingAgentInputFocus || target.sessionId !== browser.activeId || elements.resultBody.dataset.loading) return;
     pendingAgentInputFocus = undefined;
-    if (agentEventBatchFrame !== undefined) cancelAnimationFrame(agentEventBatchFrame);
     flushAgentEventBatches();
     const turn = transcript.get(target.turnId);
     if (!turn) return;
@@ -687,7 +678,7 @@ function updateRunState(): void {
     const running = executing && turnId === activeTurnId && activeExecutionSessionId === browser.activeId;
     // The spinner replaces the chevron in the leading slot while it runs, so the
     // row is identifiable in the collapsed list without widening the gutter.
-    turn.runningIcon.hidden = !running;
+    turn.setRunning(running);
   }
   const parts = [
     problemCounts.errors ? `${problemCounts.errors} error${problemCounts.errors === 1 ? "" : "s"}` : "",
@@ -1992,43 +1983,38 @@ function agentStreamPanel(): HTMLElement {
   panel.className = "agent-stream-panel";
   (transcript.active?.process ?? elements.result).append(panel);
   agentStream = panel;
-  // Process already owns the first-level disclosure. Put live run metadata in
-  // its title instead of nesting a second disclosure around the timeline.
-  agentProgress = transcript.active?.processMeta;
-  updateAgentProgress(agentProgressState);
   return panel;
 }
 
-function updateAgentProgress(label: string): void {
-  if (!agentProgress) return;
-  agentProgressState = label;
-  const elapsed = agentRunStartedAt ? Math.max(0, Date.now() - agentRunStartedAt) : 0;
-  const tokenLabel = formatTurnTokenUsage(agentTokenUsage);
-  const details = [
-    tokenLabel,
-    trace.editedFileCount() ? `Edited ${trace.editedFileCount()} file${trace.editedFileCount() === 1 ? "" : "s"}` : "",
-    trace.commandCount() ? `Ran ${trace.commandCount()} command${trace.commandCount() === 1 ? "" : "s"}` : ""
-  ].filter(Boolean);
-  const text = `${agentProgressState} for ${formatDuration(elapsed)}${details.length ? ` · ${details.join(" · ")}` : ""}`;
-  // The timer polls faster than the displayed duration changes. Keep the text
-  // node stable between changes instead of invalidating layout on every tick.
-  if (agentProgress.textContent !== text) agentProgress.textContent = text;
+function updateAgentProgress(label?: string): void {
+  if (!agentProgress || label === agentProgress.label) return;
+  if (label) agentProgress.label = label;
+  const { element } = agentProgress;
+  const files = trace.editedFileCount();
+  const commands = trace.commandCount();
+  element.replaceChildren(agentProgress.label);
+  for (const text of [
+    files && `Edited ${files} file${files === 1 ? "" : "s"}`,
+    commands && `Ran ${commands} command${commands === 1 ? "" : "s"}`
+  ]) {
+    if (!text) continue;
+    const count = document.createElement("span");
+    count.textContent = ` · ${text}`;
+    element.append(count);
+  }
 }
 
-function startAgentProgress(startedAt = Date.now()): void {
-  agentRunStartedAt = startedAt;
+function startAgentProgress(): void {
   agentStreamPanel();
+  // Replaying a saved timeline must not overwrite its completed summary.
+  const element = transcript.active?.processMeta;
+  agentProgress = element && { element, label: "" };
   updateAgentProgress("Thinking");
-  // A second turn's status message must not leave the previous interval running.
-  if (agentRunTimer) clearInterval(agentRunTimer);
-  agentRunTimer = setInterval(() => updateAgentProgress(agentProgressState), 100);
 }
 
 function finishAgentProgress(): void {
   transcript.active?.todos.setRunning(false);
   transcript.active?.questions?.setRunning(false);
-  if (agentRunTimer) clearInterval(agentRunTimer);
-  agentRunTimer = undefined;
   updateAgentProgress("Worked");
 }
 
@@ -2040,7 +2026,7 @@ function revealWaitingCard(kind: "agent" | "ui", requestId: string, blocking: bo
   syncJumpToLatest();
 }
 
-function renderAgentEvent(event: AgentStreamEvent): void {
+function renderAgentEvent(event: AgentStreamEvent, replay = false): void {
   if (event.phase === "input") {
     if (event.userInput && transcript.active?.questions?.update(event.userInput)) {
       revealWaitingCard("agent", event.userInput.id, event.userInput.blocking);
@@ -2054,9 +2040,13 @@ function renderAgentEvent(event: AgentStreamEvent): void {
     if (event.todos) transcript.active?.todos.update(event.todos);
     return;
   }
-  if (event.usage) agentTokenUsage = updateTurnTokenUsage(agentTokenUsage, event.usage);
+  // A saved turn already has its final usage and timing in the footer.
+  if (!replay && event.usage) {
+    agentTokenUsage = updateTurnTokenUsage(agentTokenUsage, event.usage);
+    transcript.active?.setMetrics?.(agentTokenUsage);
+  }
   if (event.phase === "status") {
-    updateAgentProgress(event.text || agentProgressState);
+    if (event.text) updateAgentProgress(event.text);
     return;
   }
   trace.renderEvent(event);
@@ -2069,7 +2059,6 @@ function resetAgentTrace(): void {
   trace.reset();
   agentStream = undefined;
   agentProgress = undefined;
-  agentProgressState = "Thinking";
   agentTokenUsage = undefined;
   pendingAgentEventBatches = [];
   if (agentEventBatchFrame !== undefined) cancelAnimationFrame(agentEventBatchFrame);
@@ -2077,6 +2066,7 @@ function resetAgentTrace(): void {
 }
 
 function flushAgentEventBatches(): void {
+  if (agentEventBatchFrame !== undefined) cancelAnimationFrame(agentEventBatchFrame);
   agentEventBatchFrame = undefined;
   const batches = pendingAgentEventBatches;
   pendingAgentEventBatches = [];
@@ -2101,18 +2091,16 @@ function queueAgentEvents(sessionId: string, events: readonly AgentStreamEvent[]
   }
 }
 
-/** Replay a stored turn synchronously without consuming the live turn's queues,
- * reusing its event IDs, or stopping its progress timer. Scheduled callbacks
- * resume with the original state after this scope returns. */
+/** Replay a stored turn synchronously without consuming the live turn's queues
+ * or reusing its event IDs. */
 function withIsolatedAgentTrace(turn: OutputTurnElements, render: () => void): void {
   const previous = {
-    activeTurn: transcript.active, agentStream, agentRunStartedAt, agentRunTimer,
-    agentProgress, agentProgressState, agentTokenUsage,
+    activeTurn: transcript.active, agentStream,
+    agentProgress, agentTokenUsage,
     pendingAgentEventBatches, agentEventBatchFrame
   };
   const traceState = trace.isolate();
   agentEventBatchFrame = undefined;
-  agentRunTimer = undefined;
   resetAgentTrace();
   transcript.active = turn;
   try {
@@ -2122,8 +2110,8 @@ function withIsolatedAgentTrace(turn: OutputTurnElements, render: () => void): v
   } finally {
     trace.restore(traceState);
     ({
-      activeTurn: transcript.active, agentStream, agentRunStartedAt, agentRunTimer,
-      agentProgress, agentProgressState, agentTokenUsage,
+      activeTurn: transcript.active, agentStream,
+      agentProgress, agentTokenUsage,
       pendingAgentEventBatches, agentEventBatchFrame
     } = previous);
   }
@@ -2223,16 +2211,14 @@ function renderStoredTurn(record: DextHistoryRecord, turn: OutputTurnElements, s
     }
   }
 
-  agentRunStartedAt = Date.now();
   const replay = typeof prepareHistoryTrace === "undefined" ? record.process : prepareHistoryTrace(record.process);
   // Only the events whose cards sit outside Process (todos and agent questions)
   // paint here; the timeline itself waits for its first expand.
   for (const event of replay) if (event.phase === "todo" || event.phase === "input") renderAgentEvent(event);
   if (agentStream) finishAgentProgress();
   const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
-  if (turn.processMeta) turn.processMeta.textContent = presentTurn({
-    durationMs: duration, process: record.process
-  }).process.detail ?? "";
+  if (turn.processMeta) turn.processMeta.textContent = presentTurn({ durationMs: duration, timing: record.timing }).process.detail ?? "";
+  turn.setMetrics?.(turnUsage(record.process), record.timing);
   turn.todos.setRunning(false);
   // Only the newest round of this plan gets the user's checkboxes; the others
   // pass an empty list so the same requirement is not offered twice.
@@ -2253,9 +2239,7 @@ function hydrateStoredProcess(record: DextHistoryRecord, turn: OutputTurnElement
   turn.processPainted = true;
   withIsolatedAgentTrace(turn, () => {
     const replay = typeof prepareHistoryTrace === "undefined" ? record.process : prepareHistoryTrace(record.process);
-    for (const event of replay) if (event.phase !== "todo" && event.phase !== "input") renderAgentEvent(event);
-    const processCopy = trace.copyText();
-    turn.setProcessCopy?.(() => processCopy, processCopy.length > 0);
+    for (const event of replay) if (event.phase !== "todo" && event.phase !== "input") renderAgentEvent(event, true);
   });
 }
 
@@ -2325,10 +2309,6 @@ function renderOutputSession(session: DextHistorySession): void {
     return;
   }
 
-  if (!liveTurn) {
-    if (agentRunTimer) clearInterval(agentRunTimer);
-    agentRunTimer = undefined;
-  }
   clearInputError();
   for (const turn of transcript.values()) turn.questions?.suspend();
   elements.result.replaceChildren();
@@ -2920,6 +2900,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     }
     renderOutputError(message.message, message.response);
   }
+  if (message.type === "turnTiming" && message.sessionId === browser.activeId && message.turnId === activeTurnId) {
+    transcript.get(message.turnId)?.setMetrics?.(agentTokenUsage, message.timing);
+  }
   if (message.type === "agentEvent" && message.sessionId === browser.activeId) {
     renderAgentEvent(message.event);
     if (scroll.consumeForcedInitialScroll()) {
@@ -2944,6 +2927,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   ) {
     // MCP manifest generation belongs to the dialog, not to a conversation turn.
     if (mcp.updateExecution(message.turnId, message.value)) return;
+    // The last batch can arrive in the same frame as completion. Apply it
+    // before freezing the command counts and moving metrics to the footer.
+    if (!message.value) flushAgentEventBatches();
     executing = message.value;
     if (message.value) {
       if (message.switchId !== undefined) {
@@ -2965,7 +2951,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
           ...(message.planPath ? { planPath: message.planPath } : {})
         });
         resetAgentTrace();
-        startAgentProgress(message.startedAt);
+        startAgentProgress();
       }
       // A new or resumed live turn becomes the turn the stepping controls move
       // around; transcript.create already collapsed the exchange before it.
@@ -2984,6 +2970,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       // with this message instead.
       if (ended && message.changes?.length) transcript.setChanges(ended, message.sessionId, message.turnId, message.changes);
       finishAgentProgress();
+      ended?.setMetrics?.(agentTokenUsage, message.timing);
       if (transcript.active) {
         transcript.active.processDisclosure.open = false;
         // Collapsing the process timeline changes the height around the reader;

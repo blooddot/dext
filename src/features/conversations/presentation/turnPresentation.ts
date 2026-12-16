@@ -1,5 +1,5 @@
 import { formatDuration } from "../../../shared/lib/duration.js";
-import type { AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import type { AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, TurnTiming, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { uiResultText } from "./uiInteractionPresentation.js";
 import { uiViewText } from "../../../shared/lib/ui/uiViewPresentation.js";
 
@@ -48,7 +48,7 @@ export interface TurnRenderModel {
   output: { kind: "output" };
 }
 
-/** Use the same provider-reported count during streaming and after replay. */
+/** Compact counts for the turn footer. */
 function compactTokenCount(value: number): string {
   const scaled = value >= 1_000_000 ? { size: value / 1_000_000, suffix: "M" }
     : value >= 1_000 ? { size: value / 1_000, suffix: "k" }
@@ -57,10 +57,14 @@ function compactTokenCount(value: number): string {
   return `${scaled.size.toFixed(digits).replace(/\.0$/, "")}${scaled.suffix}`;
 }
 
-export function formatTurnTokenUsage(usage?: AgentTokenUsage): string {
-  const total = usage?.totalTokens
+export function turnTokenTotal(usage?: AgentTokenUsage): number | undefined {
+  return usage?.totalTokens
     ?? (usage?.inputTokens !== undefined && usage.outputTokens !== undefined
       ? usage.inputTokens + usage.outputTokens : undefined);
+}
+
+export function formatTurnTokenUsage(usage?: AgentTokenUsage): string {
+  const total = turnTokenTotal(usage);
   if (total !== undefined && Number.isFinite(total) && total >= 0) return `${compactTokenCount(total)} tokens`;
   // ACP (DeepSeek Harness) reports context occupancy instead of billed usage.
   // Keep that distinction in the label rather than passing it off as a charge.
@@ -125,20 +129,30 @@ export function updateTurnTokenUsage(previous: AgentTokenUsage | undefined, next
   return billed ? next : { ...previous, ...next };
 }
 
-export function presentTurn(options: {
-  durationMs?: number | undefined;
-  process?: readonly AgentStreamEvent[] | undefined;
-}): TurnRenderModel {
-  const duration = options.durationMs;
-  const timing = duration !== undefined && Number.isFinite(duration) && duration > 0
-    ? `Worked ${formatDuration(duration)}` : "";
-  // Usage events are snapshots, just like the live header: keep the latest
-  // report instead of adding repeated updates or cached input a second time.
+export function turnUsage(events: readonly AgentStreamEvent[]): AgentTokenUsage | undefined {
   let usage: AgentTokenUsage | undefined;
-  for (const event of options.process ?? []) {
+  for (const event of events) {
     if (event.usage) usage = updateTurnTokenUsage(usage, event.usage);
   }
-  const detail = [timing, formatTurnTokenUsage(usage)].filter(Boolean).join(" · ");
+  return usage;
+}
+
+/** Only a measured duration appears in the footer. */
+export function turnDurationMs(timing?: TurnTiming): number {
+  if (!timing) return 0;
+  const ms = timing.agentMs + timing.toolMs + timing.waitingMs + timing.localMs;
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+export function presentTurn(options: {
+  durationMs?: number | undefined;
+  timing?: TurnTiming | undefined;
+}): TurnRenderModel {
+  const duration = options.durationMs;
+  // Older records only have per-step durations, with no clock in the footer.
+  const detail = turnDurationMs(options.timing) ? "Worked"
+    : duration !== undefined && Number.isFinite(duration) && duration > 0
+    ? `Worked ${formatDuration(duration)}` : "";
   return {
     process: { kind: "process", ...(detail ? { detail } : {}) },
     output: { kind: "output" }

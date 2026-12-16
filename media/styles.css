@@ -1659,6 +1659,8 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
 }
 .input-error-close { flex: 0 0 auto; color: inherit; }
 
+/* The summary fits beside the actions or wraps as a unit. The expanded
+   breakdown always gets the full turn width. */
 .turn-footer {
   display: flow-root;
   margin-top: 6px;
@@ -1672,6 +1674,14 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   margin-right: 8px;
 }
 .turn-footer-actions > .icon-button { width: 24px; height: 24px; }
+.turn-footer:has(.turn-metrics) .turn-footer-actions::after {
+  content: "";
+  margin: 5px 0 5px 6px;
+  border-right: 1px solid var(--dext-quiet-divider);
+}
+.turn-footer .turn-metrics { margin-top: 0; }
+.turn-footer .turn-metrics > summary { width: max-content; box-sizing: border-box; }
+.turn-footer .metric-panels { clear: both; }
 .turn-spill {
   display: inline-flex;
   align-items: center;
@@ -1684,6 +1694,105 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   cursor: pointer;
 }
 .turn-spill:hover { text-decoration: underline; }
+.turn-metrics {
+  margin-top: 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.turn-metrics > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+.turn-metrics > summary:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+.turn-metrics > summary span { display: inline-flex; align-items: center; gap: 5px; }
+.turn-metrics > summary .codicon { font-size: 13px; }
+.turn-metrics[open] > summary { border-radius: 0; box-shadow: inset 0 -1px currentColor; }
+.metric-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: conic-gradient(var(--vscode-charts-blue, #3794ff) var(--used), color-mix(in srgb, currentColor 25%, transparent) 0);
+  mask: radial-gradient(circle, transparent 43%, black 47%);
+}
+.metric-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: 12px 22px;
+  max-width: 760px;
+  margin-top: 5px;
+  padding: 12px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.metric-panel { min-width: 0; }
+.metric-panel h4, .metric-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 2px 0;
+}
+.metric-panel h4 { color: var(--vscode-foreground); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.metric-panel h4 span { color: var(--vscode-descriptionForeground); font-weight: 400; overflow-wrap: anywhere; }
+.metric-row strong { color: var(--vscode-foreground); font-weight: 500; }
+.metric-sub { padding-left: 12px; font-size: 11px; }
+.metric-sub strong { color: inherit; }
+.metric-bar { display: flex; height: 6px; border-radius: 4px; overflow: hidden; margin: 8px 0; }
+.turn-metrics .agent { --slice: var(--vscode-charts-purple, #b180d7); }
+.turn-metrics .tool { --slice: var(--vscode-charts-green, #52a879); }
+.turn-metrics .waiting { --slice: var(--vscode-charts-yellow, #cca700); }
+.turn-metrics .local { --slice: var(--vscode-charts-blue, #3794ff); }
+.metric-bar span { background: var(--slice); }
+.metric-insight { margin-bottom: 8px; }
+.metric-category > summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: 4px;
+}
+.metric-category > summary:hover { background: var(--vscode-toolbar-hoverBackground); }
+.metric-category > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.metric-category .codicon { font-size: 12px; align-self: center; }
+.metric-category[open] > summary .codicon { transform: rotate(90deg); }
+.metric-category.metric-row, .metric-category > summary {
+  align-items: center;
+  padding-block: 4px;
+  gap: 4px;
+}
+.metric-category strong { margin-left: auto; }
+.metric-category.metric-row { padding-right: 16px; }
+.metric-category.metric-row > span::before,
+.metric-category > summary > span::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--slice);
+  margin-right: 6px;
+}
+.metric-details {
+  margin: 2px 0 5px 3px;
+  padding: 1px 0 1px 10px;
+  border-left: 1px solid var(--slice);
+}
+.metric-details .metric-row { flex-wrap: nowrap; }
+.metric-details .metric-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.metric-details strong { flex: none; }
+.metric-caption { font-weight: 600; margin: 6px 0 2px; color: var(--vscode-foreground); }
+.metric-note { font-size: 11px; margin-top: 3px; }
+.metric-response { border-top: 1px solid var(--dext-quiet-divider); margin-top: 6px; }
 
 .queued-turn {
   display: flex;
@@ -3609,7 +3718,60 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   padding: 2px 4px 12px 22px;
 }
 
-/* The process line is the only fold target left in a turn. */
+/* During execution both native summaries share a row. Their content spans
+   the full width, with the growing timeline always below the metrics. */
+.turn-activity {
+  --input-actions-width: 52px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 18px;
+  /* Clip the separator in the gap when metrics wrap to the left edge. */
+  overflow-x: clip;
+  margin-top: 2px;
+}
+.turn-activity > .turn-section,
+.turn-activity > div,
+.turn-activity .turn-metrics { display: contents; }
+.turn-activity :is(.turn-section, .turn-metrics)::details-content {
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.turn-activity .turn-section::details-content { order: 2; }
+.turn-activity :is(.turn-section, .turn-metrics):not([open])::details-content { display: none; }
+.turn-activity > .turn-section > summary { max-width: calc(100% - var(--input-actions-width)); }
+.turn-activity .output-turn-actions { position: absolute; top: 2px; right: 0; }
+.turn-activity .turn-metrics > summary {
+  position: relative;
+  flex: none;
+  width: max-content;
+  margin-right: var(--input-actions-width);
+  min-height: 26px;
+  border-radius: 0;
+  outline-offset: -1px;
+}
+.turn-activity .turn-metrics > summary::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  height: 14px;
+  border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+.turn-activity .turn-section[open] > summary > .turn-section-meta {
+  box-shadow: inset 0 -1px currentColor;
+}
+.turn-activity .turn-section > summary > .turn-section-meta {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 20px;
+  padding-block: 3px;
+}
+.turn-activity .turn-section-meta > span { display: inline-block; white-space: pre; }
+.turn-activity .metric-panels { margin-bottom: 6px; }
+.turn-activity + .turn-output:has(> .turn-output-body:empty) { display: none; }
+
 .turn-section {
   margin: 0;
   border: 0;
@@ -3646,6 +3808,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   transition: opacity 120ms ease-out, transform 120ms ease-out;
 }
 
+.turn-activity > .turn-section[data-turn-section="process"] > summary > .disclosure-chevron,
 .turn-section[data-turn-section="process"] > summary:hover > .disclosure-chevron,
 .turn-section[data-turn-section="process"] > summary:focus-visible > .disclosure-chevron,
 .turn-section[data-turn-section="process"] > summary:has(:focus-visible) > .disclosure-chevron,

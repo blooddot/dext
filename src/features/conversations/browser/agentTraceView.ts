@@ -34,8 +34,7 @@ export interface AgentTraceHost {
   terminal(text: string): DocumentFragment;
   /** The Process timeline the trace is currently painted into. */
   panel(): HTMLElement;
-  progressState(): string;
-  updateProgress(label: string): void;
+  updateProgress(label?: string): void;
   revealResult(): void;
   requestFrame(callback: FrameRequestCallback): number;
   cancelFrame(handle: number): void;
@@ -160,7 +159,6 @@ export class AgentTraceView {
 
   /** Renders a reasoning, message or tool event into the current panel. */
   renderEvent(event: AgentStreamEvent): void {
-    if (event.usage) this.host.updateProgress(this.host.progressState());
     if (event.phase === "reasoning" || event.phase === "message") this.host.updateProgress("Thinking");
     const panel = this.host.panel();
     // An adjacency group may only keep collecting while it is the newest entry,
@@ -168,10 +166,12 @@ export class AgentTraceView {
     const trailingGroup = (group: AgentToolGroup | undefined): AgentToolGroup | undefined =>
       group?.disclosure.isConnected && group.disclosure === panel.lastElementChild ? group : undefined;
     if (event.phase === "tool") {
-      // The header counts commands, so steps the agent reported as file or image
-      // work must not inflate it.
+      const commands = this.commandIds.size;
+      const files = this.editedUris.size;
       if ((event.toolKind ?? "command") === "command") this.commandIds.add(event.id ?? event.title ?? event.text);
-      this.host.updateProgress(this.host.progressState());
+      // Only written paths count. File tools also include reads and searches.
+      for (const path of event.files ?? []) this.editedUris.add(path);
+      if (commands !== this.commandIds.size || files !== this.editedUris.size) this.host.updateProgress();
       let command = event.id ? this.toolItems.get(event.id) : undefined;
       if (command) {
         this.group = event.groupId || event.solo ? undefined : trailingGroup(command.group);
@@ -218,6 +218,9 @@ export class AgentTraceView {
 
   /** Counts changed files without rendering patch content. */
   renderFileChanges(entries: readonly WorkflowStepResponse[]): void {
+    // Patch URIs are a fallback for agents without streamed write paths.
+    // Adding both would count the same file as a path and a file: URI.
+    if (this.editedUris.size) return;
     const uris = entries.flatMap((step) => {
       const result = step.response?.result;
       if (result?.kind !== "agent") return [];
@@ -228,9 +231,7 @@ export class AgentTraceView {
     for (const uri of uris) {
       this.editedUris.add(uri);
     }
-    if (uris.length) {
-      this.host.updateProgress(this.host.progressState());
-    }
+    if (this.editedUris.size) this.host.updateProgress();
   }
 
   private eventKind(event: AgentStreamEvent): "reasoning" | "work" | "tool" {
