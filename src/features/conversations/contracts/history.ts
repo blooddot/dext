@@ -238,7 +238,6 @@ export interface ConversationHistoryStore {
   sessions(includeArchived?: boolean): Promise<DextHistorySession[]>;
   setArchived(sessionId: string, archived: boolean): Promise<boolean>;
   remove(sessionId: string): Promise<void>;
-  renameTurn(sessionId: string, turnId: string, title: string): Promise<boolean>;
   updateResourceContext(sessionId: string, resource: ResourceSession): Promise<void>;
   updatePlanContext(sessionId: string, activePlanPath: string | undefined, planStatus: PlanStatus): Promise<void>;
   updatePlanProgress(sessionId: string, path: string, todos: readonly AgentTodoItem[], acceptance?: readonly PlanAcceptanceItem[]): Promise<void>;

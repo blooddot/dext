@@ -578,10 +578,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.piModelDiscoveries.set(key, operation); return operation;
   }
 
-  async renameTurn(sessionId: string, turnId: string, title: string): Promise<void> {
-    await this.conversation.controller.renameTurn(sessionId, turnId, title);
-  }
-
   async pinConversation(sessionId: string, pinned: boolean): Promise<void> {
     await this.conversation.controller.pin(sessionId, pinned);
   }
@@ -891,12 +887,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         case "addTurnToDext":
           await vscode.commands.executeCommand("dext.history.addTurnToDext", {
-            sessionId: request.sessionId,
-            turnId: request.turnId
-          });
-          break;
-        case "renameTurn":
-          await vscode.commands.executeCommand("dext.history.renameTurn", {
             sessionId: request.sessionId,
             turnId: request.turnId
           });

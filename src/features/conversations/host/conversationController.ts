@@ -8,7 +8,7 @@ import type {
   ConversationWebviewResponse
 } from "../contracts/protocol.js";
 import { orderedConversationIds } from "../domain/conversationOrder.js";
-import { conversationTitle, historyTurnTitle } from "../presentation/historyRender.js";
+import { conversationTitle } from "../presentation/historyRender.js";
 import { defaultConversationSelection, withoutSkills } from "../domain/agentSelection.js";
 import type { AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 
@@ -538,25 +538,6 @@ export class ConversationController {
     }
     if (sessionId === this.activeSession.id) await this.start();
     else await this.persistLayout();
-  }
-
-  async renameTurn(sessionId: string, turnId: string, title: string): Promise<void> {
-    if (!await this.history.renameTurn(sessionId, turnId, title)) throw new Error("Conversation turn not found.");
-    const stored = (await this.history.session(sessionId))?.turns.find((turn) => turn.id === turnId);
-    if (!stored) throw new Error("Conversation turn not found.");
-    // Open conversations retain their own objects while agents are running.
-    // Update only the name so continuing or switching tabs cannot restore it.
-    const cached = this.sessions.get(sessionId)?.turns.find((turn) => turn.id === turnId);
-    if (cached) {
-      if (stored.title) cached.title = stored.title;
-      else delete cached.title;
-    }
-    this.postedSessionSignatures.delete(sessionId);
-    this.options.publisher.postWhenReady({
-      type: "turnRenamed", sessionId, turnId,
-      ...(stored.title ? { title: stored.title } : {}),
-      displayTitle: historyTurnTitle(stored)
-    });
   }
 
   async deleteTurn(turnId: string, sessionId = this.activeSession.id): Promise<DextHistorySession | undefined> {

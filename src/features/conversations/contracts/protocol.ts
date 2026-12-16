@@ -57,7 +57,6 @@ const conversationSchemaList = [
   }).strict(),
   z.object({ type: z.literal("retryTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),
   z.object({ type: z.literal("forkFromTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),
-  z.object({ type: z.literal("renameTurn"), sessionId: z.string().min(1), turnId: z.string().min(1) }),
   z.object({ type: z.literal("deleteTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),
   z.object({ type: z.literal("copyTurn"), turnId: z.string().min(1), sessionId: z.string().min(1) }),
   z.object({ type: z.literal("addTurnToDext"), turnId: z.string().min(1), sessionId: z.string().min(1) }),
@@ -144,7 +143,6 @@ export type ConversationWebviewResponse =
   | { type: "steerResult"; sessionId: string; turnId: string; error?: string }
   | { type: "queueRejected"; sessionId: string; message: string }
   | { type: "outputSession"; session: DextHistorySession; switchId?: number; hostInitiated?: true }
-  | { type: "turnRenamed"; sessionId: string; turnId: string; title?: string; displayTitle: string }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }
   | {
     type: "activeConversation";

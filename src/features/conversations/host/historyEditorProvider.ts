@@ -5,7 +5,7 @@ import type { ConversationPreferences } from "../contracts/preferences.js";
 import { markdownImageRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import { turnSearchText } from "../domain/historyResponse.js";
-import { historyTokenStyles, historyTurnTitle, renderHistorySession, renderHistorySessionBody } from "../presentation/historyRender.js";
+import { historyTokenStyles, renderHistorySession, renderHistorySessionBody } from "../presentation/historyRender.js";
 import { outputExternalLink, outputLinkReference } from "../../workspace/domain/outputLink.js";
 import { openDextFileReference, openExternalLink, resolveMarkdownImage } from "../../../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../../../platform/vscode/appearanceColors.js";
@@ -119,7 +119,6 @@ export class DextHistoryPanel implements vscode.Disposable {
         const turnCommands = [
           "dext.history.openTurnDiff",
           "dext.history.addTurnChangeToDext",
-          "dext.history.renameTurn",
           "dext.history.forkFromTurn",
           "dext.history.copyTurnInput",
           "dext.history.copyTurn",
@@ -164,17 +163,6 @@ export class DextHistoryPanel implements vscode.Disposable {
    * it without a reload, preserving expanded sessions and scroll position. */
   setAppearance(theme: DextAppearance): void {
     void this.panel?.webview.postMessage({ type: "dextAppearance", theme });
-  }
-
-  async refreshTurnTitle(sessionId: string, turnId: string): Promise<void> {
-    this.removeCachedSearch(sessionId);
-    const turn = (await this.history.session(sessionId))?.turns.find((item) => item.id === turnId);
-    if (!turn) return;
-    // Update the label in place so renaming never collapses the expanded turn.
-    void this.panel?.webview.postMessage({
-      type: "historyTurnTitle", sessionId, turnId,
-      title: historyTurnTitle(turn), named: Boolean(turn.title)
-    });
   }
 
   dispose(): void {
@@ -540,17 +528,6 @@ export class DextHistoryPanel implements vscode.Disposable {
         Object.entries(message.matches).forEach(([id, hits]) => hostHits.set(id, hits));
         hostQuery = message.query;
         filterSessions();
-        return;
-      }
-      if (message?.type === 'historyTurnTitle' && typeof message.title === 'string') {
-        const target = [...document.querySelectorAll('details.history-record')].find((item) =>
-          item.dataset.sessionId === message.sessionId && item.dataset.turnId === message.turnId);
-        const title = target?.querySelector(':scope > summary > .output-turn-title');
-        const label = title?.querySelector(':scope > .output-turn-title-name');
-        if (title && label) {
-          label.textContent = message.title;
-          label.hidden = message.named !== true;
-        }
         return;
       }
       if (!message || message.type !== 'historySessionBody' || typeof message.sessionId !== 'string' || typeof message.html !== 'string') return;

@@ -148,12 +148,10 @@ describe("file history storage", () => {
     // The second window loads one-turn history before the first window commits again.
     const second = await openFileHistoryStore(path, new Memento());
     await first.addSuccess("two", [], { kind: "workflow", executions: [] }, "shared");
-    // Renaming in the older window must not write its shorter copy back.
-    expect(await second.renameTurn("shared", (await second.sessions())[0]!.turns[0]!.id, "renamed")).toBe(true);
+    await second.addSuccess("three", [], workflow, "shared");
     const reopened = await openFileHistoryStore(path, new Memento());
     const shared = (await reopened.sessions())[0]!;
-    expect(shared.turns.map((entry) => entry.input)).toEqual(["one", "two"]);
-    expect(shared.turns[0]!.title).toBe("renamed");
+    expect(shared.turns.map((entry) => entry.input)).toEqual(["one", "two", "three"]);
   });
 
   it("recovers unindexed session keys from an interrupted old migration and prefers their newer state", async () => {
@@ -309,23 +307,6 @@ describe("file history storage", () => {
     const after = await readFile(file, "utf8");
     expect(after.startsWith(before)).toBe(true);
     expect(after.trimEnd().split("\n")).toHaveLength(2);
-  });
-
-  it("records a new content version for a renamed turn even when its timestamp stays the same", async () => {
-    const path = await directory();
-    const store = await openFileHistoryStore(path, new Memento());
-    const turn = await store.addSuccess("first", [], workflow, "session-1");
-    const before = store.summaries()[0]!;
-
-    await store.renameTurn("session-1", turn.id, "Renamed");
-    const reopened = await openFileHistoryStore(path, new Memento());
-
-    expect(before.contentVersion).toBeDefined();
-    expect(reopened.summaries()[0]).toMatchObject({
-      updatedAt: before.updatedAt, turnCount: before.turnCount, contentVersion: expect.any(String)
-    });
-    expect(reopened.summaries()[0]?.contentVersion).not.toBe(before.contentVersion);
-    expect((await reopened.session("session-1"))?.turns[0]?.title).toBe("Renamed");
   });
 
   it("keeps a resource document out of the index and reads it back", async () => {

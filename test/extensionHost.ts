@@ -58,7 +58,7 @@ async function runHostChecks(): Promise<void> {
   assert.ok(commands.includes("dext.focus"), "Focus command is registered.");
   assert.ok(commands.includes("dext.reloadMethods"), "Reload command is registered.");
   assert.ok(commands.includes("dext.openHistory"), "History command is registered.");
-  assert.ok(commands.includes("dext.history.renameTurn"), "Turn rename command is registered.");
+  assert.ok(!commands.includes("dext.history.renameTurn"), "Turn rename command is retired.");
   assert.ok(commands.includes("dext.history.copyTurn"), "Turn copy command is registered.");
   assert.ok(commands.includes("dext.history.retryTurn"), "Turn retry command is registered.");
   assert.ok(!commands.includes("dext.history.continueTurn"), "Retired Code continue command must not be registered.");

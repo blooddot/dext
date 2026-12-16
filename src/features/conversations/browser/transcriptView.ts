@@ -17,7 +17,6 @@ import {
   TURN_DELETE_ACTION,
   TURN_EDIT_ACTION,
   TURN_FORK_ACTION,
-  TURN_RENAME_ACTION,
   TURN_RETRY_ACTION,
   formatTurnTime,
   presentTurn,
@@ -92,7 +91,6 @@ export interface TranscriptHost {
   edit(source: string): void;
   openInput(): void;
   retryTurn(sessionId: string, turnId: string): void;
-  renameTurn(sessionId: string, turnId: string): void;
   forkFromTurn(sessionId: string, turnId: string): void;
   addTurnToInput(sessionId: string, turnId: string): void;
   copyTurn(sessionId: string, turnId: string): void;
@@ -234,9 +232,6 @@ export class TranscriptView {
       }),
       this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
         if (sessionId) this.host.retryTurn(sessionId, turnId);
-      }, true),
-      this.actionButton(TURN_RENAME_ACTION.icon, TURN_RENAME_ACTION.label, () => {
-        if (sessionId) this.host.renameTurn(sessionId, turnId);
       }, true),
       this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, () => {
         if (sessionId) this.host.forkFromTurn(sessionId, turnId);

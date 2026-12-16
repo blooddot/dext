@@ -739,8 +739,6 @@ describe("sidebar panel layout", () => {
     expect(transcript).toMatch(/private actionButton[\s\S]*?event\.preventDefault\(\);\s*event\.stopPropagation\(\);/);
     expect(main).toMatch(/edit: \(source\) => editor\.setValue\(source\)/);
     expect(transcript).toMatch(/this\.actionButton\(TURN_EDIT_ACTION\.icon, TURN_EDIT_ACTION\.label, \(\) => \{[\s\S]*?this\.host\.edit\(source\)/);
-    expect(main).toMatch(/renameTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "renameTurn", sessionId, turnId \}\)/);
-    expect(sidebar).toMatch(/case "renameTurn":[\s\S]*?sessionId: request.sessionId/);
     expect(main).toMatch(/retryTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "retryTurn", sessionId, turnId \}\)/);
     expect(main).toMatch(/forkFromTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "forkFromTurn", sessionId, turnId \}\)/);
     expect(main).toMatch(/turn\.runningIcon\.hidden = !running;/);
@@ -749,11 +747,11 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/copyInput: \(source\) => \{ void clipboard\.write\(source\); \}/);
     expect(transcript).toContain("summary.append(runningIcon, chevron, title,");
     const actionOrder = [...transcript.matchAll(/this\.actionButton\((TURN_\w+_ACTION)\.icon/g)].map((match) => match[1]);
-    expect(actionOrder.slice(0, 8)).toEqual([
-      "TURN_EDIT_ACTION", "TURN_RETRY_ACTION", "TURN_RENAME_ACTION", "TURN_FORK_ACTION", "TURN_COPY_INPUT_ACTION", "TURN_COPY_ACTION", "TURN_ADD_TO_INPUT_ACTION", "TURN_DELETE_ACTION"
+    expect(actionOrder.slice(0, 7)).toEqual([
+      "TURN_EDIT_ACTION", "TURN_RETRY_ACTION", "TURN_FORK_ACTION", "TURN_COPY_INPUT_ACTION", "TURN_COPY_ACTION", "TURN_ADD_TO_INPUT_ACTION", "TURN_DELETE_ACTION"
     ]);
     // A changed-file row carries the same action outside that toolbar, one per file.
-    expect(actionOrder.slice(8)).toEqual(["TURN_ADD_TO_INPUT_ACTION"]);
+    expect(actionOrder.slice(7)).toEqual(["TURN_ADD_TO_INPUT_ACTION"]);
     // A turn that recorded its changed files opens the same diff from the live
     // toolbar, ahead of edit and retry.
     expect(transcript.indexOf("diffAction.hidden = !options.diff")).toBeLessThan(transcript.indexOf("TURN_EDIT_ACTION.icon"));

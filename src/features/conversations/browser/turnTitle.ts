@@ -5,17 +5,11 @@ export class TurnTitle {
   constructor(
     private readonly element: Pick<HTMLElement, "textContent" | "hidden">,
     private fallback: string,
-    private name?: string,
+    private readonly name?: string,
     /** The rendered prompt. Without a name it is the row label itself, so the
      * name element stays hidden instead of repeating it. */
     private readonly prompt?: object
   ) {
-    this.render();
-  }
-
-  rename(name: string | undefined, fallback: string): void {
-    this.name = name;
-    this.fallback = fallback;
     this.render();
   }
 

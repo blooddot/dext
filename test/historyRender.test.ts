@@ -236,14 +236,13 @@ describe("Dext history rendering", () => {
     const summary = html.slice(0, html.indexOf("</summary>"));
     const actions = [...summary.matchAll(/<button[^>]*data-history-command="([^"]+)"[^>]*>/g)];
     expect(actions.map((match) => match[1])).toEqual([
-      "dext.history.renameTurn",
       "dext.history.forkFromTurn", "dext.history.copyTurnInput", "dext.history.copyTurn", "dext.history.addTurnToDext", "dext.history.deleteTurn"
     ]);
     for (const [button] of actions) {
       expect(button).toContain('data-session-id="session-1"');
       expect(button).toContain('data-turn-id="turn-2"');
     }
-    expect(summary).toMatch(/data-history-command="dext.history.renameTurn"[^>]*title="Rename turn"[^>]*><i class="codicon codicon-edit"/);
+    expect(summary).not.toContain("Rename turn");
     expect(renderHistoryRecord(turn)).not.toContain("data-history-command");
     const spilled = renderHistoryRecord({ ...turn, spillPath: "/tmp/overflow.txt" }, "session-1");
     const spilledActions = [...spilled.slice(0, spilled.indexOf("</summary>")).matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1]);

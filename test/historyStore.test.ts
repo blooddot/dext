@@ -139,37 +139,6 @@ describe("DextHistoryStore", () => {
     expect((await store.sessions(true))[0]?.turns.map((turn) => turn.input)).toEqual(["first", "second"]);
   });
 
-  it("persists a turn title independently of its input, sibling turns and parent conversation", async () => {
-    const backend = new MemoryHistoryBackend();
-    const store = memoryStore(backend);
-    await store.addSuccess("original input", [], { kind: "workflow", executions: [] }, "session-1", "agent", "turn-1");
-    await store.addFailure("second input", [], "failed", "session-1", "agent", "turn-2");
-    const before = (await store.sessions())[0]!;
-    expect(await store.renameTurn("session-1", "turn-1", "  New title  ")).toBe(true);
-    const restored = (await memoryStore(backend).sessions())[0]!;
-    expect(restored).toEqual({ ...before, turns: [{ ...before.turns[0]!, title: "New title" }, before.turns[1]!] });
-    expect(await store.renameTurn("session-1", "turn-1", "   ")).toBe(true);
-    expect((await store.sessions())[0]).toEqual(before);
-    expect(await store.renameTurn("missing", "turn-1", "wrong")).toBe(false);
-    expect(await store.renameTurn("session-1", "missing", "wrong")).toBe(false);
-  });
-
-  it("keeps turn names during concurrent writes and forks them independently", async () => {
-    const store = memoryStore(new MemoryHistoryBackend({ delayed: true }));
-    await store.addSuccess("first", [], { kind: "workflow", executions: [] }, "session-1", "ask", "turn-1");
-    await Promise.all([
-      store.renameTurn("session-1", "turn-1", "renamed"),
-      store.addSuccess("second", [], { kind: "workflow", executions: [] }, "session-1")
-    ]);
-    const source = (await store.sessions())[0]!;
-    expect(source.turns).toHaveLength(2);
-    expect(source.turns[0]?.title).toBe("renamed");
-    const forked = await store.fork(source.turns.slice(0, 1));
-    expect(forked.turns[0]?.title).toBe("renamed");
-    await store.renameTurn(forked.id, forked.turns[0]!.id, "fork title");
-    expect((await store.sessions())[0]?.turns[0]?.title).toBe("renamed");
-  });
-
   it("persists successful and failed execution records", async () => {
     const store = memoryStore();
     await store.addSuccess("ask(input=\"hello\")", [{ phase: "status", text: "started" }], {

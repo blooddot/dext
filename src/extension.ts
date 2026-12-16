@@ -608,22 +608,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return renameConversation(session.id, preferences.title(session.id) ?? conversationTitle(session));
       })
     ),
-    vscode.commands.registerCommand("dext.history.renameTurn", (context?: ConversationContext) =>
-      reportCommandError(async () => {
-        const session = await historySession(context);
-        const turn = session.turns.find((item) => item.id === context?.turnId);
-        if (!turn) throw new Error("Conversation turn not found.");
-        const name = await vscode.window.showInputBox({
-          title: "Rename Dext turn",
-          prompt: "Leave the name empty to restore the title from this turn's input.",
-          value: historyTurnTitle(turn),
-          ignoreFocusOut: true
-        });
-        if (name === undefined) return;
-        await sidebar.renameTurn(session.id, turn.id, name);
-        void historyPanel.refreshTurnTitle(session.id, turn.id);
-      })
-    ),
     vscode.commands.registerCommand("dext.history.copyTurnInput", (context?: ConversationContext) =>
       reportCommandError(async () => {
         const session = await historySession(context);

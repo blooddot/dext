@@ -125,10 +125,6 @@
         "title": "Edit This Input in Dext"
       },
       {
-        "command": "dext.history.renameTurn",
-        "title": "Rename This Turn"
-      },
-      {
         "command": "dext.history.copyTurn",
         "title": "Copy This Turn as Markdown"
       },
@@ -443,10 +439,6 @@
           "when": "false"
         },
         {
-          "command": "dext.history.renameTurn",
-          "when": "false"
-        },
-        {
           "command": "dext.history.copyTurn",
           "when": "false"
         },
@@ -709,11 +701,6 @@
           "group": "1_turn@1"
         },
         {
-          "command": "dext.history.renameTurn",
-          "when": "webviewId == 'dext.sidebar' && webviewSection == 'conversationTurn' && !dextTurnRunning",
-          "group": "1_turn@2"
-        },
-        {
           "command": "dext.history.forkFromTurn",
           "when": "webviewId == 'dext.sidebar' && webviewSection == 'conversationTurn' && !dextTurnRunning",
           "group": "1_turn@3"
@@ -737,11 +724,6 @@
           "command": "dext.history.deleteTurn",
           "when": "webviewId == 'dext.sidebar' && webviewSection == 'conversationTurn' && !dextConversationRunning",
           "group": "4_delete@1"
-        },
-        {
-          "command": "dext.history.renameTurn",
-          "when": "webviewId == 'dext.history' && webviewSection == 'turn'",
-          "group": "1_turn@1"
         },
         {
           "command": "dext.history.forkFromTurn",

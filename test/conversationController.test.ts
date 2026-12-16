@@ -210,19 +210,6 @@ describe("ConversationController", () => {
     expect(h.preferences.conversationLayout().openConversationIds).toEqual(["a", "b", "c"]);
   });
 
-  it("renames a turn in the cached tab so a later restore cannot bring the old title back", async () => {
-    const h = createConversationHarness();
-    await h.seed([{ ...conversation("session"), turns: [{ id: "turn", createdAt: 1, input: "prompt", process: [], output: "" }] }]);
-    h.controller.activate(h.controller.session("session")!);
-    await h.controller.renameTurn("session", "turn", "Readable name");
-    expect((await h.history.sessions())[0]?.turns[0]?.title).toBe("Readable name");
-    expect(h.controller.session("session")?.turns[0]?.title).toBe("Readable name");
-    expect(h.messages.at(-1)).toMatchObject({ type: "turnRenamed", title: "Readable name", displayTitle: "Readable name" });
-    await h.controller.renameTurn("session", "turn", "");
-    expect((await h.history.sessions())[0]?.turns[0]?.title).toBeUndefined();
-    expect(h.controller.session("session")?.turns[0]?.title).toBeUndefined();
-  });
-
   it("forgets a conversation without leaving a pin or a selection behind", async () => {
     const h = createConversationHarness({ pinned: ["b"] });
     await h.seed([conversation("a"), conversation("b")]);

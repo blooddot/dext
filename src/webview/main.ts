@@ -434,7 +434,6 @@ const transcript = new TranscriptView({
   edit: (source) => editor.setValue(source),
   openInput: () => editor.focus(),
   retryTurn: (sessionId, turnId) => vscode.postMessage({ type: "retryTurn", sessionId, turnId }),
-  renameTurn: (sessionId, turnId) => vscode.postMessage({ type: "renameTurn", sessionId, turnId }),
   forkFromTurn: (sessionId, turnId) => vscode.postMessage({ type: "forkFromTurn", sessionId, turnId }),
   addTurnToInput: (sessionId, turnId) => vscode.postMessage({ type: "addTurnToDext", sessionId, turnId }),
   copyTurn: (sessionId, turnId) => vscode.postMessage({ type: "copyTurn", sessionId, turnId }),
@@ -2703,12 +2702,6 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
   if (clipboard.accept(message) || fileSearch.accept(message) || fileDrop.accept(message)) return;
-  if (message.type === "turnRenamed") {
-    if (browser.renderedId === message.sessionId) {
-      transcript.get(message.turnId)?.title.rename(message.title, message.displayTitle);
-    }
-    conversationViewCache.get(message.sessionId)?.turns.get(message.turnId)?.title.rename(message.title, message.displayTitle);
-  }
   if (message.type === "steering") {
     if (message.available) steerableTurns.add(message.turnId);
     else steerableTurns.delete(message.turnId);

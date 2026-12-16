@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, turnOutputCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION, TURN_RENAME_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
+import { formatTurnTime, formatTurnTokenUsage, presentTurn, resultCopyText, turnOutputCopyText, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_EDIT_ACTION } from "../src/features/conversations/presentation/turnPresentation.js";
 import type { DextResult } from "../src/shared/contracts/types.js";
 import { TurnTitle } from "../src/features/conversations/browser/turnTitle.js";
 
@@ -20,10 +20,8 @@ describe("turn title presentation", () => {
     });
   });
 
-  it("distinguishes editing input from renaming the title", () => {
-    expect(TURN_EDIT_ACTION).toEqual({ icon: "reply", label: "Edit input in Dext" });
-    // Two pencils in one toolbar read as the same action, so rename keeps the pencil.
-    expect(TURN_RENAME_ACTION).toEqual({ icon: "edit", label: "Rename turn" });
+  it("uses a pencil for editing input and distinct icons for copying input and Markdown", () => {
+    expect(TURN_EDIT_ACTION).toEqual({ icon: "edit", label: "Edit input in Dext" });
     // Copying the prompt uses the same icon as every other copy control; the
     // Markdown export is the one that gets a different glyph.
     expect(TURN_COPY_INPUT_ACTION).toEqual({ icon: "copy", label: "Copy input only" });
@@ -130,31 +128,11 @@ describe("turn title presentation", () => {
     expect(label.textContent).toBe("My title");
     title.setPlanPath(".dext/plans/implementation.md");
     expect(label.textContent).toBe("My title");
-    title.rename(undefined, "Plan: implementation.md");
-    expect(label.textContent).toBe("Plan: implementation.md");
   });
 
-  it("keeps renamed cached titles through later hydration and restores the original on reset", () => {
+  it("uses the prompt as the label for ordinary messages", () => {
     const label = { textContent: "", hidden: false };
-    const title = new TurnTitle(label, "Original input");
-    title.rename('<New & "title">', "Original input");
-    expect(label.textContent).toBe('<New & "title">');
-    title.setPlanPath(".dext/plans/plan.md");
-    expect(label.textContent).toBe('<New & "title">');
-    title.rename(undefined, "Original input");
-    expect(label.textContent).toBe("Original input");
-    title.setPlanPath(".dext/plans/plan.md");
-    expect(label.textContent).toBe("Plan: plan.md");
-  });
-
-  it("uses the prompt as the label until a name is given", () => {
-    const label = { textContent: "", hidden: false };
-    const title = new TurnTitle(label, "first line", undefined, {});
-    expect(label.hidden).toBe(true);
-    title.rename("Custom name", "first line");
-    expect(label.hidden).toBe(false);
-    expect(label.textContent).toBe("Custom name");
-    title.rename(undefined, "first line");
+    new TurnTitle(label, "first line", undefined, {});
     expect(label.hidden).toBe(true);
     // A Plan turn has no prompt element, so its Plan label always shows.
     const plan = { textContent: "", hidden: true };

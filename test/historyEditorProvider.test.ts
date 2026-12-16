@@ -111,13 +111,13 @@ describe("History turn action routing", () => {
       state.execute.mockReset();
     }
   });
-  it.each(["openTurnDiff", "renameTurn", "forkFromTurn", "copyTurnInput", "copyTurn", "openSpill", "deleteTurn"])("routes %s with the clicked turn and session", (action) => {
+  it.each(["openTurnDiff", "forkFromTurn", "copyTurnInput", "copyTurn", "openSpill", "deleteTurn"])("routes %s with the clicked turn and session", (action) => {
     state.receive?.({ type: "historyCommand", command: `dext.history.${action}`, sessionId: "session-1", turnId: "turn-1" });
     expect(state.execute).toHaveBeenCalledExactlyOnceWith(`dext.history.${action}`, { sessionId: "session-1", turnId: "turn-1" });
   });
 
   it("rejects a missing turn target and prevents a child action from invoking a parent command", () => {
-    state.receive?.({ type: "historyCommand", command: "dext.history.renameTurn", sessionId: "session-1" });
+    state.receive?.({ type: "historyCommand", command: "dext.history.forkFromTurn", sessionId: "session-1" });
     state.receive?.({ type: "historyCommand", command: "dext.history.renameConversation", sessionId: "session-1", turnId: "turn-1" });
     state.receive?.({ type: "historyCommand", command: "unknown.command", sessionId: "session-1" });
     state.receive?.({ type: "historyCommand", command: "dext.history.editTurnInput", sessionId: "session-1", turnId: "turn-1" });
@@ -127,37 +127,16 @@ describe("History turn action routing", () => {
     expect(state.execute).toHaveBeenCalledExactlyOnceWith("dext.history.renameConversation", { sessionId: "session-1" });
   });
 
-  it("includes the actions and saved name when the session is expanded lazily", async () => {
-    await history.renameTurn("session-1", "turn-1", "New title");
+  it("includes turn actions without rename when the session is expanded lazily", async () => {
     state.receive?.({ type: "loadHistorySession", sessionId: "session-1" });
-    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
-      type: "historySessionBody", sessionId: "session-1",
-      html: expect.stringContaining('class="output-turn-title"><span class="output-turn-title-name">New title</span>')
-    }));
-    expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-command="dext.history.copyTurn"') }));
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-command="dext.history.copyTurn"') })));
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('dext.history.renameTurn') }));
   });
 
-  it("updates just the renamed turn's label and leaves the document intact", async () => {
-    const html = state.html;
-    await history.renameTurn("session-1", "turn-1", "Renamed");
-    await panel.refreshTurnTitle("session-1", "turn-1");
-    expect(state.html).toBe(html);
-    expect(state.post).toHaveBeenCalledExactlyOnceWith({
-      type: "historyTurnTitle", sessionId: "session-1", turnId: "turn-1", title: "Renamed", named: true
-    });
-  });
-
-  it("forwards a toolbar click without toggling the row and changes only the matching label", () => {
+  it("forwards a toolbar click without toggling the row", () => {
     const clickListeners = new Map<string, (event: unknown) => void>();
     const windowListeners = new Map<string, (event: unknown) => void>();
     const postMessage = vi.fn();
-    const label = { textContent: "question", hidden: true };
-    const title = { querySelector: () => label };
-    const siblingLabel = { textContent: "sibling" };
-    const rows = [
-      { dataset: { sessionId: "session-1", turnId: "turn-1" }, querySelector: () => title },
-      { dataset: { sessionId: "session-1", turnId: "turn-2" }, querySelector: () => ({ querySelector: () => siblingLabel }) }
-    ];
     class Element {
       dataset = { historyCommand: "dext.history.copyTurn", sessionId: "session-1", turnId: "turn-1" };
       closest(selector: string) { return selector === "[data-history-command]" ? this : null; }
@@ -178,7 +157,7 @@ describe("History turn action routing", () => {
       document: {
         addEventListener: (type: string, callback: (event: unknown) => void) => clickListeners.set(type, callback),
         querySelector: () => null,
-        querySelectorAll: () => rows
+        querySelectorAll: () => []
       },
       window: { addEventListener: (type: string, callback: (event: unknown) => void) => windowListeners.set(type, callback) }
     });
@@ -187,10 +166,6 @@ describe("History turn action routing", () => {
     expect(event.preventDefault).toHaveBeenCalled();
     expect(event.stopPropagation).toHaveBeenCalled();
     expect(postMessage).toHaveBeenCalledWith({ type: "historyCommand", command: "dext.history.copyTurn", sessionId: "session-1", turnId: "turn-1", path: "" });
-    windowListeners.get("message")!({ data: { type: "historyTurnTitle", sessionId: "session-1", turnId: "turn-1", title: "<New title>", named: true } });
-    expect(label.textContent).toBe("<New title>");
-    expect(label.hidden).toBe(false);
-    expect(siblingLabel.textContent).toBe("sibling");
     // An opened turn moves its toolbar out of the prompt and onto the body.
     clickListeners.get("toggle")!({ target: record });
     expect(bodyTarget.append).toHaveBeenCalledWith(moved);

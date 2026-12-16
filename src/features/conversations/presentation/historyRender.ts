@@ -14,7 +14,7 @@ import { latestAgentTodos, renderAgentTodos, planExecutionLabel } from "./agentT
 import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptanceItem, RuntimeResponse, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
-  TURN_RENAME_ACTION, TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
+  TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
   formatTurnTime, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
@@ -82,7 +82,6 @@ function historyActionButton(icon: string, command: string, label: string, sessi
 function historyTurnActions(sessionId: string, turnId: string, spill: boolean, files: boolean): string {
   return `<span class="history-turn-actions">${[
     ...(files ? [historyActionButton("diff", "dext.history.openTurnDiff", "Open changed files", sessionId, turnId)] : []),
-    historyActionButton(TURN_RENAME_ACTION.icon, "dext.history.renameTurn", TURN_RENAME_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_COPY_INPUT_ACTION.icon, "dext.history.copyTurnInput", TURN_COPY_INPUT_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label, sessionId, turnId),
@@ -141,7 +140,7 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
   const archiveIcon = session.archivedAt ? "inbox" : "archive";
   return [
     historyActionButton("debug-continue", "dext.history.continueConversation", "Continue in Dext", session.id),
-    historyActionButton(TURN_RENAME_ACTION.icon, "dext.history.renameConversation", "Rename conversation", session.id),
+    historyActionButton("edit", "dext.history.renameConversation", "Rename conversation", session.id),
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation", session.id),
     historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyConversation", "Copy conversation as Markdown", session.id),
     historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", TURN_ADD_TO_INPUT_ACTION.label, session.id),

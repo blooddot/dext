@@ -159,19 +159,6 @@ export class DextHistoryStore implements ConversationHistoryStore {
     await this.mutate(() => this.backend.remove(sessionId));
   }
 
-  async renameTurn(sessionId: string, turnId: string, title: string): Promise<boolean> {
-    return this.mutate(async () => {
-      const session = await this.backend.read(sessionId);
-      const turn = session?.turns.find((item) => item.id === turnId);
-      if (!session || !turn) return false;
-      const name = title.trim().replace(/[\r\n]+/g, " ").slice(0, 140);
-      if (name) turn.title = name;
-      else delete turn.title;
-      await this.backend.writeTurns(session);
-      return true;
-    });
-  }
-
   async updateResourceContext(sessionId: string, resource: ResourceSession): Promise<void> {
     await this.mutate(async () => {
       const summary = this.summary(sessionId) ?? { id: sessionId, createdAt: Date.now(), updatedAt: Date.now(), turnCount: 0 };
