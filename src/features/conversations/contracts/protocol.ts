@@ -11,7 +11,19 @@ import type { TurnChange } from "../domain/turnDiff.js";
  * `src/platform/webviewProtocol.ts` composes this list with the other features, so a
  * conversation change never edits the host's whole message union. */
 
+export const markdownImageRequestSchema = z.object({
+  type: z.literal("resolveMarkdownImage"),
+  source: z.string().min(1).max(8192)
+});
+export type MarkdownImageRequest = z.infer<typeof markdownImageRequestSchema>;
+export interface MarkdownImageResponse {
+  type: "markdownImage";
+  source: string;
+  uri?: string;
+}
+
 const conversationSchemaList = [
+  markdownImageRequestSchema,
   z.object({
     type: z.literal("executeInput"),
     mode: z.enum(["agent", "ask", "plan", "code"]),
@@ -122,6 +134,7 @@ export interface ConversationSummary {
 
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
+  | MarkdownImageResponse
   | { type: "outputSession"; session: DextHistorySession; switchId?: number; hostInitiated?: true }
   | { type: "turnRenamed"; sessionId: string; turnId: string; title?: string; displayTitle: string }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }

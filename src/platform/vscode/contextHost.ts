@@ -1,11 +1,38 @@
 import * as vscode from "vscode";
 import { extname } from "node:path";
+import { insideRealRoot, insideRoot } from "../node/insideRoot.js";
+import type { MarkdownImageResponse } from "../../features/conversations/contracts/protocol.js";
+import { outputLinkReference } from "../../features/workspace/domain/outputLink.js";
 import type { ContextHost, TextSnapshot } from "../../shared/contracts/context.js";
 import { parseFileReference } from "../../features/workspace/domain/fileReference.js";
 import type { DirRef, Range } from "../../shared/contracts/types.js";
 import type { DextStorage } from "./dextStorage.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+
+/** A click may open an external file, but embedded images load automatically.
+ * Only give the current Webview access to images under its own resource roots. */
+export async function resolveMarkdownImage(
+  source: string, storage: DextStorage, webview: vscode.Webview
+): Promise<MarkdownImageResponse> {
+  const response: MarkdownImageResponse = { type: "markdownImage", source };
+  try {
+    const reference = outputLinkReference(source);
+    if (!reference || !vscode.workspace.isTrusted) return response;
+    const uri = storage.uriForReference("attachments", reference) ?? workspaceFileUri(reference)?.uri;
+    if (!uri || uri.authority || !["file", "vscode-userdata"].includes(uri.scheme)
+      || !IMAGE_EXTENSIONS.has(extname(uri.fsPath).toLowerCase())) return response;
+    const global = storage.directory("attachments", "global");
+    const root = insideRoot(global.fsPath, uri.fsPath) ? global : vscode.workspace.getWorkspaceFolder(uri)?.uri;
+    if (!root || !insideRoot(root.fsPath, uri.fsPath) || !await insideRealRoot(root.fsPath, uri.fsPath)) return response;
+    const file = uri.with({ scheme: root.scheme, query: "", fragment: "" });
+    const info = await vscode.workspace.fs.stat(file);
+    if (info.type === vscode.FileType.File) response.uri = webview.asWebviewUri(file).toString();
+  } catch {
+    // A removed or unavailable image keeps its original file link.
+  }
+  return response;
+}
 
 function localFileLink(value: string): { path: string; range?: Range } | undefined {
   const absolute = /^[A-Za-z]:[\\/]/.test(value) || (value.startsWith("/") && !/^[/\\]{2}/.test(value));

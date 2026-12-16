@@ -1,4 +1,5 @@
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
+import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 
 /**
  * Entry for host-rendered pages (History) that have no bundle of their own. Its
@@ -9,3 +10,4 @@ import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/br
  */
 (globalThis as typeof globalThis & { dextRenderDiagrams?: typeof renderMarkdownDiagrams }).dextRenderDiagrams = renderMarkdownDiagrams;
 (globalThis as typeof globalThis & { dextRerenderDiagrams?: typeof rerenderMarkdownDiagrams }).dextRerenderDiagrams = rerenderMarkdownDiagrams;
+(globalThis as typeof globalThis & { dextRegisterMarkdownImages?: typeof registerMarkdownImages }).dextRegisterMarkdownImages = registerMarkdownImages;

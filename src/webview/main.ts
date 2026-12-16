@@ -76,6 +76,7 @@ import {
 } from "../features/workspace/domain/fileReference.js";
 import { createFileReferenceChip, fileReferenceChipDescriptor } from "../platform/browser/fileReferenceChip.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
+import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 import { registerSlashCommandProvider } from "./monacoSlashCommands.js";
 
 interface WebviewState {
@@ -101,6 +102,7 @@ function element<T extends HTMLElement>(id: string): T {
 // this bundle still owns the single acquireVsCodeApi() call.
 const apiWindow = window as typeof window & { __dextApi?: VsCodeApi };
 const vscode = apiWindow.__dextApi ?? (apiWindow.__dextApi = acquireVsCodeApi());
+registerMarkdownImages(vscode);
 
 const elements = {
   conversationTabs: element<HTMLElement>("conversation-tabs"),

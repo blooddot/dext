@@ -17,7 +17,7 @@ describe("conversation protocol", () => {
     // The removed Code continue request is no longer part of the union; retry is.
     expect(types).not.toContain("continueTurn");
     expect(types).toContain("retryTurn");
-    expect(types).toHaveLength(27);
+    expect(types).toHaveLength(28);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -26,6 +26,7 @@ describe("conversation protocol", () => {
       mode: "agent", permission: "workspace-write", profileId: "codex", model: "m", reasoningEffort: "", speed: "", serviceTier: ""
     };
     const accepted = [
+      { type: "resolveMarkdownImage", source: "C:/workspace/screenshot.png" },
       { type: "executeInput", mode: "agent", source: "hello" },
       { type: "executeInput", mode: "agent", source: "queued", sessionId: "session" },
       { type: "stopExecution", turnId: "turn" },

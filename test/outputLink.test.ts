@@ -3,6 +3,24 @@ import { outputExternalLink, outputLinkReference } from "../src/features/workspa
 import { dextMarkdown } from "../src/shared/lib/markdown.js";
 
 describe("output Markdown links", () => {
+  it.each([
+    ["C:/github/blooddot/dext/.tmp-tb/steer-preview.png", "C:/github/blooddot/dext/.tmp-tb/steer-preview.png"],
+    ["C:\\work\\preview 1.png", "C:\\work\\preview 1.png"],
+    ["./images/图片 1.png", "images/图片 1.png"],
+    ["@.dext-global/attachments/shot.png", ".dext-global/attachments/shot.png"],
+    ["file:///C:/work/shot.png", "file:///C:/work/shot.png"]
+  ])("defers the local Markdown image %s without making a raw browser request", (source, reference) => {
+    const html = dextMarkdown().render("![Preview](<" + source + ">)");
+    expect(html).not.toContain("<img");
+    expect(outputLinkReference(/data-source="([^"]+)"/.exec(html)![1]!)).toBe(reference);
+  });
+
+  it("keeps remote images intact and escapes local alternative text", () => {
+    const html = dextMarkdown().render("![<b>Example</b>](./preview.png) ![Remote](https://example.com/shot.png)");
+    expect(html).toContain("&lt;b&gt;Example&lt;/b&gt;");
+    expect(html).toContain('<img src="https://example.com/shot.png" alt="Remote"');
+  });
+
   it("turns workspace-relative Markdown links into editor references", () => {
     expect(outputLinkReference("archive/bep/verify/ConfigRule.py"))
       .toBe("archive/bep/verify/ConfigRule.py");

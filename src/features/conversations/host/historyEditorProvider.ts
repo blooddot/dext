@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import type { ConversationHistoryStore } from "../contracts/history.js";
 import type { ConversationPreferences } from "../contracts/preferences.js";
+import { markdownImageRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import { turnSearchText } from "../domain/historyResponse.js";
 import { historyTokenStyles, historyTurnTitle, renderHistorySession, renderHistorySessionBody } from "../presentation/historyRender.js";
 import { outputExternalLink, outputLinkReference } from "../../workspace/domain/outputLink.js";
-import { openDextFileReference, openExternalLink } from "../../../platform/vscode/contextHost.js";
+import { openDextFileReference, openExternalLink, resolveMarkdownImage } from "../../../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../../../platform/vscode/appearanceColors.js";
 import type { DextStorage } from "../../../platform/vscode/dextStorage.js";
 import type { DextAppearanceController } from "../../../platform/vscode/appearance.js";
@@ -61,7 +62,8 @@ export class DextHistoryPanel implements vscode.Disposable {
           vscode.Uri.joinPath(this.extensionUri, "media"),
           // MCP images are cached under global storage and rendered from a
           // Webview resource URL in historical cards too.
-          this.storage.globalStorageUri
+          this.storage.globalStorageUri,
+          ...(vscode.workspace.isTrusted ? vscode.workspace.workspaceFolders?.map(folder => folder.uri) ?? [] : [])
         ]
       }
     );
@@ -73,6 +75,14 @@ export class DextHistoryPanel implements vscode.Disposable {
     });
     this.panel.webview.onDidReceiveMessage((raw: unknown) => {
       const message = raw as { type?: string; theme?: string; text?: string; reference?: string; command?: string; sessionId?: string; turnId?: string; path?: string; query?: string };
+      if (message.type === "resolveMarkdownImage") {
+        const request = markdownImageRequestSchema.safeParse(raw);
+        const webview = this.panel?.webview;
+        if (request.success && webview) {
+          void resolveMarkdownImage(request.data.source, this.storage, webview).then(result => webview.postMessage(result));
+        }
+        return;
+      }
       if (message.type === "setDextAppearance") {
         if (isDextAppearance(message.theme)) void this.appearance?.set(message.theme);
         return;
@@ -319,6 +329,7 @@ export class DextHistoryPanel implements vscode.Disposable {
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
   <script nonce="${nonce}">
     const vscode = window.__dextApi || (window.__dextApi = acquireVsCodeApi());
+    window.dextRegisterMarkdownImages?.(vscode);
     const renderDiagrams = (root) => window.dextRenderDiagrams?.(root);
     const rerenderDiagrams = (root) => window.dextRerenderDiagrams?.(root);
     renderDiagrams(document.querySelector('.history-content'));

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import * as vscode from "vscode";
 import { DextApplication } from "../src/app/application.js";
-import { openDextFileReference, openWorkspaceFileReference } from "../src/platform/vscode/contextHost.js";
-import type { DextStorage } from "../src/platform/vscode/dextStorage.js";
+import { openDextFileReference, openWorkspaceFileReference, resolveMarkdownImage } from "../src/platform/vscode/contextHost.js";
+import { DextStorage } from "../src/platform/vscode/dextStorage.js";
+import { markdownImageRequestSchema } from "../src/features/conversations/contracts/protocol.js";
+import { dextMarkdown } from "../src/shared/lib/markdown.js";
 import { clipboardFileReferences } from "../src/platform/vscode/clipboardFiles.js";
 import { attachmentFileReference, clipboardFileReference, fileAttachment, pastedSelection, rememberSelection, selectionAttachment, terminalSelection, type SelectionTarget } from "../src/platform/vscode/attachments.js";
 import { problemReferences, type ProblemTarget } from "../src/platform/vscode/selectionActions.js";
@@ -507,27 +509,51 @@ async function composerTypesForTest(): Promise<unknown> {
 async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknown): Promise<void> {  const require = createRequire(join(extensionUri.fsPath, "package.json"));
   const esbuild = require("esbuild") as typeof Esbuild;
   const directory = await mkdtemp(join(tmpdir(), "dext-monaco-host-"));
+  const workspace = vscode.workspace.workspaceFolders![0]!.uri;
+  const screenshot = vscode.Uri.joinPath(workspace, ".dext", "api", hostTypesDirectory, "preview 1.png");
+  const storage = new DextStorage(vscode.Uri.file(directory));
   // The payload the sidebar sends, verbatim: a synthetic one would not catch what the
   // real declaration and the real API sources do to `addExtraLib`.
   const payloadBase64 = Buffer.from(JSON.stringify(realTypes), "utf8").toString("base64");
   const panel = vscode.window.createWebviewPanel("dext.monaco-test", "Dext editor verification", vscode.ViewColumn.Active, {
-    enableScripts: true, localResourceRoots: [vscode.Uri.file(directory), vscode.Uri.joinPath(extensionUri, "dist")]
+    enableScripts: true, localResourceRoots: [workspace, vscode.Uri.file(directory), vscode.Uri.joinPath(extensionUri, "dist")]
   });
   try {
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    await vscode.workspace.fs.writeFile(screenshot, pixel);
+    const source = screenshot.fsPath.replaceAll("\\", "/");
+    const localImage = dextMarkdown().render("![Preview](<" + source + ">)");
+    const outside = join(directory, "outside.png");
+    await writeFile(outside, pixel);
+    assert.equal((await resolveMarkdownImage(outside, storage, panel.webview)).uri, undefined);
+    assert.equal((await resolveMarkdownImage("../outside.png", storage, panel.webview)).uri, undefined);
+    assert.equal((await resolveMarkdownImage("package.json", storage, panel.webview)).uri, undefined);
     // The editor owns this temporary directory. Keep the esbuild child
     // in memory so it need not write outside the workspace.
     const bundle = await esbuild.build({ write: false, absWorkingDir: extensionUri.fsPath, stdin: { resolveDir: extensionUri.fsPath, contents: `
       import { DextCodeEditor } from './src/webview/codeEditor.ts';
+      import { registerMarkdownImages } from './src/platform/browser/markdownImages.ts';
       import { monaco } from './src/webview/monacoEnvironment.ts';
       import * as composerTypescript from 'monaco-editor/languages/features/typescript/register.js';
       import './media/styles.css';
       const vscode=acquireVsCodeApi();
+      registerMarkdownImages(vscode);
       const payloadBase64='${payloadBase64}';
       const check=(condition,label)=>{if(!condition)throw new Error(label);};
       window.addEventListener('error',event=>vscode.postMessage({error:event.message}));
       window.addEventListener('unhandledrejection',event=>vscode.postMessage({error:String(event.reason)}));
       window.addEventListener('securitypolicyviolation',event=>vscode.postMessage({error:'CSP: '+event.violatedDirective+' '+event.blockedURI}));
       (async()=>{
+        const preview = document.getElementById('preview');
+        await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>{observer.disconnect();reject(new Error('Local Markdown preview timed out'));},5000);
+          const observer=new MutationObserver(()=>{
+            if(preview.querySelector('a > img')?.naturalWidth!==1)return;
+            clearTimeout(timer);observer.disconnect();resolve();
+          });
+          observer.observe(preview,{childList:true,subtree:true});
+        });
+        preview.remove();
         let workerReplies=0;
         let typesApplied;
         const applyComposerTypes = (payload) => new Promise((resolve, reject) => {
@@ -750,6 +776,11 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
     const result = new Promise<{ passed?: boolean; error?: string; clipboardUsable?: boolean }>((resolve, reject) => {
       const timer = setTimeout(() => { listener.dispose(); reject(new Error("Monaco Webview verification timed out")); }, 30000);
       const listener = panel.webview.onDidReceiveMessage((message: { passed?: boolean; error?: string; clipboardUsable?: boolean }) => {
+        const request = markdownImageRequestSchema.safeParse(message);
+        if (request.success) {
+          void resolveMarkdownImage(request.data.source, storage, panel.webview).then(result => panel.webview.postMessage(result));
+          return;
+        }
         if (message.passed || message.error) { clearTimeout(timer); listener.dispose(); resolve(message); }
       });
     });
@@ -757,7 +788,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} https: data:; script-src 'nonce-monaco-test'; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource}; connect-src ${panel.webview.cspSource}; worker-src blob:;">
       <meta name="dext-editor-worker" content="${asset(vscode.Uri.joinPath(extensionUri, "dist", "webview", "editor.worker.js"))}">
       <link rel="stylesheet" href="${asset(vscode.Uri.file(join(directory, "check.css")))}"></head>
-      <body><div id="editor" class="code-editor" style="width:320px;height:280px"></div><script nonce="monaco-test" src="${asset(vscode.Uri.file(join(directory, "check.js")))}"></script></body></html>`;
+      <body><div id="preview">${localImage}</div><div id="editor" class="code-editor" style="width:320px;height:280px"></div><script nonce="monaco-test" src="${asset(vscode.Uri.file(join(directory, "check.js")))}"></script></body></html>`;
     const outcome = await result;
     assert.equal(outcome.error, undefined, outcome.error);
     assert.equal(outcome.passed, true, "Monaco runs inside an actual VS Code Webview");

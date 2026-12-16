@@ -37,7 +37,7 @@ terminalSelection,
 type SelectionTarget
 } from "../platform/vscode/attachments.js";
 import { clipboardFileReferences, copyFilePathKeepingFiles, copyFilePathKeepingLine } from "../platform/vscode/clipboardFiles.js";
-import { openDextFileReference, openExternalLink } from "../platform/vscode/contextHost.js";
+import { openDextFileReference, openExternalLink, resolveMarkdownImage } from "../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../platform/vscode/appearanceColors.js";
 import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../platform/vscode/gitChanges.js";
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
@@ -755,6 +755,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const request = parsed.data;
     try {
       switch (request.type) {
+        case "resolveMarkdownImage": {
+          const webview = this.view?.webview;
+          if (webview) await webview.postMessage(await resolveMarkdownImage(request.source, this.application.storage, webview));
+          break;
+        }
         case "ready": {
           // A reloaded document starts request ids at one; invalidate the previous document's work.
           this.fileSearch?.dispose();

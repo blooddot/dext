@@ -30,7 +30,8 @@ const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code
   ...usageEvents, { phase: 'message', text: 'Historical trace' }, commandEvent
 ], output: JSON.stringify(response) };
 const code = `const text = '${'x'.repeat(200)}';\n`;
-const markdown = '```typescript\n' + code + '```\n\n**More output**';
+const imagePath = 'C:/github/blooddot/dext/.tmp-tb/monaco-ref-lab/steer-preview.png';
+const markdown = '```typescript\n' + code + '```\n\n**More output**\n\n![Preview](' + imagePath + ') ![Missing](./missing.png)';
 const markdownResponse = { kind: 'workflow', executions: [execution({ kind: 'ask', text: markdown })] };
 const markdownRecord = { ...record, id: 'markdown', input: 'Markdown starting with code', mode: 'ask',
   process: [], output: JSON.stringify(markdownResponse) };
@@ -46,7 +47,30 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(diagramsBundle.outputFiles[0].text);
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(await readFile('dist/webview/main.css', 'utf8'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
+  const checkMarkdownImage = async section => {
+    await evaluate(`document.querySelector('${section} dext-local-image').scrollIntoView({block:'center'})`);
+    await settle();
+    const loaded = await evaluate(`(async()=>{
+      const [preview, missing]=document.querySelectorAll('${section} dext-local-image');
+      const source=preview.dataset.source;
+      if(!messages.some(m=>m.type==='resolveMarkdownImage' && m.source===source)) return 'no image request';
+      host({type:'markdownImage',source:missing.dataset.source});
+      const ready=new Promise(resolve=>{
+        const timer=setTimeout(()=>{observer.disconnect();resolve(false)},3000);
+        const observer=new MutationObserver(()=>{
+          if(!preview.querySelector('img'))return;
+          clearTimeout(timer);observer.disconnect();resolve(true);
+        });
+        observer.observe(preview,{childList:true,subtree:true});
+      });
+      host({type:'markdownImage',source,uri:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='});
+      await ready;
+      return [preview.querySelector('img')?.naturalWidth,preview.querySelector('a')?.getAttribute('href'),missing.querySelector('a')?.textContent];
+    })()`);
+    assert.deepEqual(loaded,[1,imagePath,'Missing'],section + ' resolves local images and keeps missing files clickable');
+  };
   const checkMarkdownCopy = async (section, outputButton, messageType) => {
+    await checkMarkdownImage(section);
     const output = `${section} > ${outputButton}`;
     const block = `${section} .markdown-code-copy`;
     for (const width of [760, 320]) {
