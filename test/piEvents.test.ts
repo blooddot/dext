@@ -21,7 +21,7 @@ describe("Pi event snapshots", () => {
     events.consume(record); events.consume(record);
     expect(events.usage()).toMatchObject({ inputTokens: 7, cachedInputTokens: 4, outputTokens: 3, totalTokens: 10 });
     events.setStats({ tokens: { input: 105, output: 54, cacheRead: 24, cacheWrite: 11, total: 194 }, contextUsage: { tokens: null, contextWindow: 1000 } });
-    expect(events.usage()).toEqual({ inputTokens: 10, cachedInputTokens: 4, outputTokens: 4, totalTokens: 14, contextWindowTokens: 1000 });
+    expect(events.usage()).toEqual({ inputTokens: 10, cachedInputTokens: 4, cacheWriteTokens: 1, outputTokens: 4, totalTokens: 14, contextWindowTokens: 1000 });
     expect(new PiEvents("unknown").usage()).toBeUndefined();
   });
   it("keeps tool identities and retry/compaction status separate from completion", () => {

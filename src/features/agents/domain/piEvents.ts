@@ -21,13 +21,18 @@ export class PiEvents {
   private readonly usages = new Map<string, Totals>();
   private readonly messageIds = new Map<string, string>();
   private baseline: Totals | undefined;
+  private baselineCost: number | undefined;
+  private estimatedCostUsd: number | undefined;
   private finalTotals?: Totals;
   private context: Pick<AgentTokenUsage, "contextTokens" | "contextWindowTokens"> = {};
   finalText = "";
   error: string | undefined;
   stopReason = "";
   constructor(private readonly prefix: string) {}
-  setBaseline(stats: unknown): void { this.baseline = totals(piObject(stats).tokens); }
+  setBaseline(stats: unknown): void {
+    this.baseline = totals(piObject(stats).tokens);
+    this.baselineCost = count(piObject(stats).cost);
+  }
   setStats(stats: unknown): void {
     const raw = piObject(stats), after = totals(raw.tokens);
     if (after && this.baseline) {
@@ -36,6 +41,8 @@ export class PiEvents {
         cacheRead: after.cacheRead - before.cacheRead, cacheWrite: after.cacheWrite - before.cacheWrite, total: after.total - before.total };
       if (Object.values(difference).every((value) => value >= 0) && difference.total >= this.messageTotals().total) this.finalTotals = difference;
     }
+    const cost = count(raw.cost);
+    if (cost !== undefined && this.baselineCost !== undefined && cost >= this.baselineCost) this.estimatedCostUsd = cost - this.baselineCost;
     const context = piObject(raw.contextUsage);
     this.context = { ...(count(context.tokens) !== undefined ? { contextTokens: count(context.tokens)! } : {}),
       ...(count(context.contextWindow) ? { contextWindowTokens: count(context.contextWindow)! } : {}) };
@@ -49,7 +56,8 @@ export class PiEvents {
     const value = this.finalTotals ?? (this.usages.size ? this.messageTotals() : undefined);
     if (!value && !Object.keys(this.context).length) return undefined;
     return { ...(value ? { inputTokens: value.input + value.cacheRead + value.cacheWrite,
-      cachedInputTokens: value.cacheRead, outputTokens: value.output, totalTokens: value.total } : {}), ...this.context };
+      cachedInputTokens: value.cacheRead, cacheWriteTokens: value.cacheWrite, outputTokens: value.output, totalTokens: value.total } : {}),
+      ...(this.estimatedCostUsd !== undefined ? { estimatedCostUsd: this.estimatedCostUsd } : {}), ...this.context };
   }
   private message(phase: "message" | "reasoning", text: string, done = false): AgentStreamEvent {
     return { id: `${this.current}:${phase}`, phase, text, replace: true, done, ...(phase === "message" ? { group: "work-log" as const } : {}) };

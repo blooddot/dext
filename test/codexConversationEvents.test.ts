@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codexConversationEvent, codexInputQuestions } from "../src/features/agents/domain/codexConversationEvents.js";
+import { CodexTurnUsage, codexConversationEvent, codexInputQuestions } from "../src/features/agents/domain/codexConversationEvents.js";
 describe("Codex App Server event presentation", () => {
   it("retains native option labels, descriptions and secret fields", () => {
     expect(codexInputQuestions([{ id: "one", header: "Pick", question: "Which?", isSecret: true, options: [{ label: "A", description: "First" }] }]))
@@ -17,6 +17,15 @@ describe("Codex App Server event presentation", () => {
     expect(codexConversationEvent("item/completed", { item: { id: "edit", type: "fileChange", changes: [{ path: "/repo/a.ts", diff: "@@ -1 +1 @@\n-old\n+new" }] } }))
       .toMatchObject({ phase: "tool", toolKind: "file", text: "/repo/a.ts\n@@ -1 +1 @@\n-old\n+new", files: ["/repo/a.ts"] });
   });
+  it("separates thread history, repeated snapshots and the latest context occupancy", () => {
+    const usage = new CodexTurnUsage();
+    const report = (tokens: number, total: number) => usage.snapshot({ modelContextWindow: 1000,
+      last: { totalTokens: tokens, reasoningOutputTokens: 3 }, total: { totalTokens: total } });
+    expect(report(120, 9120)).toMatchObject({ totalTokens: 120, contextTokens: 120 });
+    report(120, 9120);
+    expect(report(150, 9270)).toEqual({ totalTokens: 270, reasoningTokens: 3, contextTokens: 150, contextWindowTokens: 1000 });
+  });
+
   it("uses current turn token counts rather than cumulative thread usage", () => {
     expect(codexConversationEvent("thread/tokenUsage/updated", { tokenUsage: { last: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 5, totalTokens: 15 }, total: { totalTokens: 9999 } } })?.usage?.totalTokens).toBe(15);
   });

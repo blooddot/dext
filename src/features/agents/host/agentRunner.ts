@@ -507,6 +507,7 @@ export function agentTokenUsage(value: unknown): AgentTokenUsage | undefined {
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+    ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
     ...(totalTokens === undefined ? {} : { totalTokens })
   };
@@ -908,6 +909,8 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   // A pipe write only confirms delivery to the OS. Claude echoes the original
   // UUID with --replay-user-messages when it consumes an input.
   let responseText: string | undefined;
+  const claudeTotals: AgentTokenUsage = {};
+  let lastContext: { tokens: number; model: string } | undefined;
   const instructions = new Map<string, { resolve(): void; reject(error: Error): void }>();
   const userFrame = (input: typeof media) => ({
     type: "user", parent_tool_use_id: null,
@@ -1009,6 +1012,13 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     const sessionId = typeof frame.session_id === "string" ? frame.session_id : undefined;
     // Claude repeats the id on every frame; a fork is the one time it changes.
     if (sessionId && sessionId !== reportedSession) { reportedSession = sessionId; options.onSession(sessionId); }
+    if (frame.type === "assistant" && !frame.parent_tool_use_id) {
+      const message = record(frame.message);
+      const usage = agentTokenUsage(message?.usage);
+      if (usage?.inputTokens !== undefined && typeof message?.model === "string") {
+        lastContext = { model: message.model, tokens: usage.inputTokens + (usage.outputTokens ?? 0) };
+      }
+    }
     if (frame.type === "assistant" && !frame.parent_tool_use_id && sessionId && typeof frame.uuid === "string") {
       request.metadata.onAgentTurnId?.("claude", sessionId, frame.uuid);
     }
@@ -1046,10 +1056,26 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       if (request.outputSchema && record(frame.structured_output)) structured = JSON.stringify(frame.structured_output);
       resultError = claudeFailure(line);
       if (typeof frame.result === "string") responseText = frame.result;
-      // This frame carries the turn's only billed usage report, and the shared
-      // parser never sees it because the control loop consumes it here.
+      // Each Claude result carries usage for one response. A late instruction
+      // can produce another response in this same Dext turn.
       const usageEvent = parseClaudeStreamLine(line);
-      if (usageEvent) request.onEvent?.(usageEvent);
+      if (usageEvent?.usage) {
+        for (const key of ["inputTokens", "cachedInputTokens", "cacheWriteTokens", "outputTokens", "totalTokens"] as const) {
+          const current = usageEvent.usage[key];
+          if (current !== undefined) claudeTotals[key] = (claudeTotals[key] ?? 0) + current;
+        }
+        usageEvent.usage = { ...claudeTotals };
+        if (lastContext) {
+          const window = tokenCount(record(record(frame.modelUsage)?.[lastContext.model])?.contextWindow);
+          usageEvent.usage.contextTokens = lastContext.tokens;
+          if (window) usageEvent.usage.contextWindowTokens = window;
+        }
+        // Resumed sessions can include earlier spend in the SDK estimate.
+        if (!options.args.includes("--resume") && typeof frame.total_cost_usd === "number" && frame.total_cost_usd >= 0) {
+          usageEvent.usage.estimatedCostUsd = frame.total_cost_usd;
+        }
+        request.onEvent?.(usageEvent);
+      }
       // Keep stdin open if this result raced an unacknowledged instruction.
       if (instructions.size && !resultError) return;
       resultSeen = true;

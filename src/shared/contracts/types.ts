@@ -441,6 +441,9 @@ export type AgentToolKind = "command" | "file" | "image" | "step";
 export interface AgentTokenUsage {
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  estimatedCostUsd?: number;
   outputTokens?: number;
   totalTokens?: number;
   /** Current context occupancy (`usage_update.used`). */

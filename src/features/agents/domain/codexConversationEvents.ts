@@ -1,4 +1,4 @@
-import type { AgentInputQuestion, AgentStreamEvent } from "../../../shared/contracts/types.js";
+import type { AgentInputQuestion, AgentStreamEvent, AgentTokenUsage } from "../../../shared/contracts/types.js";
 
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -21,7 +21,36 @@ export function codexInputQuestions(value: unknown, async = false): AgentInputQu
   return questions.every((q) => q.id && q.question) && new Set(questions.map((q) => q.id)).size === questions.length ? questions : [];
 }
 
-export function codexConversationEvent(method: string, params: Record<string, unknown>): AgentStreamEvent | undefined {
+const tokenFields = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"] as const;
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Codex reports the last model call and a thread-wide cumulative total.
+ * Anchor the latter at the first call of this turn to avoid double counting. */
+export class CodexTurnUsage {
+  private readonly baseline = new Map<string, number>();
+  snapshot(raw: unknown): AgentTokenUsage {
+    const report = object(raw), last = object(report.last), total = object(report.total);
+    const usage: AgentTokenUsage = {};
+    for (const field of tokenFields) {
+      const current = count(last[field]), sum = count(total[field]);
+      if (current === undefined) continue;
+      if (sum !== undefined && sum >= current && !this.baseline.has(field)) this.baseline.set(field, sum - current);
+      const base = this.baseline.get(field);
+      usage[field === "reasoningOutputTokens" ? "reasoningTokens" : field] =
+        base !== undefined && sum !== undefined && sum >= base + current ? sum - base : current;
+    }
+    const window = count(report.modelContextWindow);
+    if (window && count(last.totalTokens) !== undefined) {
+      usage.contextTokens = count(last.totalTokens)!;
+      usage.contextWindowTokens = window;
+    }
+    return usage;
+  }
+}
+
+export function codexConversationEvent(method: string, params: Record<string, unknown>, tokens = new CodexTurnUsage()): AgentStreamEvent | undefined {
   const id = text(params.itemId);
   if (method === "turn/plan/updated" && Array.isArray(params.plan)) {
     return { phase: "todo", text: "", todos: params.plan.map((raw, index) => {
@@ -31,11 +60,7 @@ export function codexConversationEvent(method: string, params: Record<string, un
     }) };
   }
   if (method === "thread/tokenUsage/updated") {
-    const usage = object(object(params.tokenUsage).last);
-    return { phase: "status", text: "", usage: {
-      inputTokens: usage.inputTokens as number, cachedInputTokens: usage.cachedInputTokens as number,
-      outputTokens: usage.outputTokens as number, totalTokens: usage.totalTokens as number
-    } };
+    return { phase: "status", text: "", usage: tokens.snapshot(params.tokenUsage) };
   }
   if (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
     return { id, phase: method.includes("reasoning") ? "reasoning" : "message", text: text(params.delta) };

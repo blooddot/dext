@@ -100,7 +100,7 @@ describe("Provider token usage", () => {
   it("counts Claude's cache tokens as input and leaves Codex's subset alone", () => {
     // Claude: input_tokens excludes cache, so the total must include both.
     expect(agentTokenUsage({ input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 800, cache_creation_input_tokens: 20 }))
-      .toEqual({ inputTokens: 830, cachedInputTokens: 800, outputTokens: 5 });
+      .toEqual({ inputTokens: 830, cachedInputTokens: 800, cacheWriteTokens: 20, outputTokens: 5 });
     // Codex: input_tokens already contains the cached subset.
     expect(agentTokenUsage({ input_tokens: 830, cached_input_tokens: 800, output_tokens: 5, total_tokens: 835 }))
       .toEqual({ inputTokens: 830, cachedInputTokens: 800, outputTokens: 5, totalTokens: 835 });
@@ -127,7 +127,7 @@ describe("Claude interactive conversations", () => {
     const { events, run } = setup();
     await run("plain");
     expect(events.filter((event) => event.usage).map((event) => event.usage)).toEqual([
-      { inputTokens: 830, cachedInputTokens: 800, outputTokens: 5 }
+      { inputTokens: 830, cachedInputTokens: 800, cacheWriteTokens: 20, outputTokens: 5 }
     ]);
   });
   it("answers AskUserQuestion through Dext's card", async () => {

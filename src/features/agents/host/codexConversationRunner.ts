@@ -9,7 +9,7 @@ import { agentTimeout } from "../domain/agentTimeout.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { CodexConversationConnection, type CodexRpcMessage } from "./codexConversationConnection.js";
 import { approveToolCall, toolApproval } from "./toolApproval.js";
-import { codexConversationEvent, codexInputQuestions, object } from "../domain/codexConversationEvents.js";
+import { CodexTurnUsage, codexConversationEvent, codexInputQuestions, object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationBaseline, conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
@@ -150,6 +150,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       timeout.toolFinished(`approval:${key}`);
     }
   };
+  const tokens = new CodexTurnUsage();
   const message = ({ id, method, params }: CodexRpcMessage): void => {
     if (finished) {
       // A frame that would have been recorded had the turn still been running.
@@ -209,7 +210,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
         if (item.phase === "final_answer") finalText = item.text;
       }
     }
-    const event = codexConversationEvent(method, params);
+    const event = codexConversationEvent(method, params, tokens);
     // Structured results go through the API result boundary, never the chat trace.
     const commentary = method === "item/completed" && item.phase === "commentary";
     if (event && (!options.outputSchema || event.phase !== "message" || commentary)) {
