@@ -4583,6 +4583,51 @@ button.method-row:hover {
 /* Descriptions carry whole agent reports, so they wrap and scroll instead of stretching the dialog. */
 .interaction-description.markdown-body { max-height: 50vh; overflow: auto; margin: 0; color: var(--vscode-foreground); font-size: 12px; line-height: 1.6; white-space: normal; }
 .interaction-description img { display: block; margin: 8px 0; border-radius: 4px; }
+.agent-input-card.command-approval { padding: 8px 10px; }
+.command-approval .interaction-head > h3 { padding-right: 56px; font-size: 13px; line-height: 22px; }
+.command-approval .interaction-close { top: 7px; }
+.command-approval .interaction-form { margin: 0; gap: 8px; }
+.command-approval .interaction-actions { padding-top: 0; border: 0; }
+.command-approval .interaction-actions .interaction-button { padding: 4px 12px; }
+.command-approval .agent-input-disclosure-body { margin-top: 6px; }
+/* Approval Markdown has a warning followed by label/value pairs. History
+   wraps each literal in a copyable block, while live cards use bare pre. */
+.command-approval .interaction-description {
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.command-approval .interaction-description::before,
+.command-approval .interaction-description::after { content: none; }
+.command-approval .interaction-description > * { min-width: 0; margin: 0; font-size: 13px; line-height: 1.45; }
+.command-approval .interaction-description > p:first-child { grid-column: 1 / -1; }
+.command-approval .interaction-description strong { color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 500; }
+.command-approval .interaction-description pre {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.command-approval .interaction-description pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-approval .interaction-description > p:first-child + p { display: none; }
+.command-approval .interaction-description > :is(pre, .markdown-code-block):first-of-type {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background, var(--dext-quiet-divider));
+}
+.command-approval .interaction-description > :is(pre, .markdown-code-block):first-of-type::before {
+  content: "$" / "";
+  color: var(--vscode-descriptionForeground);
+}
+.command-approval .markdown-code-block { display: flex; align-items: baseline; gap: 4px; }
+.command-approval .markdown-code-toolbar { order: 1; margin-left: auto; padding: 0; }
+.command-approval .markdown-code-toolbar > span { display: none; }
 .interaction-image-error { display: block; padding: 8px; border: 1px dashed var(--vscode-widget-border); color: var(--vscode-descriptionForeground); }
 .markdown-diagram { margin: 12px 0; padding: 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; }
 .markdown-diagram-preview { overflow: auto; text-align: center; }

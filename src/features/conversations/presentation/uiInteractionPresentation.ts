@@ -4,6 +4,14 @@ import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/di
 import { TraceChevron } from "../../../shared/lib/ui/content/traceComponents.js";
 import type { Children, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 
+/** Older turns also store approvals as inline confirmations. Network-only
+ * requests share the title but have no command to show as a shell prompt. */
+export function interactionCardClass(form: UiFormDefinition): string {
+  return form.presentation === "inline" && form.title === "Codex · Approve command" && !form.fields.length
+    && form.description?.split("\n\n", 2)[1] === "**Command**"
+    ? "agent-input-card command-approval" : "agent-input-card";
+}
+
 export function renderInteractionSummary<E>(adapter: UiRenderAdapter<E>, title: string, fields: Children<E>): E {
   const summary = DisclosureTrigger(adapter, [TraceChevron(adapter), adapter.element("strong", {}, [title])]);
   const body = adapter.element("div", { class: "agent-input-disclosure-body" }, fields);

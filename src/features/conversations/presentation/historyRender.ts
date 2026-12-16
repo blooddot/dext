@@ -1,4 +1,4 @@
-import { answerChoices, answeredCardTitle, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
+import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
@@ -332,7 +332,7 @@ function inputHistory(events: readonly AgentStreamEvent[]): string {
     const description = state.form.description ? historyMarkdown(state.form.description, "interaction-description markdown-body").html : "";
     const title = answeredCardTitle(state.form.title, state.status === "submitted", action?.label);
     const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description + fields }]);
-    return `<section class="agent-input-card">${summary.html}</section>`;
+    return `<section class="${interactionCardClass(state.form)}">${summary.html}</section>`;
   }).join("");
   const requests = new Map(events.flatMap((event) => event.userInput ? [[event.userInput.id, event.userInput] as const] : []));
   return forms + [...requests.values()].map((request) => {

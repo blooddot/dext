@@ -1,6 +1,6 @@
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
 import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { agentInputForm, agentFormAnswers, answeredCardTitle, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
+import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { InteractionForm, type InteractionFileHost } from "./interactionForm.js";
@@ -83,7 +83,7 @@ export class AgentInputView {
   private render(card: Card): void {
     card.dialog?.close(); card.control?.disable();
     delete card.dialog; delete card.control;
-    card.element.replaceChildren(); card.element.className = "agent-input-card";
+    card.element.replaceChildren(); card.element.className = interactionCardClass(card.form);
     const adapter = domUiAdapter(card.element.ownerDocument);
     const key = `${this.scope}:${card.id}`;
     if (this.running && card.status === "waiting") {

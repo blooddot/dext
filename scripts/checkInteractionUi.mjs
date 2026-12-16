@@ -250,6 +250,28 @@ try {
   intercepting = true;
   const signedImage = "https://attachments.test/screenshot.svg?Signature=abc%2Bdef%3D&Expires=9999999999";
   await theme("#181818", "#dddddd", "#66aaff");
+  const command = "Get-Content -LiteralPath " + "a".repeat(96) + ".txt";
+  const approval = ["This call can exceed Ask's read-only access and may change files.", "**Command**", "    " + command,
+    "**Directory**", "    C:\\project", "**Reason**", "    Inspect the file", "**Environment**", "    local"].join("\n\n");
+  await evaluate(`view.updateUi(state('command',InteractionUI.uiCallForm('confirm',{presentation:'inline',label:'Codex · Approve command',
+    message:${JSON.stringify(approval)},confirm_label:'Allow once',cancel_label:'Deny'})))`);
+  for (const status of ["waiting", "submitted"]) {
+    const layout = await evaluate(`{
+      const card=view.element.lastElementChild;
+      const [shell,directory]=card.querySelectorAll('pre');
+      const label=directory.previousElementSibling;
+      ({command:shell.textContent.trim(),wraps:shell.scrollWidth<=shell.clientWidth,
+        inline:label.getBoundingClientRect().right<=directory.getBoundingClientRect().left,
+        scrolls:directory.parentElement.scrollHeight>directory.parentElement.clientHeight});
+    }`);
+    assert.deepEqual(layout, {command, wraps:true, inline:true, scrolls:false}, `${status}: the narrow approval fits its details and wraps the full command`);
+    if (status === "waiting") {
+      await evaluate(`view.element.lastElementChild.querySelector('button[type=submit]').click();
+        view.element.lastElementChild.querySelector('summary').click()`);
+      assert.equal(await evaluate("replies.at(-1).result.status"), "submitted");
+    }
+  }
+  await evaluate("view.element.lastElementChild.remove()");
   const report = '## 根因\n\n**升级请求重复**\n\n- TouchStart\n- TouchEnd\n\n```js\nconst pending = true;\n```\n\n| 项目 | 结果 |\n| --- | --- |\n| 请求 | 重复 |\n\n![截图](' + signedImage + ')\n\n![已过期](https://attachments.test/expired.png)\n\n<script>window.markdownInjected=true</script>\n\n[unsafe](javascript:alert(1))';
   for (const presentation of ["inline", "dialog"]) {
     await evaluate(`window.markdownState=state('markdown-${presentation}',InteractionUI.parseUiForm({title:'任务详情',presentation:'${presentation}',description:${JSON.stringify(report)},fields:[]}));view.updateUi(markdownState);window.description=[...document.querySelectorAll('.interaction-description')].filter(description=>!description.closest('.agent-input-disclosure-body')).at(-1);`);

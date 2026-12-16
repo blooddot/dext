@@ -104,6 +104,18 @@ describe("Dext history rendering", () => {
     expect(html).toContain("Submitted (Revise &lt;analysis&gt;)");
     expect(html).not.toContain("Submitted (Approve)");
   });
+  it.each([
+    ["Command", "git status", true],
+    ["Network", "example.org", false]
+  ] as const)("restores the Codex %s approval with its own layout and a copyable value", (label, value, command) => {
+    const form = parseUiForm({ title: "Codex · Approve command", fields: [],
+      description: `Review access.\n\n**${label}**\n\n    ${value}` });
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
+      { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "submitted" } }
+    ] });
+    expect(html.includes("agent-input-card command-approval")).toBe(command);
+    expect(html).toContain(`data-copy="${value}`);
+  });
   it("keeps submitted form details behind a disclosure", () => {
     const form = parseUiForm({ title: "Review", description: "Detailed **context**", fields: [
       { id: "notes", type: "input", label: "Notes", required: false }
