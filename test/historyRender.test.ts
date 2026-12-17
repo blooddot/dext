@@ -467,7 +467,33 @@ describe("Dext history rendering", () => {
     expect(html).toContain("20% context");
     expect(html).toContain("&lt;mock&gt;");
     expect(html).not.toContain("Estimated cost");
+    expect(html).not.toContain("Compactions");
+    expect(html).not.toContain("Context compaction");
     expect(historyTurnMarkdown(record)).not.toContain("Time breakdown");
+  });
+
+  it("shows the count without an invented duration or comparison when only completion was reported", () => {
+    const html = renderHistoryRecord({ id: "only", createdAt: 1, input: "ask", output: "done", process: [],
+      timing: { agentMs: 500, toolMs: 0, waitingMs: 0, localMs: 0, compactions: { timed: 0, ms: 0, completed: [{}] } }
+    });
+    expect(html).toContain("Compactions</span><strong>1</strong>");
+    expect(html).not.toContain("Context compaction");
+    expect(html).not.toContain("#1");
+  });
+
+  it("splits measured agent time and lists paired compaction results by completion number", () => {
+    const html = renderHistoryRecord({ id: "stats", createdAt: 1, input: "ask", output: "done", process: [],
+      timing: { agentMs: 12000, startupMs: 1000, toolMs: 0, waitingMs: 0, localMs: 0,
+        compactions: { timed: 2, ms: 3500, completed: [
+          { before: 947, after: 112, window: 1000 }, {}, { before: 80000, after: 10000, estimated: true }
+        ] } }
+    });
+    expect(html).toContain("Agent execution</span><strong>7.5s</strong>");
+    expect(html).toContain("Context compaction (2)</span><strong>3.5s</strong>");
+    expect(html).toContain("Compactions</span><strong>3</strong>");
+    expect(html).toContain("#1</span><strong>94.7% → 11.2%</strong>");
+    expect(html).not.toContain("#2</span>");
+    expect(html).toContain("#3</span><strong>80,000 → ≈10,000 tokens</strong>");
   });
 
   it("shows Code agent calls and separates local initialization, script and result processing", () => {

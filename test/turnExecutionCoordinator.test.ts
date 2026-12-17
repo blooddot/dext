@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentStreamEvent, AgentWakeReport, ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
 import { conversation, createConversationHarness, defaultSelection } from "./conversationHarness.js";
+import { CodexTurnUsage, codexConversationEvent } from "../src/features/agents/domain/codexConversationEvents.js";
 
 function deferred() {
   const releases: Array<(response: InputExecutionResponse) => void> = [];
@@ -12,6 +13,36 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it("streams compaction time and persists a delayed Codex usage pair without charging extra time", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = createConversationHarness({
+        executeConversation: async (_mode, _input, metadata) => {
+          const tokens = new CodexTurnUsage(metadata.onAgentEvent);
+          const item = { type: "contextCompaction", id: "c" };
+          const report = (totalTokens: number) => metadata.onAgentEvent!(codexConversationEvent("thread/tokenUsage/updated",
+            { tokenUsage: { modelContextWindow: 1000, last: { totalTokens } } }, tokens)!);
+          report(950);
+          metadata.onAgentEvent!(codexConversationEvent("item/started", { item }, tokens)!);
+          vi.advanceTimersByTime(1200);
+          metadata.onAgentEvent!(codexConversationEvent("item/completed", { item }, tokens)!);
+          vi.advanceTimersByTime(100);
+          report(110);
+          return { kind: "workflow" as const, executions: [] };
+        }
+      });
+      await h.seed([conversation("measured")]);
+      await h.coordinator.execute(h.controller.active(), "agent", "inspect");
+
+      expect(h.messages.find(message => message.type === "turnTiming")?.timing.compactions)
+        .toEqual({ timed: 1, ms: 1000, completed: [] });
+      const saved = (await h.history.sessions())[0]?.turns[0];
+      expect(saved?.timing).toMatchObject({ agentMs: 1300,
+        compactions: { timed: 1, ms: 1200, completed: [{ before: 950, after: 110, window: 1000 }] } });
+      expect(saved?.process.filter(event => event.phase === "compaction")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("charges overlapping Code calls once and keeps tools with identical provider IDs separate", async () => {
     vi.useFakeTimers();
     const h = createConversationHarness({

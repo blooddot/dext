@@ -1,6 +1,7 @@
 import type { AgentTokenUsage, AgentToolKind, TurnTiming } from "../../../shared/contracts/types.js";
 import { formatDuration } from "../../../shared/lib/duration.js";
 import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+import { formatCompactionChange } from "../../agents/domain/contextCompaction.js";
 import { formatTurnTokenUsage, turnDurationMs, turnTokenTotal } from "./turnPresentation.js";
 
 function shortDuration(ms: number): string {
@@ -32,10 +33,14 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
   ]);
   const times = (values: Record<string, number | undefined>): E[] =>
     Object.entries(values).flatMap(([label, ms]) => valid(ms) ? [line(label, shortDuration(ms))] : []);
+  const compactions = timing.compactions;
+  const compactionMs = compactions?.timed ? compactions.ms : undefined;
   const agent = times({
     "Agent startup": timing.startupMs,
-    "Agent execution": valid(timing.startupMs) || timing.agentCalls ? timing.agentMs - (timing.startupMs ?? 0) : undefined
+    "Agent execution": valid(timing.startupMs) || timing.agentCalls || valid(compactionMs)
+      ? timing.agentMs - (timing.startupMs ?? 0) - (compactionMs ?? 0) : undefined
   });
+  if (compactions && valid(compactionMs)) agent.push(line(`Context compaction (${compactions.timed})`, shortDuration(compactionMs)));
   if (valid(timing.agentCalls)) agent.push(line("Agent calls", String(timing.agentCalls)));
   if (valid(timing.rounds)) agent.push(line("Agent rounds", String(timing.rounds)));
   const tools: E[] = [];
@@ -118,7 +123,9 @@ export function turnMetrics<E>(adapter: UiRenderAdapter<E>, usage?: AgentTokenUs
     summary.push(el("span", {}, [icon("clock"), shortDuration(duration)]));
     panels.push(timePanel(adapter, timing, duration));
   }
-  if (usage) {
+  const completed = timing?.compactions?.completed;
+  if (usage || completed?.length) {
+    usage ??= {};
     const values: E[] = [];
     const total = turnTokenTotal(usage);
     const tokens = (label: string, value?: number, sub = false) => {
@@ -141,6 +148,13 @@ export function turnMetrics<E>(adapter: UiRenderAdapter<E>, usage?: AgentTokenUs
       values.push(row("Context used", number(usage.contextTokens) + window));
       const ring = el("i", { class: "metric-ring", "aria-hidden": "true", style: "--used:" + (percent || "0%") }, []);
       summary.push(el("span", {}, [ring, (percent || number(usage.contextTokens)) + " context"]));
+    }
+    if (completed?.length) {
+      values.push(row("Compactions", number(completed.length)));
+      completed.forEach((result, index) => {
+        const change = formatCompactionChange(result);
+        if (change) values.push(row(`#${index + 1}`, change, "metric-sub"));
+      });
     }
     if (values.length) panels.push(el("section", { class: "metric-panel" }, [
       el("h4", {}, ["Token usage", ...(timing?.model ? [el("span", {}, [timing.model])] : [])]), ...values

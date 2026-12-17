@@ -486,6 +486,8 @@ export interface TurnTiming {
   firstResponseMs?: number;
   finalAnswerMs?: number;
   startupMs?: number;
+  /** Measured attempts share agentMs. Completion-only events have no measured time. */
+  compactions?: { timed: number; ms: number; completed: AgentCompactionResult[] };
   agentCalls?: number;
   rounds?: number;
   local?: Partial<Record<LocalTurnPhase, number>>;

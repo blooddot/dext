@@ -25,6 +25,8 @@ export class TurnClock {
   private readonly completed = new Set<string>();
   private readonly waiting = new Map<string, TurnWaitReason>();
   private readonly messages = new Map<string, number>();
+  private readonly compacting = new Set<string>();
+  private readonly compactionResults = new Map<string, number>();
   private readonly calls = new Map<string, { phase: TurnPhase; agent: boolean }>();
   private phase: TurnPhase = "other";
   private last: number;
@@ -55,6 +57,7 @@ export class TurnClock {
       if (phase === "startup" || phase === "agent") {
         totals.agentMs += elapsed;
         if (phase === "startup") totals.startupMs = (totals.startupMs ?? 0) + elapsed;
+        else if (this.compacting.size) totals.compactions!.ms += elapsed;
       } else {
         totals.localMs += elapsed;
         totals.local ??= {};
@@ -96,6 +99,7 @@ export class TurnClock {
     }
     for (const id of this.waiting.keys()) if (id.startsWith(scope)) this.waiting.delete(id);
     for (const id of this.messages.keys()) if (id.startsWith(scope)) this.messages.delete(id);
+    for (const id of this.compacting) if (id.startsWith(scope)) this.compacting.delete(id);
   }
 
   enter(phase: TurnPhase): void {
@@ -116,6 +120,8 @@ export class TurnClock {
       this.completed.clear();
       this.waiting.clear();
       this.messages.clear();
+      this.compacting.clear();
+      this.compactionResults.clear();
     }
   }
 
@@ -163,7 +169,30 @@ export class TurnClock {
     this.tool(id, { phase: "tool", toolKind, title, done, text: "" });
   }
 
+  private compaction(id: string, event: AgentStreamEvent): void {
+    this.tick();
+    if (event.done) {
+      this.compacting.delete(id);
+      if (!event.compactionResult) return;
+    }
+    const stats = this.totals.compactions ??= { timed: 0, ms: 0, completed: [] };
+    const index = this.compactionResults.get(id);
+    if (event.compactionResult) {
+      // A late usage snapshot can enrich an already counted completion.
+      if (index === undefined) {
+        this.compactionResults.set(id, stats.completed.length);
+        stats.completed.push(event.compactionResult);
+      } else if (event.compactionResult.before !== undefined) {
+        stats.completed[index] = event.compactionResult;
+      }
+    } else if (index === undefined && !this.compacting.has(id)) {
+      this.compacting.add(id);
+      stats.timed++;
+    }
+  }
+
   observe(event: AgentStreamEvent): void {
+    if (event.phase === "compaction" && event.id) return this.compaction(event.id, event);
     if (event.phase === "input") {
       const form = event.uiInteraction;
       if (form) this.input("form:" + form.requestId, form.status === "waiting", "form");
