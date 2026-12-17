@@ -1008,14 +1008,14 @@ main {
   border-radius: 4px;
   /* Theme hover colors can be translucent. Composite the widget surface onto
      an opaque base so timestamps and counts never show through the buttons. */
-  background: linear-gradient(
+  background-color: var(--dext-row-action-background);
+  background-image: linear-gradient(
     var(--vscode-editorWidget-background, transparent),
     var(--vscode-editorWidget-background, transparent)
-  ), var(--dext-row-action-background);
+  );
   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
   opacity: 0;
   pointer-events: none;
-  transition: opacity 80ms ease-out;
 }
 
 .history-session > summary:hover .history-session-actions,

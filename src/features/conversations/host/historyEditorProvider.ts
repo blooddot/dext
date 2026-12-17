@@ -514,7 +514,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     // covering the prompt, which is the row label now.
     document.addEventListener('toggle', (event) => {
       const record = event.target instanceof HTMLDetailsElement && event.target.classList.contains('history-record') ? event.target : null;
-      const actions = record?.querySelector(':scope > summary > .history-turn-actions');
+      const actions = record?.querySelector(':scope > :is(summary, .history-record-body) > .history-turn-actions');
       const body = record?.querySelector(':scope > .history-record-body');
       const summary = record?.querySelector(':scope > summary');
       if (!actions || !body || !summary) return;

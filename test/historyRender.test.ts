@@ -281,7 +281,7 @@ describe("Dext history rendering", () => {
     const summary = html.slice(0, html.indexOf("</summary>"));
     const actions = [...summary.matchAll(/<button[^>]*data-history-command="([^"]+)"[^>]*>/g)];
     expect(actions.map((match) => match[1])).toEqual([
-      "dext.history.forkFromTurn", "dext.history.copyTurnInput", "dext.history.copyTurn", "dext.history.addTurnToDext", "dext.history.deleteTurn"
+      "dext.history.copyTurnInput", "dext.history.forkFromTurn", "dext.history.addTurnToDext", "dext.history.copyTurn", "dext.history.deleteTurn"
     ]);
     for (const [button] of actions) {
       expect(button).toContain('data-session-id="session-1"');
@@ -292,21 +292,21 @@ describe("Dext history rendering", () => {
     const spilled = renderHistoryRecord({ ...turn, spillPath: "/tmp/overflow.txt" }, "session-1");
     const spilledActions = [...spilled.slice(0, spilled.indexOf("</summary>")).matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1]);
     // Older turns still open their unindexed file from the turn toolbar.
-    expect(spilledActions.at(-1)).toBe("dext.history.openSpill");
-    // A turn that recorded its changed files puts the diff first; one that did
-    // not keeps exactly the actions above.
-    const changed = renderHistoryRecord({ ...turn, changedFiles: [] }, "session-1");
-    const changedActions = [...changed.slice(0, changed.indexOf("</summary>")).matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1]);
-    expect(changedActions[0]).toBe("dext.history.openTurnDiff");
-    expect(changedActions.slice(1)).toEqual(actions.map((match) => match[1]));
+    expect(spilledActions).toEqual(["dext.history.openSpill", ...actions.map((match) => match[1])]);
     const sessionHtml = renderHistorySession({ id: "session-1", createdAt: 2, updatedAt: 2, turns: [turn] });
     const sessionSummary = sessionHtml.slice(0, sessionHtml.indexOf("</summary>"));
     // Both copy-as-Markdown actions share one glyph.
     expect(sessionSummary).toMatch(/data-history-command="dext.history.copyConversation"[^>]*><i class="codicon codicon-markdown"/);
     expect([...sessionSummary.matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1])).toEqual([
       "dext.history.continueConversation", "dext.history.renameConversation", "dext.history.forkConversation",
-      "dext.history.copyConversation", "dext.history.addConversationToDext", "dext.history.addFavorite", "dext.history.archiveConversation", "dext.history.deleteConversation"
+      "dext.history.addConversationToDext", "dext.history.copyConversation", "dext.history.addFavorite", "dext.history.archiveConversation", "dext.history.deleteConversation"
     ]);
+  });
+
+  it.each([{ changedFiles: [] }, { changedFiles: ["src/a.ts"] }])("keeps Diff off the turn toolbar for $changedFiles", ({ changedFiles }) => {
+    const turn = { id: "turn", createdAt: 1, input: "Ask", output: "Done", process: [], changedFiles };
+    const html = renderHistoryRecord(turn, "session");
+    expect(html.slice(0, html.indexOf("</summary>"))).not.toContain("dext.history.openTurnDiff");
   });
 
   it("renders a file link and a dedicated Diff button for each changed file", () => {

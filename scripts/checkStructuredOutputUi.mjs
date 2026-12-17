@@ -10,7 +10,7 @@ import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 const historyBundle = await build({ entryPoints: ['src/features/conversations/presentation/historyRender.ts'], bundle: true, write: false, platform: 'node', format: 'cjs' });
 const historyModule = { exports: {} };
 new Function('require', 'module', 'exports', historyBundle.outputFiles[0].text)(createRequire(import.meta.url), historyModule, historyModule.exports);
-const { renderHistoryRecord } = historyModule.exports;
+const { renderHistoryRecord, renderHistorySession } = historyModule.exports;
 // The shared Mermaid bundle is a separate Webview entry; loading it here is what a
 // real page does when the first diagram appears.
 const mermaidBundle = await build({ entryPoints: ['src/webview/mermaid.ts'], bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', minify: true, logLevel: 'silent' });
@@ -539,6 +539,31 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const historyScript = historyProvider.slice(historyScriptStart, historyProvider.indexOf('</script>', historyScriptStart));
   await evaluate(`document.body.innerHTML='<section class="history-view"><div class="history-content" id="history-fixture"></div></section>';`);
   await evaluate(`(()=>{${historyScript}})()`);
+  const session = renderHistorySession({ id: 's1', createdAt: 1, updatedAt: 2, turns: [record] });
+  await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(session)}`);
+  const sessionRow = '.history-session > summary';
+  const turnRow = '.history-record > summary';
+  for (const [row, actions] of [[sessionRow, '.history-session-actions'], [turnRow, '.history-turn-actions']]) {
+    const point = await evaluate(`{
+      const rect=document.querySelector('${row}').getBoundingClientRect();
+      ({x:rect.left+8, y:rect.top+rect.height/2})
+    }`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    assert.deepEqual(await evaluate(`{
+      const style=getComputedStyle(document.querySelector('${row} > ${actions}'));
+      [style.opacity,style.transitionDuration,style.backgroundColor.startsWith('rgb(')]
+    }`), ['1','0s',true], 'Opaque History actions on first hover');
+    await click(row + ' > .disclosure-chevron');
+  }
+  assert.equal(await evaluate(`!!document.querySelector('.history-record-body > .history-turn-actions')`), true);
+  await click(turnRow + ' > .disclosure-chevron');
+  assert.equal(await evaluate(`!!document.querySelector('${turnRow} > .history-turn-actions')`), true);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await evaluate(`document.querySelector('${turnRow}').focus()`);
+  await key('Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.dataset.historyCommand`), 'dext.history.copyTurnInput');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.history-turn-actions')).opacity`), '1');
+  console.log('PASS History toolbars on hover, keyboard focus and turn expansion and collapse');
   for (const saved of [{ ...record, timing: finalTiming }, record, { ...record, output: raw }]) {
     const html = renderHistoryRecord(JSON.parse(JSON.stringify(saved)));
     await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(html)};

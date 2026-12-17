@@ -80,16 +80,14 @@ function historyActionButton(icon: string, command: string, label: string, sessi
   return `<button class="history-session-action icon-button compact" type="button" data-history-command="${escapeHtml(command)}" data-session-id="${escapeHtml(sessionId)}"${target} title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><i class="codicon codicon-${icon}"></i></button>`;
 }
 
-function historyTurnActions(sessionId: string, turnId: string, spill: boolean, files: boolean): string {
+function historyTurnActions(sessionId: string, turnId: string, spill: boolean): string {
   return `<span class="history-turn-actions">${[
-    ...(files ? [historyActionButton("diff", "dext.history.openTurnDiff", "Open changed files", sessionId, turnId)] : []),
-    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label, sessionId, turnId),
+    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text", sessionId, turnId)] : []),
     historyActionButton(TURN_COPY_INPUT_ACTION.icon, "dext.history.copyTurnInput", TURN_COPY_INPUT_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label, sessionId, turnId),
+    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addTurnToDext", TURN_ADD_TO_INPUT_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label, sessionId, turnId),
-    // Last, like the live turn toolbar, so the common actions keep their positions.
-    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text", sessionId, turnId)] : [])
+    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label, sessionId, turnId),
+    historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label, sessionId, turnId)
   ].join("")}</span>`;
 }
 
@@ -133,7 +131,8 @@ function linkChangedPaths(html: string, changes: readonly TurnChange[]): string 
   });
 }
 
-function historySessionActions(session: { id: string; archivedAt?: number }, favorite: boolean): string {  const favoriteCommand = favorite ? "dext.history.removeFavorite" : "dext.history.addFavorite";
+function historySessionActions(session: { id: string; archivedAt?: number }, favorite: boolean): string {
+  const favoriteCommand = favorite ? "dext.history.removeFavorite" : "dext.history.addFavorite";
   const favoriteLabel = favorite ? "Remove from favorites" : "Add to favorites";
   const favoriteIcon = favorite ? "star-full" : "star-empty";
   const archiveCommand = session.archivedAt ? "dext.history.unarchiveConversation" : "dext.history.archiveConversation";
@@ -143,8 +142,8 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
     historyActionButton("debug-continue", "dext.history.continueConversation", "Continue in Dext", session.id),
     historyActionButton("edit", "dext.history.renameConversation", "Rename conversation", session.id),
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation", session.id),
+    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", "Add this conversation to Input as an @ reference", session.id),
     historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyConversation", "Copy conversation as Markdown", session.id),
-    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", TURN_ADD_TO_INPUT_ACTION.label, session.id),
     historyActionButton(favoriteIcon, favoriteCommand, favoriteLabel, session.id),
     historyActionButton(archiveIcon, archiveCommand, archiveLabel, session.id),
     historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation", session.id)
@@ -429,7 +428,7 @@ export function renderHistoryRecord(
   const startedAt = record.timing?.startedAt;
   const timestamp = dateLabel(startedAt ?? record.createdAt);
   const timeTitle = (startedAt === undefined ? "Recorded " : "Started ") + timestamp;
-  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
+  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines)) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line
