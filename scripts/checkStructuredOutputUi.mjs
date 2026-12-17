@@ -27,6 +27,8 @@ const usageEvents = [{ phase: 'status', text: '', usage: { totalTokens: 900 } },
   { phase: 'status', text: '', usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 234 } }];
 const commandEvent = { phase: 'tool', id: 'three', solo: true, text: command };
 const timing = { agentMs: 18300, toolMs: 0, waitingMs: 0, localMs: 0 };
+const compactedTiming = { ...timing, startupMs: 1000, compactions: { timed: 1, ms: 2300,
+  completed: [{ before: 947, after: 112, window: 1000 }] } };
 const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code', process: [
   ...usageEvents, { phase: 'message', text: 'Historical trace' }, commandEvent
 ], output: JSON.stringify(response) };
@@ -198,6 +200,22 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   })()`);
   assert.deepEqual(commandState, { title: 'Tools', grouped: 2, standalone: 1 });
   assert.equal(await checkUsage('live commands'), 'Thinking · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'compaction',id:'one',text:'Compacting context…',replace:true,done:false}})`);
+  assert.equal(await evaluate(`document.querySelector('${processSummary}').textContent`), 'Compacting context… · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'compaction',id:'one',text:'Context compacted · 94.7% → 11.2%',replace:true,done:true}})`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.agent-trace-compaction')].map(row=>row.textContent)`), ['Context compacted · 94.7% → 11.2%']);
+  const checkCompactions = async label => {
+    const metrics = await evaluate(`Object.fromEntries([...document.querySelectorAll('.metric-panel .metric-row')]
+      .map(row=>[row.querySelector('span').textContent,row.querySelector('strong').textContent]))`);
+    assert.equal(metrics['Agent execution'], '15s', label);
+    assert.equal(metrics['Context compaction (1)'], '2.3s', label);
+    assert.equal(metrics.Compactions, '1', label);
+    assert.equal(metrics['#1'], '94.7% → 11.2%', label);
+  };
+  await evaluate(`host({type:'turnTiming',sessionId:'active',turnId:'t1',timing:${JSON.stringify(compactedTiming)}})`);
+  await checkCompactions('live');
+  assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /1\.2k tokens/);
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'status',text:'Thinking'}})`);
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[{phase:'tool',id:'one',groupId:'tools',text:' + more'}]});`);
   await settle();
   assert.deepEqual(await evaluate(`({
@@ -235,6 +253,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     host({type:'executing',value:false,sessionId:'active',turnId:'t1'});`);
   await settle();
   assert.equal(await checkUsage('completed usage'), 'Worked · Edited 2 files · Ran 3 commands');
+  await checkCompactions('completed');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section="input"]')`), null, 'no Input section');
   const checkTurnActions = async () => {
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-section > summary button')].map(b=>b.title)`),
@@ -308,6 +327,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`document.querySelector('${footerSummary} .codicon-chevron-down')`), null);
   await click(footerSummary);
   await checkPanels(true, true);
+  await evaluate(`document.querySelector('.metric-category.agent').open=true`);
+  await checkWidths('.metric-panel,.metric-details,.metric-row');
   await key('Enter', 13);
   await checkPanels(true, false);
   for (const width of [760, 320]) {
@@ -321,9 +342,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   console.log('PASS live JSON folding, literal strings, exact copy, full command and 760/480/320px layout');
 
   // Re-open the persisted workflow through Conversation's actual hydration path.
-  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing, spillPath: "overflow.txt", spillLines: { 3: 17 } })}]}});`);
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing: compactedTiming, spillPath: "overflow.txt", spillLines: { 3: 17 } })}]}});`);
   await settle();
   assert.equal(await checkUsage('reopened usage'), 'Worked');
+  await checkCompactions('reopened');
   assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /18\.3s/);
   await checkTurnActions();
   assert.equal(await evaluate(`document.querySelector('.turn-output .turn-spill')`), null);
@@ -508,12 +530,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const historyScript = historyProvider.slice(historyScriptStart, historyProvider.indexOf('</script>', historyScriptStart));
   await evaluate(`document.body.innerHTML='<section class="history-view"><div class="history-content" id="history-fixture"></div></section>';`);
   await evaluate(`(()=>{${historyScript}})()`);
-  for (const saved of [{ ...record, timing }, record, { ...record, output: raw }]) {
+  for (const saved of [{ ...record, timing: compactedTiming }, record, { ...record, output: raw }]) {
     const html = renderHistoryRecord(JSON.parse(JSON.stringify(saved)));
     await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(html)};
       document.querySelectorAll('details').forEach(el=>el.open=true);`);
     const header = await checkUsage('History usage including records without duration');
-    if (saved.timing) assert.equal(header, 'Worked');
+    if (saved.timing) {
+      assert.equal(header, 'Worked');
+      await checkCompactions('History');
+    }
     else if (saved === record) assert.equal(header, 'Worked 4ms');
     assert.ok(await evaluate(`document.querySelector('[data-turn-section="process"] > summary [data-copy]') !== null`), 'history process copy');
     assert.ok(await evaluate(`document.querySelector('[data-turn-section="output"] > [data-copy]') !== null`), 'history answer copy');
