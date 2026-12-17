@@ -358,14 +358,19 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await settle();
   assert.deepEqual(await visibleActions(), [3, 0], 'Only the hovered message shows Steer, Edit and Withdraw');
   assert.deepEqual(await firstLabel(), labelBeforeHover, 'Revealing actions keeps the message in place');
-  const trash = await evaluate(`{
-    document.documentElement.style.setProperty('--vscode-errorForeground','#ff4444');
-    const box = document.querySelector('.queued-tools .codicon-trash').getBoundingClientRect();
-    ({x:box.x+box.width/2,y:box.y+box.height/2});
-  }`);
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...trash });
-  await settle();
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.queued-tools .codicon-trash')).color`), 'rgb(255, 68, 68)');
+  await evaluate(`document.documentElement.style.setProperty('--vscode-errorForeground','#ff4444')`);
+  for (const label of ['Withdraw queued message', 'Clear queue']) {
+    const selector = `#queued-turn [title="${label}"]`;
+    const color = () => evaluate(`getComputedStyle(document.querySelector('${selector}')).color`);
+    assert.notEqual(await color(), 'rgb(255, 68, 68)', label + ' at rest');
+    const point = await evaluate(`{
+      const box = document.querySelector('${selector}').getBoundingClientRect();
+      ({x:box.x+box.width/2,y:box.y+box.height/2});
+    }`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await settle();
+    assert.equal(await color(), 'rgb(255, 68, 68)', label + ' on hover');
+  }
   await evaluate(`document.documentElement.style.removeProperty('--vscode-errorForeground')`);
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
   await settle();

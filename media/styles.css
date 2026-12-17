@@ -1831,7 +1831,7 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
 }
 .queued-row .icon-button { width: 22px; height: 22px; color: var(--vscode-descriptionForeground); }
 .queued-row .icon-button:hover { color: var(--vscode-foreground); }
-.queued-tools .icon-button.codicon-trash:hover:not(:disabled) { color: var(--vscode-errorForeground); }
+.queued-row .icon-button:is(.codicon-trash, .codicon-clear-all):hover:not(:disabled) { color: var(--vscode-errorForeground); }
 .queued-steer .codicon-reply { transform: scaleX(-1); }
 .queued-tools { display: inline-flex; opacity: 0; }
 .queued-message:hover .queued-tools,
