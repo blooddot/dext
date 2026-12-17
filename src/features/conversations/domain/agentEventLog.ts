@@ -3,7 +3,7 @@ import { truncateMiddle } from "./truncation.js";
 
 export function agentEventKey(event: AgentStreamEvent): string | undefined {
   if (event.phase === "status" || event.phase === "todo") return event.phase;
-  return event.id && (event.phase === "tool" || event.phase === "message" || event.phase === "reasoning")
+  return event.id && (event.phase === "tool" || event.phase === "message" || event.phase === "reasoning" || event.phase === "compaction")
     ? `${event.phase}:${event.id}` : undefined;
 }
 

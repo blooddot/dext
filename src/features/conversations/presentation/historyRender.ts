@@ -2,7 +2,7 @@ import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerCh
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
-import { renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
+import { renderCompaction, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
@@ -292,6 +292,10 @@ function process(record: DextHistoryRecord, spillButton: (label: string, line?: 
       continue;
     }
     flushTools();
+    if (event.phase === "compaction") {
+      rows.push(renderCompaction(htmlUiAdapter, event.text));
+      continue;
+    }
     const content = htmlUiAdapter.markup("div", { class: "agent-stream-text" }, processMessage(event.text), []);
     rows.push(TraceLine(htmlUiAdapter, [content, ...actions(event)], { class: "process-message agent-stream-item agent-trace-message", role: false }, "section"));
   }

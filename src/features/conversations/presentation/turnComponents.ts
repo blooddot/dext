@@ -9,8 +9,13 @@ import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/di
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceDescription, TraceLine, TraceTitle
+  TraceDescription, TraceIcon, TraceLine, TraceTitle
 } from "../../../shared/lib/ui/content/traceComponents.js";
+
+export function renderCompaction<E>(adapter: UiRenderAdapter<E>, text: string): E {
+  return TraceLine(adapter, [TraceIcon(adapter, "fold"), TraceDescription(adapter, [text])],
+    { class: "agent-stream-item agent-trace-compaction", role: false }, "div");
+}
 
 /** The process line: one light `Worked …` row that unfolds into the timeline.
  * It never renders a section label of its own. */

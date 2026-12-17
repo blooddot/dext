@@ -17,6 +17,20 @@ function stream(activeSessionId = "session") {
 }
 
 describe("AgentEventStream", () => {
+  it("keeps one timeline row per compaction across status frames and closes interrupted rows", () => {
+    const { events, posted } = stream();
+    const log: AgentStreamEvent[] = [];
+    const start = { phase: "compaction", id: "a", text: "Compacting context…", replace: true, done: false } as const;
+    events.append("session", log, start);
+    events.append("session", log, { phase: "status", text: "", usage: { contextTokens: 40 } });
+    events.append("session", log, { ...start, text: "Context compacted", done: true });
+    events.append("session", log, { ...start, id: "b" });
+    events.finishCompactions("session", log);
+    events.flush();
+    expect(log.map(event => event.text)).toEqual(["Context compacted", "", "Context compaction interrupted"]);
+    expect(posted.flatMap(message => message.type === "agentEvent" ? [message.event] : [])).toEqual(log);
+  });
+
   it("merges streamed tool chunks into one logical event", () => {
     const { events } = stream();
     const log: AgentStreamEvent[] = [];

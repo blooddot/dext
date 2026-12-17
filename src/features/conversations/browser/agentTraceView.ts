@@ -1,6 +1,6 @@
 import type { AgentStreamEvent, AgentToolKind, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
-import { renderTurnMessage } from "../presentation/turnComponents.js";
+import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
   Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
@@ -157,10 +157,25 @@ export class AgentTraceView {
     this.copySequence = 0;
   }
 
-  /** Renders a reasoning, message or tool event into the current panel. */
+  /** Renders a process event into the current panel. */
   renderEvent(event: AgentStreamEvent, spillButton?: HTMLElement): void {
     if (event.phase === "reasoning" || event.phase === "message") this.host.updateProgress("Thinking");
     const panel = this.host.panel();
+    if (event.phase === "compaction") {
+      const key = event.id ? `compaction:${event.id}` : `event:${this.copySequence++}`;
+      const existing = this.eventItems.get(key);
+      const row = renderCompaction(domUiAdapter(this.host.document), event.text);
+      if (existing) existing.replaceWith(row);
+      else {
+        this.group = undefined;
+        panel.append(row);
+      }
+      this.eventItems.set(key, row);
+      this.copyEvents.set(key, event);
+      this.host.updateProgress(event.text);
+      this.host.revealResult();
+      return;
+    }
     // An adjacency group may only keep collecting while it is the newest entry,
     // otherwise a later command would be back-dated into an earlier point.
     const trailingGroup = (group: AgentToolGroup | undefined): AgentToolGroup | undefined =>
@@ -196,16 +211,16 @@ export class AgentTraceView {
       this.host.revealResult();
       return;
     }
-    let item = event.id ? this.eventItems.get(event.id) : undefined;
+    const copyKey = event.id ? `prose:${event.id}` : `event:${this.copySequence++}`;
+    let item = event.id ? this.eventItems.get(copyKey) : undefined;
     if (!item) {
       // Only a newly appended message breaks the run of commands; replacing the text
       // of an earlier message leaves the trailing group open for more commands.
       this.group = undefined;
       item = this.createEventItem(event);
-      if (event.id) this.eventItems.set(event.id, item);
+      if (event.id) this.eventItems.set(copyKey, item);
       panel.append(item);
     }
-    const copyKey = event.id ? `prose:${event.id}` : `event:${this.copySequence++}`;
     if (spillButton) item.append(spillButton);
     const body = item.querySelector<HTMLElement>(".agent-stream-text");
     if (body) {

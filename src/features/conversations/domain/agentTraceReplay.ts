@@ -26,7 +26,8 @@ export function prepareHistoryTrace(events: readonly AgentStreamEvent[], spillLi
   const rows: HistoryTraceEvent[] = [];
   const positions = new Map<string, number>();
   for (const event of visibleTrace(events, spillLines)) {
-    const stream = event.phase === "tool" ? "tool" : event.phase === "message" || event.phase === "reasoning" ? "prose" : undefined;
+    const stream = event.phase === "tool" || event.phase === "compaction" ? event.phase
+      : event.phase === "message" || event.phase === "reasoning" ? "prose" : undefined;
     const key = stream && event.id ? `${stream}:${event.id}` : undefined;
     const position = key === undefined ? undefined : positions.get(key);
     if (position === undefined) {

@@ -150,7 +150,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       timeout.toolFinished(`approval:${key}`);
     }
   };
-  const tokens = new CodexTurnUsage();
+  const tokens = new CodexTurnUsage(request.onEvent);
   const message = ({ id, method, params }: CodexRpcMessage): void => {
     if (finished) {
       // A frame that would have been recorded had the turn still been running.

@@ -4400,6 +4400,17 @@ pre {
   color: var(--vscode-descriptionForeground);
 }
 
+.agent-stream-item.agent-trace-compaction {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .agent-stream-item.agent-stream-message {
   color: var(--vscode-foreground);
 }

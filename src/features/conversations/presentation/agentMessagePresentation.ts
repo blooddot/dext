@@ -195,7 +195,8 @@ export function presentAgentMessage(raw: string): AgentMessagePresentation {
 export function processCopyText(events: Iterable<AgentStreamEvent>): string {
   const rows: string[] = [];
   for (const { phase, title, text } of events) {
-    if (phase === "tool") {
+    if (phase === "compaction") rows.push(text);
+    else if (phase === "tool") {
       const showTitle = title && text.split(/\r?\n/, 1)[0] !== title;
       rows.push(showTitle ? [title, text].filter(Boolean).join("\n") : text);
     } else if (phase === "message" || phase === "reasoning") {

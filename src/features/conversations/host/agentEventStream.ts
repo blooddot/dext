@@ -43,6 +43,15 @@ export class AgentEventStream {
 
   constructor(private readonly options: AgentEventStreamOptions) {}
 
+  /** A cancelled or disconnected CLI may never send its terminal event. */
+  finishCompactions(sessionId: string, events: AgentStreamEvent[]): void {
+    for (const event of events) {
+      if (event.phase === "compaction" && event.id && !event.done) {
+        this.append(sessionId, events, { ...event, text: "Context compaction interrupted", done: true, replace: true });
+      }
+    }
+  }
+
   /** Merges a chunk into the turn's logical event log and publishes it. */
   append(sessionId: string, events: AgentStreamEvent[], event: AgentStreamEvent): AgentStreamEvent {
     let positions = this.logPositions.get(events);

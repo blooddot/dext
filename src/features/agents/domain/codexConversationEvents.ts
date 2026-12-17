@@ -1,4 +1,5 @@
 import type { AgentInputQuestion, AgentStreamEvent, AgentTokenUsage } from "../../../shared/contracts/types.js";
+import { CompactionUsage } from "./contextCompaction.js";
 
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -29,7 +30,10 @@ function count(value: unknown): number | undefined {
 /** Codex reports the last model call and a thread-wide cumulative total.
  * Anchor the latter at the first call of this turn to avoid double counting. */
 export class CodexTurnUsage {
+  readonly compaction = new CompactionUsage();
   private readonly baseline = new Map<string, number>();
+  constructor(private readonly onCompaction?: (event: AgentStreamEvent) => void) {}
+
   snapshot(raw: unknown): AgentTokenUsage {
     const report = object(raw), last = object(report.last), total = object(report.total);
     const usage: AgentTokenUsage = {};
@@ -45,6 +49,8 @@ export class CodexTurnUsage {
     if (window && count(last.totalTokens) !== undefined) {
       usage.contextTokens = count(last.totalTokens)!;
       usage.contextWindowTokens = window;
+      const update = this.compaction.observe(usage);
+      if (update) this.onCompaction?.(update);
     }
     return usage;
   }
@@ -69,6 +75,9 @@ export function codexConversationEvent(method: string, params: Record<string, un
   if (method !== "item/started" && method !== "item/completed") return undefined;
   const item = object(params.item);
   const common = { id: text(item.id), replace: true, done: method === "item/completed", eventType: method };
+  if (item.type === "contextCompaction" && common.id) {
+    return common.done ? tokens.compaction.finish(common.id) : tokens.compaction.start(common.id);
+  }
   if (item.type === "agentMessage") {
     if (item.delivery === "async" && codexInputQuestions(item.questions, true).length) return undefined;
     return { ...common, phase: "message", text: text(item.text), ...(item.phase === "final_answer" ? { finalAnswer: true } : {}) };

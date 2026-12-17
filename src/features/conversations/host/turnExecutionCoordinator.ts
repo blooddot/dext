@@ -216,6 +216,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       const session = this.options.sessions.session(sessionId);
       if (!session || (!error && !text.trim())) return;
       wake.clock.agent(false);
+      this.options.events.finishCompactions(sessionId, wake.events);
       wake.clock.enter("changes");
       const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events));
       const turnContext: TurnRecordContext = {
@@ -540,6 +541,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         } finally {
           clock.agent(false);
           acceptingEvents = false;
+          this.options.events.finishCompactions(sessionId, events);
           if (running.steer) {
             delete running.steer;
             this.options.notifier.steering?.(sessionId, turnId, false);

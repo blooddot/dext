@@ -20,6 +20,18 @@ function processBody(html: string): string {
 }
 
 describe("Dext history rendering", () => {
+  it("renders one compaction row in timeline order without replacing a same-id message", () => {
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Ask", output: "Done", process: [
+      { phase: "compaction", id: "a", text: "Compacting context…", done: false },
+      { phase: "message", id: "a", text: "Next message" },
+      { phase: "compaction", id: "a", text: "Context compacted · 90.0% → 8.0%", replace: true, done: true }
+    ] });
+    const body = processBody(html);
+    expect(body.match(/agent-trace-compaction/g)).toHaveLength(1);
+    expect(body).not.toContain("Compacting context…");
+    expect(body).toContain("Context compacted · 90.0% → 8.0%");
+    expect(body.indexOf("Context compacted")).toBeLessThan(body.indexOf("Next message"));
+  });
   it("keeps the local date and 24-hour time for sessions and turns in History and Markdown", () => {
     const start = new Date(2026, 11, 16, 21, 18, 25);
     const next = new Date(2026, 11, 17, 0, 5, 3);

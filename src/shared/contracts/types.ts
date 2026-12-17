@@ -423,7 +423,7 @@ export interface AgentInputState extends AgentInputRequest {
   answers?: AgentInputAnswers;
 }
 
-export type AgentStreamPhase = "status" | "reasoning" | "message" | "tool" | "todo" | "input";
+export type AgentStreamPhase = "status" | "reasoning" | "message" | "tool" | "todo" | "input" | "compaction";
 
 export interface AgentTodoItem {
   id: string;
@@ -466,6 +466,14 @@ export interface AgentTokenUsage {
 export type LocalTurnPhase = "initialization" | "script" | "context" | "skills" | "attachments" | "result" | "changes" | "other";
 export type TurnPhase = LocalTurnPhase | "startup" | "agent";
 export type TurnWaitReason = "input" | "approval" | "retry" | "form";
+
+/** A confirmed compaction. Some providers report completion without measurements. */
+export interface AgentCompactionResult {
+  before?: number;
+  after?: number;
+  window?: number;
+  estimated?: boolean;
+}
 
 /** Only the four top-level buckets add up to elapsed time. Tool subtotals
  * count simultaneous calls individually and exclude blocking waits. */
@@ -513,6 +521,7 @@ export interface AgentStreamEvent {
   /** Set only when the provider identifies the final answer. */
   finalAnswer?: boolean;
   eventType?: string;
+  compactionResult?: AgentCompactionResult;
   usage?: AgentTokenUsage;
   /** Complete provider-reported snapshot; an empty list clears the panel. */
   todos?: AgentTodoItem[];
