@@ -203,6 +203,16 @@ describe("Harness runner", { timeout: 15000 }, () => {
     await runner().runConversation({ ...request("edit"), onEvent: (event) => events.push(event) });
     expect(events.filter((event) => event.phase === "tool").flatMap((event) => event.files ?? [])).toEqual(["/w/src/a.ts"]);
   });
+  it("handles ACP compaction notifications without exposing summary chunks", async () => {
+    const events: AgentStreamEvent[] = [];
+    await runner().runConversation({ ...request("compact"), onEvent: event => events.push(event) });
+    const rows = events.filter(event => event.phase === "compaction");
+    expect(rows.filter(event => !event.done)).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ done: false, text: "Compacting context…" });
+    expect(rows.at(-2)).toMatchObject({ id: rows[0]?.id, done: true, text: "Context compacted · 91.0% → 13.0%" });
+    expect(rows.at(-1)?.text).toBe("Context compaction failed");
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
   it("reports Harness context occupancy without presenting it as billed usage", async () => {
     const events: AgentStreamEvent[] = [];
     await runner().runConversation({ ...request("usage"), onEvent: (event) => events.push(event) });

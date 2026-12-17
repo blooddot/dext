@@ -159,7 +159,7 @@ export class DeepSeekHarnessTransport {
 
   async initialize(): Promise<void> {
     this.capabilities = await this.wait(this.connection.initialize({ protocolVersion: PROTOCOL_VERSION, clientInfo: { name: packageName, version: packageVersion },
-      clientCapabilities: { ...(this.client.createElicitation ? { elicitation: { form: {} } } : {}) } }));
+      clientCapabilities: { session: { compaction: {} }, ...(this.client.createElicitation ? { elicitation: { form: {} } } : {}) } }));
     if (this.capabilities.protocolVersion !== PROTOCOL_VERSION || !this.capabilities.agentCapabilities?.sessionCapabilities?.resume) {
       throw new Error("This Harness version lacks the required ACP session capabilities (close, list, resume). Update DeepSeek Harness.");
     }

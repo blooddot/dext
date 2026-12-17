@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createHarnessPolicy, decodeHarnessSession, encodeHarnessSession, harnessBinding, readHarnessLaunchSettings, type HarnessLaunchSettings } from "./deepseekHarnessPolicy.js";
 import { DeepSeekHarnessTransport } from "./deepseekHarnessTransport.js";
 import { agentTodoEvent, normalizeAgentTodos } from "../domain/agentTodoTracking.js";
+import { CompactionUsage } from "../domain/contextCompaction.js";
 import { elicitationQuestions, elicitationResponse, harnessInputQuestions, harnessQuestionAnswer, type HarnessQuestionOutcome, type HarnessQuestionRequest } from "../domain/harnessQuestions.js";
 import { harnessAcpAdapter, harnessInstallation, harnessNativePersona, harnessPresetLayer, harnessPresetPatch } from "./harnessPresets.js";
 import { harnessResultEnvelope } from "../domain/harnessPresetDefault.js";
@@ -46,7 +47,7 @@ interface Session {
   skills: NativeSkills; skillKey: string;
   policy: Awaited<ReturnType<typeof createHarnessPolicy>>;
   options: SessionConfigOption[]; defaults: Map<string, string>;
-  request?: Request | undefined; messages: Map<string, string>; tools: Map<string, ToolCallUpdate>; fresh: boolean;
+  request?: (Request & { compaction: CompactionUsage }) | undefined; messages: Map<string, string>; tools: Map<string, ToolCallUpdate>; fresh: boolean;
   /** The contract-validated value the model submitted through Dext's result
    * tool this turn, as JSON. Preferred over the final message when present. */
   submitted?: string | undefined;
@@ -230,16 +231,28 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       request.onEvent?.({ id: `${session.id}:${tool.toolCallId}`, phase: "tool", group: "work-log", title: tool.title ?? "Tool", text: details || tool.title || "Tool", replace: true,
         done: tool.status === "completed" || tool.status === "failed", ...(files.length ? { files } : {}),
         toolKind: tool.kind === "execute" ? "command" : tool.kind === "edit" || tool.kind === "read" ? "file" : "step" });
+    } else if (update.sessionUpdate === "compaction_update" || update.sessionUpdate === "compaction_summary_chunk") {
+      const id = `${session.id}:${update.compactionId}`;
+      const status = update.sessionUpdate === "compaction_summary_chunk" ? "in_progress" : update.status;
+      if (status === "in_progress") {
+        const start = request.compaction.start(id);
+        if (start) request.onEvent?.(start);
+      } else if (status === "completed" || status === "cancelled" || status === "failed") {
+        request.onEvent?.(request.compaction.finish(id, status));
+      }
     } else if (update.sessionUpdate === "usage_update") {
       // ACP's `usage_update` is context occupancy, not a per-turn charge: Dext
       // shows it as `used/window context` and never as billed token usage.
       const used = Math.round(update.used);
       const size = Math.round(update.size);
       if (Number.isFinite(used) && used >= 0) {
-        request.onEvent?.({ phase: "status", text: "", usage: {
+        const usage = {
           contextTokens: used,
           ...(Number.isFinite(size) && size > 0 ? { contextWindowTokens: size } : {})
-        } });
+        };
+        request.onEvent?.({ phase: "status", text: "", usage });
+        const compaction = request.compaction.observe(usage);
+        if (compaction) request.onEvent?.(compaction);
       }
     }
   }
@@ -455,7 +468,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
     const cancel = (): void => controller.abort(new ExecutionCancelledError());
     request.signal?.addEventListener("abort", cancel, { once: true });
     const timeout = agentTimeout(controller, this.timeoutMs, this.idleTimeoutMs);
-    const active = { ...request, signal: controller.signal };
+    const active = { ...request, signal: controller.signal, compaction: new CompactionUsage() };
     let session: Session | undefined;
     let prompting = false;
     let offeredResultTool = false;

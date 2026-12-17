@@ -62,12 +62,12 @@ describe("Harness ACP transport", { timeout: 15000 }, () => {
   });
   it("advertises elicitation only when Dext can render the card", async () => {
     const plain = connection(); await plain.initialize();
-    expect(advertised(plain).clientCapabilities).toEqual({});
+    expect(advertised(plain).clientCapabilities).toEqual({ session: { compaction: {} } });
     const capable = new DeepSeekHarnessTransport(process.execPath, [fixture], process.cwd(), {
       ...client, createElicitation: async () => ({ action: "decline" as const })
     });
     connections.push(capable); await capable.initialize();
-    expect(advertised(capable).clientCapabilities).toEqual({ elicitation: { form: {} } });
+    expect(advertised(capable).clientCapabilities).toEqual({ session: { compaction: {} }, elicitation: { form: {} } });
   });
   it("routes ACP elicitation and the private bridge to Dext's client surface", async () => {
     const elicitations: { mode: string; message: string }[] = [];
