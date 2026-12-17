@@ -12,6 +12,7 @@ import type { AgentMcpServer, AgentPermission, AgentProfile, AgentSkill } from "
 import type { AxMethodContract } from "../domain/axAdapter.js";
 import type { AgentStreamEvent, AgentStreamPhase, AgentTokenUsage, AgentInputAnswers, AgentInputQuestion, ExecutionMetadata, RegisteredCallable, ResolvedInvocation } from "../../../shared/contracts/types.js";
 import { ClaudeTodoTracker, isClaudeTodoTool } from "../domain/agentTodoTracking.js";
+import { compactionEvent } from "../domain/contextCompaction.js";
 import { planTodoReports } from "../../conversations/domain/planTodoProgress.js";
 import { elicitationFormQuestions, elicitationFormResponse } from "../domain/elicitationForm.js";
 import { uiCallForm } from "../../../shared/contracts/uiForm.js";
@@ -437,6 +438,10 @@ export function parseCodexStreamLine(
     : undefined;
   const eventItemId = typeof event.item_id === "string" ? event.item_id : undefined;
   const itemType = typeof item?.type === "string" ? item.type : undefined;
+  if (itemType === "context_compaction" && typeof item?.id === "string" && item.id &&
+    (eventType === "item.started" || eventType === "item.completed")) {
+    return compactionEvent(item.id, eventType === "item.started" ? "in_progress" : "completed");
+  }
   // Codex echoes the request as a `user_message` item in its JSONL stream.
   // That payload can contain the entire Plan prompt and current document; it
   // is input, rather than agent progress, so never surface it in Process. A
@@ -604,11 +609,40 @@ export function parseClaudeStreamLine(line: string, messageIds?: Map<string, str
   return undefined;
 }
 
+export class ClaudeStreamState {
+  readonly todos = new ClaudeTodoTracker();
+  readonly messageIds = new Map<string, string>();
+  compactionId: string | undefined;
+  stoppedCompactionId: string | undefined;
+}
+
 /** A Claude message can carry a task call alongside ordinary tool or text
  * blocks. Emit both the snapshot and the remaining process content. */
-export function parseClaudeStreamEvents(line: string, todos: ClaudeTodoTracker, messageIds?: Map<string, string>): AgentStreamEvent[] {
+export function parseClaudeStreamEvents(line: string, state: ClaudeStreamState): AgentStreamEvent[] {
   const event = record(extractJson(line));
   if (!event) return [];
+  const { todos, messageIds } = state;
+  if (event.type === "system" && !event.parent_tool_use_id) {
+    if (event.subtype === "status" && event.status === "compacting") {
+      state.stoppedCompactionId = undefined;
+      state.compactionId ??= randomUUID();
+      return [compactionEvent(state.compactionId, "in_progress")];
+    }
+    if (event.subtype === "compact_boundary") {
+      const id = state.compactionId ?? state.stoppedCompactionId ?? (typeof event.uuid === "string" ? event.uuid : randomUUID());
+      state.compactionId = undefined;
+      state.stoppedCompactionId = undefined;
+      const counts = record(event.compact_metadata);
+      return [compactionEvent(id, "completed", { before: counts?.pre_tokens, after: counts?.post_tokens })];
+    }
+    // A status reset alone does not confirm success. A boundary may still follow.
+    if (event.subtype === "status" && event.status === null && state.compactionId) {
+      state.stoppedCompactionId = state.compactionId;
+      state.compactionId = undefined;
+      return [compactionEvent(state.stoppedCompactionId, "stopped")];
+    }
+    return [];
+  }
   const message = record(event.message);
   const content = Array.isArray(message?.content) && !event.parent_tool_use_id
     ? message.content.filter((raw) => {
@@ -875,8 +909,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   let settle: ReturnType<typeof setTimeout> | undefined;
   let reportedSession = "";
   const open = new Map<string, AbortController>();
-  const claudeTodos = new ClaudeTodoTracker();
-  const claudeMessageIds = new Map<string, string>();
+  const claudeStream = new ClaudeStreamState();
   let resolveTurn!: (text: string) => void;
   let rejectTurn!: (error: Error) => void;
   const completed = new Promise<string>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
@@ -1096,7 +1129,7 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
       if (!resultError) settle = setTimeout(() => { void terminate().finally(complete); }, 3000);
       return;
     }
-    for (const event of parseClaudeStreamEvents(line, claudeTodos, claudeMessageIds)) {
+    for (const event of parseClaudeStreamEvents(line, claudeStream)) {
       if (request.outputSchema) {
         if (event.title === "StructuredOutput") {
           if (event.id) outputCalls.add(event.id);
@@ -1615,8 +1648,7 @@ export class CliAgentRunner implements AgentRunner {
     if (options.signal?.aborted) cancel();
     let eventBuffer = "";
     const streamPhases = new Map<string, AgentStreamPhase>();
-    const claudeTodos = new ClaudeTodoTracker();
-    const claudeMessageIds = new Map<string, string>();
+    const claudeStream = new ClaudeStreamState();
     const emitLine = (line: string): void => {
       trackCliToolActivity(provider, line, timeout);
       if (provider === "codex") {
@@ -1624,7 +1656,7 @@ export class CliAgentRunner implements AgentRunner {
         if (event) options.onEvent?.(event);
         return;
       }
-      for (const event of parseClaudeStreamEvents(line, claudeTodos, claudeMessageIds)) options.onEvent?.(event);
+      for (const event of parseClaudeStreamEvents(line, claudeStream)) options.onEvent?.(event);
     };
     const onStdout = (chunk: string): void => {
       eventBuffer += chunk;
@@ -1822,8 +1854,7 @@ export class CliAgentRunner implements AgentRunner {
     if (request.signal?.aborted) cancel();
     let eventBuffer = "";
     const streamPhases = new Map<string, AgentStreamPhase>();
-    const claudeTodos = new ClaudeTodoTracker();
-    const claudeMessageIds = new Map<string, string>();
+    const claudeStream = new ClaudeStreamState();
     const onStdout = (chunk: string): void => {
       eventBuffer += chunk;
       const lines = eventBuffer.split(/\r?\n/);
@@ -1838,7 +1869,7 @@ export class CliAgentRunner implements AgentRunner {
           const event = parseCodexStreamLine(line, streamPhases);
           if (event) request.onEvent?.(event);
         } else {
-          for (const event of parseClaudeStreamEvents(line, claudeTodos, claudeMessageIds)) request.onEvent?.(event);
+          for (const event of parseClaudeStreamEvents(line, claudeStream)) request.onEvent?.(event);
         }
       }
     };
@@ -1855,7 +1886,7 @@ export class CliAgentRunner implements AgentRunner {
           const event = parseCodexStreamLine(eventBuffer, streamPhases);
           if (event) request.onEvent?.(event);
         } else {
-          for (const event of parseClaudeStreamEvents(eventBuffer, claudeTodos, claudeMessageIds)) request.onEvent?.(event);
+          for (const event of parseClaudeStreamEvents(eventBuffer, claudeStream)) request.onEvent?.(event);
         }
       }
       if (result.code !== 0) {

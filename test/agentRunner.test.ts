@@ -8,6 +8,8 @@ import {
   claudeConversationArguments,
   claudeCliArguments,
   claudePermissionMode,
+  ClaudeStreamState,
+  parseClaudeStreamEvents,
   CliAgentRunner,
   codexConversationArguments,
   codexCliArguments,
@@ -141,6 +143,28 @@ describe("native image input", () => {
       paths: [],
       images: [{ type: "image", mimeType: "image/gif", data: Buffer.from("GIF89a").toString("base64") }]
     });
+  });
+});
+
+describe("CLI context compaction", () => {
+  it("matches Claude status and boundary across a status reset and ignores subagent boundaries", () => {
+    const state = new ClaudeStreamState();
+    const parse = (fields: object) => parseClaudeStreamEvents(JSON.stringify({ type: "system", ...fields }), state);
+    const start = parse({ subtype: "status", status: "compacting" })[0]!;
+    expect(parse({ subtype: "compact_boundary", parent_tool_use_id: "child" })).toEqual([]);
+    expect(parse({ subtype: "status", status: null })[0]?.text).toBe("Context compaction stopped");
+    const done = parse({ subtype: "compact_boundary", compact_metadata: { pre_tokens: 120000, post_tokens: 22000 } });
+    expect(start).toMatchObject({ phase: "compaction", done: false });
+    expect(done[0]).toMatchObject({ id: start.id, text: "Context compacted · 120,000 → 22,000 tokens", done: true });
+    expect(parse({ subtype: "status", status: null })).toEqual([]);
+    expect(parse({ subtype: "compact_boundary", uuid: "next", compact_metadata: { pre_tokens: 900 } })[0])
+      .toMatchObject({ id: "next", text: "Context compacted" });
+  });
+
+  it.each(["item.started", "item.completed"])("handles a Codex JSONL compaction %s without leaking the summary", (type) => {
+    const event = parseCodexStreamLine(JSON.stringify({ type, item: { type: "context_compaction", id: "c", text: "secret" } }));
+    expect(event).toMatchObject({ phase: "compaction", id: "c", done: type === "item.completed" });
+    expect(event?.text).not.toContain("secret");
   });
 });
 

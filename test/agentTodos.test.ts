@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentTodoEvent, ClaudeTodoTracker, normalizeAgentTodos } from "../src/features/agents/domain/agentTodoTracking.js";
-import { CliAgentRunner, parseClaudeStreamEvents } from "../src/features/agents/host/agentRunner.js";
+import { agentTodoEvent, normalizeAgentTodos } from "../src/features/agents/domain/agentTodoTracking.js";
+import { ClaudeStreamState, CliAgentRunner, parseClaudeStreamEvents } from "../src/features/agents/host/agentRunner.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 import { agentTodoProgress, agentTodoRows, latestAgentTodos, planExecutionLabel, renderAgentTodos } from "../src/features/conversations/presentation/agentTodoPresentation.js";
 import { planAcceptanceItems, planTodoItems, PlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";
@@ -9,7 +9,7 @@ import { MemoryHistoryBackend } from "./historyBackend.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
 function claudeHarness() {
-  const tracker = new ClaudeTodoTracker();
+  const tracker = new ClaudeStreamState();
   const call = (name: string, input: unknown, id = "call") => parseClaudeStreamEvents(JSON.stringify({
     type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] }
   }), tracker)[0];
