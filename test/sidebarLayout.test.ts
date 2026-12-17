@@ -243,6 +243,9 @@ describe("sidebar panel layout", () => {
     // Agent and Model move to the right edge, beside Send.
     expect(css).toMatch(/\.composer-extras \{[\s\S]*?margin-left: auto;/);
     expect(css).toMatch(/\.composer-menu \{[\s\S]*?min-width: 0;[\s\S]*?flex: 0 1 auto;/);
+    // The compact popover opens above the ... trigger on the right edge.
+    const compactExtras = css.match(/\.composer-controls\.is-compact \.composer-extras \{([^}]*)\}/);
+    expect(compactExtras?.[1]).toMatch(/right: 0;[\s\S]*?left: auto;/);
   });
 
   it("centers wide and full-screen hosts on one shared canvas width", async () => {

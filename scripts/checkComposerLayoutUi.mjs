@@ -240,6 +240,16 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
       menu.parentElement.style.left=(column.left+${offset}-menu.getBoundingClientRect().left)+'px';
     })()`);
     await settle();
+    if (width === 320) {
+      const compact = await evaluate(`(() => {
+        const box=selector=>{const {left,right,top,bottom}=document.querySelector(selector).getBoundingClientRect();return {left,right,top,bottom};};
+        return {panel:box('#composer-extras'),more:box('#composer-more'),shell:box('.app-shell')};
+      })()`);
+      near(compact.panel.right, compact.more.right, 'compact popover aligns with the ... trigger');
+      assert.ok(compact.panel.bottom < compact.more.top, `compact popover opens above the trigger: ${JSON.stringify(compact)}`);
+      assert.ok(compact.panel.left >= compact.shell.left + 7 && compact.panel.right <= compact.shell.right - 7,
+        `compact popover stays inside the column: ${JSON.stringify(compact)}`);
+    }
     await key('ArrowRight', 39);
     const { viewport, shell, parent, sub, hit } = await boxes();
     near(sub.width, Math.min(216, shell.width - 24), side + ' width');

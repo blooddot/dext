@@ -3273,12 +3273,15 @@ details:not([open]) > :not(summary) {
   display: none;
   position: absolute;
   z-index: 30;
-  left: 0;
+  /* The ... trigger sits at the right edge of the controls row; right-aligning
+     the popover keeps it above that trigger and inside the composer column. */
+  right: 0;
+  left: auto;
   bottom: calc(100% + 6px);
   flex-direction: column;
   align-items: stretch;
   width: max-content;
-  max-width: calc(100vw - 48px);
+  max-width: min(calc(100vw - 48px), calc(100% - 8px));
   padding: 6px;
   border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border));
   border-radius: 6px;
