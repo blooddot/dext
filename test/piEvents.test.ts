@@ -28,8 +28,24 @@ describe("Pi event snapshots", () => {
     const events = new PiEvents("turn");
     const start = events.consume({ type: "tool_execution_start", toolCallId: "a", toolName: "powershell", args: { command: "test" } })[0]!;
     expect(events.consume({ type: "tool_execution_end", toolCallId: "a", toolName: "powershell", result: { content: [{ type: "text", text: "done" }] } })[0]).toMatchObject({ id: start.id, done: true, text: "done" });
-    expect(events.consume({ type: "compaction_end", willRetry: true })[0]?.phase).toBe("status");
+    expect(events.consume({ type: "auto_retry_start" })[0]?.phase).toBe("status");
     expect(events.consume({ type: "agent_end", willRetry: true })).toEqual([]);
+  });
+  it("keeps successive Pi compactions distinct and labels estimated occupancy", () => {
+    const events = new PiEvents("turn");
+    events.setBaseline({ contextUsage: { contextWindow: 1000 } });
+    const start = events.consume({ type: "compaction_start" })[0]!;
+    const end = events.consume({ type: "compaction_end", result: { tokensBefore: 930, estimatedTokensAfter: 110, summary: "private" }, willRetry: true });
+    expect(end).toEqual([{ phase: "compaction", id: start.id, text: "Context compacted · 93.0% → ≈11.0%", done: true, replace: true,
+      compactionResult: { before: 930, after: 110, window: 1000, estimated: true } }]);
+    expect(events.consume({ type: "compaction_start" })[0]?.id).not.toBe(start.id);
+  });
+  it.each([
+    [{ aborted: true }, "Context compaction cancelled"],
+    [{ errorMessage: "failed" }, "Context compaction failed"],
+    [{ result: { tokensBefore: 900 } }, "Context compacted"]
+  ] as const)("handles an isolated Pi end with %j", (fields, text) => {
+    expect(new PiEvents("turn").consume({ type: "compaction_end", ...fields })[0]).toMatchObject({ text, done: true });
   });
   it("names the file a writing tool was given, and only for the tools that write", () => {
     const events = new PiEvents("turn");

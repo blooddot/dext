@@ -1,4 +1,5 @@
 import { piObject, piText, type PiRecord } from "../contracts/pi.js";
+import { compactionEvent } from "./contextCompaction.js";
 import type { AgentStreamEvent, AgentTokenUsage } from "../../../shared/contracts/types.js";
 
 type Totals = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
@@ -16,6 +17,8 @@ const contentText = (content: unknown, kind: string): string => Array.isArray(co
 /** Per-Dext-turn accumulator. Emitted usage is always the complete latest turn snapshot. */
 export class PiEvents {
   private sequence = 0;
+  private compactionId: string | undefined;
+  private contextWindow: number | undefined;
   private current = "";
   private readonly blocks = new Map<string, string>();
   private readonly usages = new Map<string, Totals>();
@@ -30,6 +33,7 @@ export class PiEvents {
   stopReason = "";
   constructor(private readonly prefix: string) {}
   setBaseline(stats: unknown): void {
+    this.contextWindow = count(piObject(piObject(stats).contextUsage).contextWindow);
     this.baseline = totals(piObject(stats).tokens);
     this.baselineCost = count(piObject(stats).cost);
   }
@@ -63,6 +67,15 @@ export class PiEvents {
     return { id: `${this.current}:${phase}`, phase, text, replace: true, done, ...(phase === "message" ? { group: "work-log" as const } : {}) };
   }
   consume(record: PiRecord): AgentStreamEvent[] {
+    if (record.type === "compaction_start" || record.type === "compaction_end") {
+      const id = this.compactionId ??= `${this.prefix}:compaction-${++this.sequence}`;
+      if (record.type === "compaction_start") return [compactionEvent(id, "in_progress")];
+      this.compactionId = undefined;
+      const result = piObject(record.result);
+      const status = record.aborted === true ? "cancelled" : record.errorMessage || !Object.keys(result).length ? "failed" : "completed";
+      return [compactionEvent(id, status, { before: result.tokensBefore, after: result.estimatedTokensAfter,
+        window: this.contextWindow, estimated: true })];
+    }
     const message = piObject(record.message);
     const nativeId = typeof message.id === "string" ? message.id : undefined;
     if (record.type === "message_start" && message.role === "assistant") {
@@ -108,7 +121,7 @@ export class PiEvents {
         ...(path ? { files: [path] } : {}),
         toolKind: ["bash", "powershell", "dext_shell"].includes(name) ? "command" : ["read", "write", "edit", "grep", "find", "ls"].includes(name) ? "file" : "step" }];
     }
-    if (/^(auto_retry_|compaction_|summarization_retry_)/.test(record.type)) return [{ phase: "status", text: "", title: record.type.replaceAll("_", " "),
+    if (/^(auto_retry_|summarization_retry_)/.test(record.type)) return [{ phase: "status", text: "", title: record.type.replaceAll("_", " "),
       ...(record.type === "auto_retry_end" && record.success === false ? { text: piText(record.finalError, "Pi retries exhausted.") } : {}) }];
     return [];
   }
