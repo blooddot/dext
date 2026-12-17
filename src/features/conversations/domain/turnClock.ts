@@ -225,4 +225,10 @@ export class TurnClock {
     }
     return result;
   }
+
+  /** Use the same last tick for the end time and the elapsed-time breakdown. */
+  finalSnapshot(): TurnTiming {
+    const timing = this.snapshot();
+    return { ...timing, startedAt: this.start, endedAt: this.last };
+  }
 }

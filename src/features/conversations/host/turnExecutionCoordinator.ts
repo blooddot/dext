@@ -220,7 +220,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       wake.clock.enter("changes");
       const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events));
       const turnContext: TurnRecordContext = {
-        timing: wake.clock.snapshot(),
+        timing: wake.clock.finalSnapshot(),
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
         ...(changed?.length ? { changedFiles: changed } : {})
       };
@@ -370,7 +370,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       clock.enter("other");
       clearInterval(timer);
       return {
-        timing: clock.snapshot(),
+        timing: clock.finalSnapshot(),
         ...planExecution,
         ...(providerTurn ? { providerTurn } : {}),
         ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),

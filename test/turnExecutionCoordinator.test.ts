@@ -32,12 +32,13 @@ describe("TurnExecutionCoordinator", () => {
         }
       });
       await h.seed([conversation("measured")]);
+      const startedAt = Date.now();
       await h.coordinator.execute(h.controller.active(), "agent", "inspect");
 
       expect(h.messages.find(message => message.type === "turnTiming")?.timing.compactions)
         .toEqual({ timed: 1, ms: 1000, completed: [] });
       const saved = (await h.history.sessions())[0]?.turns[0];
-      expect(saved?.timing).toMatchObject({ agentMs: 1300,
+      expect(saved?.timing).toMatchObject({ startedAt, endedAt: startedAt + 1300, agentMs: 1300,
         compactions: { timed: 1, ms: 1200, completed: [{ before: 950, after: 110, window: 1000 }] } });
       expect(saved?.process.filter(event => event.phase === "compaction")).toHaveLength(1);
     } finally { vi.useRealTimers(); }
@@ -111,13 +112,16 @@ describe("TurnExecutionCoordinator", () => {
         }
       });
       await h.seed([conversation("live")]);
+      const startedAt = Date.now();
       await h.coordinator.execute(h.controller.session("live")!, "code", "invoke");
       vi.advanceTimersByTime(2000);
       const snapshots = h.messages.filter(message => message.type === "turnTiming");
       expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]?.timing).not.toHaveProperty("endedAt");
       expect(snapshots[0]?.timing).toMatchObject({ toolMs: 1000, tools: { groups: { mcp: { calls: 1, ms: 1000 } } } });
       expect((await h.history.sessions())[0]?.turns[0]).toMatchObject({
-        error: "MCP unavailable", timing: { toolMs: 1250, tools: { slowest: [{ label: "mcp.find", ms: 1250 }] } }
+        error: "MCP unavailable", timing: { startedAt, endedAt: startedAt + 1250,
+          toolMs: 1250, tools: { slowest: [{ label: "mcp.find", ms: 1250 }] } }
       });
     } finally { vi.useRealTimers(); }
   });
@@ -263,6 +267,7 @@ describe("TurnExecutionCoordinator", () => {
     const turns = (await h.history.sessions()).find((session) => session.id === "session")!.turns;
     expect(turns.map((turn) => turn.input)).toEqual(["start the worker", "Background task completed: **worker**"]);
     expect(turns[1]?.error).toBe("Execution was cancelled.");
+    expect(turns[1]?.timing).toMatchObject({ startedAt: expect.any(Number), endedAt: expect.any(Number) });
     // A frame arriving after the stop must not start a third turn.
     wake!({ state: "end", text: "too late" });
     await vi.waitFor(() => expect(h.coordinator.running("session")).toBe(false));
@@ -429,6 +434,7 @@ describe("TurnExecutionCoordinator", () => {
     expect(h.executeConversation).toHaveBeenCalledOnce();
     const turn = (await h.history.sessions())[0]?.turns[0];
     expect(turn?.planOutcome?.status).toBe("cancelled");
+    expect(turn?.timing).toMatchObject({ startedAt: expect.any(Number), endedAt: expect.any(Number) });
     expect(h.controller.session("session")?.planStatus).toBe("active");
   });
 

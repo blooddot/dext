@@ -29,6 +29,8 @@ const commandEvent = { phase: 'tool', id: 'three', solo: true, text: command };
 const timing = { agentMs: 18300, toolMs: 0, waitingMs: 0, localMs: 0 };
 const compactedTiming = { ...timing, startupMs: 1000, compactions: { timed: 1, ms: 2300,
   completed: [{ before: 947, after: 112, window: 1000 }] } };
+const startedAt = new Date(2026, 8, 15, 23, 59, 50).getTime();
+const finalTiming = { ...compactedTiming, startedAt, endedAt: startedAt + timing.agentMs };
 const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code', process: [
   ...usageEvents, { phase: 'message', text: 'Historical trace' }, commandEvent
 ], output: JSON.stringify(response) };
@@ -119,9 +121,14 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`window.selection={profileId:'codex',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection}});
     host({type:'conversations',sessions:[{id:'active',title:'JSON',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});
-    host({type:'executing',value:true,sessionId:'active',turnId:'t1',source:'structured output',mode:'code',startedAt:Date.now()});
+    host({type:'executing',value:true,sessionId:'active',turnId:'t1',source:'structured output',mode:'code',startedAt:${startedAt}});
     host({type:'turnTiming',sessionId:'active',turnId:'t1',timing:{...${JSON.stringify(timing)},agentMs:1000}});`);
   assert.equal(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), '1s');
+  const checkTimestamps = async (finished) => {
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.output-turn-time, .turn-end-time')].map(el=>[el.textContent,el.title])`),
+      [['23:59:50','Started 2026-09-15 23:59:50'], ...(finished ? [['09/16 00:00:08','Ended 2026-09-16 00:00:08']] : [])]);
+  };
+  await checkTimestamps(false);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-output, .turn-footer')].map(el=>el.offsetHeight)`),
     [0, 0], 'No empty output divider or footer while running');
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[...${JSON.stringify(usageEvents)},{phase:'message',id:'partial',text:'{"partial":'}]});`);
@@ -250,8 +257,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   console.log('PASS live trace grouping, streaming append, disclosure identity and keyboard focus');
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[{phase:'status',text:'Finishing'}]});
     host({type:'execution',sessionId:'active',turnId:'t1',response:${JSON.stringify(response)}});
-    host({type:'executing',value:false,sessionId:'active',turnId:'t1'});`);
+    host({type:'executing',value:false,sessionId:'active',turnId:'t1',timing:${JSON.stringify(finalTiming)}});`);
   await settle();
+  await checkTimestamps(true);
   assert.equal(await checkUsage('completed usage'), 'Worked · Edited 2 files · Ran 3 commands');
   await checkCompactions('completed');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section="input"]')`), null, 'no Input section');
@@ -322,7 +330,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       assert.ok(sizes.every(s=>s.scroll<=s.width+1), `${width}px overflow: ${JSON.stringify(sizes)}`);
     }
   };
-  await checkWidths('#result-body,.json-output,.agent-trace-command,.turn-footer');
+  await checkWidths('#result-body,.json-output,.agent-trace-command,.turn-footer,.turn-end-time');
   const footerSummary = '.turn-footer .turn-metrics > summary';
   assert.equal(await evaluate(`document.querySelector('${footerSummary} .codicon-chevron-down')`), null);
   await click(footerSummary);
@@ -342,8 +350,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   console.log('PASS live JSON folding, literal strings, exact copy, full command and 760/480/320px layout');
 
   // Re-open the persisted workflow through Conversation's actual hydration path.
-  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing: compactedTiming, spillPath: "overflow.txt", spillLines: { 3: 17 } })}]}});`);
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify({ ...record, timing: finalTiming, spillPath: "overflow.txt", spillLines: { 3: 17 } })}]}});`);
   await settle();
+  await checkTimestamps(true);
   assert.equal(await checkUsage('reopened usage'), 'Worked');
   await checkCompactions('reopened');
   assert.match(await evaluate(`document.querySelector('.turn-metrics > summary').textContent`), /18\.3s/);
@@ -530,11 +539,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const historyScript = historyProvider.slice(historyScriptStart, historyProvider.indexOf('</script>', historyScriptStart));
   await evaluate(`document.body.innerHTML='<section class="history-view"><div class="history-content" id="history-fixture"></div></section>';`);
   await evaluate(`(()=>{${historyScript}})()`);
-  for (const saved of [{ ...record, timing: compactedTiming }, record, { ...record, output: raw }]) {
+  for (const saved of [{ ...record, timing: finalTiming }, record, { ...record, output: raw }]) {
     const html = renderHistoryRecord(JSON.parse(JSON.stringify(saved)));
     await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(html)};
       document.querySelectorAll('details').forEach(el=>el.open=true);`);
     const header = await checkUsage('History usage including records without duration');
+    assert.equal(await evaluate(`document.querySelector('.turn-end-time')?.textContent ?? ''`), saved.timing ? '09/16 00:00:08' : '');
     if (saved.timing) {
       assert.equal(header, 'Worked');
       await checkCompactions('History');

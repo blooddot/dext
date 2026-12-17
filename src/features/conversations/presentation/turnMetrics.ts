@@ -2,7 +2,7 @@ import type { AgentTokenUsage, AgentToolKind, TurnTiming } from "../../../shared
 import { formatDuration } from "../../../shared/lib/duration.js";
 import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 import { formatCompactionChange } from "../../agents/domain/contextCompaction.js";
-import { formatTurnTokenUsage, turnDurationMs, turnTokenTotal } from "./turnPresentation.js";
+import { formatTurnTokenUsage, turnDurationMs, turnTimestamp, turnTokenTotal } from "./turnPresentation.js";
 
 function shortDuration(ms: number): string {
   return ms < 1000 ? formatDuration(ms) : ms < 60000 ? Number((ms / 1000).toFixed(1)) + "s" : formatDuration(ms);
@@ -160,9 +160,15 @@ export function turnMetrics<E>(adapter: UiRenderAdapter<E>, usage?: AgentTokenUs
       el("h4", {}, ["Token usage", ...(timing?.model ? [el("span", {}, [timing.model])] : [])]), ...values
     ]));
   }
-  if (!panels.length) return [];
+  if (panels.length && !summary.length) summary.push(el("span", {}, ["Token usage"]));
+  if (valid(timing?.endedAt)) {
+    const end = turnTimestamp(new Date(timing.endedAt));
+    summary.push(el("span", { class: "turn-end-time", title: "Ended " + end.full }, [end.compact]));
+  }
+  // An instant turn can have a timestamp without any details to expand.
+  if (!panels.length) return summary;
   return [el("details", { class: "turn-metrics" }, [
-    el("summary", { title: "Turn details" }, summary.length ? summary : ["Token usage"]),
+    el("summary", { title: "Turn details" }, summary),
     el("div", { class: "metric-panels" }, panels)
   ])];
 }

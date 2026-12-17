@@ -478,6 +478,9 @@ export interface AgentCompactionResult {
 /** Only the four top-level buckets add up to elapsed time. Tool subtotals
  * count simultaneous calls individually and exclude blocking waits. */
 export interface TurnTiming {
+  /** Local clock boundaries in epoch milliseconds, saved with the final snapshot. */
+  startedAt?: number;
+  endedAt?: number;
   agentMs: number;
   toolMs: number;
   waitingMs: number;

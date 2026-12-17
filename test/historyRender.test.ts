@@ -32,21 +32,39 @@ describe("Dext history rendering", () => {
     expect(body).toContain("Context compacted · 90.0% → 8.0%");
     expect(body.indexOf("Context compacted")).toBeLessThan(body.indexOf("Next message"));
   });
-  it("keeps the local date and 24-hour time for sessions and turns in History and Markdown", () => {
-    const start = new Date(2026, 11, 16, 21, 18, 25);
-    const next = new Date(2026, 11, 17, 0, 5, 3);
+  it("uses local YYYY/MM/DD HH:mm:ss for sessions and turns in History and Markdown", () => {
+    const start = new Date(2026, 11, 4, 21, 18, 25);
+    const next = new Date(2026, 11, 5, 0, 5, 3);
     const turn = { id: "turn", createdAt: next.getTime(), input: "Ask", output: "Done", process: [] };
     const session = { id: "session", createdAt: start.getTime(), updatedAt: next.getTime(), turns: [turn] };
 
     const html = renderHistorySession(session);
     const markdown = conversationMarkdown(session);
 
-    const sessionTime = `${start.toLocaleDateString()} 21:18:25`;
-    const turnTime = `${next.toLocaleDateString()} 00:05:03`;
+    const sessionTime = "2026/12/04 21:18:25";
+    const turnTime = "2026/12/05 00:05:03";
     expect(html).toContain(`history-session-time">${sessionTime}</span>`);
     expect(html).toContain(`history-record-time">${turnTime}</span>`);
+    expect(html).toContain('title="Recorded 2026/12/05 00:05:03"');
+    expect(html).not.toContain("turn-end-time");
     expect(markdown).toContain(`# Dext conversation — ${sessionTime}\n`);
     expect(markdown).toContain(`## Turn 1 — ${turnTime}\n`);
+  });
+
+  it.each([0, 4000])("shows local start and end timestamps independently of save time after %i ms", elapsed => {
+    const startedAt = new Date(2026, 8, 9, 23, 59, 58).getTime();
+    const endedAt = startedAt + elapsed;
+    const turn = { id: "turn", createdAt: endedAt + 60000, input: "Ask", output: "Done", process: [],
+      timing: { startedAt, endedAt, agentMs: elapsed, toolMs: 0, waitingMs: 0, localMs: 0 } };
+    const html = renderHistoryRecord(turn);
+    const markdown = conversationMarkdown({ id: "session", createdAt: startedAt, updatedAt: turn.createdAt, turns: [turn] });
+
+    expect(html).toContain('title="Started 2026/09/09 23:59:58"');
+    expect(html).toContain('history-record-time">2026/09/09 23:59:58</span>');
+    expect(markdown).toContain("## Turn 1 — 2026/09/09 23:59:58");
+    expect(html).toContain(elapsed ? 'title="Ended 2026-09-10 00:00:02">09/10 00:00:02</span>'
+      : 'title="Ended 2026-09-09 23:59:58">09/09 23:59:58</span>');
+    expect(html.includes('class="turn-metrics"')).toBe(elapsed > 0);
   });
 
   it("replays ordered display trees without linkifying URLs or changed paths in a script tree", () => {

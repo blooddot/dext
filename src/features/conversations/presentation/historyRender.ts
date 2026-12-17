@@ -16,7 +16,7 @@ import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptan
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
   TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
-  formatTurnTime, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
+  turnTimestamp, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace, type HistoryTraceEvent } from "../domain/agentTraceReplay.js";
@@ -351,7 +351,7 @@ function parsedResponse(record: DextHistoryRecord): InputExecutionResponse | und
 
 function dateLabel(timestamp: number): string {
   const date = new Date(timestamp);
-  return `${date.toLocaleDateString()} ${formatTurnTime(date)}`;
+  return `${date.getFullYear()}/${turnTimestamp(date).compact}`;
 }
 
 const TURN_ACTION_HINT = "Right-click for turn actions";
@@ -426,7 +426,10 @@ export function renderHistoryRecord(
   });
   const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
     outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
-  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span class="history-meta history-record-time">${escapeHtml(dateLabel(record.createdAt))}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
+  const startedAt = record.timing?.startedAt;
+  const timestamp = dateLabel(startedAt ?? record.createdAt);
+  const timeTitle = (startedAt === undefined ? "Recorded " : "Started ") + timestamp;
+  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines), record.changedFiles !== undefined) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line
@@ -517,7 +520,7 @@ function turnSections(record: DextHistoryRecord, index: number): TurnSections {
   const trace = processCopyText(processEvents(record.process)
     .filter((event) => event.phase !== "message" || event.text !== answer));
   const input = [
-    `## Turn ${index + 1}${record.title ? ` — ${record.title}` : ""} — ${dateLabel(record.createdAt)}`,
+    `## Turn ${index + 1}${record.title ? ` — ${record.title}` : ""} — ${dateLabel(record.timing?.startedAt ?? record.createdAt)}`,
     "### Input",
     normalizeInputReferenceSource(record.input)
   ].join("\n\n");

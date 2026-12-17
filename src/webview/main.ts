@@ -2327,7 +2327,9 @@ function renderOutputSession(session: DextHistorySession): void {
     // after the browser paints the loading viewport; older turns parse their
     // response only when the user expands them.
     const latest = index === session.turns.length - 1;
-    const turn = transcript.create(record.id, record.input, record.createdAt, {
+    const turn = transcript.create(record.id, record.input, {
+      startedAt: record.timing?.startedAt,
+      createdAt: record.createdAt,
       lazy: true,
       open: latest,
       sessionId: session.id,
@@ -2950,7 +2952,8 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       if (existingTurn) {
         transcript.active = existingTurn;
       } else {
-        transcript.create(message.turnId, message.source ?? "Dext turn", Date.now(), {
+        transcript.create(message.turnId, message.source ?? "Dext turn", {
+          startedAt: message.startedAt,
           mode: message.mode,
           ...(message.executePlan ? { executePlan: true } : {}),
           ...(message.planPath ? { planPath: message.planPath } : {})

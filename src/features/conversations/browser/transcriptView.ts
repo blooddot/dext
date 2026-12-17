@@ -18,7 +18,7 @@ import {
   TURN_EDIT_ACTION,
   TURN_FORK_ACTION,
   TURN_RETRY_ACTION,
-  formatTurnTime,
+  turnTimestamp,
   presentTurn,
   presentTurnMode,
   type TurnRenderModel
@@ -61,6 +61,8 @@ export interface OutputTurnElements {
 }
 
 export interface TranscriptTurnOptions {
+  startedAt?: number | undefined;
+  createdAt?: number;
   executePlan?: boolean;
   planPath?: string;
   lazy?: boolean;
@@ -155,7 +157,6 @@ export class TranscriptView {
   create(
     turnId: string,
     source: string,
-    createdAt = Date.now(),
     options: TranscriptTurnOptions = {}
   ): OutputTurnElements {
     const { document } = this.host;
@@ -171,7 +172,10 @@ export class TranscriptView {
     const chevron = TraceChevron(adapter);
     const time = document.createElement("span");
     time.className = "output-turn-time";
-    time.textContent = formatTurnTime(new Date(createdAt));
+    const timestamp = turnTimestamp(new Date(options.startedAt ?? options.createdAt ?? Date.now()));
+    const recorded = options.startedAt === undefined && options.createdAt !== undefined;
+    time.textContent = timestamp.time;
+    time.title = (recorded ? "Recorded " : "Started ") + timestamp.full;
     const titleName = TraceTitle(adapter, [], { class: "output-turn-title-name" });
     const title = TraceTitle(adapter, [titleName], { class: "output-turn-title" });
     const sourceLabel = inputReferenceDisplayText(source);
@@ -318,7 +322,7 @@ export class TranscriptView {
         if (timing) latestTiming = timing;
         const [next] = turnMetrics(adapter, usage, latestTiming);
         const current = metrics.firstElementChild;
-        if (!current || !next) {
+        if (!(current instanceof HTMLDetailsElement) || !(next instanceof HTMLDetailsElement)) {
           metrics.replaceChildren(...(next ? [next] : []));
           return;
         }
