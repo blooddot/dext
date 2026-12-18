@@ -260,10 +260,9 @@ describe("Dext kernel host", () => {
 
   it.each(["available", "submit", "cancel", "stop"] as const)("runs and persists the inspection report for %s", { timeout: 30000 }, async (state) => {
     const root = await workspace();
-    const path = "openspec/config.yaml";
+    const path = "package.json";
     if (state === "available") {
-      await mkdir(join(root, "openspec"));
-      await writeFile(join(root, path), "schema: spec-driven");
+      await writeFile(join(root, path), "{}");
     }
     const example = await readFile("docs/examples/ui-inspection-report.ts", "utf8");
     const apiDirectory = join(root, ".dext", "api");

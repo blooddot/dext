@@ -154,15 +154,15 @@ describe("SkillCatalog", () => {
 
   it("finds a vendored library that writes its own nested layout", async () => {
     const root = await tempRoot();
-    await mkdir(join(root, ".dext", "third-party", "openspec", ".agents", "skills", "openspec-propose"), { recursive: true });
-    await writeFile(join(root, ".dext", "third-party", "openspec", ".agents", "skills", "openspec-propose", "SKILL.md"), "# Propose\nDraft a change proposal\n", "utf8");
-    await mkdir(join(root, ".dext", "third-party", "openspec", "node_modules", "pkg"), { recursive: true });
-    await writeFile(join(root, ".dext", "third-party", "openspec", "node_modules", "pkg", "SKILL.md"), "# Dependency\nNot a vendor skill\n", "utf8");
+    await mkdir(join(root, ".dext", "third-party", "example-pack", ".agents", "skills", "draft-proposal"), { recursive: true });
+    await writeFile(join(root, ".dext", "third-party", "example-pack", ".agents", "skills", "draft-proposal", "SKILL.md"), "# Propose\nDraft a change proposal\n", "utf8");
+    await mkdir(join(root, ".dext", "third-party", "example-pack", "node_modules", "pkg"), { recursive: true });
+    await writeFile(join(root, ".dext", "third-party", "example-pack", "node_modules", "pkg", "SKILL.md"), "# Dependency\nNot a vendor skill\n", "utf8");
     const catalog = new SkillCatalog();
     await catalog.reload(root);
-    expect(catalog.list()).toMatchObject([{ id: "openspec-propose", title: "Propose" }]);
-    await expect(catalog.describeForConversation("openspec-propose", root, "codex")).resolves.toMatchObject({
-      path: ".dext/third-party/openspec/.agents/skills/openspec-propose/SKILL.md"
+    expect(catalog.list()).toMatchObject([{ id: "draft-proposal", title: "Propose" }]);
+    await expect(catalog.describeForConversation("draft-proposal", root, "codex")).resolves.toMatchObject({
+      path: ".dext/third-party/example-pack/.agents/skills/draft-proposal/SKILL.md"
     });
   });
 

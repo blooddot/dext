@@ -929,9 +929,6 @@ describe("Dext runtime", () => {
     expect(run).toHaveBeenCalledTimes(3);
   });
 
-  /** `.dext/api/spec` relies on `agent({ skills })` to write; `skill()` writes
-   * only when the caller passes `apply: true`. If either half changes, the spec
-   * APIs silently stop producing files. */
   it("keeps skill() read-only by default and writes only with apply: true", async () => {
     const { runtime } = setup();
     runtime.setWorkspaceRoot(process.cwd());
@@ -949,14 +946,14 @@ describe("Dext runtime", () => {
           permission: request.permission,
           instruction: request.metadata.instruction ?? ""
         });
-        expect(request.skills).toMatchObject([{ id: "openspec-propose", explicit: true }]);
+        expect(request.skills).toMatchObject([{ id: "draft-proposal", explicit: true }]);
         return request.method.id === "skill" ? { kind: "skill", text: "read" } : { kind: "agent", text: "wrote" };
       }
     });
 
-    await runtime.execute(invoke("skill", [arg("skill", "openspec-propose"), arg("input", "plan it")]));
-    await runtime.execute(invoke("agent", [arg("input", "plan it"), arg("apply", true), arg("skills", ["openspec-propose"])]));
-    await runtime.execute(invoke("skill", [arg("skill", "openspec-propose"), arg("input", "plan it"), arg("apply", true)]));
+    await runtime.execute(invoke("skill", [arg("skill", "draft-proposal"), arg("input", "plan it")]));
+    await runtime.execute(invoke("agent", [arg("input", "plan it"), arg("apply", true), arg("skills", ["draft-proposal"])]));
+    await runtime.execute(invoke("skill", [arg("skill", "draft-proposal"), arg("input", "plan it"), arg("apply", true)]));
 
     expect(requests).toEqual([
       expect.objectContaining({ id: "skill", allowWorkspaceWrite: false, permission: "read-only", instruction: expect.stringContaining("Use Simplified Chinese (zh-CN)") }),
@@ -964,7 +961,7 @@ describe("Dext runtime", () => {
         id: "agent",
         allowWorkspaceWrite: true,
         permission: "workspace-write",
-        instruction: expect.not.stringContaining("openspec-propose")
+        instruction: expect.not.stringContaining("draft-proposal")
       }),
       expect.objectContaining({ id: "skill", allowWorkspaceWrite: true, permission: "workspace-write" })
     ]);

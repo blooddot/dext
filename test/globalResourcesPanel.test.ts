@@ -251,7 +251,7 @@ describe("global resources panel", () => {
 
   it("offers install and update buttons when the pack ships scripts, each with its own icon", () => {
     const skillEntry: ResourceEntry = { ...entry("skill", "propose"), id: "skill:global:propose/SKILL.md", path: "propose/SKILL.md" };
-    const pack = { id: "openspec", name: "openspec", updatable: false, install: true, update: true };
+    const pack = { id: "example-pack", name: "example-pack", updatable: false, install: true, update: true };
     const html = renderGlobalResources(buildResourceList({
       kind: "skill", scope: "global", groupBy: "kind", entries: [{ ...skillEntry, pack }]
     }));
