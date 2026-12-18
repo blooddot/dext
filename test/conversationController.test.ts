@@ -47,12 +47,13 @@ describe("ConversationController", () => {
     expect(h.controller.ordered()).toEqual(expect.arrayContaining(["first", created.id]));
   });
 
-  it("starts a new tab and a resource tab with no skills", async () => {
-    const h = createConversationHarness({ selection: { skills: ["inherited"] } });
+  it("starts a new tab and a resource tab without inherited skills or rules", async () => {
+    const h = createConversationHarness({ selection: { rules: ["project:style.md"], skills: ["inherited"] } });
     await h.seed([]);
     const first = h.controller.active();
     expect(h.preferences.conversationSelection(first.id)?.skills).toBeUndefined();
     expect(h.controller.selection(first.id)?.skills).toBeUndefined();
+    expect(h.controller.selection(first.id)?.rules).toBeUndefined();
     h.controller.setSelection(first.id, { ...h.controller.selection(first.id)!, skills: ["ponytail"] });
     const next = await h.controller.start();
     expect(h.controller.selection(next.id)?.skills).toBeUndefined();
@@ -150,11 +151,12 @@ describe("ConversationController", () => {
     const h = createConversationHarness();
     const turn = { id: "turn", createdAt: 1, input: "prompt", process: [], output: "" };
     const fork = await h.history.fork([turn]);
-    const selection = defaultConversationSelection({ ...defaultSelection, skills: ["inherited"] });
+    const selection = defaultConversationSelection({ ...defaultSelection, rules: ["project:style.md"], skills: ["inherited"] });
     await h.preferences.setConversationSelection(fork.id, selection);
     await h.controller.open(fork);
     expect(h.controller.active()).toMatchObject({ id: fork.id, turns: [expect.objectContaining({ input: "prompt" })] });
     expect(h.controller.selection(fork.id)?.skills).toBeUndefined();
+    expect(h.controller.selection(fork.id)?.rules).toBeUndefined();
     expect(h.preferences.conversationSelection(fork.id)?.skills).toBeUndefined();
   });
 

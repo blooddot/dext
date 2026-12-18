@@ -403,6 +403,23 @@ History 子对话的悬浮操作栏和右键菜单依次提供分叉、复制输
 
 Skill 是显式的包。`skill({ skill: "name", input })` 通过当前 Agent 的原生机制显式调用指定 Skill。查找顺序为 `<workspace>/.dext/skills`、`<workspace>/.dext/third-party`、`dext.skillDirectories` 设置中的工作区相对目录、Dext 全局存储；同名时靠前的位置优先。`.dext/third-party` 与配置的目录会被递归查找，因此自行生成 Skill 布局的库（`<vendor>/.agents/skills/<id>/SKILL.md`）写在哪个子目录都能被发现；包含 `SKILL.md` 的目录名就是它的 id。`create` 可以在项目或全局范围创建 Skill。
 
+### 会话规则
+
+在受信任的本地工作区，打开 **Skills** 旁的 **Rules**，可以单选 Markdown 文件或勾选整包。两个菜单都可以点包名旁的箭头折叠或展开，勾选状态保持不变。新会话默认不选规则。Ask、Plan 和 Agent 每轮按选择顺序读取文件。Code 和资源草稿沿用各自的指令。取消勾选后，从下一轮起停止注入该规则。Codex 仍可能随会话历史发送之前包含规则的开发者消息。要排除这些历史内容，请新建会话。
+
+Dext 通过各 Agent 的原生指令通道传递所选 Markdown 正文，不拼入用户消息，也不修改仓库指令文件。Codex 使用 `turn/start.additionalContext`，Claude Code 使用 `--append-system-prompt-file`，Pi 使用 `--append-system-prompt`，规则变化时通过新进程恢复会话。DeepSeek Harness 通过 Dext 已有的 ACP 适配器更新系统提示后缀。原生通道不可用时，本轮会报错并说明原因。
+
+**Rules** 菜单只显示规则包中列出的文件。未配置规则包时，菜单为空。Resources 和工作流 API 仍可以使用未入包的规则。要让 `.dext/rules/` 下的两个已有文件出现在菜单中，创建 `.dext/rule-packs/docs/pack.json` 并重新加载 Dext。
+
+```json
+{
+  "name": "Docs",
+  "rules": ["rules/docs/style.md", "rules/docs/audit.md"]
+}
+```
+
+勾选整包时按清单顺序添加规则。全局资源在 Dext 全局目录下使用相同结构。项目和全局规则包各自引用对应目录中的文件，同名文件可以分别选择。
+
 ### 会话级 Skills 与命令
 
 输入框底部的 **Skills** 菜单管理当前会话。点击复选框或包名可选中包内所有可用 Skill，再点一次清空。折叠时也能整包勾选。新会话默认不选 Skill。Dext 在每轮开始时按当前 Agent 解析已选版本，交给后端注册。后端根据任务决定是否使用。取消勾选后，下一轮不再注册该项。历史消息里已加载的内容仍会保留，后端独立安装的 Skill 也可能继续可用。

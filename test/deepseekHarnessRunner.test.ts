@@ -71,6 +71,22 @@ describe("Harness runner", { timeout: 15000 }, () => {
     expect(append.mock.calls.map(([, text]) => text.match(/(?:Simplified Chinese|English)/)?.[0])).toEqual(["Simplified Chinese", "English", "Simplified Chinese", "English", "English"]);
   });
 
+  it("replaces and withdraws Harness rules on a live session without echoing them into chat", async () => {
+    vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
+    vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
+    const append = vi.spyOn(DeepSeekHarnessTransport.prototype, "appendPersona");
+    const runner = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+      new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), async () => undefined);
+    runners.push(runner);
+    const turn = { ...request("Task"), metadata: { agentSessionId: "rules" }, conversationInstructions: { outputLanguage: null } };
+    for (const ruleText of ["First", "First", "Revised", ""]) {
+      expect(await runner.runConversation(ruleText ? { ...turn, ruleText } : turn)).toBe("Task");
+    }
+    expect(append.mock.calls.map(([, text]) => text)).toEqual(["First", "Revised", ""]);
+    append.mockResolvedValueOnce(false);
+    await expect(runner.runConversation({ ...turn, ruleText: "Unavailable" })).rejects.toThrow("could not apply conversation rules");
+  });
+
   it("uses the inline source when the ACP composition cannot confirm the suffix", async () => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });

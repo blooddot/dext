@@ -1,0 +1,8 @@
+{
+  "name": "Release",
+  "rules": [
+    "rules/release/audit.md",
+    "rules/release/changelog.md",
+    "rules/release/notes.md"
+  ]
+}

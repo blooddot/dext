@@ -5,6 +5,8 @@ export type ResolvedOutputLanguage = Exclude<OutputLanguage, "native" | "auto">;
 
 export interface NativeConversationBaseline {
   version: number;
+  /** Codex retains the last additionalContext map until the client replaces it. */
+  hasRules?: true;
   outputLanguage: ResolvedOutputLanguage | null;
 }
 

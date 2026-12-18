@@ -336,6 +336,8 @@ export interface ExecutionMetadata {
   agentSessionId?: string;
   /** Skills enabled for this ordinary conversation turn. */
   skills?: string[];
+  /** Scope-qualified rule paths in selection order. */
+  rules?: string[];
   /** Pi packages this turn runs with. Absent means every installed package. */
   piPlugins?: string[];
   /** An expanded `/command` prompt template. Inserted

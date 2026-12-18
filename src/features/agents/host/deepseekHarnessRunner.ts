@@ -56,6 +56,7 @@ interface Session {
   lateReported?: boolean;
   baseline?: NativeConversationBaseline;
   nativePersona?: boolean;
+  ruleText?: string;
 }
 
 export function harnessChoices(options: readonly SessionConfigOption[], id: string): { value: string; name: string; group?: string }[] {
@@ -126,7 +127,7 @@ export class DeepSeekHarnessRunner implements AgentRunner {
   private async open(request: Request, binding: string, settings?: HarnessLaunchSettings): Promise<Session> {
     if (request.signal?.aborted) throw new ExecutionCancelledError();
     const permission = request.allowWorkspaceWrite ? request.permission ?? "workspace-write" : "read-only";
-    const agentModule = request.conversationInstructions || request.structuredInstruction
+    const agentModule = request.ruleText || request.conversationInstructions || request.structuredInstruction
       ? harnessNativePersona(request.profile, request.cwd, request.agentPreset) : undefined;
     const acp = settings?.defaultModel ? { ...settings.defaultModel } : {};
     const presetPatch = request.agentPreset
@@ -495,15 +496,21 @@ export class DeepSeekHarnessRunner implements AgentRunner {
       session.request = active; session.messages.clear(); session.tools.clear(); session.submitted = undefined;
       await this.select(session, active);
       if (controller.signal.aborted) throw controller.signal.reason;
-      // The bridge replaces its own suffix and verifies the assembled prompt.
-      // Update it only when the preference changes, including on a live session.
+      // Harness verifies the assembled persona before acknowledging a replacement.
       const language = active.conversationInstructions;
       const delivery = conversationInstructionDelivery(active.input, language, session.baseline);
       let message = delivery.input;
-      if (language && delivery.turnInstruction !== undefined && session.nativePersona) {
-        if (await session.transport.appendPersona(session.id, delivery.turnInstruction ?? "", controller.signal)) {
-          session.baseline = conversationBaseline(language);
+      const rulesChanged = active.ruleText !== session.ruleText;
+      if (rulesChanged || (language && delivery.turnInstruction !== undefined && session.nativePersona)) {
+        const preference = conversationInstructionDelivery(active.input, language, "install");
+        const suffix = [active.ruleText, preference.nativeInstructions].filter(Boolean).join("\n\n");
+        if (session.nativePersona && await session.transport.appendPersona(session.id, suffix, controller.signal)) {
+          if (active.ruleText) session.ruleText = active.ruleText;
+          else delete session.ruleText;
+          session.baseline = conversationBaseline(language ?? { outputLanguage: null });
           message = active.input;
+        } else if (active.ruleText || session.ruleText) {
+          throw new Error("DeepSeek Harness could not apply conversation rules to the native system prompt.");
         } else {
           delete session.baseline;
           session.nativePersona = false;

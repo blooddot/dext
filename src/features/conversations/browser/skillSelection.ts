@@ -1,3 +1,4 @@
+import type { RuleSummary } from "../../workflow/contracts/rule.js";
 import type { SkillCommandSummary, SkillSummary } from "../../workflow/contracts/skill.js";
 import { dedupeSkillIds, MAX_SELECTED_SKILLS } from "../domain/agentSelection.js";
 
@@ -68,12 +69,12 @@ export function commandsForSelection(
   return commands.filter((command) => chosen.has(command.skillId));
 }
 
-/** A lone skill is named; a selection that stays inside one pack reads as its
+/** A lone item is named; a selection that stays inside one pack reads as its
  * count plus the pack name (`2 ponytail`). Ids the catalog no longer knows fall
  * back to the count. */
-export function selectionLabel(selected: readonly string[], items: readonly SkillSummary[] = []): string {
-  const count = `${selected.length} skill${selected.length === 1 ? "" : "s"}`;
-  if (!selected.length) return "No skills";
+export function selectionLabel(selected: readonly string[], items: readonly (SkillSummary | RuleSummary)[] = [], kind: "skill" | "rule" = "skill"): string {
+  const count = `${selected.length} ${kind}${selected.length === 1 ? "" : "s"}`;
+  if (!selected.length) return `No ${kind}s`;
   const chosen = new Set(selected);
   const named = items.filter((item) => chosen.has(item.id));
   if (named.length !== selected.length) return count;

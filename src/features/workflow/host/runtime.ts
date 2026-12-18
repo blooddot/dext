@@ -38,6 +38,7 @@ import type {
 } from "../../../shared/contracts/types.js";
 
 import type { DeterministicHandler, WorkflowRuntime } from "../contracts/runtime.js";
+import { conversationRules } from "./ruleCatalog.js";
 import type { ConversationSkillEntry } from "../contracts/skill.js";
 
 export type { DeterministicHandler } from "../contracts/runtime.js";
@@ -326,7 +327,7 @@ export class DextRuntime implements WorkflowRuntime {
   private ruleLoader: ((path: string) => Promise<string | undefined>) | undefined;
   /** Dext's global resource root: a template a global API keeps beside its
    * global rules and skills lives here, outside every workspace. */
-  private templateRoot: string | undefined;
+  private globalResourceRoot: string | undefined;
   private mcpCaller: McpCaller | undefined;
   private resultRepair: RuntimeResultRepair | undefined;
   /** Host-owned tools every provider is handed, so a Dext capability is available
@@ -479,8 +480,8 @@ export class DextRuntime implements WorkflowRuntime {
     this.ruleLoader = loader;
   }
 
-  setTemplateRoot(root: string): void {
-    this.templateRoot = root;
+  setGlobalResourceRoot(root: string): void {
+    this.globalResourceRoot = root;
   }
 
   setMcpCaller(caller: McpCaller): void {
@@ -749,7 +750,7 @@ export class DextRuntime implements WorkflowRuntime {
    * `templates/` directory, the way rules already fall back to global rules. */
   private async readTemplate(source: string, absolute: string): Promise<string> {
     const projectRoot = resolve(this.workspaceRoot, ".dext", "templates");
-    const globalRoot = this.templateRoot;
+    const globalRoot = this.globalResourceRoot;
     const fallback = globalRoot && await insideRealRoot(projectRoot, absolute)
       ? resolve(globalRoot, "templates", relative(projectRoot, absolute))
       : undefined;
@@ -947,6 +948,11 @@ export class DextRuntime implements WorkflowRuntime {
     metadata.onTurnPhase?.("skills");
     const skills = await this.resolveSkills(ids, profile.provider, root, metadata, "conversation");
     metadata.onTurnPhase?.("context");
+    if (metadata.rules?.length && !this.workspaceTrusted) throw new Error("Rules require a trusted local workspace.");
+    const planInstruction = mode === "plan" && !metadata.executePlan
+      ? await this.planInstruction(metadata.planRuleDelivered === true) : undefined;
+    const rules = await conversationRules(metadata.rules ?? [], root, this.globalResourceRoot);
+    const ruleText = rules.join("\n\n");
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
       throw new Error("Commands require a trusted local workspace.");
@@ -958,7 +964,7 @@ export class DextRuntime implements WorkflowRuntime {
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         commandInstruction,
-        await this.planInstruction(metadata.planRuleDelivered === true),
+        rules.some((rule) => rule.trim() === planInstruction) ? undefined : planInstruction,
         languageInstruction,
         outputSchema ? undefined : PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
@@ -992,6 +998,7 @@ export class DextRuntime implements WorkflowRuntime {
       ...(selectedServiceTier ? { serviceTier: selectedServiceTier } : {}),
       cwd: this.workspaceRoot,
       input: conversationInput,
+      ...(ruleText ? { ruleText } : {}),
       ...(skills.length ? { skills } : {}),
       ...(context ? { conversationInstructions: { outputLanguage } } : {}),
       mode,

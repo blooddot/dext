@@ -56,14 +56,17 @@ describe("Agent profile defaults", () => {
     const updates = new Map<string, unknown>();
     const state = {
       get: (key: string, fallback: unknown) => key === "dext.agentSelection"
-        ? { profileId: "codex", model: "gpt", skills: ["stale"] }
+        ? { profileId: "codex", model: "gpt", skills: ["stale"], rules: ["project:stale.md"] }
         : fallback,
       update: async (key: string, value: unknown) => { updates.set(key, structuredClone(value)); }
     } as unknown as vscode.Memento;
     const store = new AgentProfileStore(state);
     // A pre-existing globally persisted skills value is dropped on read.
     expect(store.currentSelection().skills).toBeUndefined();
-    store.setSelection({ profileId: "codex", skills: ["ponytail", "ponytail-review"] });
+    expect(store.currentSelection().rules).toBeUndefined();
+    store.setSelection({ profileId: "codex", rules: ["project:rule.md"], skills: ["ponytail", "ponytail-review"] });
+    expect(store.currentSelection().rules).toEqual(["project:rule.md"]);
+    expect(updates.get("dext.agentSelection")).not.toHaveProperty("rules");
     expect(store.currentSelection().skills).toEqual(["ponytail", "ponytail-review"]);
     expect((updates.get("dext.agentSelection") as { skills?: string[] }).skills).toBeUndefined();
   });

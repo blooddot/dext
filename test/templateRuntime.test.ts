@@ -232,7 +232,7 @@ describe("template API", () => {
       try {
         await mkdir(join(globalRoot, "templates"), { recursive: true });
         await writeFile(join(globalRoot, "templates", "release.md"), TEMPLATE, "utf8");
-        runtime.setTemplateRoot(globalRoot);
+        runtime.setGlobalResourceRoot(globalRoot);
         runtime.setAgentRunner({ run: async () => FIELD_VALUES });
 
         const source = ".dext/templates/release.md";

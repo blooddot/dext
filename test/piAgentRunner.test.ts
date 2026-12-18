@@ -154,6 +154,31 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     expect(log.find((entry) => entry.command === "prompt")?.message).toBe("first");
   });
 
+  it("reopens Pi with native rule files only on changes and clears them on deselection", async () => {
+    const h = await setup([], true);
+    vi.stubEnv("PI_CODING_AGENT_DIR", h.root);
+    const files: string[] = [];
+    for (const [input, ruleText] of [["one", "first\nrule"], ["two", "first\nrule"], ["three", "changed"], ["four", ""]] as const) {
+      await h.runner.runConversation(h.request(input, ruleText ? { ruleText } : {}));
+    }
+    const records = await h.log();
+    const starts = records.filter((entry) => entry.startup).map((entry) => entry.startup as string[]);
+    expect(starts).toHaveLength(3);
+    for (const args of starts.slice(0, 2)) {
+      expect(args).toContain("--append-system-prompt");
+      files.push(args[args.indexOf("--append-system-prompt") + 1]!);
+    }
+    expect(starts[2]).not.toContain("--append-system-prompt");
+    for (const file of files) await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(records.filter((entry) => entry.command === "prompt").map((entry) => entry.message)).toEqual(["one", "two", "three", "four"]);
+  });
+
+  it("refuses to put rules into a Pi prompt when native append is unsupported", async () => {
+    const h = await setup();
+    await expect(h.runner.runConversation(h.request("task", { ruleText: "Rule" }))).rejects.toThrow("Conversation rules require Pi");
+    expect(await h.log()).toEqual([]);
+  });
+
   it("keeps automatic discovery and sends inline rules when its file cannot be preserved", async () => {
     const h = await setup([], true);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);

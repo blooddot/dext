@@ -307,19 +307,20 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     const selectedProfile = profiles.find((candidate) => candidate.id === selection.profileId);
     if (options.queuedAgent?.profileId && !selectedProfile) throw new Error("The queued Agent is no longer available.");
     const profile = selectedProfile ?? profiles[0];
-    // Skills and commands belong to a conversation turn, never to Code or a
+    // Rules, Skills and commands belong to a conversation turn, never to Code or a
     // resource draft. Resolve the command once so every Plan round sees the
     // same expanded instruction.
-    const useConversationSkills = mode !== "code" && !session.resource;
-    const conversationTurn = { outputLanguage: useConversationSkills ? this.options.host.outputLanguage() ?? null : null };
-    const selectedSkills = useConversationSkills ? [...(selection.skills ?? [])] : [];
+    const useConversationResources = mode !== "code" && !session.resource;
+    const conversationTurn = { outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null };
+    const selectedRules = useConversationResources ? [...(selection.rules ?? [])] : [];
+    const selectedSkills = useConversationResources ? [...(selection.skills ?? [])] : [];
     // Pi packages are a provider capability rather than conversation content,
     // so Code and resource turns keep their own default (every installed one).
     const selectedPlugins = session.resource ? undefined : selection.piPlugins;
     let command: TurnCommandSnapshot | undefined;
     let commandInstruction: string | undefined;
     let taskSource = source;
-    if (useConversationSkills && this.options.host.resolveSkillCommand) {
+    if (useConversationResources && this.options.host.resolveSkillCommand) {
       const invocation = splitCommandInput(source);
       if (invocation) {
         const resolved = this.options.host.resolveSkillCommand(invocation.commandId, selectedSkills, invocation.arguments, profile?.provider);
@@ -372,6 +373,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         timing: clock.finalSnapshot(),
         ...planExecution,
         ...(providerTurn ? { providerTurn } : {}),
+        ...(selectedRules.length ? { rules: selectedRules } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(command ? { command } : {}),
         ...(session.resource ? { resourceSource } : {}),
@@ -401,6 +403,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selection.speed ? { speed: selection.speed } : {}),
         ...(selection.serviceTier ? { serviceTier: selection.serviceTier } : {}),
         ...(selection.permission ? { agentPermission: selection.permission } : {}),
+        ...(selectedRules.length ? { rules: selectedRules } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(selectedPlugins ? { piPlugins: selectedPlugins } : {}),
         ...(command && commandInstruction ? { commandInstruction, commandSkillId: command.skillId } : {}),
@@ -470,7 +473,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         let acceptingEvents = true;
         const running = this.activeExecutions.get(sessionId)!;
         const roundMetadata = { ...metadata,
-          ...(useConversationSkills ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
+          ...(useConversationResources ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
             if (!acceptingEvents || controller.signal.aborted) return;
             running.steer = send;
             this.options.notifier.steering?.(sessionId, turnId, true);
@@ -512,7 +515,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           onAgentSessionId: (provider: string, id: string, nativeBaseline?: NativeConversationBaseline) => {
             if (acceptingEvents) metadata.onAgentSessionId(provider, id, nativeBaseline);
           },
-          ...(useConversationSkills && baseline && baseline.sessionId === (providerSession ?? forkFrom)
+          ...(useConversationResources && baseline && baseline.sessionId === (providerSession ?? forkFrom)
             ? { conversationInstructionBaseline: baseline } : {}),
           ...(providerSession ? { conversationProviderSessionId: providerSession } : {}),
           onAgentTurnId: (provider: string, nativeSessionId: string, id: string) => {

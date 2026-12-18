@@ -47,6 +47,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     await evaluate(`host({type:'state',state:{...layoutState,agentSelection:sent.findLast(message=>message.type==='agentSelection').selection}})`);
     assert.equal(await evaluate(`document.querySelector('#input-section').dataset.mode`), mode);
     assert.equal(await evaluate(`document.querySelector('#run').getAttribute('aria-label')`), label);
+    assert.equal(await evaluate(`document.querySelector('#rules-menu-shell').hidden`), mode === 'code');
     if (mode === 'code') await evaluate(`document.getElementById('mode-control').click()`);
   }
   const before = await bounds();
@@ -83,6 +84,20 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await key("Escape", 27);
   assert.equal(await evaluate(`document.getElementById('skills-menu').hidden`), true);
   assert.equal(await evaluate(`document.activeElement.id`), 'skills-control');
+  assert.match(await evaluate(`document.querySelector('#rules-menu .composer-menu-empty').textContent`), /rule-packs\/<pack>\/pack\.json/);
+  await evaluate(`layoutState.rules=['style','audit'].map(title=>({id:'project:docs/'+title+'.md',title,packId:'project:docs',packName:'Docs'}));
+    host({type:'state',state:layoutState});document.querySelector('#rules-control').click();
+    document.querySelector('#rules-menu .composer-skill-pack').click();`);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.rules`), ['project:docs/style.md','project:docs/audit.md']);
+  await evaluate(`document.querySelector('#rules-menu .composer-pack-disclosure').click();
+    host({type:'state',state:{...layoutState,agentSelection:{...selection,rules:['project:docs/style.md']}}});`);
+  assert.deepEqual(await evaluate(`[document.querySelector('#rules-menu .composer-skill-pack').getAttribute('aria-checked'),
+    document.querySelector('#rules-control-value').textContent,document.querySelector('#rules-menu .composer-pack-disclosure').getAttribute('aria-expanded')]`),
+    ['mixed','style','false'], 'host replies preserve disclosure state and show partial selection');
+  await evaluate(`document.querySelector('#rules-menu .composer-pack-disclosure').click();
+    document.querySelector('[data-value="rule:project:docs/style.md"]').click();`);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.rules`), []);
+  await evaluate(`document.querySelector('#rules-control').click()`);
   // The host resolves variants for the active Agent; Input keeps one logical
   // selection and updates its version label and availability on a state change.
   await evaluate(`window.routedSkillsState={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],
@@ -106,7 +121,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await key("Escape", 27);
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 600, deviceScaleFactor: 1, mobile: false });
   await settle();
-  for (const name of ['skills']) {
+  for (const name of ['skills', 'rules']) {
     await evaluate(`host({type:'state',state:layoutState});document.querySelector('#${name}-control').click()`);
     await settle();
     assert.equal(await evaluate(`(() => {

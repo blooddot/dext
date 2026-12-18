@@ -18,7 +18,7 @@ import type { InputNotificationTarget } from "../features/conversations/host/inp
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
 import { harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
 import { installedPiPlugins } from "../features/agents/host/piPlugins.js";
-import { dedupeSkillIds, withoutSkills } from "../features/conversations/domain/agentSelection.js";
+import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
 import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { renderResourcePreview } from "../features/resources/presentation/resourceDocuments.js";
@@ -146,6 +146,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       post: (message) => this.post(message),
       postWhenReady: (message) => this.postWhenReady(message),
       currentSelection: () => this.application.state().agentSelection,
+      validateInstalledResources: (selection) => this.validateInstalledResources(selection),
       setAgentSelection: (selection) => this.application.setAgentSelection(selection),
       endAgentSession: (sessionId) => this.application.endAgentSession(sessionId),
       profiles: () => this.application.agentProfiles(),
@@ -293,13 +294,13 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const selected = this.conversation.controller.selection(session.id)?.profileId ?? state.agentSelection.profileId;
     const profile = state.agentProfiles?.find((item) => item.id === selected) ?? state.agentProfiles?.[0];
     if (profile) this.discoverCliModels(profile.id);
-    state.agentSelection = this.validateInstalledSkills(state.agentSelection);
+    state.agentSelection = this.validateInstalledResources(state.agentSelection);
     await this.post({ type: "state", state });
     await this.conversation.controller.postPlanContext();
   }
 
   async resourcesChanged(): Promise<void> {
-    await this.conversation.controller.reconcileInstalledSkills(this.installedSkillIds());
+    await this.conversation.controller.reconcileInstalledResources(this.installedSkillIds(), this.installedRuleIds());
     await this.refresh();
   }
 
@@ -310,15 +311,25 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     return new Set((catalog?.list() ?? []).map((skill) => skill.id));
   }
 
+  private installedRuleIds(): Set<string> {
+    return new Set((this.application.rules ?? []).map((rule) => rule.id));
+  }
+
   private installedPluginIds(): Set<string> {
     return new Set(installedPiPlugins().map((plugin) => plugin.id));
   }
 
-  private validateInstalledSkills(selection: AgentSelection): AgentSelection {
-    if (selection.skills === undefined) return selection;
+  private validateInstalledResources(selection: AgentSelection): AgentSelection {
+    if (!selection.skills && !selection.rules) return selection;
     const installed = this.installedSkillIds();
+    const installedRules = this.installedRuleIds();
     const skills = dedupeSkillIds(selection.skills).filter((id) => installed.has(id));
-    return skills.length ? { ...selection, skills } : withoutSkills(selection);
+    const rules = [...new Set(selection.rules)].filter((id) => installedRules.has(id));
+    return {
+      ...withoutConversationResources(selection),
+      ...(skills.length ? { skills } : {}),
+      ...(rules.length ? { rules } : {})
+    };
   }
 
   async setActivePlan(reference: string | undefined): Promise<void> {
@@ -965,12 +976,14 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           if (this.activeSession.turns.length && previousPreset !== undefined && requestedPreset !== previousPreset) {
             throw new Error("Choose an Agent preset in a new conversation. This conversation keeps its original preset.");
           }
-          // Skills are per-conversation. An absent field preserves the array
+          // Skills and rules are per-conversation. An absent field preserves the array
           // the tab already had; a present field replaces it, and ids that are
           // no longer installed are dropped rather than carried into a turn.
-          const requestedSkills = request.selection.skills === undefined
-            ? previousSelection?.skills
-            : dedupeSkillIds(request.selection.skills).filter((id) => this.installedSkillIds().has(id));
+          const { skills, rules } = this.validateInstalledResources({
+            ...previousSelection,
+            ...(request.selection.skills ? { skills: request.selection.skills } : {}),
+            ...(request.selection.rules ? { rules: request.selection.rules } : {})
+          });
           // Pi packages the user uninstalled are dropped for the same reason;
           // an absent list keeps the tab's stored default (every package).
           const requestedPlugins = request.selection.piPlugins === undefined
@@ -985,7 +998,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             reasoningEffort: request.selection.reasoningEffort,
             speed: request.selection.speed,
             serviceTier: request.selection.serviceTier,
-            ...(!this.activeSession.resource && requestedSkills?.length ? { skills: requestedSkills } : {}),
+            ...(!this.activeSession.resource && skills?.length ? { skills } : {}),
+            ...(!this.activeSession.resource && rules?.length ? { rules } : {}),
             ...(!this.activeSession.resource && requestedPlugins ? { piPlugins: requestedPlugins } : {})
           } satisfies AgentSelection;
           const sessionId = this.activeSession.id;
@@ -1171,7 +1185,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         case "reload":
           await this.application.reload();
-          await this.refresh();
+          await this.resourcesChanged();
           break;
         case "addMcp":
           // Keep the entire add flow in the conversation webview so the user
@@ -1667,6 +1681,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             </div>
             <div id="skills-menu-shell" class="composer-menu composer-skills">
               ${composerMenu("skills", "Skills", '<i class="codicon codicon-library" aria-hidden="true"></i><span class="composer-control-label">Skills</span><span id="skills-control-value" class="composer-control-value">No skills</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>', "composer-popover composer-skills-popover")}
+            </div>
+            <div id="rules-menu-shell" class="composer-menu composer-skills">
+              ${composerMenu("rules", "Rules", '<i class="codicon codicon-law" aria-hidden="true"></i><span class="composer-control-label">Rules</span><span id="rules-control-value" class="composer-control-value">No rules</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>', "composer-popover composer-skills-popover")}
             </div>
             <div id="permission-menu-shell" class="composer-menu">
               ${composerMenu("permission", "Permission", '<i id="permission-control-icon" class="codicon codicon-shield" aria-hidden="true"></i><span class="composer-control-label">Permission</span><span id="permission-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>')}

@@ -462,7 +462,7 @@ describe("TurnExecutionCoordinator", () => {
     });
     await h.seed([conversation("session")]);
     h.controller.activate(h.controller.session("session")!);
-    h.controller.setSelection("session", { ...defaultSelection, skills: ["ponytail-review"] });
+    h.controller.setSelection("session", { ...defaultSelection, rules: ["project:style.md"], skills: ["ponytail-review"] });
     await h.coordinator.execute(h.controller.session("session")!, "agent", "/ponytail-review src/a.ts");
 
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
@@ -470,11 +470,13 @@ describe("TurnExecutionCoordinator", () => {
     expect(h.executeConversation.mock.calls[0]?.[1]).toBe("src/a.ts");
     expect(seen[0]?.commandInstruction).toContain("Review src/a.ts.");
     expect(seen[0]?.commandSkillId).toBe("ponytail-review");
+    expect(seen[0]?.rules).toEqual(["project:style.md"]);
     expect(seen[0]?.skills).toEqual(["ponytail-review"]);
 
     const turn = (await h.history.sessions())[0]!.turns[0]!;
     expect(turn.input).toBe("/ponytail-review src/a.ts");
     expect(turn.command).toEqual({ id: "ponytail-review", skillId: "ponytail-review" });
+    expect(turn.rules).toEqual(["project:style.md"]);
     expect(turn.skills).toEqual(["ponytail-review"]);
   });
 
@@ -567,7 +569,7 @@ describe("TurnExecutionCoordinator", () => {
     expect(seen.map((turn) => turn.skills)).toEqual([["reviewer"], undefined, undefined, undefined]);
   });
 
-  it("suppresses skills and commands for Code and resource turns", async () => {
+  it("suppresses rules, skills and commands for Code and resource turns", async () => {
     const resolveSkillCommand = vi.fn();
     const executeInput = vi.fn(async (_source: string, _metadata: Readonly<ExecutionMetadata>): Promise<InputExecutionResponse> => {
       void _source; void _metadata;
@@ -587,11 +589,12 @@ describe("TurnExecutionCoordinator", () => {
     ]);
     for (const id of ["code", "resource"]) {
       h.controller.activate(h.controller.session(id)!);
-      h.controller.setSelection(id, { ...defaultSelection, skills: ["ponytail-review"] });
+      h.controller.setSelection(id, { ...defaultSelection, rules: ["project:style.md"], skills: ["ponytail-review"] });
     }
     h.controller.activate(h.controller.session("code")!);
     await h.coordinator.execute(h.controller.session("code")!, "code", "/review src/a.ts");
     expect(executeInput.mock.calls[0]?.[0]).toBe("/review src/a.ts");
+    expect(executeInput.mock.calls[0]?.[1].rules).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].skills).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].commandInstruction).toBeUndefined();
 
@@ -599,6 +602,7 @@ describe("TurnExecutionCoordinator", () => {
     await h.coordinator.execute(h.controller.session("resource")!, "agent", "/review src/a.ts", { resourceSource: "import" });
     expect(resolveSkillCommand).not.toHaveBeenCalled();
     expect(draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
+    expect(draftResource.mock.calls[0]?.[2].rules).toBeUndefined();
     expect(draftResource.mock.calls[0]?.[2].skills).toBeUndefined();
     expect(draftResource.mock.calls[0]?.[2].commandInstruction).toBeUndefined();
     expect((await h.history.sessions()).find((session) => session.id === "resource")?.turns[0]?.resourceSource).toBe("import");

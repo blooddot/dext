@@ -1,5 +1,6 @@
 import { packCheckState, togglePack } from "./skillSelection.js";
 import { MAX_SELECTED_SKILLS } from "../domain/agentSelection.js";
+import { MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
 import { MenuItem } from "../../../shared/lib/ui/navigation/navigationComponents.js";
 import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { TraceIcon, TraceTitle } from "../../../shared/lib/ui/content/traceComponents.js";
@@ -57,10 +58,10 @@ const collapsedPacks = new Set<string>();
 /** The disclosure and selection are separate menu items, including for a
  * pack with no available variant. Hidden children leave keyboard navigation. */
 export function appendPackRows(
-  menu: HTMLElement, kind: "skill", groups: PackGroup[], selected: readonly string[],
+  menu: HTMLElement, kind: "skill" | "rule", groups: PackGroup[], selected: readonly string[],
   submit: (ids: string[]) => void
 ): void {
-  const limit = MAX_SELECTED_SKILLS;
+  const limit = kind === "skill" ? MAX_SELECTED_SKILLS : MAX_SELECTED_RULES;
   for (const group of groups) {
     const rows = group.items.map((item) => {
       const checked = selected.includes(item.id);

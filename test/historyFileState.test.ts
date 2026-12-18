@@ -110,17 +110,17 @@ describe("file history storage", () => {
     });
   });
 
-  it("keeps Skill selections on their own turns when reopening a plan", async () => {
+  it("keeps Skill and Rule selections on their own turns when reopening a plan", async () => {
     const path = await directory();
     const store = await openFileHistoryStore(path, new Memento());
     await store.updatePlanProgress("new", "task.plan.md", []);
     await store.addSuccess("first", [], workflow, "new", "plan", "first", { skills: ["review"] });
-    await store.addFailure("second", [], "Agent failed", "new", "plan", "second", { skills: ["audit"] });
+    await store.addFailure("second", [], "Agent failed", "new", "plan", "second", { rules: ["project:audit.md"] });
 
     const reopened = await openFileHistoryStore(path, new Memento());
     expect(await reopened.session("new")).toMatchObject({
       planProgress: { path: "task.plan.md" },
-      turns: [expect.objectContaining({ id: "first", skills: ["review"] }), expect.objectContaining({ id: "second", skills: ["audit"] })]
+      turns: [expect.objectContaining({ id: "first", skills: ["review"] }), expect.objectContaining({ id: "second", rules: ["project:audit.md"] })]
     });
   });
 

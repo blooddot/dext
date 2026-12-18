@@ -11,6 +11,7 @@ import { CodexConversationConnection, type CodexRpcMessage } from "./codexConver
 import { approveToolCall, toolApproval } from "./toolApproval.js";
 import { CodexTurnUsage, codexConversationEvent, codexInputQuestions, object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
+import { outputLanguageInstruction } from "../domain/outputLanguage.js";
 import { conversationBaseline, conversationInstructionDelivery } from "../domain/conversationInstructions.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 const stringValue = (value: unknown): string => typeof value === "string" ? value : "";
@@ -266,6 +267,13 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     const forkFrom = lastTurnId && !await connection.supportsField("lastTurnId", options.command, request.cwd, options.env, controller.signal)
       ? undefined : options.forkFromId;
     const sourceId = options.resumeId ?? forkFrom;
+    // Rule text must stay replaceable across resume and fork. A thread's
+    // developerInstructions would keep the first selection indefinitely.
+    const previous = request.metadata.conversationInstructionBaseline;
+    const replaceRules = Boolean(request.ruleText || (sourceId && previous?.sessionId === sourceId && previous.hasRules));
+    if (replaceRules && !await connection.supportsAdditionalContext(options.command, request.cwd, options.env, controller.signal)) {
+      throw new Error("Conversation rules require Codex turn/start additionalContext support.");
+    }
     let native: "install" | NativeConversationBaseline | undefined;
     if (request.conversationInstructions) {
       if (sourceId) {
@@ -273,7 +281,7 @@ export async function runCodexConversation(request: AgentConversationRequest, op
         // Passing a replacement here does not reliably replace that baseline.
         const baseline = request.metadata.conversationInstructionBaseline;
         if (baseline?.sessionId === sourceId) native = baseline;
-      } else if (request.conversationInstructions.outputLanguage) {
+      } else if (!replaceRules && request.conversationInstructions.outputLanguage) {
         // Never replace a configured developer prompt with a language preference.
         const effective = await connection.request("config/read", { cwd: request.cwd, includeLayers: false }).catch(() => undefined);
         if (object(effective?.config).developer_instructions === null) native = "install";
@@ -302,9 +310,14 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       || (thread.sandbox != null && object(thread.sandbox).type !== expectedSandbox))) {
       throw new Error(`Codex did not apply the requested ${permission} sandbox and manual review for ${request.allowWorkspaceWrite ? "Workspace write" : "Ask"}.`);
     }
-    const context = delivery.turnInstruction !== undefined && request.conversationInstructions &&
-      await connection.supportsAdditionalContext(options.command, request.cwd, options.env, controller.signal)
-      ? { value: delivery.turnInstruction, baseline: conversationBaseline(request.conversationInstructions) } : undefined;
+    const useContext = replaceRules || (delivery.turnInstruction !== undefined && request.conversationInstructions &&
+      await connection.supportsAdditionalContext(options.command, request.cwd, options.env, controller.signal));
+    // Replacing one key replaces the whole map, including the language.
+    const language = outputLanguageInstruction(request.conversationInstructions?.outputLanguage);
+    const context = useContext ? {
+      ...(language ? { dext_language: { kind: "application", value: language } } : {}),
+      ...(request.ruleText ? { dext_rules: { kind: "application", value: request.ruleText } } : {})
+    } : undefined;
     if (!context) {
       if (delivery.baseline) options.onThread(threadId, delivery.baseline);
       else options.onThread(threadId);
@@ -316,11 +329,14 @@ export async function runCodexConversation(request: AgentConversationRequest, op
     request.metadata.onTurnPhase?.("agent");
     const turn = await connection.request("turn/start", { threadId, input: [{ type: "text", text: input, text_elements: [] }, ...media.paths, ...explicit],
       // An empty map clears the client context. Omitting it keeps the old value.
-      ...(context ? { additionalContext: context.value ? { dext_language: { kind: "application", value: context.value } } : {} } : {}),
+      ...(context ? { additionalContext: context } : {}),
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}) });
     // A rejected turn must not leave an instruction recorded as delivered.
-    if (context) options.onThread(threadId, context.baseline);
+    if (context) options.onThread(threadId, {
+      ...conversationBaseline(request.conversationInstructions ?? { outputLanguage: null }),
+      ...(request.ruleText ? { hasRules: true } : {})
+    });
     turnId ||= stringValue(object(turn.turn).id);
     timeout.toolFinished("connection-startup");
     if (turnId && !finished) request.metadata.registerSteer?.(steer);

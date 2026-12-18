@@ -70,6 +70,8 @@ export interface DextHistoryRecord {
   spillLines?: SpillLines;
   /** Skills that were enabled for this turn. */
   skills?: string[];
+  /** Scope-qualified rule paths in selection order. */
+  rules?: string[];
   /** The command this turn invoked, if any. */
   command?: TurnCommandSnapshot;
   /** Which creation mode produced a resource draft. */
@@ -84,7 +86,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">;
+  & Pick<DextHistoryRecord, "skills" | "rules" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">;
 
 export interface DextHistorySession {
   id: string;

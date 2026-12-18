@@ -1589,6 +1589,50 @@ describe("Dext runtime", () => {
     expect(requests[3]?.input).toBe("Cleared");
   });
 
+  it("applies scoped rules in order every turn and reads edits without changing native skill loading", async () => {
+    const { runtime } = setup();
+    const root = await mkdtemp(join(tmpdir(), "dext-conversation-rules-"));
+    try {
+      const project = join(root, ".dext", "rules");
+      const global = join(root, "global");
+      await mkdir(project, { recursive: true });
+      await mkdir(join(global, "rules"), { recursive: true });
+      await writeFile(join(project, "style.md"), "Project guide");
+      await writeFile(join(global, "rules", "style.md"), "Global guide");
+      selectFakeAgent(runtime);
+      runtime.setWorkspaceRoot(root);
+      runtime.setGlobalResourceRoot(global);
+      runtime.setWorkspaceTrusted(true);
+      runtime.setConversationSkillLookup(async (id) => skillEntry(id));
+      const runner = vi.fn<(request: AgentConversationRequest) => Promise<string>>(async () => "reply");
+      runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
+      const rules = ["global:style.md", "project:style.md", "global:style.md"];
+      await runtime.executeConversation("ask", "Review", { rules, skills: ["review"] });
+      await writeFile(join(project, "style.md"), "Revised guide");
+      await runtime.executeConversation("agent", "Apply", { rules });
+      await runtime.executeConversation("ask", "Clear");
+      expect(runner.mock.calls[0]?.[0].skills).toMatchObject([{ id: "review", explicit: false }]);
+      expect(runner.mock.calls.map(([request]) => [request.input, request.ruleText])).toEqual([
+        ["Review", "Global guide\n\nProject guide"],
+        ["Apply", "Global guide\n\nRevised guide"],
+        ["Clear", undefined]
+      ]);
+      await writeFile(join(project, "plan.md"), "Team plan guide");
+      await runtime.executeConversation("plan", "Design", { rules: ["project:style.md", "project:plan.md"] });
+      const plan = runner.mock.lastCall?.[0].input;
+      expect(plan).not.toContain("Revised guide");
+      expect(runner.mock.lastCall?.[0].ruleText).toBe("Revised guide\n\nTeam plan guide");
+      expect(plan).not.toContain("Team plan guide");
+      await rm(join(project, "style.md"));
+      await expect(runtime.executeConversation("ask", "Missing", { rules })).rejects.toThrow("Unable to read rule 'project:style.md'");
+      runtime.setWorkspaceTrusted(false);
+      await expect(runtime.executeConversation("ask", "Untrusted", { rules })).rejects.toThrow("Rules require a trusted local workspace.");
+      expect(runner).toHaveBeenCalledTimes(4);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps host tools available alongside native Skills", async () => {
     const { runtime } = setup();
     selectFakeAgent(runtime);

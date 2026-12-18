@@ -26,6 +26,8 @@ import { MethodRegistry } from "../features/workflow/domain/registry.js";
 import { agentResultCandidates, parseAgentResult } from "../shared/protocol/resultBoundary.js";
 import { createResultRepair } from "../features/agents/host/resultRepair.js";
 import { DextRuntime } from "../features/workflow/host/runtime.js";
+import type { RuleSummary } from "../features/workflow/contracts/rule.js";
+import { catalogRules } from "../features/workflow/host/ruleCatalog.js";
 import { SkillCatalog } from "../features/workflow/host/skillCatalog.js";
 import { isSkillId } from "../features/workflow/contracts/skill.js";
 import type { CallableDefinition, CodeRef, ExecutionMetadata, InputExecutionResponse, InvocationAst, RuntimeResponse } from "../shared/contracts/types.js";
@@ -449,6 +451,7 @@ export class DextApplication {
    * reload from the same registry the kernel executes. */
   private declarationText: string = dextModuleDeclaration();
   readonly skills = new SkillCatalog();
+  rules: RuleSummary[] = [];
   readonly mcp = new McpToolRegistry();
   /** The sidebar Webview translates cached images into resource URLs; the
    * token never enters the URL or the Webview. */
@@ -565,7 +568,7 @@ export class DextApplication {
         throw error;
       }
     });
-    this.runtime.setTemplateRoot(this.storage.globalStorageUri.fsPath);
+    this.runtime.setGlobalResourceRoot(this.storage.globalStorageUri.fsPath);
     this.runtime.setMcpCaller((tool, input, onProcessEvent) => this.mcp.call(tool, input, {
       ...(onProcessEvent ? { onProcessEvent } : {})
     }));
@@ -677,6 +680,16 @@ export class DextApplication {
       await this.skills.reload(this.workspaceRoot, skillDirs, vscode.Uri.joinPath(this.storage.globalStorageUri, "skills").fsPath);
     } catch (error) {
       diagnostics.push(`Skill discovery: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.rules = [];
+    if (this.workspaceTrusted) {
+      try {
+        this.rules = await catalogRules(await this.listResources("rule"), {
+          project: join(this.workspaceRoot, ".dext"), global: this.storage.globalStorageUri.fsPath
+        });
+      } catch (error) {
+        diagnostics.push(`Rule discovery: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     this.onApiReload?.();
     const nonMcpDiagnostics = diagnostics.filter((message) =>
@@ -1070,6 +1083,7 @@ export class DextApplication {
       },
       agentProfiles: this.agentProfiles(),
       agentSelection: selection,
+      rules: this.rules,
       skills: this.skills.list(skillAgent).map((skill) => ({
         id: skill.id,
         title: skill.title,

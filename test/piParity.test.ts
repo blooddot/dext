@@ -55,18 +55,21 @@ describe("Pi structured result parity", { timeout: 30000 }, () => {
       const supportsAppend = await piSupportsAppend(profile.command, root);
       let stored = "", baseline: NativeConversationBaseline | undefined;
       const ordinary = { profile, cwd: root, input: "Return a short answer", mode: "ask" as const, allowWorkspaceWrite: false, workspaceTrusted: false };
-      expect(await runner.runConversation({ ...ordinary, conversationInstructions: { outputLanguage: "zh-CN" },
+      expect(await runner.runConversation({ ...ordinary, ...(supportsAppend ? { ruleText: "PI_RULE_SMOKE" } : {}), conversationInstructions: { outputLanguage: "zh-CN" },
         metadata: { agentSessionId: "real", onAgentSessionId: (_provider, id, applied) => { stored = id; baseline = applied; } } })).toBe("REAL_PI_TEXT");
       if (supportsAppend) {
         expect(baseline).toMatchObject({ outputLanguage: "zh-CN" });
         const messages = requests[0]?.messages as { role: string; content: unknown }[];
         expect(JSON.stringify(messages.filter((message) => message.role === "system"))).toContain("PI_DEFAULT_APPEND_SMOKE");
+        expect(JSON.stringify(messages.filter((message) => message.role === "system"))).toContain("PI_RULE_SMOKE");
+        expect(JSON.stringify(messages.filter((message) => message.role === "user"))).not.toContain("PI_RULE_SMOKE");
         expect(JSON.stringify(messages.filter((message) => message.role === "system")).split("Simplified Chinese")).toHaveLength(2);
         expect(JSON.stringify(messages.filter((message) => message.role === "user"))).not.toContain("Simplified Chinese");
         await runner.runConversation({ ...ordinary, input: "Switch language", conversationInstructions: { outputLanguage: "ja" },
           metadata: { agentSessionId: "real" } });
         const changed = requests.at(-1)?.messages as { role: string; content: unknown }[];
         const changedPrompt = JSON.stringify(changed.filter((message) => message.role === "system"));
+        expect(changedPrompt).not.toContain("PI_RULE_SMOKE");
         expect(changedPrompt).toContain("Japanese (ja)");
         expect(changedPrompt).not.toContain("Simplified Chinese");
         expect(JSON.stringify(changed.filter((message) => message.role === "user").at(-1))).not.toContain("Japanese (ja)");

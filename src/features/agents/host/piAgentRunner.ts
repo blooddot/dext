@@ -1,3 +1,4 @@
+import { nativeRuleFile } from "./nativeRuleFile.js";
 import { imageInput } from "./imageInput.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFile, open, mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
@@ -44,7 +45,7 @@ interface Active {
   submitted?: string; resolve(): void; reject(error: Error): void; done: boolean; retryError?: string;
   uiIds: Set<string>;
 }
-interface Session { language: TurnRequest["conversationInstructions"]; skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
+interface Session { ruleText?: string; language: TurnRequest["conversationInstructions"]; skillKey: string; skills: NativeSkills; binding: string; transport: PiRpcTransport; bridge: PiBridge; state: PiState; fresh: boolean; active?: Active | undefined;
   baseline?: NativeConversationBaseline;
   nativeStructured?: boolean;
   /** Pi keeps running after `agent_settled` when a plugin wakes it; this reports
@@ -210,7 +211,7 @@ export class PiAgentRunner implements AgentRunner {
         ...(launch.resume ? { sessionPath: launch.resume } : {}), ...(extra ? { extra } : {}) });
       transport = (this.options.transportFactory ?? ((program, argv, cwd, env) => new PiRpcTransport(program, argv, cwd, env)))(command, args, request.cwd,
         { ...process.env, DEXT_PI_BRIDGE: bridge.endpoint, DEXT_PI_BRIDGE_TOKEN: bridge.token });
-      session = { binding, language: request.conversationInstructions, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
+      session = { binding, ...(request.ruleText ? { ruleText: request.ruleText } : {}), language: request.conversationInstructions, skills, skillKey: JSON.stringify(request.skills ?? []), transport, bridge, state: {}, fresh: !launch.resume, ...(launch.baseline ? { baseline: launch.baseline } : {}),
         ...(launch.nativeStructured ? { nativeStructured: true } : {}) };
       const current = session;
       transport.onRecord = (frame) => this.record(current, frame);
@@ -411,6 +412,7 @@ export class PiAgentRunner implements AgentRunner {
     let session: Session | undefined;
     let active: Active | undefined;
     let forkCopy: string | undefined;
+    let file: Awaited<ReturnType<typeof nativeRuleFile>> | undefined;
     const onAbort = (): void => active?.reject(controller.signal.reason instanceof Error ? controller.signal.reason : new ExecutionCancelledError());
     controller.signal.addEventListener("abort", onAbort, { once: true });
     try {
@@ -423,7 +425,7 @@ export class PiAgentRunner implements AgentRunner {
       // the persisted session without keeping the old process prompt.
       const languageChanged = session?.state.sessionFile && session.language?.outputLanguage !== request.conversationInstructions?.outputLanguage;
       let resume: string | undefined;
-      if (session && session.binding === binding && (languageChanged || session.skillKey !== JSON.stringify(request.skills ?? []))) {
+      if (session && session.binding === binding && (languageChanged || session.ruleText !== request.ruleText || session.skillKey !== JSON.stringify(request.skills ?? []))) {
         if (session.state.sessionFile && !request.metadata.conversationForkFrom) {
           resume = await this.validateSession(session.state.sessionFile);
           await validatePiSessionCwd(resume);
@@ -461,9 +463,17 @@ export class PiAgentRunner implements AgentRunner {
         // Installed Pi packages are passed as extra `--extension` arguments, so
         // they do not replace `--append-system-prompt` and the fixed rules can
         // still be installed once instead of travelling with every message.
-        const canAppend = (request.structuredInstruction || request.conversationInstructions?.outputLanguage)
+        const canAppend = (request.ruleText || request.structuredInstruction || request.conversationInstructions?.outputLanguage)
           && await (this.options.appendProbe ?? piSupportsAppend)(command, request.cwd, controller.signal);
-        if (canAppend && request.structuredInstruction) {
+        if (request.ruleText) {
+          if (!canAppend) throw new Error("Conversation rules require Pi --append-system-prompt support.");
+          const delivery = conversationInstructionDelivery(request.input, request.conversationInstructions, "install");
+          file = await nativeRuleFile([request.ruleText, delivery.nativeInstructions].filter(Boolean).join("\n\n"));
+          const extra = await piAppendArguments(request.cliArguments ?? [], file.path);
+          if (!extra) throw new Error("Pi cannot preserve the configured system prompt while adding conversation rules.");
+          launch.extra = extra;
+          if (delivery.baseline) launch.baseline = delivery.baseline;
+        } else if (canAppend && request.structuredInstruction) {
           const extra = await piAppendArguments(request.cliArguments ?? [], request.structuredInstruction);
           if (extra) { launch.extra = extra; launch.nativeStructured = true; }
         } else if (canAppend && request.conversationInstructions) {
@@ -554,6 +564,7 @@ export class PiAgentRunner implements AgentRunner {
       if (session) { session.active = undefined; session.transport.onActivity = undefined; session.bridge.clearTurn(); }
       if (session && !request.metadata.agentSessionId) { this.sessions.delete(key); await this.close(session); }
       else if (session && this.sessions.get(key) === session) this.recycle(key, session);
+      await file?.dispose();
     }
   }
   endSession(key: string): void {

@@ -142,6 +142,10 @@ const elements = {
   modeControlIcon: element<HTMLElement>("mode-control-icon"),
   modeControlValue: element<HTMLElement>("mode-control-value"),
   modeMenu: element<HTMLElement>("mode-menu"),
+  rulesMenuShell: element<HTMLElement>("rules-menu-shell"),
+  rulesControl: element<HTMLButtonElement>("rules-control"),
+  rulesControlValue: element<HTMLElement>("rules-control-value"),
+  rulesMenu: element<HTMLElement>("rules-menu"),
   skillsMenuShell: element<HTMLElement>("skills-menu-shell"),
   skillsControl: element<HTMLButtonElement>("skills-control"),
   skillsControlValue: element<HTMLElement>("skills-control-value"),
@@ -669,6 +673,7 @@ function updateRunState(): void {
   for (const control of [elements.modeControl, elements.permissionControl, elements.agentControl, elements.modelControl]) {
     control.disabled = selectionLocked;
   }
+  elements.rulesControl.disabled = selectionLocked || sidebarState?.skillsEnabled === false;
   elements.skillsControl.disabled = selectionLocked || sidebarState?.skillsEnabled === false;
   for (const menu of [elements.modeMenu, elements.permissionMenu, elements.agentMenu, elements.modelMenu, elements.modelSubmenu]) {
     for (const button of menu.querySelectorAll<HTMLButtonElement>("button")) button.disabled = selectionLocked || button.dataset.presetDisabled === "true" || button.dataset.permissionDisabled === "true";
@@ -1200,29 +1205,55 @@ function renderSkillsMenu(state: SidebarState, selected: readonly string[], enab
   })), selected, (skills) => submitAgentSelection({ skills }, true));
 }
 
-function renderSelectionControls(state: SidebarState): void {
-  const visible = !activeResource() && inputMode !== "code";
-  elements.skillsMenuShell.hidden = !visible;
-  if (!visible) {
-    if (!elements.skillsMenu.hidden) closeComposerMenus();
+function renderRulesMenu(state: SidebarState, selected: readonly string[]): void {
+  const menu = elements.rulesMenu;
+  menu.replaceChildren();
+  if (!state.rules?.length) {
+    menu.append(composerMenuEmpty("No rules available. List rules in .dext/rule-packs/<pack>/pack.json and reload Dext."));
     return;
   }
+  const groups = new Map<string, typeof state.rules>();
+  for (const rule of state.rules) {
+    const group = groups.get(rule.packId) ?? [];
+    group.push(rule);
+    groups.set(rule.packId, group);
+  }
+  appendPackRows(menu, "rule", [...groups].map(([packId, rules]) => ({
+    packId,
+    name: rules[0]!.packName,
+    items: rules.map((rule) => ({ ...rule, hint: rule.id.replace(/^project:/, "Project · ").replace(/^global:/, "Global · ") }))
+  })), selected, (rules) => submitAgentSelection({ rules }, true));
+}
+
+function renderSelectionControls(state: SidebarState): void {
+  const visible = !activeResource() && inputMode !== "code";
   const enabled = state.skillsEnabled !== false;
-  const selected = state.agentSelection.skills ?? [];
-  elements.skillsControl.disabled = composerSelectionLocked() || !enabled;
-  elements.skillsControl.title = enabled
-    ? "Skills for this conversation"
-    : state.skillsDisabledReason ?? "Skills are disabled in this workspace.";
-  elements.skillsControlValue.textContent = selectionLabel(selected, state.skills ?? []);
-  elements.skillsControl.classList.toggle("has-skills", selected.length > 0);
-  elements.skillsControl.dataset.count = String(selected.length);
-  elements.skillsControl.setAttribute("aria-label", `Skills: ${elements.skillsControlValue.textContent}`);
-  const focused = document.activeElement instanceof HTMLElement && elements.skillsMenu.contains(document.activeElement)
-    ? document.activeElement.dataset.value
-    : undefined;
-  renderSkillsMenu(state, selected, enabled);
-  // Rebuilding the tree must not drop roving keyboard focus after a toggle.
-  if (focused) elements.skillsMenu.querySelector<HTMLButtonElement>(`button[data-value="${CSS.escape(focused)}"]`)?.focus();
+  for (const kind of ["skills", "rules"] as const) {
+    const isSkill = kind === "skills";
+    const menu = isSkill ? elements.skillsMenu : elements.rulesMenu;
+    const control = isSkill ? elements.skillsControl : elements.rulesControl;
+    const value = isSkill ? elements.skillsControlValue : elements.rulesControlValue;
+    const shell = isSkill ? elements.skillsMenuShell : elements.rulesMenuShell;
+    shell.hidden = !visible;
+    if (!visible) {
+      if (!menu.hidden) closeComposerMenus();
+      continue;
+    }
+    const selected = state.agentSelection[kind] ?? [];
+    control.disabled = composerSelectionLocked() || !enabled;
+    control.title = isSkill
+      ? enabled ? "Skills for this conversation" : state.skillsDisabledReason ?? "Skills are disabled in this workspace."
+      : enabled ? "Apply selected rules every turn in this conversation" : "Rules require a trusted local workspace.";
+    value.textContent = selectionLabel(selected, state[kind], isSkill ? "skill" : "rule");
+    control.classList.toggle("has-skills", selected.length > 0);
+    control.dataset.count = String(selected.length);
+    control.setAttribute("aria-label", `${isSkill ? "Skills" : "Rules"}: ${value.textContent}`);
+    const focused = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement)
+      ? document.activeElement.dataset.value : undefined;
+    if (isSkill) renderSkillsMenu(state, selected, enabled);
+    else renderRulesMenu(state, selected);
+    if (focused) menu.querySelector<HTMLButtonElement>(`button[data-value="${CSS.escape(focused)}"]`)?.focus();
+  }
 }
 
 function renderAgentControls(state: SidebarState): void {
@@ -1560,6 +1591,7 @@ function submitAgentSelection(change: Partial<SidebarState["agentSelection"]>, k
       reasoningEffort: change.reasoningEffort ?? selection?.reasoningEffort ?? "",
       speed: change.speed ?? selection?.speed ?? "",
       serviceTier: change.serviceTier ?? selection?.serviceTier ?? "",
+      ...(change.rules !== undefined ? { rules: change.rules } : {}),
       ...(change.skills !== undefined ? { skills: change.skills } : {}),
       ...(change.piPlugins !== undefined || selection?.piPlugins
         ? { piPlugins: change.piPlugins ?? selection?.piPlugins ?? [] }
@@ -1659,6 +1691,7 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
 const composerMenus = [
   { control: elements.modeControl, menu: elements.modeMenu },
   { control: elements.skillsControl, menu: elements.skillsMenu },
+  { control: elements.rulesControl, menu: elements.rulesMenu },
   { control: elements.permissionControl, menu: elements.permissionMenu },
   { control: elements.agentControl, menu: elements.agentMenu },
   { control: elements.modelControl, menu: elements.modelMenu }
@@ -1703,7 +1736,7 @@ function closeComposerExtras(): void {
 
 // The natural width can change when a pack opens or the active Agent changes.
 function positionPackMenus(): void {
-  for (const menu of [elements.skillsMenu]) {
+  for (const menu of [elements.skillsMenu, elements.rulesMenu]) {
     if (menu.hidden) continue;
     menu.style.left = "";
     const overflow = menu.getBoundingClientRect().right + 12 - window.innerWidth;
@@ -1713,6 +1746,7 @@ function positionPackMenus(): void {
 
 const packMenuResize = new ResizeObserver(positionPackMenus);
 packMenuResize.observe(elements.skillsMenu);
+packMenuResize.observe(elements.rulesMenu);
 window.addEventListener("resize", positionPackMenus);
 
 function toggleComposerMenu(menu: HTMLElement): void {

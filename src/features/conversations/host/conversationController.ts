@@ -9,7 +9,7 @@ import type {
 } from "../contracts/protocol.js";
 import { orderedConversationIds } from "../domain/conversationOrder.js";
 import { conversationTitle } from "../presentation/historyRender.js";
-import { defaultConversationSelection, withoutSkills } from "../domain/agentSelection.js";
+import { defaultConversationSelection, withoutConversationResources } from "../domain/agentSelection.js";
 import type { AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 
 /** Everything the controller publishes. The sidebar implements it with the
@@ -407,17 +407,22 @@ export class ConversationController {
 
   /** Explicit resource removal also clears saved checkboxes, so re-importing a
    * package does not silently re-enable it in an older conversation. */
-  async reconcileInstalledSkills(installed: ReadonlySet<string>): Promise<void> {
+  async reconcileInstalledResources(installed: ReadonlySet<string>, installedRules: ReadonlySet<string>): Promise<void> {
     await this.hydrate();
     // Selections outlive the bodies, so every stored conversation is visited,
     // including a tab this window has not saved yet.
     const sessionIds = new Set([...this.history.summaries(true).map((summary) => summary.id), ...this.sessions.keys()]);
     for (const sessionId of sessionIds) {
       const previous = this.conversationSelections.get(sessionId) ?? this.preferences.conversationSelection(sessionId);
-      if (!previous?.skills?.length) continue;
-      const skills = previous.skills.filter((id) => installed.has(id));
-      if (skills.length === previous.skills.length) continue;
-      const selection = skills.length ? { ...previous, skills } : withoutSkills(previous);
+      if (!previous?.skills?.length && !previous?.rules?.length) continue;
+      const skills = previous.skills?.filter((id) => installed.has(id));
+      const rules = previous.rules?.filter((id) => installedRules.has(id));
+      if (skills?.length === previous.skills?.length && rules?.length === previous.rules?.length) continue;
+      const selection = {
+        ...withoutConversationResources(previous),
+        ...(skills?.length ? { skills } : {}),
+        ...(rules?.length ? { rules } : {})
+      };
       this.conversationSelections.set(sessionId, selection);
       if (sessionId === this.activeSession.id) this.options.application.setAgentSelection(selection);
       await this.preferences.setConversationSelection(sessionId, selection);

@@ -41,6 +41,7 @@ describe("conversation protocol", () => {
       { type: "pinConversation", sessionId: "a", pinned: true },
       { type: "agentSelection", selection },
       { type: "agentSelection", selection: { ...selection, skills: ["ponytail", "ponytail-review"] } },
+      { type: "agentSelection", selection: { ...selection, rules: ["project:docs/style.md"] } },
       { type: "harnessPresetAction", action: "refresh" },
       { type: "openTurnDiff", sessionId: "session", turnId: "turn", path: "src/a.ts" },
       { type: "addTurnChangeToInput", sessionId: "session", turnId: "turn", path: "src/a.ts" },

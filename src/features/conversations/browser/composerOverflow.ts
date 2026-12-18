@@ -4,7 +4,7 @@ export function observeComposerOverflow(controls: HTMLElement): void {
   const row = controls.closest<HTMLElement>(".action-row")!;
   const actions = row.querySelector<HTMLElement>(".action-actions")!;
   const extras = controls.querySelector<HTMLElement>(".composer-extras")!;
-  // Permission now sits beside Mode and Skills, so every left-hand menu counts.
+  // Permission sits beside Mode, Skills and Rules, so every left-hand menu counts.
   const leftMenus = [...controls.querySelectorAll<HTMLElement>(".composer-menu")]
     .filter((menu) => !extras.contains(menu));
   const more = controls.querySelector<HTMLButtonElement>(".composer-more")!;

@@ -24,6 +24,7 @@ export interface ConversationSetupDependencies {
   post: (message: WebviewResponse) => Promise<void>;
   postWhenReady: (message: WebviewResponse) => void;
   currentSelection: () => AgentSelection;
+  validateInstalledResources: (selection: AgentSelection) => AgentSelection;
   setAgentSelection: (selection: AgentSelection) => void;
   endAgentSession: (sessionId: string) => void;
   profiles: () => readonly AgentProfile[];
@@ -74,7 +75,14 @@ export function createConversationServices(dependencies: ConversationSetupDepend
   const controller = new ConversationController({
     history: dependencies.history,
     preferences: dependencies.preferences,
-    publisher: { post: dependencies.post, postWhenReady: dependencies.postWhenReady },
+    publisher: {
+      post: (message) => dependencies.post(
+        (message.type === "activeConversation" || message.type === "conversations") && message.selection
+          ? { ...message, selection: dependencies.validateInstalledResources(message.selection) }
+          : message
+      ),
+      postWhenReady: dependencies.postWhenReady
+    },
     application: {
       currentSelection: dependencies.currentSelection,
       setAgentSelection: dependencies.setAgentSelection,
@@ -193,7 +201,8 @@ export function createConversationServices(dependencies: ConversationSetupDepend
         });
       }
     },
-    selection: (sessionId) => controller.selection(sessionId) ?? dependencies.currentSelection(),
+    // A saved conversation may still reference rules removed from a pack since its last turn.
+    selection: (sessionId) => dependencies.validateInstalledResources(controller.selection(sessionId) ?? dependencies.currentSelection()),
     resourceBusy: dependencies.resourceBusy,
     ...(dependencies.changedFiles ? { changedFiles: dependencies.changedFiles } : {}),
     onIdle: dependencies.flushAttachmentDeletes

@@ -636,6 +636,32 @@ describe("CLI command resolution", () => {
     expect(inputs[0]).toContain("New user message:\ncontinue");
   });
 
+  it("gives Claude a private native prompt file on selection and removes it before the next turn", async () => {
+    const calls: string[] = [];
+    const files: string[] = [];
+    const runner = new CliAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
+      const index = args.indexOf("--append-system-prompt-file");
+      if (index >= 0) {
+        expect(args).not.toContain("--append-system-prompt");
+        files.push(args[index + 1]!);
+        calls.push(await readFile(args[index + 1]!, "utf8"));
+      }
+      calls.push(input);
+      const stdout = JSON.stringify({ type: "result", result: "ok", session_id: "session" });
+      onStdout?.(`${stdout}\n`);
+      return { stdout, stderr: "", code: 0 };
+    });
+    const request = conversationRequest("Task", "claude-rules");
+    request.profile = { ...request.profile, id: "claude", provider: "claude", label: "Claude" };
+    request.cliArguments = ["--append-system-prompt", "User appendix"];
+    await runner.runConversation({ ...request, ruleText: "Line one\nLine two", conversationInstructions: { outputLanguage: "en" } });
+    await expect(readFile(files[0]!)).rejects.toMatchObject({ code: "ENOENT" });
+    await runner.runConversation(request);
+    expect(calls).toEqual([expect.stringContaining("User appendix\n\nLine one\nLine two\n\nUse English"), "Task", "Task"]);
+    await expect(runner.runConversation({ ...request, ruleText: "Rule", cliArguments: ["--append-system-prompt-file", "existing"] }))
+      .rejects.toThrow("Claude cannot combine conversation rules");
+  });
+
   it("rebuilds a supported Claude print-mode prompt for new, resumed and forked sessions", async () => {
     const calls: { args: string[]; input: string }[] = [];
     const report = vi.fn();

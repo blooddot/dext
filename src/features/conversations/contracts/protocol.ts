@@ -1,3 +1,4 @@
+import { isRuleId, MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
 import { z } from "zod";
 import type { AgentStreamEvent, TurnTiming, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import { UI_LIMITS, uiFormResultSchema } from "../../../shared/contracts/uiForm.js";
@@ -100,6 +101,7 @@ const conversationSchemaList = [
       reasoningEffort: z.string(),
       speed: z.string(),
       serviceTier: z.string(),
+      rules: z.array(z.string().refine(isRuleId)).max(MAX_SELECTED_RULES).optional(),
       skills: z.array(z.string().min(1).max(64)).max(64).optional(),
       piPlugins: z.array(z.string().min(1).max(256)).max(32).optional()
     }).strict()

@@ -19,6 +19,7 @@ import { uiCallForm } from "../../../shared/contracts/uiForm.js";
 import { cliCompletion } from "../domain/cliCompletion.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { trackCliToolActivity } from "../domain/agentToolActivity.js";
+import { nativeRuleFile } from "./nativeRuleFile.js";
 import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
 import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
 import { CodexConversationConnection } from "./codexConversationConnection.js";
@@ -75,6 +76,8 @@ export interface AgentConversationRequest {
   cwd: string;
   input: string;
   conversationInstructions?: Readonly<ConversationInstructions>;
+  /** Trusted conversation rules. Only deliver via a native instruction channel. */
+  ruleText?: string;
   metadata: Readonly<ExecutionMetadata>;
   allowWorkspaceWrite: boolean;
   /** The tier the composer asked for. `allowWorkspaceWrite` stays the single
@@ -797,8 +800,8 @@ export function claudeControlArguments(
   ];
 }
 
-/** Claude accepts one appended prompt. Keep file forms and ambiguous
- * arguments intact by leaving Dext's instruction in the user message. */
+/** Claude accepts one appended prompt. Report a conflict when a configured
+ * file or ambiguous arguments prevent a safe merge. */
 function claudeAppendArguments(extra: readonly string[], instructions: string): string[] | undefined {
   const args = [...extra];
   let appendIndex = -1;
@@ -1743,12 +1746,29 @@ export class CliAgentRunner implements AgentRunner {
   }
 
   async runConversation(request: AgentConversationRequest): Promise<string> {
-    if (request.profile.provider === "claude" && request.skills?.length) {
-      request.metadata.onTurnPhase?.("skills");
-      const skills = await prepareNativeSkills("claude", request.skills);
-      request.metadata.onTurnPhase?.("startup");
-      try { return await this.runConversationNow(request, skills); }
-      finally { await skills.dispose(); }
+    if (request.profile.provider === "claude" && (request.skills?.length || request.ruleText)) {
+      let skills: NativeSkills | undefined;
+      let file: Awaited<ReturnType<typeof nativeRuleFile>> | undefined;
+      try {
+        if (request.skills?.length) {
+          request.metadata.onTurnPhase?.("skills");
+          skills = await prepareNativeSkills("claude", request.skills);
+          request.metadata.onTurnPhase?.("startup");
+        }
+        if (!request.ruleText) return await this.runConversationNow(request, skills);
+        // Some Claude versions reject using both append flags. Preserve any
+        // configured appendix and the language in the same native prompt file.
+        const delivery = conversationInstructionDelivery(request.input, request.conversationInstructions, "install");
+        const text = [request.ruleText, delivery.nativeInstructions].filter(Boolean).join("\n\n");
+        const args = claudeAppendArguments(request.cliArguments ?? [], text);
+        if (!args) throw new Error("Claude cannot combine conversation rules with the configured system prompt arguments.");
+        const index = args.indexOf("--append-system-prompt");
+        file = await nativeRuleFile(args[index + 1]!);
+        args.splice(index, 2, "--append-system-prompt-file", file.path);
+        return await this.runConversationNow({ ...request, cliArguments: args }, skills);
+      } finally {
+        await Promise.all([file?.dispose(), skills?.dispose()]);
+      }
     }
     if (request.profile.provider !== "codex") return this.runConversationNow(request);
     const queueKey = request.metadata.agentSessionId ?? request.metadata.conversationProviderSessionId;
@@ -1793,7 +1813,7 @@ export class CliAgentRunner implements AgentRunner {
       : request.metadata.conversationProviderSessionId;
     if (conversationKey && resumeId) providerSessions.set(conversationKey, resumeId);
     const forkFromId = !resumeId ? request.metadata.conversationForkFrom : undefined;
-    if (request.profile.provider === "codex" && (request.outputSchema || request.metadata.requestAgentInput || request.skills?.length || request.metadata.imagePaths?.length || request.metadata.conversationForkAt)) {
+    if (request.profile.provider === "codex" && (request.ruleText || request.metadata.conversationInstructionBaseline?.hasRules || request.outputSchema || request.metadata.requestAgentInput || request.skills?.length || request.metadata.imagePaths?.length || request.metadata.conversationForkAt)) {
       return runCodexConversation(request, {
         command, env: await this.processEnvironment(command, request), resumeId, forkFromId, serviceTier,
         timeoutMs: this.timeoutMs, idleTimeoutMs: this.idleTimeoutMs,
@@ -1808,11 +1828,11 @@ export class CliAgentRunner implements AgentRunner {
     const sourceId = resumeId ?? forkFromId;
     // Claude rebuilds the print-mode system prompt on every launch, including resume and fork.
     const proposed = conversationInstructionDelivery(request.input, request.conversationInstructions, "install");
-    const appended = request.profile.provider === "claude" && proposed.nativeInstructions
+    const appended = request.profile.provider === "claude" && !request.ruleText && proposed.nativeInstructions
       ? claudeAppendArguments(extraArguments, proposed.nativeInstructions)
       : undefined;
     const native = appended && await this.claudeSupportsNativeInstructions(command, request.cwd, request.signal);
-    const delivery = native ? proposed : conversationInstructionDelivery(request.input, request.conversationInstructions);
+    const delivery = request.ruleText || native ? proposed : conversationInstructionDelivery(request.input, request.conversationInstructions);
     const cliArguments = skills?.plugin ? [...(native ? appended : extraArguments), "--plugin-dir", skills.plugin]
       : native ? appended : extraArguments;
     const reportSession = (id: string): void => {

@@ -415,6 +415,23 @@ Built-in APIs are imported from the `dext` module and are always available; `imp
 
 Skills are explicit packages. `skill({ skill: "name", input })` explicitly invokes the named Skill through the current Agent's native mechanism. Discovery order is `<workspace>/.dext/skills`, then `<workspace>/.dext/third-party`, then the workspace-relative directories in the `dext.skillDirectories` setting, then Dext global storage; earlier directories win duplicate names. `.dext/third-party` and the configured directories are searched at any depth, so a library that generates its own Skill layout (`<vendor>/.agents/skills/<id>/SKILL.md`) is found where it writes; the directory name holding `SKILL.md` is the id. `create` can place a skill in either scope.
 
+### Conversation rules
+
+In a trusted local workspace, open **Rules** beside **Skills**. Select individual Markdown files or a whole pack. In either menu, use the arrow beside a pack to collapse or expand it without changing the selection. New conversations start with no rules. Ask, Plan and Agent read the selected files in order on each turn. Code and resource drafts keep their own instructions. Clearing a rule stops new injections on the next turn. Codex can still send earlier developer messages containing the rule as conversation history. Start a new conversation to exclude that history.
+
+Dext sends selected Markdown through each agent’s native instruction channel and keeps it out of the user message. Codex uses `turn/start.additionalContext`. Claude Code uses `--append-system-prompt-file`. Pi uses `--append-system-prompt` and resumes the session in a new process when the rules change. DeepSeek Harness updates the system prompt suffix through Dext’s existing ACP adapter. If the native channel is unavailable, the turn fails with an explanation. Dext leaves repository instruction files untouched.
+
+The **Rules** menu only lists files included in a rule pack. Without packs, the menu is empty. Resources and workflow APIs can still use files outside packs. To make two existing files under `.dext/rules/` selectable, create `.dext/rule-packs/docs/pack.json` and reload Dext.
+
+```json
+{
+  "name": "Docs",
+  "rules": ["rules/docs/style.md", "rules/docs/audit.md"]
+}
+```
+
+The file order determines the order when selecting the whole pack. Global resources use the same layout under the global Dext directory. Each pack lists files in its own scope, so project and global files with the same path can be selected separately.
+
 ### Conversation Skills and commands
 
 The **Skills** menu at the bottom of the composer controls the current conversation. Click the checkbox or pack name to select all available skills, even when collapsed. Click again to clear the pack. New conversations start with no skills. At the start of each turn Dext resolves the selected variants for that Agent and registers them with the backend. The backend decides which skills to use. Clearing a selection stops Dext from registering it on the next turn. Prior messages and independently installed skills can remain available.

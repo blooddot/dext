@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpDiscoveredTool, McpServerConfig } from "../features/mcp/contracts/mcp.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../shared/contracts/types.js";
 import type { AgentProfile, AgentSelection } from "../features/agents/contracts/agent.js";
+import type { RuleSummary } from "../features/workflow/contracts/rule.js";
 import type { SkillCommandSummary, SkillSummary } from "../features/workflow/contracts/skill.js";
 import {
   conversationRequestSchemas,
@@ -137,12 +138,13 @@ export interface SidebarState {
   agentSelection: AgentSelection;
   /** Installed skills, grouped by pack id. Source paths stay host-side. */
   skills?: SkillSummary[];
+  rules?: RuleSummary[];
   /** Pi packages the user installed with `pi install`; the composer lists these
    * as the conversation's plugin selection. */
   piPlugins?: { id: string; label: string }[];
   /** Commands whose skill can be selected in the composer. */
   skillCommands?: SkillCommandSummary[];
-  /** Skills are disabled outside a trusted local workspace. */
+  /** Skills and rules are disabled outside a trusted local workspace. */
   skillsEnabled?: boolean;
   skillsDisabledReason?: string;
   settings?: {

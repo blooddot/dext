@@ -25,6 +25,7 @@ function services(options: { executeConversation?: (mode: "agent" | "ask" | "pla
     post: async (message: WebviewResponse) => { posted.push(message); },
     postWhenReady: (message: WebviewResponse) => { posted.push(message); },
     currentSelection: () => selection,
+    validateInstalledResources: (value: AgentSelection) => value,
     setAgentSelection: vi.fn(),
     endAgentSession: vi.fn(),
     profiles: () => [],

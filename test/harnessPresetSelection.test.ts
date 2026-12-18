@@ -66,12 +66,13 @@ describe("Harness preset selection", () => {
         const first = create();
         let initial: typeof requests[number];
         try {
-          expect(await first.runConversation(request)).toBe("LOCAL_HARNESS_REPLY");
+          expect(await first.runConversation({ ...request, ruleText: "HARNESS_RULE_SMOKE" })).toBe("LOCAL_HARNESS_REPLY");
           initial = requests.at(-1)!;
           expect(baseline).toMatchObject({ outputLanguage: "zh-CN" });
           await first.runConversation({ ...request, input: "LOCAL_HARNESS_CHANGED", conversationInstructions: { outputLanguage: "ja" } });
           const changed = requests.at(-1)!.messages;
           const system = JSON.stringify(changed.filter((message) => message.role === "system"));
+          expect(system).not.toContain("HARNESS_RULE_SMOKE");
           expect(system).toContain("Japanese (ja)");
           expect(system).not.toContain("Simplified Chinese");
           expect(JSON.stringify(changed.filter((message) => message.role === "user").at(-1))).not.toContain("Japanese (ja)");
@@ -85,6 +86,8 @@ describe("Harness preset selection", () => {
         } finally { await first.dispose(); }
         expect(baseline).toMatchObject({ outputLanguage: null });
         const system = JSON.stringify(initial.messages.filter((message) => message.role === "system"));
+        expect(system).toContain("HARNESS_RULE_SMOKE");
+        expect(JSON.stringify(initial.messages.filter((message) => message.role === "user"))).not.toContain("HARNESS_RULE_SMOKE");
         expect(system.split("Simplified Chinese (zh-CN)")).toHaveLength(2);
         if (!preset) expect(system).toContain("LOCAL_USER_PERSONA");
         expect(JSON.stringify(initial.messages.filter((message) => message.role === "user"))).not.toContain("Simplified Chinese (zh-CN)");

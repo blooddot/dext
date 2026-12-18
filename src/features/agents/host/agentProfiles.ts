@@ -52,9 +52,10 @@ export class AgentProfileStore {
     const stored = state?.get<StoredAgentProfile[]>(STORAGE_KEY);
     this.profiles = mergeProfiles(stored);
     const storedSelection = state?.get<AgentSelection>(SELECTION_KEY) ?? {};
-    const { mode, skills: storedSkills, ...globalSelection } = storedSelection;
+    const { mode, skills: storedSkills, rules: storedRules, ...globalSelection } = storedSelection;
     void mode;
     void storedSkills;
+    void storedRules;
     if ("skillLoading" in globalSelection) delete globalSelection.skillLoading;
     this.selection = globalSelection.profileId && !this.profiles.some((profile) => profile.id === globalSelection.profileId)
       ? { ...globalSelection, profileId: this.profiles[0]?.id ?? "codex", model: "", reasoningEffort: "", speed: "", serviceTier: "" }
@@ -113,15 +114,17 @@ export class AgentProfileStore {
       ...(selection.reasoningEffort !== undefined ? { reasoningEffort: selection.reasoningEffort } : {}),
       ...(selection.speed !== undefined ? { speed: selection.speed } : {}),
       ...(selection.serviceTier !== undefined ? { serviceTier: selection.serviceTier } : {}),
+      ...(selection.rules !== undefined ? { rules: [...selection.rules] } : {}),
       ...(selection.skills !== undefined ? { skills: [...selection.skills] } : {}),
       ...(selection.piPlugins !== undefined ? { piPlugins: [...selection.piPlugins] } : {})
     };
-    // Skills belong to one conversation, so they stay in memory and never leak
+    // Rules and Skills belong to one conversation, so they stay in memory and never leak
     // into the global (new-tab) selection. A Pi package list does the same: a
     // new tab starts on every installed package.
-    const { mode, skills, piPlugins, ...globalSelection } = this.selection;
+    const { mode, skills, rules, piPlugins, ...globalSelection } = this.selection;
     void mode;
     void skills;
+    void rules;
     void piPlugins;
     void this.state?.update(SELECTION_KEY, globalSelection);
   }

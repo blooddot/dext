@@ -314,6 +314,34 @@ describe("Codex interactive conversations over stdio", () => {
     expect(reply.additionalContext).toEqual(expected === null ? {} : { dext_language: { kind: "application", value: expect.stringContaining(expected) } });
     expect(onThread).toHaveBeenCalledWith("thread-1", { version: 2, outputLanguage });
   });
+  it("replaces rule context across resume and fork without changing the user message or language", async () => {
+    const { run, request, supportsContext, onThread } = setup("native-config", {
+      ruleText: "First guide", conversationInstructions: { outputLanguage: "en" }
+    });
+    supportsContext.mockResolvedValue(true);
+    const first = configReply(await run());
+    expect(first.input[0]?.text).toBe("Fix drag and drop");
+    expect(first.config).not.toHaveProperty("developerInstructions");
+    expect(first.additionalContext).toMatchObject({ dext_rules: { kind: "application", value: "First guide" } });
+    expect(onThread).toHaveBeenCalledWith("thread-1", { version: 2, outputLanguage: "en", hasRules: true });
+    request.metadata.conversationInstructionBaseline = { sessionId: "source", version: 2, outputLanguage: "en", hasRules: true };
+    request.ruleText = "Revised";
+    const updated = configReply(await run({ resumeId: "source" }));
+    expect(updated.additionalContext).toMatchObject({ dext_language: { value: expect.stringContaining("English") } });
+    expect(updated.additionalContext).toMatchObject({ dext_rules: { value: "Revised" } });
+    delete request.ruleText;
+    const cleared = configReply(await run({ forkFromId: "source" }));
+    expect(cleared.additionalContext).toEqual({ dext_language: { kind: "application", value: expect.stringContaining("English") } });
+    request.conversationInstructions = { outputLanguage: null };
+    expect(configReply(await run({ resumeId: "source" })).additionalContext).toEqual({});
+  });
+
+  it("does not send rules as user text when application context is unsupported", async () => {
+    const { run, onThread } = setup("native-config", { ruleText: "Private guide" });
+    await expect(run()).rejects.toThrow("Conversation rules require Codex turn/start additionalContext support");
+    expect(onThread).not.toHaveBeenCalled();
+  });
+
   it("skips both configuration and capability probes when there is no language preference", async () => {
     const rpc = vi.spyOn(CodexConversationConnection.prototype, "request");
     const { run, supportsContext } = setup("native-config", { conversationInstructions: { outputLanguage: null } });
