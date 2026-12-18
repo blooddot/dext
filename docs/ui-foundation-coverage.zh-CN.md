@@ -76,7 +76,6 @@
 | 命令 | 结果 |
 | --- | --- |
 | `npm run check` | 模块边界、lint、类型检查及构建通过。186 个测试文件通过，2 个按条件跳过。2,103 项测试通过，6 项按条件跳过。发布声明、API Reference 和 Webview 资产校验通过。 |
-| `openspec validate unify-dext-ui-architecture --strict --json` | 变更通过严格校验，无问题。 |
 
 ## 浏览器回归
 
@@ -90,4 +89,4 @@
 | `node scripts/checkComposerImeUi.mjs` | 通过。IME 合成及取消、引用延后写入、光标位置、多光标和撤销／重做通过。 |
 | `node scripts/checkMonacoInputUi.mjs` | 通过。聊天模式键入 `@` 或主动补全均无文件候选，Enter／Shift+Enter、手写路径、拖放、粘贴和引用样式通过。 |
 
-截图位于 `.tmp-tb/editor-tabs-ui`、`.tmp-tb/interaction-ui`、`.tmp-tb/resource-ui` 和 `.tmp-tb/monaco-ref-lab`。真实 VS Code 中的主题、原生焦点、媒体编解码和完整工作流由 [Acceptance](../openspec/changes/unify-dext-ui-architecture/tasks.md#acceptance) 验收。
+截图位于 `.tmp-tb/editor-tabs-ui`、`.tmp-tb/interaction-ui`、`.tmp-tb/resource-ui` 和 `.tmp-tb/monaco-ref-lab`。真实 VS Code 中的主题、原生焦点、媒体编解码和完整工作流仍需在扩展宿主中验收。
