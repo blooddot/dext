@@ -1,5 +1,3 @@
-import { measureResultScroll } from "./scrollProbe.js";
-
 /** The scroll behavior of the rendered conversation: following the newest
  * output, recognizing the reader's own gestures, and owning every deferred
  * frame. The DOM is injected, so the controller can be tested without a
@@ -12,18 +10,9 @@ const RESULT_END_TOLERANCE = 24;
 /** How close to the track's end a released scrollbar drag must be to count as
  * "show me the newest output" rather than "stop at this earlier position". */
 const RESULT_TRACK_END_TOLERANCE = 6;
-/** How far the port's range may exceed the content it paints before the
- * difference stops being a rounding artifact. */
-const RESULT_RANGE_TOLERANCE = 32;
-/** How far the range may reach past the last thing the reader can read before
- * the difference stops being ordinary section padding. */
-const RESULT_BLANK_TOLERANCE = 120;
-
 export interface ScrollViewport {
   /** The scroll port (#result-body). */
   body: HTMLElement;
-  /** The painted conversation inside the port (#result). */
-  result: HTMLElement;
   /** The section that positions the floating jump controls. */
   section: HTMLElement;
   jumpToLatest: HTMLElement;
@@ -49,11 +38,8 @@ export interface OutputScrollOptions {
   /** Bring a turn into focus before the jump: collapse the exchange the reader
    * is leaving and reveal the target's Input and Output. */
   activateTurn?: (turn: HTMLElement) => void;
-  /** A stale scroll range is reported once per rendered conversation. */
-  onDiagnostic: (message: string) => void;
   requestFrame?: (callback: FrameRequestCallback) => number;
   cancelFrame?: (handle: number) => void;
-  warn?: (message: string) => void;
 }
 
 /** Owns the deferred scroll frames and the follow state. A tab switch, a user
@@ -70,10 +56,6 @@ export class OutputScrollController {
   private followingEnd = true;
   private gesture = false;
   private forceInitialScroll = false;
-  private reportedRangeFor: string | undefined;
-  // The measurement walks the transcript, so remember the range it described.
-  private measuredRange: { conversation: string; scrollHeight: number } | undefined;
-
   constructor(private readonly options: OutputScrollOptions) {}
 
   get following(): boolean {
@@ -162,8 +144,6 @@ export class OutputScrollController {
     // reader had left the previous one in.
     this.followingEnd = true;
     this.gesture = false;
-    this.reportedRangeFor = undefined;
-    this.measuredRange = undefined;
   }
 
   setFollowing(following: boolean): void {
@@ -181,48 +161,6 @@ export class OutputScrollController {
     const forced = this.forceInitialScroll;
     this.forceInitialScroll = false;
     return forced;
-  }
-
-  /** A scroll range the reader cannot read makes the scrollbar lie: the range
-   * runs past the content, or the content reaches past the range so its end can
-   * never be scrolled into view. Measure the port against what it paints and
-   * name the box that owns the difference instead of repeatedly moving the
-   * position. */
-  reportStaleRange(): void {
-    const { body, result } = this.viewport;
-    // The measurement walks the whole transcript, so take it at the one moment
-    // the reader can see the lie: nothing left to scroll. A conversation being
-    // restored hides #result while it keeps its height, so measuring then only
-    // reports that the whole transcript is unpainted.
-    if (!result.childElementCount || body.dataset.loading === "true" || !this.isNearBottom()) return;
-    const conversation = this.options.conversation.renderedId() ?? "unknown";
-    if (this.reportedRangeFor === conversation) return;
-    if (this.measuredRange?.conversation === conversation && this.measuredRange.scrollHeight === body.scrollHeight) return;
-    this.measuredRange = { conversation, scrollHeight: body.scrollHeight };
-    const report = measureResultScroll(this.viewport);
-    const { excess, blank, unreachable } = report.content;
-    // A blank tail below the last ink only pads the end of the transcript, so it
-    // rides along in the summary instead of reporting on its own.
-    if (excess <= RESULT_RANGE_TOLERANCE && unreachable <= RESULT_RANGE_TOLERANCE) return;
-    this.reportedRangeFor = conversation;
-    const summary = [
-      `port ${body.clientHeight}px view / ${body.scrollHeight}px range`,
-      `painted ${Math.round(report.content.paintedBottom)}px`,
-      ...(excess > RESULT_RANGE_TOLERANCE ? [`${excess}px past content`] : []),
-      ...(blank > RESULT_BLANK_TOLERANCE ? [`${blank}px blank`] : []),
-      ...(unreachable > RESULT_RANGE_TOLERANCE ? [`${unreachable}px unreachable`] : []),
-      `pad ${report.margins.resultPaddingBottom}px`,
-      ...report.culprits.slice(0, 2).map((box) => `${Math.round(box.past)}px past content: ${box.label}`),
-      ...report.blankOwners.slice(0, 3).map((box) => `${Math.round(box.height)}px with no ink: ${box.label}`),
-      // Hover-only controls are small and always "unpainted"; only a box tall
-      // enough to explain the gap is worth naming.
-      ...report.unpainted.filter((box) => box.height >= RESULT_BLANK_TOLERANCE).slice(0, 2)
-        .map((box) => `${Math.round(box.height)}px not painted: ${box.label}`),
-      ...report.innerClips.slice(0, 2).map((box) => `${Math.round(box.past)}px clipped: ${box.label}`),
-      ...report.innerScrollers.slice(0, 3).map((box) => `scroller ${box}`)
-    ].join(" · ");
-    this.options.warn?.(`dext scroll range: ${summary}`);
-    this.options.onDiagnostic(`Dext scroll diagnostic — ${summary}`);
   }
 
   /** #result-body owns the vertical scrollbar while the floating control is
@@ -338,7 +276,6 @@ export class OutputScrollController {
     if (this.isNearBottom()) this.followingEnd = true;
     else if (!layoutChanged) this.followingEnd = false;
     this.syncJumpControls();
-    this.reportStaleRange();
   }
 
   /** A pointer press on the scrollbar strip never reaches the track itself, so

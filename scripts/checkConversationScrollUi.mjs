@@ -86,6 +86,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
   await evaluate(`document.querySelector(${JSON.stringify(processSelector)}).open=true`);
   await settle();
   let current = await growBeyondViewport(1);
+  await evaluate(`{
+    const result=document.getElementById('result');
+    const query=result.querySelectorAll.bind(result);
+    window.fullTranscriptScans=0;
+    result.querySelectorAll=selector=>{
+      if(selector==='*')fullTranscriptScans++;
+      return query(selector);
+    };
+  }`);
   for (let n = 20; n <= 24; n++) {
     await evaluate(`stream(${n})`);
     await settle();
@@ -94,6 +103,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
     assert.equal(current.jumpHidden, true, `the jump control stays hidden while following, got ${JSON.stringify(current)}`);
   }
   assert.equal(current.overflowAnchor, 'none', 'the scroll port disables browser scroll anchoring');
+  assert.equal(await evaluate('fullTranscriptScans'), 0, 'following streamed output avoids full scroll diagnostics');
+  await evaluate("delete document.getElementById('result').querySelectorAll");
   console.log('PASS a streamed batch keeps a following reader at the newest output');
 
   await evaluate(`document.querySelector(${JSON.stringify(processSelector)}).open=false`);

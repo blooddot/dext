@@ -113,13 +113,6 @@ describe("OutputScrollController", () => {
       getBoundingClientRect: () => ({ top: 0, bottom: 400, right: 100 }),
       focus: () => undefined
     };
-    const result = {
-      childElementCount: 0,
-      scrollTop: 0, scrollHeight: 1000, clientHeight: 400, offsetWidth: 200, clientWidth: 190,
-      getBoundingClientRect: () => ({ bottom: 1000, right: 100 }),
-      focus: () => undefined,
-      querySelectorAll: () => [] as unknown[]
-    };
     const section = {
       scrollTop: 0, scrollHeight: 0, clientHeight: 0, offsetWidth: 0, clientWidth: 0,
       getBoundingClientRect: () => ({ bottom: 400, right: 100 }),
@@ -132,10 +125,9 @@ describe("OutputScrollController", () => {
     const jumpToNextTurn = { hidden: true };
     const jumpToTop = { hidden: true };
     const viewport = {
-      body, result, section,
+      body, section,
       jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop
     } as unknown as ScrollViewport;
-    const diagnostics: string[] = [];
     const navigation: TurnState = { activated: [], ...state };
     const controller = new OutputScrollController({
       viewport,
@@ -144,7 +136,6 @@ describe("OutputScrollController", () => {
       currentTurn: () => navigation.current,
       adjacentTurn: (offset) => (offset < 0 ? navigation.previous : navigation.next),
       activateTurn: (turn) => { navigation.activated.push(turn); },
-      onDiagnostic: (message) => { diagnostics.push(message); },
       requestFrame: (callback) => {
         const handle = nextHandle++;
         frames.set(handle, callback);
@@ -165,7 +156,7 @@ describe("OutputScrollController", () => {
         })
       } as unknown as HTMLElement);
     return {
-      controller, body, diagnostics, cancelled, navigation, turnAt,
+      controller, body, cancelled, navigation, turnAt,
       jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop,
       frameCount: () => frames.size,
       flush

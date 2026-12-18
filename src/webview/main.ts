@@ -253,15 +253,14 @@ jumpToNextTurn.title = "Jump to next turn";
 jumpToNextTurn.hidden = true;
 const scroll = new OutputScrollController({
   viewport: {
-    body: elements.resultBody, result: elements.result, section: elements.resultSection,
+    body: elements.resultBody, section: elements.resultSection,
     jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop
   },
   conversation: { activeId: () => browser.activeId, renderedId: () => browser.renderedId },
   canFollow: () => resultFollowAllowed(),
   currentTurn: () => navigationTurn(),
   adjacentTurn: (offset) => neighboringTurn(offset),
-  activateTurn: (turn) => activateNavigationTurn(turn),
-  onDiagnostic: (message) => renderInputError(message)
+  activateTurn: (turn) => activateNavigationTurn(turn)
 });
 // Keep the controls in the result panel's viewport layer instead of inside the
 // scrollable output. This keeps them visible while the reader inspects history.
@@ -281,7 +280,6 @@ if (typeof ResizeObserver === "function") {
   const syncResultLayout = (): void => {
     syncResultScrollGutter();
     syncJumpToLatest();
-    reportStaleResultRange();
     scroll.measureLayout();
     pinResultToBottom();
   };
@@ -1967,10 +1965,6 @@ function rememberNavigationTurn(event: Event): void {
 
 function syncJumpToLatest(): void {
   scroll.syncJumpControls();
-}
-
-function reportStaleResultRange(): void {
-  scroll.reportStaleRange();
 }
 
 function syncResultScrollGutter(): void {
