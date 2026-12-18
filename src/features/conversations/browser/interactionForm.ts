@@ -48,17 +48,37 @@ export class InteractionForm {
     let attempted: string | undefined;
     const actionButtons = new Map<string, HTMLButtonElement>();
     const reason = (cause: unknown): string => cause instanceof Error ? cause.message : "Check your answers.";
-    const refresh = (): void => {
-      if (this.sent || this.inactive) return;
-      const answers = this.read();
-      this.saveDraft(this.publicDraft(answers));
-      for (const [action, button] of actionButtons) {
-        try { validateUiAnswers(definition, answers, action); button.disabled = this.sent; }
-        catch { button.disabled = true; }
+    let answers: UiFormAnswers = {};
+    const refresh = (fieldId?: string): void => {
+      if (this.sent || this.inactive) {
+        answers = {};
+        return;
       }
-      if (attempted === undefined) return;
-      try { validateUiAnswers(definition, answers, attempted); error.textContent = ""; }
-      catch (cause) { error.textContent = reason(cause); }
+      if (fieldId === undefined) answers = this.read();
+      else {
+        const control = this.controls.get(fieldId);
+        if (!control) return;
+        answers[fieldId] = control.read();
+      }
+      this.saveDraft(this.publicDraft(answers));
+      let normalized: UiFormAnswers;
+      try { normalized = validateUiAnswers(definition, answers); }
+      catch (cause) {
+        for (const button of actionButtons.values()) button.disabled = true;
+        if (attempted !== undefined) error.textContent = reason(cause);
+        return;
+      }
+      for (const action of definition.actions) {
+        const button = actionButtons.get(action.id)!;
+        button.disabled = action.requires.some(id => !Object.hasOwn(normalized, id));
+        if (attempted !== action.id) continue;
+        if (!button.disabled) error.textContent = "";
+        else {
+          // Submission owns the detailed field error for an action-specific requirement.
+          try { validateUiAnswers(definition, answers, action.id); }
+          catch (cause) { error.textContent = reason(cause); }
+        }
+      }
     };
     const submit = (action: string): void => {
       if (this.sent || this.inactive) return;
@@ -68,6 +88,7 @@ export class InteractionForm {
     };
     for (const field of definition.fields) {
       const fieldset = interactionField(field.label, field.required, field.description);
+      const changed = (): void => refresh(field.id);
       let control: FieldControl;
       if (field.type === "input") {
         const answer = draft[field.id];
@@ -75,7 +96,7 @@ export class InteractionForm {
         // A secret never leaves the native control, so it cannot be projected.
         const reference = field.secret ? undefined : createReferenceField?.({
           value: initial, ...(field.placeholder ? { placeholder: field.placeholder } : {}),
-          ariaLabel: field.label, required: field.required, multiline: Boolean(field.multiline), onChange: refresh
+          ariaLabel: field.label, required: field.required, multiline: Boolean(field.multiline), onChange: changed
         });
         if (reference) {
           control = { element: reference.element, read: () => ({ type: "input", value: reference.value() }), clearSecret: () => {},
@@ -85,10 +106,10 @@ export class InteractionForm {
           const input = interactionTextInput(field.label, initial, field.placeholder ?? "", {
             type: !multiline && (field.secret ? "password" : "text"), "aria-required": String(field.required)
           }, multiline);
-          input.addEventListener("input", refresh);
+          input.addEventListener("input", changed);
           control = { element: input, read: () => ({ type: "input", value: input.value }), clearSecret: () => { if (field.secret) input.value = ""; } };
         }
-      } else control = field.type === "select" ? selectField(field, draft[field.id], refresh) : selectionGroupField(field, draft[field.id], refresh, createReferenceField);
+      } else control = field.type === "select" ? selectField(field, draft[field.id], changed) : selectionGroupField(field, draft[field.id], changed, createReferenceField);
       this.controls.set(field.id, control); fieldset.append(control.element); this.element.append(fieldset);
     }
     const actions = element("div", { class: "interaction-actions" }, []);
