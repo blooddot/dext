@@ -27,7 +27,7 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
     for (const [name,content] of [['dext-image-path','.dext/attachments/shot.png'],['dext-image-name','shot.png']]) {
       const meta=document.createElement('meta');meta.name=name;meta.content=content;document.head.append(meta);
     }
-    window.acquireVsCodeApi=()=>({postMessage:m=>{(window.posted??=[]).push(m);if(m.type==='imageData')queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'imageDataResult',dataUrl:window.shot}})));},getState:()=>({}),setState:()=>{}});
+    window.acquireVsCodeApi=()=>({postMessage:m=>{(window.posted??=[]).push(structuredClone(m));if(m.type==='imageData')queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'imageDataResult',dataUrl:window.shot}})));},getState:()=>({}),setState:()=>{}});
     {
       const canvas=document.createElement('canvas');canvas.width=1600;canvas.height=1000;
       const c=canvas.getContext('2d');
@@ -183,6 +183,7 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   assert.match(noteAfter.value, /\n/, `Shift+Enter breaks the note line: ${JSON.stringify(noteAfter.value)}`);
   assert.ok(noteAfter.height > noteBefore.height + 8, `the note field grows with its lines: ${noteBefore.height} -> ${noteAfter.height}`);
   assert.equal(noteAfter.scrolls, false, 'the grown field shows every line it holds');
+  await evaluate('document.activeElement.blur()');
   assert.match(await evaluate(`(window.posted??[]).filter(m=>m.type==='saveAnnotations').at(-1)?.marks[0]?.note ?? ''`), /\n/,
     'the multi-line note reaches the host');
   console.log(`PASS Shift+Enter breaks the note and grows the field to ${noteAfter.height}px`);
@@ -331,7 +332,7 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   // Replace only media decoding so the production annotation page can edit two frames deterministically.
   await evaluate(`window.dispatchEvent(new Event('pagehide'));document.body.replaceChildren();
     document.body.classList.add('video-page');window.videoMessages=[];
-    window.acquireVsCodeApi=()=>({postMessage:message=>videoMessages.push(message)});
+    window.acquireVsCodeApi=()=>({postMessage:message=>videoMessages.push(structuredClone(message))});
     window.fetch=()=>new Promise(resolve=>window.supplyVideo=resolve);`);
   await evaluate(await readFile('dist/webview/videoAnnotator.js', 'utf8'));
   await evaluate(`{
@@ -374,6 +375,18 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   await annotationShortcut(true);
   assert.deepEqual(await savedFrameTimes(), [0, 1000]);
   assert.equal(await evaluate('forwardedUndoKeys'), 0);
-  await evaluate(`window.dispatchEvent(new Event('pagehide'))`);
+  const closingNote = await evaluate(`{
+    const note = document.querySelectorAll('.image-annotator-row textarea')[1];
+    note.focus();
+    const before = videoMessages.length;
+    for (const text of ['置', '灰']) {
+      note.value += text;
+      note.dispatchEvent(new InputEvent('input', { data: text }));
+    }
+    const duringInput = videoMessages.length - before;
+    window.dispatchEvent(new Event('pagehide'));
+    [duringInput, videoMessages.length - before, videoMessages.at(-1).frames[1].marks[0].note]
+  }`);
+  assert.deepEqual(closingNote, [0, 1, '置灰'], 'closing flushes the latest note on the other frame once');
   console.log('PASS video undo and redo restore annotations across frames and keep the playback position');
 }, false);

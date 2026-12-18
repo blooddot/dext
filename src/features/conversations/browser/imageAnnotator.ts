@@ -16,7 +16,7 @@ export interface ImageAnnotatorOptions {
   onInsert(text: string): void;
   /** Marks saved from an earlier visit to this attachment. */
   marks?: readonly ImageMark[];
-  /** Every change, so the tab can keep the marks after it is closed. */
+  /** Mark changes and batched note edits for the host to persist. */
   onMarks?(marks: readonly ImageMark[]): void;
 }
 
@@ -46,7 +46,7 @@ export class ImageAnnotator {
   readonly element: HTMLElement;
   private readonly adapter = domUiAdapter(document);
   private readonly lifecycle = new AbortController();
-  private readonly history = new AnnotationHistory();
+  private readonly history = new AnnotationHistory(() => this.options.onMarks?.([...this.marks]));
   private readonly image = document.createElement("img");
   private readonly stage = document.createElement("div");
   private readonly layers = document.createElement("div");
@@ -98,7 +98,7 @@ export class ImageAnnotator {
     this.setPlain(false);
     this.element.append(this.stage, this.tools(), this.error, this.list, actions);
     this.marks = [...(options.marks ?? [])];
-    this.history.bindShortcuts(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag);
+    this.history.bindPage(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag);
 
     this.stage.addEventListener("pointerdown", (event) => this.pointerDown(event));
     this.stage.addEventListener("pointermove", (event) => this.pointerMove(event));
@@ -332,10 +332,6 @@ export class ImageAnnotator {
     this.list.lastElementChild?.querySelector("textarea")?.focus();
   }
 
-  private save(): void {
-    this.options.onMarks?.([...this.marks]);
-  }
-
   private editMark(index: number, added?: ImageMark): void {
     const previous = this.marks[index];
     this.history.apply({
@@ -347,8 +343,8 @@ export class ImageAnnotator {
 
   private updateAnnotations(): void {
     this.renderMarks();
+    this.history.saveNow();
     this.renderRows();
-    this.save();
   }
   /** Row and mark share a number; hovering or focusing a row outlines its mark so
    * the two are readable as one item. */
@@ -405,7 +401,7 @@ export class ImageAnnotator {
       // `field-sizing: content` in the stylesheet grows it with the text.
       const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What changes here?",
         "aria-label": `Annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
-      this.history.bindNote(note, mark, () => this.save());
+      this.history.bindNote(note, mark);
       note.addEventListener("focus", () => this.highlight(index, true));
       note.addEventListener("blur", () => this.highlight(index, false));
       row.addEventListener("pointerenter", () => this.highlight(index, true));
@@ -423,6 +419,7 @@ export class ImageAnnotator {
   }
 
   private insert(): void {
+    this.history.flushNote();
     if (this.marks.length) this.options.onInsert(composeAnnotationText(this.path, this.marks));
   }
 }

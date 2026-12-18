@@ -7,6 +7,7 @@ interface AnnotationEdit {
 
 const MAX_EDITS = 100;
 const NOTE_EDIT_INTERVAL_MS = 500;
+const NOTE_SAVE_INTERVAL_MS = 1000;
 
 /** Undo and redo for one annotator tab, including notes that are rebuilt after a change. */
 export class AnnotationHistory {
@@ -14,8 +15,16 @@ export class AnnotationHistory {
   private readonly future: AnnotationEdit[] = [];
   private readonly notes = new WeakMap<HTMLTextAreaElement, ImageMark>();
   private activeNoteEdit: { mark: ImageMark; value: string; updatedAt: number } | undefined;
+  private readonly pendingNotes = new Map<ImageMark, string>();
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-  bindShortcuts(page: HTMLElement, signal: AbortSignal, update: () => void, canEdit: () => boolean): void {
+  constructor(private readonly persist: () => void) {}
+
+  bindPage(page: HTMLElement, signal: AbortSignal, update: () => void, canEdit: () => boolean): void {
+    signal.addEventListener("abort", () => this.flushNote(), { once: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.flushNote();
+    }, { signal });
     document.addEventListener("keydown", (event) => {
       if (!page.isConnected || event.defaultPrevented || event.isComposing || event.altKey
         || event.ctrlKey === event.metaKey || event.key.toLowerCase() !== "z") return;
@@ -43,27 +52,52 @@ export class AnnotationHistory {
     }, { signal });
   }
 
-  bindNote(note: HTMLTextAreaElement, mark: ImageMark, save: () => void): void {
+  bindNote(note: HTMLTextAreaElement, mark: ImageMark): void {
     this.notes.set(note, mark);
     note.addEventListener("blur", () => {
       if (this.activeNoteEdit?.mark === mark) this.activeNoteEdit = undefined;
+      this.flushNote();
     });
-    note.addEventListener("input", (event) => {
-      if (mark.note === note.value) return;
+    const editNote = (event: Event): void => {
+      // Chromium can deliver the final input before compositionend.
+      if ("isComposing" in event && event.isComposing) return;
+      const value = note.value;
+      if (mark.note === value) return;
+      if (!this.pendingNotes.has(mark)) this.pendingNotes.set(mark, mark.note);
       const now = performance.now();
       const active = this.activeNoteEdit;
-      if (active?.mark === mark && (now - active.updatedAt < NOTE_EDIT_INTERVAL_MS || (event instanceof InputEvent && event.isComposing))) {
-        active.value = note.value;
+      if (active?.mark === mark && now - active.updatedAt < NOTE_EDIT_INTERVAL_MS) {
+        active.value = value;
         active.updatedAt = now;
         mark.note = active.value;
       } else {
         const before = mark.note;
-        const next = { mark, value: note.value, updatedAt: now };
+        const next = { mark, value, updatedAt: now };
         this.apply({ undo: () => { mark.note = before; }, redo: () => { mark.note = next.value; } });
         this.activeNoteEdit = next;
       }
-      save();
-    });
+      if (this.pendingNotes.get(mark) === value) this.pendingNotes.delete(mark);
+      if (this.pendingNotes.size) {
+        this.saveTimer ??= setTimeout(() => this.saveNow(), NOTE_SAVE_INTERVAL_MS);
+      } else {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+      }
+    };
+    note.addEventListener("input", editNote);
+    note.addEventListener("compositionend", editNote);
+  }
+
+  flushNote(): void {
+    if (this.saveTimer !== undefined) this.saveNow();
+  }
+
+  /** A mark change or undo already includes the latest note in its snapshot. */
+  saveNow(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    this.pendingNotes.clear();
+    this.persist();
   }
 
   apply(edit: AnnotationEdit): void {

@@ -19,7 +19,7 @@ export interface VideoAnnotatorOptions {
   /** The attachment's Webview URL; the page fetches it to get a same-origin blob. */
   source: string;
   frames?: readonly FrameMarks[];
-  /** Every change, so the tab keeps each frame's marks after it is closed. */
+  /** Frame changes and batched note edits for the host to persist. */
   onFrames?(frames: readonly FrameMarks[]): void;
   onInsert(text: string): void;
   /** Stores one exported still and resolves its attachment reference. */
@@ -59,7 +59,7 @@ export class VideoAnnotator {
   readonly element: HTMLElement;
   private readonly adapter = domUiAdapter(document);
   private readonly lifecycle = new AbortController();
-  private readonly history = new AnnotationHistory();
+  private readonly history = new AnnotationHistory(() => this.save());
   private readonly resize = new ResizeObserver(() => this.renderMarks());
   private objectUrl: string | undefined;
   private readonly video = document.createElement("video");
@@ -114,7 +114,7 @@ export class VideoAnnotator {
     this.video.addEventListener("play", () => this.renderTransport());
     this.video.addEventListener("pause", () => this.renderTransport());
     this.resize.observe(this.stage);
-    this.history.bindShortcuts(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag && !this.busy);
+    this.history.bindPage(this.element, this.lifecycle.signal, () => this.updateAnnotations(), () => !this.drag && !this.busy);
     document.addEventListener("keydown", (event) => this.keydown(event), { signal: this.lifecycle.signal });
 
     this.element.append(this.stage, this.transport(), this.error, this.list, this.actions());
@@ -403,7 +403,7 @@ export class VideoAnnotator {
 
   private updateAnnotations(): void {
     this.renderMarks();
-    this.save();
+    this.history.saveNow();
     this.renderRows();
   }
 
@@ -475,7 +475,7 @@ export class VideoAnnotator {
       : `point ${mark.point.x},${mark.point.y}`;
     const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What happens here?",
       "aria-label": `${formatTimecode(group.timeMs)} annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
-    this.history.bindNote(note, mark, () => this.save());
+    this.history.bindNote(note, mark);
     // Only the current frame's marks are on the picture, so only they can light up.
     if (group.timeMs === this.key) {
       note.addEventListener("focus", () => this.highlight(index, true));
@@ -496,7 +496,7 @@ export class VideoAnnotator {
   /** Every still one Insert needs: the marked frames and the context that makes
    * them explicable, exported in time order. */
   private async insert(): Promise<void> {
-    this.save();
+    this.history.flushNote();
     const marked = this.savedFrames();
     if (!marked.length) return;
     const marksByTime = new Map(marked.map((frame) => [frame.timeMs, frame.marks]));

@@ -122,8 +122,6 @@ export class ImageAnnotatorPanel {
       return;
     }
     if (request.type === "saveAnnotations" && Array.isArray(request.marks)) {
-      // shortcut: every keystroke rewrites the map, which is small enough for a
-      // handful of screenshot marks; debounce it if a picture ever carries hundreds.
       await this.store(relativePath, { marks: request.marks });
       return;
     }
@@ -148,7 +146,6 @@ export class ImageAnnotatorPanel {
       return;
     }
     if (request.type === "saveVideoFrames" && Array.isArray(request.frames)) {
-      // One frame's marks change on every note keystroke, exactly like a picture's.
       await this.store(relativePath, { frames: request.frames });
       return;
     }
