@@ -573,18 +573,21 @@ const editor = new DextCodeEditor({
   resolveDroppedFiles: (paths) => fileDrop.resolve(paths),
   onRun: run,
   onDiagnosticsChanged(counts) {
+    if (counts.errors === problemCounts.errors && counts.warnings === problemCounts.warnings) return;
     problemCounts = counts;
     hasErrors = counts.errors > 0;
     updateRunState();
   },
   onInputKindChanged(kind) {
+    if (inputKind === kind) return;
     inputKind = kind;
-    updateRunState();
+    updateSendButton(editor.source);
   },
   onSourceChanged() {
-    clearInputError();
-    persistComposerDraft();
-    updateRunState();
+    if (!elements.inputError.hidden) clearInputError();
+    const source = editor.source;
+    persistComposerDraft(source);
+    updateSendButton(source);
   },
   // The host pushes the types too; asking means a Webview that missed that message
   // still gets a working editor instead of one that silently completes nothing.
@@ -645,6 +648,25 @@ function fullAccessPresetRestriction(writableTurn: boolean): string | undefined 
     ? "This preset requires Full access in Agent or Plan mode." : undefined);
 }
 
+function updateSendButton(source: string): void {
+  const resource = activeResource();
+  const codeMode = !resource && inputMode === "code";
+  // Agent and Code send a writable turn, so they apply the preset as-is. Ask and
+  // Plan's Send are read-only and substitute a confined preset instead.
+  const presetRestriction = fullAccessPresetRestriction(inputMode === "agent" || codeMode);
+  const importing = pristineNewSkill(resource) && resourceSource === "import";
+  const trimmed = source.trim();
+  const invalidImport = importing && !looksLikeGithubUrl(trimmed);
+  elements.run.disabled = executing
+    ? stopping || !activeTurnId
+    : resourcePending.has(browser.activeId ?? "") || !trimmed || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid")) || invalidImport;
+  const label = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : codeMode ? "Run" : "Send";
+  const title = !executing && (invalidImport ? "Paste a public GitHub URL" : presetRestriction) || label;
+  if (elements.run.title !== title) elements.run.title = title;
+  if (elements.runLabel.textContent !== label) elements.runLabel.textContent = label;
+  if (elements.run.getAttribute("aria-label") !== label) elements.run.setAttribute("aria-label", label);
+}
+
 function updateRunState(): void {
   const selectionLocked = composerSelectionLocked();
   for (const control of [elements.modeControl, elements.permissionControl, elements.agentControl, elements.modelControl]) {
@@ -655,22 +677,12 @@ function updateRunState(): void {
     for (const button of menu.querySelectorAll<HTMLButtonElement>("button")) button.disabled = selectionLocked || button.dataset.presetDisabled === "true" || button.dataset.permissionDisabled === "true";
   }
   if (selectionLocked) closeComposerMenus();
-  const codeMode = !activeResource() && inputMode === "code";
-  // Agent and Code send a writable turn, so they apply the preset as-is. Ask and
-  // Plan's Send are read-only and substitute a confined preset instead.
-  const presetRestriction = fullAccessPresetRestriction(inputMode === "agent" || codeMode);
   const resource = activeResource();
-  const importing = pristineNewSkill(resource) && resourceSource === "import";
-  const invalidImport = importing && !looksLikeGithubUrl(editor.source.trim());
+  const codeMode = !resource && inputMode === "code";
   elements.inputSection.dataset.mode = resource ? "resource" : inputMode;
   if (resource) elements.inputSection.dataset.resourceType = resource.type;
   else delete elements.inputSection.dataset.resourceType;
-  elements.run.disabled = executing
-    ? stopping || !activeTurnId
-    : resourcePending.has(browser.activeId ?? "") || !editor.source.trim() || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid")) || invalidImport;
-  elements.runLabel.textContent = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : codeMode ? "Run" : "Send";
-  elements.run.title = !executing && (invalidImport ? "Paste a public GitHub URL" : presetRestriction) || elements.runLabel.textContent;
-  elements.run.setAttribute("aria-label", elements.runLabel.textContent);
+  updateSendButton(editor.source);
   const runIcon = elements.run.querySelector<HTMLElement>("i");
   if (runIcon) runIcon.className = `codicon codicon-${executing ? "debug-stop" : codeMode ? "play" : "arrow-up"}`;
   elements.run.classList.toggle("stopping", stopping);

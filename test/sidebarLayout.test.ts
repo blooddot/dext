@@ -641,7 +641,7 @@ describe("sidebar panel layout", () => {
     const editor = await source("src/webview/codeEditor.ts");
     const main = await source("src/webview/main.ts");
     expect(editor).toContain("this.options.onSourceChanged?.();");
-    expect(main).toMatch(/onSourceChanged\(\)\s*\{[\s\S]*?updateRunState\(\);/);
+    expect(main).toMatch(/onSourceChanged\(\)\s*\{[^}]*updateSendButton\(source\);/);
   });
 
   it("keeps the composer visible while allowing the history, editor, and attachments to shrink", async () => {
