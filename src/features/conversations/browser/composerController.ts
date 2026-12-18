@@ -33,7 +33,9 @@ export class ComposerDraftStore {
 
   /** Drafts the host kept while this document was hidden, reloaded or closed. */
   replace(drafts: Readonly<Record<string, ConversationDraft>>): void {
-    for (const [sessionId, draft] of Object.entries(drafts)) this.drafts.set(sessionId, draft);
+    for (const [sessionId, draft] of Object.entries(drafts)) {
+      if (!this.drafts.has(sessionId)) this.drafts.set(sessionId, draft);
+    }
   }
 
   /** A draft that the reader never sent - text or a referenced image. */

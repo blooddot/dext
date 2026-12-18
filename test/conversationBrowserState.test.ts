@@ -65,6 +65,19 @@ describe("ComposerDraftStore", () => {
     expect(drafts.hasUnsent("a")).toBe(true);
   });
 
+  it("keeps local edits and restores untouched conversations when host drafts arrive late", () => {
+    const drafts = new ComposerDraftStore();
+    drafts.save("edited", "latest", []);
+    drafts.save("sent", "", []);
+    const stored = { source: "older", attachments: [] };
+
+    drafts.replace({ edited: stored, sent: stored, other: stored });
+
+    expect(drafts.draft("edited")?.source).toBe("latest");
+    expect(drafts.draft("sent")?.source).toBe("");
+    expect(drafts.draft("other")).toEqual(stored);
+  });
+
   it("clears only the submitted conversation and forgets closed drafts", () => {
     const drafts = new ComposerDraftStore();
     drafts.save("a", "first", []);

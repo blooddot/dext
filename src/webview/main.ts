@@ -182,6 +182,10 @@ const elements = {
 
 const browser = new ConversationBrowser();
 const drafts = new ComposerDraftStore();
+const pendingComposerDrafts = new Set<string>();
+const pendingInteractionDrafts = new Map<string, UiFormAnswers>();
+const DRAFT_SAVE_INTERVAL_MS = 500;
+let draftSaveTimer: number | undefined;
 const queuedTurns = new QueuedTurns();
 const steerableTurns = new Set<string>();
 const steerOnMac = navigator.platform.startsWith("Mac");
@@ -405,14 +409,11 @@ function createTurnQuestions(turnId: string, sessionId: string | undefined): Age
     if (sessionId) vscode.postMessage({ type: "agentInputResponse", sessionId, turnId, requestId, answers });
   }, (state, response) => vscode.postMessage({ type: "uiResponse", sessionId: state.sessionId, turnId: state.turnId, requestId: state.requestId, response }),
   `${sessionId}:${turnId}`, {
-    get: (key) => vscode.getState()?.interactionDrafts?.[key],
+    get: (key) => pendingInteractionDrafts.get(key) ?? vscode.getState()?.interactionDrafts?.[key],
     set: (key, draft) => {
-      const interactionDrafts = { ...vscode.getState()?.interactionDrafts };
-      delete interactionDrafts[key];
-      if (Object.keys(draft).length) interactionDrafts[key] = draft;
-      const entries = Object.entries(interactionDrafts).slice(-32);
-      while (JSON.stringify(entries).length > 200000) entries.shift();
-      vscode.setState({ ...vscode.getState(), interactionDrafts: Object.fromEntries(entries) });
+      pendingInteractionDrafts.delete(key);
+      pendingInteractionDrafts.set(key, draft);
+      scheduleDraftSave();
     }
   }, createReferenceField);
 }
@@ -1603,6 +1604,7 @@ function submitAgentSelection(change: Partial<SidebarState["agentSelection"]>, k
 
 function selectConversation(sessionId: string): void {
   if (sessionId === browser.activeId) return;
+  flushDrafts();
   const switchId = browser.beginSelection(sessionId);
   // Commit the tab highlight and remove the prior tab's view in the same
   // event.  The replacement is restored from cache or received from the host
@@ -1655,6 +1657,7 @@ const conversationTabDrag = enableConversationTabDrag(elements.conversationTabs,
 });
 
 function renderConversations(sessions: readonly ConversationSummary[], activeId: string): void {
+  if (browser.activeId !== activeId) flushDrafts();
   const activeChanged = browser.setActiveId(activeId);
   if (activeChanged) scheduleComposerDraftRestore(activeId);
   runningConversationIds.clear();
@@ -2396,21 +2399,44 @@ function renderOutputSessionRef(sessionId: string, signature: string, switchId?:
   scrollResultToBottom();
 }
 
-function persistComposerDraft(): void {
+function persistComposerDraft(source = editor.source): void {
   if (!browser.activeId || restoringDraft) return;
-  // The store drops attachments whose @ reference no longer appears in the
-  // editor, so removing one directly does not resurrect its chip later.
-  drafts.save(browser.activeId, editor.source, attachments.all());
-  // The host keeps the same draft: this document disappears when the view is
-  // hidden, the window is reloaded or Dext is closed.
-  vscode.postMessage({
-    type: "composerDraft",
-    sessionId: browser.activeId,
-    source: editor.source,
-    attachments: (drafts.draft(browser.activeId)?.attachments ?? [])
-      .map(({ relativePath, name }) => ({ relativePath, name }))
-  });
+  drafts.save(browser.activeId, source, attachments.all());
+  pendingComposerDrafts.add(browser.activeId);
+  scheduleDraftSave();
 }
+
+function scheduleDraftSave(): void {
+  draftSaveTimer ??= window.setTimeout(flushDrafts, DRAFT_SAVE_INTERVAL_MS);
+}
+
+function flushDrafts(): void {
+  window.clearTimeout(draftSaveTimer);
+  draftSaveTimer = undefined;
+  for (const sessionId of pendingComposerDrafts) {
+    const draft = drafts.draft(sessionId);
+    if (draft) vscode.postMessage({
+      type: "composerDraft", sessionId, source: draft.source,
+      attachments: draft.attachments.map(({ relativePath, name }) => ({ relativePath, name }))
+    });
+  }
+  pendingComposerDrafts.clear();
+  if (!pendingInteractionDrafts.size) return;
+  const state = vscode.getState();
+  const interactionDrafts = { ...state?.interactionDrafts };
+  for (const [key, draft] of pendingInteractionDrafts) {
+    delete interactionDrafts[key];
+    if (Object.keys(draft).length) interactionDrafts[key] = draft;
+  }
+  pendingInteractionDrafts.clear();
+  const entries = Object.entries(interactionDrafts).slice(-32);
+  while (JSON.stringify(entries).length > 200000) entries.shift();
+  vscode.setState({ ...state, interactionDrafts: Object.fromEntries(entries) });
+}
+
+window.addEventListener("pagehide", flushDrafts);
+window.addEventListener("blur", flushDrafts);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushDrafts(); });
 
 function restoreComposerDraft(sessionId: string): void {
   const draft = drafts.draft(sessionId);
@@ -2443,6 +2469,7 @@ function clearSubmittedInput(): void {
   // its history entry still point at them.
   attachments.clear();
   persistComposerDraft();
+  flushDrafts();
 }
 
 elements.run.addEventListener("click", () => (executing ? stopExecution() : run()));
@@ -2820,6 +2847,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     // old live row can be appended to the newly selected conversation.
     const activeChanged = browser.activeId !== message.activeId;
     if (activeChanged) {
+      flushDrafts();
       executing = false;
       stopping = false;
       activeTurnId = undefined;

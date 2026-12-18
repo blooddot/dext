@@ -309,12 +309,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await send('Emulation.setDeviceMetricsOverride', { width: 380, height: 620, deviceScaleFactor: 1, mobile: false });
   const review = '```dext-review after src/diffComments.ts#L102,1-L104,4 (turn t1)\nconst first = 1;\n```\n 这个改动什么意思';
   const otherReview = '```dext-review before src/view.ts#L9,1-L9,10\nconst other = 2;\n```\n 保留这个判断';
-  await evaluate(`host({type:'setInput',source:'已有内容'});
+  await evaluate(`window.draftMessagesBeforeReview=sent.filter(m=>m.type==='composerDraft').length;
+    host({type:'setInput',source:'已有内容'});
     host({type:'insertReview',text:${JSON.stringify(review)}});
     host({type:'insertReview',text:${JSON.stringify(otherReview)}})`);
   await settle();
   const reviewSource = ['已有内容',review,otherReview].join('\n');
-  assert.equal(await evaluate(`sent.findLast(m=>m.type==='composerDraft').source`), reviewSource);
+  const savedReview = `sent.findLast(m=>m.type==='composerDraft')?.source === ${JSON.stringify(reviewSource)}`;
+  for (let attempt = 0; attempt < 30 && !(await evaluate(savedReview)); attempt++) await settle();
+  assert.equal(await evaluate(savedReview), true, 'the host gets the latest review draft');
+  assert.equal(await evaluate(`sent.filter(m=>m.type==='composerDraft').length-draftMessagesBeforeReview`), 1,
+    'consecutive edits in one turn of the event loop share a draft message');
   assert.equal(await evaluate(`document.querySelectorAll('#code-editor .dext-ref-chip').length`), 2);
   const preview = await evaluate(`document.querySelector('#code-editor .view-lines').textContent`);
   assert.match(preview, /102-104\s+\(after\).*9\s+\(before\)/s);
