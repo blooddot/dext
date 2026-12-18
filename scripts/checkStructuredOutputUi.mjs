@@ -185,7 +185,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.ok(await evaluate(`document.getElementById('result').textContent.includes('{"partial":')`), 'incomplete stream stays visible');
   assert.equal(await evaluate(`document.querySelectorAll('.agent-stream-item .markdown-diagram').length`), 0, 'a streaming row renders no diagram mid-fence');
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[{phase:'message',id:'final',text:${JSON.stringify('```mermaid\nflowchart TD\n A[过程] --> B[完成]\n```')},replace:true,done:true}]});`);
-  assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(document.querySelector('.agent-stream-item [data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'a finished Process message renders its diagram');
+  await settle();
+  assert.equal(await evaluate(`document.querySelectorAll('.agent-stream-item .markdown-diagram').length`), 0, 'a folded Process defers its finished diagram');
+  await click(processSummary);
+  assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(document.querySelector('.agent-stream-item [data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'opening a finished Process renders its latest diagram');
   assert.equal(await evaluate(`document.querySelector('.agent-stream-item [data-diagram-state=ready] svg').textContent.includes('过程')`), true);
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[
     {phase:'tool',id:'one',groupId:'tools',groupLabel:'Tools',title:'First',text:'start'},
@@ -227,10 +230,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await settle();
   assert.deepEqual(await evaluate(`({
     same: document.querySelector('.agent-trace-tool .agent-trace-command')===firstCommand,
+    groupLabel: firstCommand.closest('.agent-trace-tool').querySelector('.agent-stream-summary-label').textContent,
     open: firstCommand.open,
     focused: document.activeElement===firstCommand.querySelector('summary'),
     text: firstCommand.querySelector('code').textContent
-  })`), { same: true, open: true, focused: true, text: 'start + more' });
+  })`), { same: true, groupLabel: 'Tools', open: true, focused: true, text: 'start + more' });
   await click('.turn-section-body > [title="Copy process"]');
   assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`))
     .includes('First\nstart + more\n\nSecond\nother\n\nFollowing the group'), 'Tool and message sharing an id both survive Process copy');

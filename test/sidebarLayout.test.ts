@@ -881,7 +881,6 @@ describe("sidebar panel layout", () => {
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\);/);
     expect(trace).toMatch(/private updateGroupLabel[\s\S]*?Ran \$\{count\} command/);
     expect(trace).toMatch(/private createToolCommand[\s\S]*?TraceCollapsible\(adapter, summary, content, \{ class: "agent-trace-command" \}\)/);
-    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.host\.terminal\(raw\)/);
     expect(trace).toMatch(/private renderMessageItem[\s\S]*?body\.replaceChildren\(\.\.\.renderTurnMessage/);
     expect(css).toMatch(/\.terminal-output \{[\s\S]*?max-height: 360px;[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;/);
     // Process has one whole-timeline copy control in its title bar; individual
@@ -903,7 +902,6 @@ describe("sidebar panel layout", () => {
     expect(trace).toMatch(/if \(event\.solo\) \{\s*this\.group = undefined;\s*return undefined;/);
     expect(trace).toMatch(/const trailingGroup = \(group: AgentToolGroup \| undefined\): AgentToolGroup \| undefined =>[\s\S]*?group\.disclosure === panel\.lastElementChild \? group : undefined;/);
     expect(trace).toMatch(/const group = trailingGroup\(this\.group\) \?\? this\.createToolGroup\(parent\);/);
-    expect(trace).toMatch(/private updateGroupLabel[\s\S]*?if \(group\.labelText\)/);
     // Replacing an earlier message must not split the run of commands below it.
     expect(trace).toMatch(/if \(!item\) \{\s*\/\/[\s\S]*?this\.group = undefined;/);
     expect(trace).not.toMatch(/this\.group = undefined;\s*const panel = this\.host\.panel\(\);/);

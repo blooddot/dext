@@ -9,8 +9,28 @@ import {
 import { renderMarkdownDiagrams } from "../../../platform/browser/markdownDiagrams.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 
+const LONG_MESSAGE_LENGTH = 4096;
+const LONG_MESSAGE_INTERVAL_MS = 100;
+
+interface MessageBody {
+  kind: "message";
+  raw: string;
+  final: boolean;
+  paintedAt?: number;
+  timer?: number;
+}
+
+interface CommandBody {
+  kind: "command";
+  raw: string;
+  ansi: boolean;
+  completeLength: number;
+  lastCompleteNode: ChildNode | null;
+}
+
 export interface AgentToolCommand {
   body: HTMLElement;
+  code: HTMLElement;
   label: string;
   summaryLabel: HTMLElement;
   group?: AgentToolGroup;
@@ -69,6 +89,8 @@ export class AgentTraceView {
   private commandIds = new Set<string>();
   private pendingRenders = new Set<HTMLElement>();
   private renderFrame: number | undefined;
+  // Detached conversation nodes and older turns retain their own latest text.
+  private readonly bodies = new WeakMap<HTMLElement, MessageBody | CommandBody>();
   /** Copy payloads in rendered order, updated while the turn streams. */
   private copyEvents = new Map<string, AgentStreamEvent>();
   private copySequence = 0;
@@ -93,6 +115,7 @@ export class AgentTraceView {
   /** Detaches queued message renders so they cannot paint into a cached page. */
   takePendingItems(): HTMLElement[] {
     const pending = [...this.pendingRenders].filter((item) => item.isConnected);
+    for (const item of this.pendingRenders) this.clearMessageTimer(this.bodies.get(item));
     this.pendingRenders.clear();
     if (this.renderFrame !== undefined) this.host.cancelFrame(this.renderFrame);
     this.renderFrame = undefined;
@@ -144,9 +167,7 @@ export class AgentTraceView {
   }
 
   reset(): void {
-    this.pendingRenders.clear();
-    if (this.renderFrame !== undefined) this.host.cancelFrame(this.renderFrame);
-    this.renderFrame = undefined;
+    this.takePendingItems();
     this.eventItems.clear();
     this.toolItems.clear();
     this.toolGroups.clear();
@@ -201,12 +222,22 @@ export class AgentTraceView {
       const raw = event.replace ? event.text : (previous?.text ?? "") + event.text;
       const title = event.title ?? previous?.title;
       this.copyEvents.set(copyKey, { phase: "tool", text: raw, ...(title ? { title } : {}) });
-      const code = command.body.querySelector("code");
-      if (code) code.replaceChildren(this.host.terminal(raw));
-      else command.body.textContent = raw;
+      const body = this.bodies.get(command.code);
+      if (body?.kind === "command") {
+        body.raw = raw;
+        if (event.replace) {
+          body.completeLength = 0;
+          body.lastCompleteNode = null;
+          body.ansi = false;
+        }
+        body.ansi ||= event.text.includes("\x1b");
+        this.markPending(command.code);
+      }
       if (spillButton) command.body.after(spillButton);
-      command.label = event.title ?? command.label;
-      command.summaryLabel.textContent = command.label;
+      if (event.title !== undefined && command.label !== event.title) {
+        command.label = event.title;
+        command.summaryLabel.textContent = command.label;
+      }
       if (command.group) this.updateGroupLabel(command.group);
       this.host.revealResult();
       return;
@@ -224,11 +255,13 @@ export class AgentTraceView {
     if (spillButton) item.append(spillButton);
     const body = item.querySelector<HTMLElement>(".agent-stream-text");
     if (body) {
-      const raw = event.replace ? event.text : `${body.dataset.raw ?? ""}${event.text}`;
-      body.dataset.raw = raw;
-      if (event.done) item.dataset.final = "true";
-      this.copyEvents.set(copyKey, { phase: event.phase, text: raw });
-      this.scheduleMessageRender(item);
+      const state = this.bodies.get(body);
+      if (state?.kind === "message") {
+        state.raw = event.replace ? event.text : state.raw + event.text;
+        state.final ||= Boolean(event.done);
+        this.copyEvents.set(copyKey, { phase: event.phase, text: state.raw });
+        this.markPending(body);
+      }
     }
     this.host.revealResult();
   }
@@ -259,7 +292,9 @@ export class AgentTraceView {
   private createEventItem(event: AgentStreamEvent): HTMLElement {
     const kind = this.eventKind(event);
     const adapter = domUiAdapter(this.host.document);
-    return TraceLine(adapter, [adapter.element("div", { class: "agent-stream-text" }, [])], {
+    const body = adapter.element("div", { class: "agent-stream-text" }, []);
+    this.bodies.set(body, { kind: "message", raw: "", final: false });
+    return TraceLine(adapter, [body], {
       class: `agent-stream-item agent-trace-message agent-trace-${kind}`, role: false
     }, "section");
   }
@@ -269,12 +304,9 @@ export class AgentTraceView {
   }
 
   private updateGroupLabel(group: AgentToolGroup): void {
-    if (group.labelText) {
-      group.label.textContent = group.labelText;
-      return;
-    }
     const count = group.commands.length;
-    group.label.textContent = `Ran ${count} command${count === 1 ? "" : "s"}`;
+    const label = group.labelText || `Ran ${count} command${count === 1 ? "" : "s"}`;
+    if (group.label.textContent !== label) group.label.textContent = label;
   }
 
   private toolGlyph(kind: AgentToolKind = "command"): HTMLElement {
@@ -314,11 +346,14 @@ export class AgentTraceView {
     const summaryLabel = TraceTitle(adapter, [label], { class: "agent-trace-command-label" });
     const summary = TraceCollapsibleTrigger(adapter, [this.toolGlyph(event.toolKind), summaryLabel, TraceChevron(adapter)]);
     const body = CodeBlock(adapter, "", { class: "terminal-output agent-trace-command-body" });
+    const code = body.querySelector("code") ?? body;
+    this.bodies.set(code, { kind: "command", raw: "", ansi: false, completeLength: 0, lastCompleteNode: null });
     const content = TraceCollapsibleContent(adapter, [body], { class: "agent-trace-command-content" }, "div");
     const command = TraceCollapsible(adapter, summary, content, { class: "agent-trace-command" });
     container.append(command);
     const item: AgentToolCommand = {
       body,
+      code,
       label,
       summaryLabel,
       ...(group ? { group } : {})
@@ -357,9 +392,8 @@ export class AgentTraceView {
     return group;
   }
 
-  private renderMessageItem(body: HTMLElement): void {
-    if (!body.isConnected) return;
-    const presentation = presentAgentMessage(body.dataset.raw ?? "");
+  private renderMessageItem(body: HTMLElement, state: MessageBody): void {
+    const presentation = presentAgentMessage(state.raw);
     body.classList.toggle("agent-stream-result", presentation.structured);
     const adapter = domUiAdapter(this.host.document);
     body.replaceChildren(...renderTurnMessage({
@@ -369,7 +403,7 @@ export class AgentTraceView {
         // A streaming row is rewritten every frame; a half-written fence would
         // queue a diagram render and a tokenize per frame, so only a finished row
         // renders either.
-        if (body.parentElement?.dataset.final === "true") {
+        if (state.final) {
           renderMarkdownDiagrams(content);
           this.host.colorizeCode?.(content);
         }
@@ -379,8 +413,58 @@ export class AgentTraceView {
     }, presentation));
   }
 
+  private renderCommandBody(code: HTMLElement, state: CommandBody): void {
+    if (state.ansi) {
+      // SGR state can cross newlines and an escape sequence can span chunks.
+      code.replaceChildren(this.host.terminal(state.raw));
+      return;
+    }
+    // A bare CR can redraw the unfinished line; complete plain lines are stable.
+    while (code.lastChild && code.lastChild !== state.lastCompleteNode) code.lastChild.remove();
+    const tail = state.raw.slice(state.completeLength);
+    const end = tail.lastIndexOf("\n") + 1;
+    if (end) {
+      code.append(this.host.terminal(tail.slice(0, end)));
+      state.completeLength += end;
+      state.lastCompleteNode = code.lastChild;
+    }
+    if (end < tail.length) code.append(this.host.terminal(tail.slice(end)));
+  }
+
+  private markPending(item: HTMLElement): void {
+    if (!item.hasAttribute("data-trace-pending")) item.setAttribute("data-trace-pending", "");
+    this.scheduleMessageRender(item);
+  }
+
+  revealPending(container: HTMLElement): void {
+    for (const item of container.querySelectorAll<HTMLElement>("[data-trace-pending]")) this.scheduleMessageRender(item);
+  }
+
+  private clearMessageTimer(state: MessageBody | CommandBody | undefined): void {
+    if (state?.kind !== "message" || state.timer === undefined) return;
+    window.clearTimeout(state.timer);
+    delete state.timer;
+  }
+
   scheduleMessageRender(item: HTMLElement): void {
+    if (!item.isConnected || item.closest("details:not([open])")) return;
     this.pendingRenders.add(item);
+    const state = this.bodies.get(item);
+    if (state?.kind === "message" && !state.final && state.raw.length >= LONG_MESSAGE_LENGTH && state.paintedAt !== undefined) {
+      const delay = state.paintedAt + LONG_MESSAGE_INTERVAL_MS - performance.now();
+      if (delay > 0) {
+        state.timer ??= window.setTimeout(() => {
+          delete state.timer;
+          this.requestRenderFrame();
+        }, delay);
+        return;
+      }
+    }
+    this.clearMessageTimer(state);
+    this.requestRenderFrame();
+  }
+
+  private requestRenderFrame(): void {
     if (this.renderFrame !== undefined) return;
     this.renderFrame = this.host.requestFrame(() => {
       this.renderFrame = undefined;
@@ -391,11 +475,17 @@ export class AgentTraceView {
   flushMessageRenders(): void {
     if (this.renderFrame !== undefined) this.host.cancelFrame(this.renderFrame);
     this.renderFrame = undefined;
-    const items = [...this.pendingRenders];
-    this.pendingRenders.clear();
-    for (const queued of items) {
-      const queuedBody = queued.querySelector<HTMLElement>(".agent-stream-text");
-      if (queuedBody) this.renderMessageItem(queuedBody);
+    for (const item of this.pendingRenders) {
+      const state = this.bodies.get(item);
+      if (state?.kind === "message" && state.timer !== undefined) continue;
+      this.pendingRenders.delete(item);
+      if (!state || !item.isConnected || item.closest("details:not([open])")) continue;
+      item.removeAttribute("data-trace-pending");
+      if (state.kind === "command") this.renderCommandBody(item, state);
+      else {
+        this.renderMessageItem(item, state);
+        state.paintedAt = performance.now();
+      }
     }
   }
 }

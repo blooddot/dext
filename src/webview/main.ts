@@ -2522,6 +2522,9 @@ document.addEventListener("click", (event) => {
   });
 });
 elements.result.addEventListener("toggle", hydrateOutputTurnOnOpen, true);
+elements.result.addEventListener("toggle", (event) => {
+  if (event.target instanceof HTMLDetailsElement && event.target.open) trace.revealPending(event.target);
+}, true);
 elements.result.addEventListener("toggle", rememberNavigationTurn, true);
 // Opening or closing a turn can move the navigation anchor or change which
 // exchange is adjacent, so the stepping controls are refreshed with it.

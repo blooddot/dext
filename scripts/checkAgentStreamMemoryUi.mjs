@@ -48,9 +48,12 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     await settle();
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-message').length`), 1);
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-command').length`), 1);
-    assert.equal(await evaluate(`document.querySelector('${row} .agent-trace-command-body').textContent`), tool);
     await click(`${row} .turn-section-body > .output-copy`);
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), `${prose}\n\nRun\n${tool}`);
+    await evaluate(`document.querySelector('${row} .agent-trace-tool').open=true;
+      document.querySelector('${row} .agent-trace-command').open=true`);
+    await settle();
+    assert.equal(await evaluate(`document.querySelector('${row} .agent-trace-command-body').textContent`), tool);
   };
   await verify();
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'turn'});
@@ -63,4 +66,45 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
   await settle();
   await verify();
   console.log(`PASS 4,500 interleaved events: ${log.length} retained rows, ${wireCharacters} wire text characters; live, previous and reopened Process copy exact`);
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'terminal',source:'terminal stream',mode:'agent',startedAt:Date.now()});
+    window.terminalEvent=(text,replace=false)=>host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'terminal',solo:true,title:'Shell',text,replace}});
+    terminalEvent('passed\\n10%\\r');
+    window.terminalTurn=document.querySelector('[data-turn-id="terminal"]');
+    window.terminalCode=terminalTurn.querySelector('.agent-trace-command-body code');
+    terminalTurn.querySelector('[data-turn-section=process]').open=true`);
+  await settle();
+  assert.equal(await evaluate('terminalCode.textContent'), '', 'folded command defers its body inside an open Process');
+  await evaluate("terminalTurn.querySelector('.agent-trace-command').open=true");
+  await settle();
+  assert.equal(await evaluate('terminalCode.textContent'), 'passed\n');
+  await evaluate("window.firstLine=terminalCode.firstChild;terminalEvent('20%\\r')");
+  await settle();
+  await evaluate("terminalEvent('\\nerror')");
+  await settle();
+  assert.deepEqual(await evaluate(`[terminalCode.firstChild===firstLine,terminalCode.textContent,terminalCode.lastChild.className]`),
+    [true, 'passed\n20%\nerror', 'ansi-red'], 'completed line is reused and CR followed by LF across chunks preserves progress');
+  await evaluate("terminalEvent('\\x1b[3')");
+  await settle();
+  await evaluate("terminalEvent('1mred\\ncontinued\\x1b[0m')");
+  await settle();
+  assert.deepEqual(await evaluate(`[...terminalCode.querySelectorAll('span')].map(span=>[span.className,span.textContent])`),
+    [['ansi-red', 'red\ncontinued']], 'split ANSI sequence applies across lines and supersedes fallback coloring');
+  await evaluate("terminalEvent('ok\\nfixed',true)");
+  await settle();
+  assert.deepEqual(await evaluate('[terminalCode.textContent,terminalCode.firstChild.className]'), ['ok\nfixed','ansi-green']);
+  console.log('PASS incremental terminal lines, CRLF, split ANSI colors and full replacement');
+  const linked = await evaluate(`(async () => {
+    const emit=text=>host({type:'agentEvent',sessionId:'active',event:{phase:'message',id:'long',text}});
+    emit('[guide][ref]\\n\\n' + 'ordinary prose '.repeat(400));
+    const message=terminalTurn.querySelector('.agent-stream-text');
+    const until=predicate=>new Promise(resolve=>{
+      const deadline=performance.now()+3000;
+      const poll=()=>predicate()?resolve(true):performance.now()>=deadline?resolve(false):requestAnimationFrame(poll);
+      poll();
+    });
+    if (!await until(()=>message.textContent.includes('ordinary prose'))) return false;
+    emit('\\n\\n[ref]: https://example.com/guide');
+    return until(()=>message.querySelector('a')?.textContent==='guide');
+  })()`);
+  assert.equal(linked, true, 'a trailing chunk resolves an earlier Markdown reference without a final event');
 });

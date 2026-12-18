@@ -72,6 +72,7 @@ function status(value: unknown): string {
 }
 
 function parsedResult(text: string): Record<string, unknown> | undefined {
+  if (!/^\s*(?:\{|```(?:json)?\s*\{)/i.test(text)) return undefined;
   const source = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   try {
     const parsed = record(JSON.parse(source));
