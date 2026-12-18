@@ -46,7 +46,7 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
     await catalog.reload(h.root);
     h.runtime.setConversationSkillLookup((id, cwd, agent) => catalog.describeForConversation(id, cwd, agent));
     const result = await h.runtime.executeConversation("ask", "Explain the change", {
-      skillLoading: "on-demand", skills: ["review"], piPlugins: []
+      skills: ["review"], piPlugins: []
     }, {});
     const log = await h.log();
     const startup = log.find((record) => record.startup)?.startup as string[];

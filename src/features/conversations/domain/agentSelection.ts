@@ -22,7 +22,6 @@ export function dedupeSkillIds(values: readonly unknown[] | undefined): string[]
   return next;
 }
 
-/** Legacy selections keep applying their skills on every turn. */
 export function normalizeAgentSelection(selection: AgentSelection): AgentSelection {
   const skills = dedupeSkillIds(selection.skills);
   const { skills: _ignored, piPlugins: rawPlugins, ...rest } = selection;
@@ -32,7 +31,6 @@ export function normalizeAgentSelection(selection: AgentSelection): AgentSelecti
   const piPlugins = rawPlugins === undefined ? undefined : [...new Set(rawPlugins.filter((id): id is string => typeof id === "string" && Boolean(id.trim())).map((id) => id.trim()))].slice(0, 32);
   return {
     ...rest,
-    skillLoading: selection.skillLoading === "on-demand" ? "on-demand" : "every-turn",
     ...(piPlugins ? { piPlugins } : {}),
     ...(skills.length ? { skills } : {})
   };
@@ -42,6 +40,7 @@ export function normalizeAgentSelection(selection: AgentSelection): AgentSelecti
 export function withoutSkills(selection: AgentSelection): AgentSelection {
   const { skills: _ignored, ...rest } = selection;
   void _ignored;
+  if ("skillLoading" in rest) delete rest.skillLoading;
   return rest;
 }
 
@@ -50,7 +49,6 @@ export function defaultConversationSelection(previous: AgentSelection): AgentSel
   return {
     ...withoutSkills(previous),
     mode: "agent",
-    skillLoading: "on-demand",
     ...(previous.profileId === "deepseek-harness" ? { agentPreset: harnessPresetOrDefault(previous.agentPreset) } : {})
   };
 }

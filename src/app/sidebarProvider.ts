@@ -314,8 +314,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     return new Set(installedPiPlugins().map((plugin) => plugin.id));
   }
 
-  /** A persisted or late selection may name a skill that was uninstalled while
-   * this conversation was closed. Drop it before the UI or a turn can use it. */
   private validateInstalledSkills(selection: AgentSelection): AgentSelection {
     if (selection.skills === undefined) return selection;
     const installed = this.installedSkillIds();
@@ -946,26 +944,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "harnessPresetAction":
           await this.refreshHarnessPresets();
           break;
-        case "conversationSkillLoading": {
-          const { sessionId, skillLoading } = request;
-          const controller = this.conversation.controller;
-          const session = this.sessionInMap(sessionId);
-          const previous = controller.selection(sessionId);
-          if (!session || session.resource || !previous || this.running(sessionId) || previous.skillLoading === skillLoading) break;
-          const selection = { ...previous, skillLoading };
-          controller.setSelection(sessionId, selection);
-          try {
-            await this.preferences.setConversationSelection(sessionId, selection);
-          } catch (error) {
-            if (controller.selection(sessionId) === selection) {
-              controller.setSelection(sessionId, previous);
-              if (sessionId === this.activeSession.id) await this.refresh();
-            }
-            throw error;
-          }
-          if (sessionId === this.activeSession.id) await this.refresh();
-          break;
-        }
         case "agentSelection":
           {
           // Reject late menu clicks after execution has already started.
@@ -1007,7 +985,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             reasoningEffort: request.selection.reasoningEffort,
             speed: request.selection.speed,
             serviceTier: request.selection.serviceTier,
-            skillLoading: previousSelection?.skillLoading ?? "every-turn",
             ...(!this.activeSession.resource && requestedSkills?.length ? { skills: requestedSkills } : {}),
             ...(!this.activeSession.resource && requestedPlugins ? { piPlugins: requestedPlugins } : {})
           } satisfies AgentSelection;

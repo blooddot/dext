@@ -462,7 +462,7 @@ describe("TurnExecutionCoordinator", () => {
     });
     await h.seed([conversation("session")]);
     h.controller.activate(h.controller.session("session")!);
-    h.controller.setSelection("session", { ...defaultSelection, skills: ["ponytail-review"], skillLoading: "on-demand" });
+    h.controller.setSelection("session", { ...defaultSelection, skills: ["ponytail-review"] });
     await h.coordinator.execute(h.controller.session("session")!, "agent", "/ponytail-review src/a.ts");
 
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
@@ -471,7 +471,6 @@ describe("TurnExecutionCoordinator", () => {
     expect(seen[0]?.commandInstruction).toContain("Review src/a.ts.");
     expect(seen[0]?.commandSkillId).toBe("ponytail-review");
     expect(seen[0]?.skills).toEqual(["ponytail-review"]);
-    expect(seen[0]?.skillLoading).toBe("on-demand");
 
     const turn = (await h.history.sessions())[0]!.turns[0]!;
     expect(turn.input).toBe("/ponytail-review src/a.ts");
@@ -498,13 +497,13 @@ describe("TurnExecutionCoordinator", () => {
     const session = { ...conversation("session"), activePlanPath: "plan.md", planStatus: "active" as const };
     await h.seed([session]);
     const active = h.controller.active();
-    h.controller.setSelection(active.id, { ...defaultSelection, skills: ["reviewer", "other"], skillLoading: "on-demand" });
+    h.controller.setSelection(active.id, { ...defaultSelection, skills: ["reviewer", "other"] });
     await h.coordinator.execute(active, "plan", "/review this change\n\n## Tasks\n1. [ ] Review code", { executePlan: true });
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
     expect(h.executeConversation).toHaveBeenCalledTimes(2);
     const [first, second] = h.executeConversation.mock.calls;
     for (const round of [first, second]) {
-      expect(round?.[2]).toMatchObject({ executePlan: true, commandSkillId: "reviewer", skillLoading: "on-demand", skills: ["reviewer", "other"] });
+      expect(round?.[2]).toMatchObject({ executePlan: true, commandSkillId: "reviewer", skills: ["reviewer", "other"] });
       expect(round?.[2].commandInstruction).toContain("Review this change");
       expect(round?.[3]).toEqual({ outputLanguage: "zh-CN" });
     }
@@ -512,7 +511,7 @@ describe("TurnExecutionCoordinator", () => {
     expect((await h.history.session(active.id))?.turns[0]?.planOutcome).toMatchObject({ status: "completed", rounds: 2 });
     await h.coordinator.execute(active, "ask", "Another question");
     expect(h.executeConversation.mock.lastCall?.[3]).toEqual({ outputLanguage: "en" });
-    expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ skillLoading: "on-demand", skills: ["reviewer", "other"] });
+    expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ skills: ["reviewer", "other"] });
     expect(h.executeConversation.mock.lastCall?.[2].commandSkillId).toBeUndefined();
     expect(h.executeConversation.mock.lastCall?.[2].commandInstruction).toBeUndefined();
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
@@ -557,9 +556,9 @@ describe("TurnExecutionCoordinator", () => {
     });
     await h.seed([conversation("session"), conversation("fresh")]);
     h.controller.activate(h.controller.session("session")!);
-    h.controller.setSelection("session", { ...defaultSelection, skills: ["reviewer"], skillLoading: "on-demand" });
+    h.controller.setSelection("session", { ...defaultSelection, skills: ["reviewer"] });
     await h.coordinator.execute(h.controller.session("session")!, "ask", "Review this");
-    h.controller.setSelection("session", { ...defaultSelection, skills: [], skillLoading: "on-demand" });
+    h.controller.setSelection("session", { ...defaultSelection, skills: [] });
     await h.coordinator.execute(h.controller.session("session")!, "ask", "Continue without it");
     await h.coordinator.execute(h.controller.session("session")!, "ask", "Still without it");
     h.controller.activate(h.controller.session("fresh")!);
@@ -588,13 +587,12 @@ describe("TurnExecutionCoordinator", () => {
     ]);
     for (const id of ["code", "resource"]) {
       h.controller.activate(h.controller.session(id)!);
-      h.controller.setSelection(id, { ...defaultSelection, skills: ["ponytail-review"], skillLoading: "on-demand" });
+      h.controller.setSelection(id, { ...defaultSelection, skills: ["ponytail-review"] });
     }
     h.controller.activate(h.controller.session("code")!);
     await h.coordinator.execute(h.controller.session("code")!, "code", "/review src/a.ts");
     expect(executeInput.mock.calls[0]?.[0]).toBe("/review src/a.ts");
     expect(executeInput.mock.calls[0]?.[1].skills).toBeUndefined();
-    expect(executeInput.mock.calls[0]?.[1].skillLoading).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].commandInstruction).toBeUndefined();
 
     h.controller.activate(h.controller.session("resource")!);
@@ -602,7 +600,6 @@ describe("TurnExecutionCoordinator", () => {
     expect(resolveSkillCommand).not.toHaveBeenCalled();
     expect(draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
     expect(draftResource.mock.calls[0]?.[2].skills).toBeUndefined();
-    expect(draftResource.mock.calls[0]?.[2].skillLoading).toBeUndefined();
     expect(draftResource.mock.calls[0]?.[2].commandInstruction).toBeUndefined();
     expect((await h.history.sessions()).find((session) => session.id === "resource")?.turns[0]?.resourceSource).toBe("import");
   });

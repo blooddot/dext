@@ -48,22 +48,20 @@ describe("ConversationController", () => {
   });
 
   it("starts a new tab and a resource tab with no skills", async () => {
-    const h = createConversationHarness({ selection: { skillLoading: "every-turn", skills: ["inherited"] } });
+    const h = createConversationHarness({ selection: { skills: ["inherited"] } });
     await h.seed([]);
     const first = h.controller.active();
-    expect(h.controller.selection(first.id)?.skillLoading).toBe("on-demand");
-    expect(h.preferences.conversationSelection(first.id)?.skillLoading).toBe("on-demand");
+    expect(h.preferences.conversationSelection(first.id)?.skills).toBeUndefined();
     expect(h.controller.selection(first.id)?.skills).toBeUndefined();
-    h.controller.setSelection(first.id, { ...h.controller.selection(first.id)!, skills: ["ponytail"], skillLoading: "every-turn" });
+    h.controller.setSelection(first.id, { ...h.controller.selection(first.id)!, skills: ["ponytail"] });
     const next = await h.controller.start();
-    expect(h.controller.selection(next.id)?.skillLoading).toBe("on-demand");
     expect(h.controller.selection(next.id)?.skills).toBeUndefined();
     expect(h.preferences.conversationSelection(next.id)?.skills).toBeUndefined();
-    h.controller.setSelection(next.id, { ...h.controller.selection(next.id)!, skillLoading: "every-turn", skills: ["ponytail"] });
+    h.controller.setSelection(next.id, { ...h.controller.selection(next.id)!, skills: ["ponytail"] });
     const cleared = await h.controller.start(true);
     expect(h.controller.ordered()).not.toContain(next.id);
     expect(h.controller.selection(cleared.id)?.skills).toBeUndefined();
-    expect(h.preferences.conversationSelection(cleared.id)?.skillLoading).toBe("on-demand");
+    expect(h.preferences.conversationSelection(cleared.id)?.skills).toBeUndefined();
     const resource = await h.controller.start(false, { type: "skill", scope: "project" });
     expect(resource.resource).toEqual({ type: "skill", scope: "project" });
     expect(h.controller.selection(resource.id)?.skills).toBeUndefined();
@@ -76,7 +74,7 @@ describe("ConversationController", () => {
     await h.seed([]);
     const initial = h.controller.active();
     const selection = h.controller.selection(initial.id)!;
-    expect(selection.skillLoading).toBe("on-demand");
+    expect(selection.skills).toBeUndefined();
     expect(h.controller.ordered()).toEqual([initial.id]);
     expect(h.preferences.conversationSelection(initial.id)).toBeUndefined();
     await h.controller.postConversationState();
@@ -90,20 +88,20 @@ describe("ConversationController", () => {
     expect(h.preferences.conversationSelection(initial.id)).toEqual(updated);
     const next = await h.controller.start();
     expect(h.controller.ordered()).toEqual([initial.id, next.id]);
-    expect(h.preferences.conversationSelection(next.id)?.skillLoading).toBe("on-demand");
+    expect(h.preferences.conversationSelection(next.id)?.skills).toBeUndefined();
   });
 
-  it("restores legacy and explicitly switched selections on reopen and restart", async () => {
+  it("keeps revised skill selections isolated on reopen and restart", async () => {
     const h = createConversationHarness();
     const legacy = conversation("legacy");
     const missing = conversation("missing");
     await h.state.update("dext.conversationSelections", { legacy: { skills: ["kept"] } });
     await h.seed([missing, legacy]);
-    expect(h.controller.selection(legacy.id)).toMatchObject({ skillLoading: "every-turn", skills: ["kept"] });
+    expect(h.controller.selection(legacy.id)).toMatchObject({ skills: ["kept"] });
     await h.controller.open(missing);
-    expect(h.controller.selection(missing.id)?.skillLoading).toBe("every-turn");
+    expect(h.controller.selection(missing.id)?.skills).toBeUndefined();
 
-    const switched = { ...h.controller.selection(legacy.id)!, skillLoading: "on-demand" as const };
+    const switched = { ...h.controller.selection(legacy.id)!, skills: ["revised"] };
     await h.preferences.setConversationSelection(legacy.id, switched);
     h.controller.setSelection(legacy.id, switched);
     await h.controller.close(legacy.id);
@@ -114,10 +112,10 @@ describe("ConversationController", () => {
     await restarted.seed([missing, legacy]);
     expect(restarted.controller.selection(legacy.id)).toMatchObject(switched);
     await restarted.controller.open(missing);
-    expect(restarted.controller.selection(missing.id)?.skillLoading).toBe("every-turn");
+    expect(restarted.controller.selection(missing.id)?.skills).toBeUndefined();
   });
 
-  it.each(["success", "failure"])("restores the initial Skill loading after a first-turn %s without saved preferences", async (outcome) => {
+  it.each(["success", "failure"])("restores a first-turn %s without inheriting skills when preferences are missing", async (outcome) => {
     const h = createConversationHarness({
       executeConversation: async () => {
         if (outcome === "failure") throw new Error("Agent failed");
@@ -136,29 +134,28 @@ describe("ConversationController", () => {
 
     const persisted = await h.history.sessions();
     expect(persisted[0]?.turns).toHaveLength(1);
-    const restarted = createConversationHarness();
+    const restarted = createConversationHarness({ selection: { skills: ["other"] } });
     await restarted.seed(persisted);
     expect(restarted.controller.active().id).toBe(initial.id);
-    expect(restarted.controller.selection(initial.id)?.skillLoading).toBe("on-demand");
+    expect(restarted.controller.selection(initial.id)?.skills).toBeUndefined();
 
-    const explicit = { ...defaultSelection, skillLoading: "every-turn" as const };
+    const explicit = { ...defaultSelection, skills: ["review"] };
     await restarted.preferences.setConversationSelection(initial.id, explicit);
     const reopened = createConversationHarness({ state: restarted.state });
     await reopened.seed(persisted);
-    expect(reopened.controller.selection(initial.id)?.skillLoading).toBe("every-turn");
+    expect(reopened.controller.selection(initial.id)?.skills).toEqual(["review"]);
   });
 
   it("persists a new fork selection before opening its copied history", async () => {
     const h = createConversationHarness();
     const turn = { id: "turn", createdAt: 1, input: "prompt", process: [], output: "" };
     const fork = await h.history.fork([turn]);
-    const selection = defaultConversationSelection({ ...defaultSelection, skillLoading: "every-turn", skills: ["inherited"] });
+    const selection = defaultConversationSelection({ ...defaultSelection, skills: ["inherited"] });
     await h.preferences.setConversationSelection(fork.id, selection);
     await h.controller.open(fork);
     expect(h.controller.active()).toMatchObject({ id: fork.id, turns: [expect.objectContaining({ input: "prompt" })] });
-    expect(h.controller.selection(fork.id)?.skillLoading).toBe("on-demand");
     expect(h.controller.selection(fork.id)?.skills).toBeUndefined();
-    expect(h.preferences.conversationSelection(fork.id)?.skillLoading).toBe("on-demand");
+    expect(h.preferences.conversationSelection(fork.id)?.skills).toBeUndefined();
   });
 
   it("refuses to close a running conversation and selects a neighbour otherwise", async () => {

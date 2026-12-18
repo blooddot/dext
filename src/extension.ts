@@ -459,7 +459,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const boundary = turns.at(-1)?.providerTurn;
     const sessions = boundary ? { [boundary.provider]: boundary.sessionId }
       : exact ? undefined : source.providerSessions;
-    const forked = await history.fork(turns, sessions, selection.skillLoading, sessions ? source.providerInstructionBaselines : undefined);
+    const forked = await history.fork(turns, sessions, sessions ? source.providerInstructionBaselines : undefined);
     // A fork of a conversation the user took the trouble to name would be hard
     // to recognize under a name derived from its first message.
     const name = preferences.title(source.id);

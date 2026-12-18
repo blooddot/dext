@@ -4,7 +4,7 @@ export function setTabSelected(tab: HTMLElement, selected: boolean, selectedClas
 }
 
 function enabledItems(menu: HTMLElement): HTMLButtonElement[] {
-  return [...menu.querySelectorAll<HTMLButtonElement>(":scope > button")].filter((button) => !button.disabled);
+  return [...menu.querySelectorAll<HTMLButtonElement>(":scope > button")].filter((button) => !button.disabled && !button.hidden);
 }
 
 export function focusMenuItem(menu: HTMLElement, index: number): void {

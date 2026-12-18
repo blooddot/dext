@@ -585,7 +585,7 @@ export class DextRuntime implements WorkflowRuntime {
         if (CONVERSATION_METHODS.has(method.id)) {
           const ids = stringListArgument(resolved.arguments.skills, "skills");
           if (ids.length) metadata.onTurnPhase?.("skills");
-          skills = await this.resolveSkills(ids, profile.provider, this.workspaceRoot, metadata);
+          skills = await this.resolveSkills(ids, profile.provider, this.workspaceRoot, metadata, "script");
           if (ids.length) metadata.onTurnPhase?.("context");
           const rules = stringListArgument(resolved.arguments.rules, "rules");
           const ruleInstructions: string[] = [];
@@ -628,7 +628,7 @@ export class DextRuntime implements WorkflowRuntime {
           if (typeof id !== "string" || !id.trim()) throw new Error("skill requires a skill name.");
           if (resolved.arguments.workspace) await workspaceCwd(this.workspaceRoot, resolved.arguments.workspace);
           metadata.onTurnPhase?.("skills");
-          skills = await this.resolveSkills([id], profile.provider, this.workspaceRoot, metadata);
+          skills = await this.resolveSkills([id], profile.provider, this.workspaceRoot, metadata, "script");
           metadata.onTurnPhase?.("context");
           const instruction = combineInstructions(metadata.instruction, languageInstruction);
           if (instruction) runnerMetadata = { ...metadata, instruction };
@@ -945,7 +945,7 @@ export class DextRuntime implements WorkflowRuntime {
     const root = this.workspaceRoot;
     const ids = [...new Set((metadata.skills ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 64);
     metadata.onTurnPhase?.("skills");
-    const skills = await this.resolveSkills(ids, profile.provider, root, metadata, metadata.skillLoading === "on-demand", metadata.commandSkillId);
+    const skills = await this.resolveSkills(ids, profile.provider, root, metadata, "conversation");
     metadata.onTurnPhase?.("context");
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
@@ -1081,8 +1081,9 @@ export class DextRuntime implements WorkflowRuntime {
 
   private async resolveSkills(
     ids: readonly string[], agent: string, root: string, metadata: Readonly<ExecutionMetadata>,
-    onDemand = false, commandSkill?: string
+    source: "script" | "conversation"
   ): Promise<AgentSkill[]> {
+    const commandSkill = source === "conversation" ? metadata.commandSkillId : undefined;
     if (commandSkill && !ids.includes(commandSkill)) throw new Error(`Select the command's Skill '${commandSkill}' before running it.`);
     if (!ids.length) return [];
     if (!this.workspaceTrusted) throw new Error("Skills require a trusted local workspace.");
@@ -1094,7 +1095,7 @@ export class DextRuntime implements WorkflowRuntime {
     const unavailable: string[] = [];
     for (const [index, entry] of entries.entries()) {
       const id = ids[index]!;
-      const explicit = !onDemand || id === commandSkill;
+      const explicit = source === "script" || id === commandSkill;
       if (entry.status === "rejected") {
         if (explicit) throw entry.reason;
         const reason = entry.reason instanceof Error ? entry.reason.message : String(entry.reason);

@@ -176,10 +176,7 @@ export class ConversationController {
     else if (latest) this.activeSession = latest;
     const storedSelection = this.preferences.conversationSelection(this.activeSession.id);
     const isNew = this.activeSession === initialSession && !this.summaries.has(initialSession.id);
-    const initialSelection = storedSelection ?? (isNew
-      ? defaultConversationSelection(this.options.application.currentSelection())
-      : this.restoredConversationSelection(this.activeSession));
-    if (isNew && initialSelection.skillLoading) initialSession.initialSkillLoading = initialSelection.skillLoading;
+    const initialSelection = storedSelection ?? defaultConversationSelection(this.options.application.currentSelection());
     this.conversationSelections.set(this.activeSession.id, initialSelection);
     this.options.application.setAgentSelection(initialSelection);
     if (isNew && !storedSelection) {
@@ -190,14 +187,6 @@ export class ConversationController {
     // state was introduced.
     const pinnedOpen = pinned.filter((id) => this.sessions.has(id));
     this.openConversations = [...new Set([...restored, ...pinnedOpen, this.activeSession.id])];
-  }
-
-  private restoredConversationSelection(session: DextHistorySession): AgentSelection {
-    return {
-      ...withoutSkills(this.options.application.currentSelection()),
-      mode: "agent",
-      skillLoading: session.initialSkillLoading ?? "every-turn"
-    };
   }
 
   /** A plan that was running when the window closed can never still be running.
@@ -328,7 +317,7 @@ export class ConversationController {
     const storedSelection = cachedSelection ? undefined : this.preferences.conversationSelection(session.id);
     const selection = cachedSelection
       ?? storedSelection
-      ?? this.restoredConversationSelection(session);
+      ?? defaultConversationSelection(this.options.application.currentSelection());
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
     if (!wasOpen) this.openConversations.push(session.id);
@@ -397,7 +386,6 @@ export class ConversationController {
     const selection = resource
       ? { ...defaultConversationSelection(previousSelection), mode: "ask" as const, agentPreset: "standard" }
       : defaultConversationSelection(previousSelection);
-    if (!resource && selection.skillLoading) session.initialSkillLoading = selection.skillLoading;
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
     if (index === -1) this.openConversations.push(session.id);
@@ -480,7 +468,7 @@ export class ConversationController {
     this.activeSession = session;
     const selection = this.conversationSelections.get(session.id)
       ?? this.preferences.conversationSelection(session.id)
-      ?? this.restoredConversationSelection(session);
+      ?? defaultConversationSelection(this.options.application.currentSelection());
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
     await this.preferences.setConversationSelection(session.id, selection);

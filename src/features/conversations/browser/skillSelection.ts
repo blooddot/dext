@@ -43,27 +43,20 @@ export function groupSkills(
   });
 }
 
-export function packCheckState(packSkillIds: readonly string[], selected: readonly string[]): PackCheckState {
-  if (!packSkillIds.length) return "unchecked";
+export function packCheckState(memberIds: readonly string[], selected: readonly string[]): PackCheckState {
+  if (!memberIds.length) return "unchecked";
   const chosen = new Set(selected);
-  const count = packSkillIds.filter((id) => chosen.has(id)).length;
-  return count === 0 ? "unchecked" : count === packSkillIds.length ? "checked" : "mixed";
+  const count = memberIds.filter((id) => chosen.has(id)).length;
+  return count === 0 ? "unchecked" : count === memberIds.length ? "checked" : "mixed";
 }
 
-/** Returns the new selection after a pack checkbox is toggled. Selecting a
- * pack selects every skill in it; clearing it clears only its own skills. */
-export function togglePack(selected: readonly string[], packSkillIds: readonly string[], next: boolean): string[] {
+/** Pack members come from the installed catalog, in display order. */
+export function togglePack(selected: readonly string[], memberIds: readonly string[], next: boolean, limit = MAX_SELECTED_SKILLS): string[] {
   if (next) {
-    return dedupeSkillIds([...selected, ...packSkillIds]).slice(0, MAX_SELECTED_SKILLS);
+    return [...new Set([...selected, ...memberIds])].slice(0, limit);
   }
-  const remove = new Set(packSkillIds);
+  const remove = new Set(memberIds);
   return selected.filter((id) => !remove.has(id));
-}
-
-export function toggleSkill(selected: readonly string[], skillId: string): string[] {
-  return selected.includes(skillId)
-    ? selected.filter((id) => id !== skillId)
-    : dedupeSkillIds([...selected, skillId]);
 }
 
 /** Commands the slash menu may offer for the current skill selection. */
@@ -78,11 +71,11 @@ export function commandsForSelection(
 /** A lone skill is named; a selection that stays inside one pack reads as its
  * count plus the pack name (`2 ponytail`). Ids the catalog no longer knows fall
  * back to the count. */
-export function selectionLabel(selected: readonly string[], skills: readonly SkillSummary[] = []): string {
+export function selectionLabel(selected: readonly string[], items: readonly SkillSummary[] = []): string {
   const count = `${selected.length} skill${selected.length === 1 ? "" : "s"}`;
   if (!selected.length) return "No skills";
   const chosen = new Set(selected);
-  const named = skills.filter((skill) => chosen.has(skill.id));
+  const named = items.filter((item) => chosen.has(item.id));
   if (named.length !== selected.length) return count;
   if (named.length === 1) return named[0]!.title;
   const packId = named[0]!.packId;

@@ -18,7 +18,6 @@ import {
 import { RESOURCE_DIRECTORIES, RESOURCE_ICONS, RESOURCE_LABELS, type ResourceKind, type ResourceScope, type ResourceSession } from "../features/resources/contracts/resourceSession.js";
 import { FileSearchClient } from "../features/workspace/browser/fileSearchClient.js";
 import type { SidebarState, WebviewRequest, WebviewResponse } from "../platform/webviewProtocol.js";
-import { CONVERSATION_SKILL_LOADING_MODES } from "../shared/contracts/types.js";
 import type {
   AgentStreamEvent,
   AgentTokenUsage,
@@ -52,7 +51,7 @@ import { AgentTraceView } from "../features/conversations/browser/agentTraceView
 import { ComposerDraftStore } from "../features/conversations/browser/composerController.js";
 import { observeComposerOverflow } from "../features/conversations/browser/composerOverflow.js";
 import {
-  composerMenuCategory, composerMenuChoice, composerMenuEmpty, composerMenuItem
+  appendPackRows, composerMenuCategory, composerMenuChoice, composerMenuEmpty, composerMenuItem
 } from "../features/conversations/browser/composerMenu.js";
 import { ConversationBrowser, ConversationViewStore, conversationSignature } from "../features/conversations/browser/conversationController.js";
 import { enableConversationTabDrag } from "../features/conversations/browser/conversationTabDrag.js";
@@ -64,7 +63,7 @@ import { planActions, renderPlanToolbar as renderPlanToolbarView } from "../feat
 import { QueuedTurns, type QueuedTurn } from "../features/conversations/browser/queuedTurn.js";
 import { installResultScrollProbe } from "../features/conversations/browser/scrollProbe.js";
 import {
-  groupSkills, packCheckState, selectionLabel, togglePack, toggleSkill
+  groupSkills, selectionLabel
 } from "../features/conversations/browser/skillSelection.js";
 import { planExecutionLabel } from "../features/conversations/presentation/agentTodoPresentation.js";
 import { terminalSegments } from "../features/conversations/presentation/terminalText.js";
@@ -1184,89 +1183,46 @@ function renderSkillsMenu(state: SidebarState, selected: readonly string[], enab
     menu.append(composerMenuEmpty(state.skillsDisabledReason ?? "Skills are disabled in this workspace."));
     return;
   }
-  const loading = state.agentSelection.skillLoading ?? "every-turn";
-  for (const value of CONVERSATION_SKILL_LOADING_MODES) {
-    const onDemand = value === "on-demand";
-    menu.append(composerMenuChoice(onDemand ? "Lazy" : "Always", value === loading, "menuitemradio", {
-      "data-value": `loading:${value}`,
-      title: onDemand ? "Load skills as needed (default for new conversations)" : "Load skills every turn"
-    },
-      () => {
-        const sessionId = browser.activeId;
-        if (!sessionId || composerSelectionLocked()) return;
-        vscode.postMessage({ type: "conversationSkillLoading", sessionId, skillLoading: value });
-      }));
-  }
   if (!groups.length) {
     menu.append(composerMenuEmpty((state.skills ?? []).length
       ? "Every installed Skill is hidden from this menu. Toggle visibility in the Dext Resources page."
       : "No skills are installed. Add a SKILL.md package under .dext/skills or import a GitHub repository."));
     return;
   }
-  const separator = document.createElement("hr");
-  separator.className = "composer-skill-loading-separator";
-  menu.append(separator);
-  const row = (options: {
-    label: string;
-    value: string;
-    checked: "checked" | "mixed" | "unchecked";
-    level: number;
-    pack?: boolean;
-    commands?: string;
-    disabled?: boolean;
-    onToggle(): void;
-  }): HTMLButtonElement => composerMenuChoice(options.label, options.checked === "mixed" ? "mixed" : options.checked === "checked",
-    "menuitemcheckbox", {
-      class: `composer-menu-option composer-skill-option${options.pack ? " composer-skill-pack" : ""}`,
-      "data-level": String(options.level), "data-value": options.value, disabled: options.disabled === true
-    }, () => { if (!composerSelectionLocked() && enabled) options.onToggle(); },
-    { checkFirst: true, ...(options.commands ? { hint: options.commands } : {}) });
-  for (const group of groups) {
-    if (group.packId) {
-      const availableIds = group.skills.filter((skill) => skill.available !== false).map((skill) => skill.id);
-      const check = packCheckState(availableIds, selected);
-      menu.append(row({
-        label: group.name, value: `pack:${group.packId}`, checked: check, level: 0, pack: true,
-        commands: `${group.skills.length} skill${group.skills.length === 1 ? "" : "s"}`,
-        disabled: availableIds.length === 0,
-        onToggle: () => submitAgentSelection({ skills: togglePack(selected, availableIds, check !== "checked") }, true)
-      }));
-    }
-    for (const skill of group.skills) {
-      const commands = group.commands.filter((command) => command.skillId === skill.id);
-      menu.append(row({
-        label: skill.title, value: `skill:${skill.id}`, checked: selected.includes(skill.id) ? "checked" : "unchecked", level: 1,
-        commands: skill.available === false ? "No version for this Agent or shared fallback"
-          : [skill.variant ? `${displayOptionValue(skill.variant)} version` : "", ...commands.map((command) => command.syntax)].filter(Boolean).join(" · "),
-        disabled: skill.available === false && !selected.includes(skill.id),
-        onToggle: () => submitAgentSelection({ skills: toggleSkill(selected, skill.id) }, true)
-      }));
-    }
-  }
+  appendPackRows(menu, "skill", groups.map((group) => ({
+    ...group,
+    items: group.skills.map((skill) => ({
+      ...skill,
+      hint: skill.available === false ? "No version for this Agent or shared fallback"
+        : [skill.variant ? `${displayOptionValue(skill.variant)} version` : "",
+          ...group.commands.filter((command) => command.skillId === skill.id).map((command) => command.syntax)].filter(Boolean).join(" · ")
+    }))
+  })), selected, (skills) => submitAgentSelection({ skills }, true));
 }
 
-function renderSkillsControl(state: SidebarState): void {
-  const resource = activeResource();
-  const visible = !resource && inputMode !== "code";
+function renderSelectionControls(state: SidebarState): void {
+  const visible = !activeResource() && inputMode !== "code";
   elements.skillsMenuShell.hidden = !visible;
   if (!visible) {
     if (!elements.skillsMenu.hidden) closeComposerMenus();
     return;
   }
-  const selected = state.agentSelection.skills ?? [];
   const enabled = state.skillsEnabled !== false;
+  const selected = state.agentSelection.skills ?? [];
   elements.skillsControl.disabled = composerSelectionLocked() || !enabled;
   elements.skillsControl.title = enabled
     ? "Skills for this conversation"
     : state.skillsDisabledReason ?? "Skills are disabled in this workspace.";
   elements.skillsControlValue.textContent = selectionLabel(selected, state.skills ?? []);
   elements.skillsControl.classList.toggle("has-skills", selected.length > 0);
+  elements.skillsControl.dataset.count = String(selected.length);
+  elements.skillsControl.setAttribute("aria-label", `Skills: ${elements.skillsControlValue.textContent}`);
   const focused = document.activeElement instanceof HTMLElement && elements.skillsMenu.contains(document.activeElement)
     ? document.activeElement.dataset.value
     : undefined;
   renderSkillsMenu(state, selected, enabled);
   // Rebuilding the tree must not drop roving keyboard focus after a toggle.
-  if (focused) elements.skillsMenu.querySelector<HTMLButtonElement>(`button[data-value="${focused}"]`)?.focus();
+  if (focused) elements.skillsMenu.querySelector<HTMLButtonElement>(`button[data-value="${CSS.escape(focused)}"]`)?.focus();
 }
 
 function renderAgentControls(state: SidebarState): void {
@@ -1347,7 +1303,7 @@ function renderAgentControls(state: SidebarState): void {
       agentPreset: state.agentSelection.agentPreset ?? (profileId === "deepseek-harness" && !transcript.size ? DEFAULT_HARNESS_PRESET : "") });
   });
   renderModelMenu(state, options, selectedModel);
-  renderSkillsControl(state);
+  renderSelectionControls(state);
   renderResourceControls();
   updateRunState();
 }
@@ -1745,10 +1701,25 @@ function closeComposerExtras(): void {
   elements.composerMore.closest(".composer-controls")?.classList.remove("show-extra");
 }
 
+// The natural width can change when a pack opens or the active Agent changes.
+function positionPackMenus(): void {
+  for (const menu of [elements.skillsMenu]) {
+    if (menu.hidden) continue;
+    menu.style.left = "";
+    const overflow = menu.getBoundingClientRect().right + 12 - window.innerWidth;
+    if (overflow > 0) menu.style.left = `-${overflow}px`;
+  }
+}
+
+const packMenuResize = new ResizeObserver(positionPackMenus);
+packMenuResize.observe(elements.skillsMenu);
+window.addEventListener("resize", positionPackMenus);
+
 function toggleComposerMenu(menu: HTMLElement): void {
   if (composerSelectionLocked()) return;
   closeComposerMenus(menu.hidden ? menu : undefined);
   if (!menu.hidden) {
+    positionPackMenus();
     queueMicrotask(() => focusMenuSelection(menu, menu !== elements.skillsMenu));
   }
 }

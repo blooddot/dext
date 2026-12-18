@@ -2,7 +2,7 @@ import type { ResourceSession } from "../../resources/contracts/resourceSession.
 import { publicInteractionState } from "../presentation/uiInteractionPresentation.js";
 import { normalizeHistoryResponse } from "../domain/historyResponse.js";
 import { compactAgentEvents } from "../domain/agentEventLog.js";
-import type { AgentStreamEvent, AgentTodoItem, ConversationSkillLoading, InputExecutionResponse, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, AgentTodoItem, InputExecutionResponse, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "../../../shared/contracts/conversationInstructions.js";
 import { normalizeInputReferenceSource } from "../../workspace/domain/fileReference.js";
 import {
@@ -229,7 +229,6 @@ export class DextHistoryStore implements ConversationHistoryStore {
   async fork(
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
-    initialSkillLoading?: ConversationSkillLoading,
     providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
   ): Promise<DextHistorySession> {
     return this.mutate(async () => {
@@ -248,8 +247,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
           ? { forkProviderSessions: { ...providerSessions } }
           : {}),
         ...(providerInstructionBaselines && Object.keys(providerInstructionBaselines).length
-          ? { providerInstructionBaselines: { ...providerInstructionBaselines } } : {}),
-        ...(initialSkillLoading ? { initialSkillLoading } : {})
+          ? { providerInstructionBaselines: { ...providerInstructionBaselines } } : {})
       };
       await this.backend.writeTurns(session);
       return session;
@@ -279,16 +277,15 @@ export class DextHistoryStore implements ConversationHistoryStore {
     turnContext?: TurnRecordContext
   ): Promise<DextHistoryRecord> {
     const { maxOutputLength } = this.limits();
-    const { initialSkillLoading, ...recordContext } = turnContext ?? {};
     const spill: HistorySpillPart[] = [];
     return this.add({
       input: bounded(input, maxOutputLength, spill, "input"),
       process: storedProcess(process, maxOutputLength, spill),
       output: serializeResponse(response, maxOutputLength),
       ...(mode ? { mode } : {}),
-      ...recordContext,
+      ...turnContext,
       response
-    }, sessionId, turnId, spill, initialSkillLoading);
+    }, sessionId, turnId, spill);
   }
 
   async addFailure(
@@ -303,25 +300,23 @@ export class DextHistoryStore implements ConversationHistoryStore {
   ): Promise<DextHistoryRecord> {
     const message = error instanceof Error ? error.message : String(error);
     const { maxOutputLength } = this.limits();
-    const { initialSkillLoading, ...recordContext } = turnContext ?? {};
     const spill: HistorySpillPart[] = [];
     return this.add({
       input: bounded(input, maxOutputLength, spill, "input"),
       process: storedProcess(process, maxOutputLength, spill),
       output: response ? serializeResponse(response, maxOutputLength) : "",
       ...(mode ? { mode } : {}),
-      ...recordContext,
+      ...turnContext,
       error: bounded(message, maxOutputLength, spill, "error"),
       ...(response ? { response } : {})
-    }, sessionId, turnId, spill, initialSkillLoading);
+    }, sessionId, turnId, spill);
   }
 
   private async add(
     record: Omit<DextHistoryRecord, "id" | "createdAt">,
     requestedSessionId?: string,
     requestedTurnId?: string,
-    spill: readonly HistorySpillPart[] = [],
-    initialSkillLoading?: ConversationSkillLoading
+    spill: readonly HistorySpillPart[] = []
   ): Promise<DextHistoryRecord> {
     return this.mutate(async () => {
       const createdAt = Date.now();
@@ -338,7 +333,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
         turn.spillPath = overflow.path;
         turn.spillLines = overflow.lines;
       }
-      await this.backend.appendTurn(requestedSessionId ?? `single-${turn.id}`, turn, initialSkillLoading);
+      await this.backend.appendTurn(requestedSessionId ?? `single-${turn.id}`, turn);
       await this.trim();
       return turn;
     });

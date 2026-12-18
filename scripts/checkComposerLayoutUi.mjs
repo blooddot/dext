@@ -59,8 +59,23 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   ]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#skills-menu > button')].map(row=>[
     row.getAttribute('role'),row.dataset.level,row.querySelector('small')?.textContent??null
-  ])`), [['menuitemradio',null,null],['menuitemradio',null,null],['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/ponytail-review'],['menuitemcheckbox','1',null]]);
-  await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').focus()`);
+  ])`), [['menuitem',null,null],['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/ponytail-review'],['menuitemcheckbox','1',null]]);
+  await evaluate(`window.fold = document.querySelector('#skills-menu .composer-pack-disclosure');
+    fold.focus(); fold.click();`);
+  assert.deepEqual(await evaluate(`[fold.getAttribute('aria-expanded'),document.querySelector('[data-value="skill:ponytail"]').hidden,
+    document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')]`), ['false',true,'false']);
+  await key("End", 35);
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "pack:ponytail", 'keyboard skips folded members');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#skills-menu .composer-skill-pack > .codicon')).visibility`), "visible");
+  await evaluate(`document.querySelector('#skills-menu .composer-skill-pack > .codicon').click()`);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.skills`), ['ponytail','ponytail-review']);
+  await evaluate(`host({type:'state',state:{...layoutState,agentSelection:{...selection,skills:['ponytail','ponytail-review']}}});`);
+  assert.deepEqual(await evaluate(`[document.querySelector('#skills-menu .composer-pack-disclosure').getAttribute('aria-expanded'),
+    document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')]`), ['false','true']);
+  await evaluate(`document.querySelector('#skills-menu .composer-skill-pack > span').click()`);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.skills`), []);
+  await evaluate(`host({type:'state',state:layoutState});document.querySelector('#skills-menu .composer-pack-disclosure').click();
+    document.querySelector('#skills-menu .composer-skill-pack').focus()`);
   await key("ArrowDown", 40);
   assert.equal(await evaluate(`document.activeElement?.textContent`), "Ponytail/ponytail-review", 'roving focus reaches a skill row');
   await key("ArrowDown", 40);
@@ -78,7 +93,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     host({type:'state',state:routedSkillsState});document.getElementById('skills-control').click();`);
   assert.match(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').textContent`), /Codex version/);
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), true);
-  assert.equal(await evaluate(`document.activeElement.dataset.value`), "loading:on-demand", "skills initially focus the first enabled row");
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "toggle:ponytail", "skills initially focus the first disclosure");
   await key("End", 35);
   assert.equal(await evaluate(`document.activeElement.dataset.value`), "skill:ponytail", "End skips the disabled skill");
   await evaluate(`routedSkillsState.agentSelection={...routedSkillsState.agentSelection,profileId:'claude'};
@@ -89,6 +104,27 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').getAttribute('aria-checked')`), 'true');
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), false);
   await key("Escape", 27);
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 600, deviceScaleFactor: 1, mobile: false });
+  await settle();
+  for (const name of ['skills']) {
+    await evaluate(`host({type:'state',state:layoutState});document.querySelector('#${name}-control').click()`);
+    await settle();
+    assert.equal(await evaluate(`(() => {
+      const menu=document.querySelector('#${name}-menu'), rect=menu.getBoundingClientRect();
+      const arrow=menu.querySelector('.composer-pack-disclosure').getBoundingClientRect();
+      const pack=menu.querySelector('.composer-skill-pack').getBoundingClientRect();
+      return rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && arrow.right<=pack.left && arrow.top===pack.top;
+    })()`), true, name + ' fits narrow sidebar with distinct disclosure and checkbox');
+    await evaluate(`window.menuTheme=document.createElement('style');
+      menuTheme.textContent='body{--vscode-foreground:#ccc;--vscode-menu-background:#252526;--vscode-menu-border:#494949;--vscode-descriptionForeground:#aaa;--vscode-widget-border:#444;--vscode-menu-selectionBackground:#164a80;--vscode-menu-selectionForeground:white}';
+      document.head.append(menuTheme);`);
+    const image = await send('Page.captureScreenshot');
+    await writeFile(join(artifacts, name + '-packs.png'), Buffer.from(image.data,'base64'));
+    await evaluate('menuTheme.remove()');
+    await key('Escape',27);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 940, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await settle();
   const attachImage = () => evaluate(`host({type:'imageAttachment',relativePath:'.dext-global/attachments/layout.png',name:'layout.png',webviewUri:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="skyblue"/></svg>'});`);
   await attachImage();
   await settle();
@@ -170,7 +206,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-menu-empty').textContent.startsWith('No skills are installed')`), true);
   // Empty notes are not keyboard options. Close this menu through the trigger.
   assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemcheckbox"]').length`), 0);
-  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemradio"]').length`), 2);
+  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemradio"]').length`), 0);
   await evaluate(`document.getElementById('skills-control').click();document.getElementById('model-control').click();`);
   await settle();
   assert.equal(await evaluate(`document.activeElement.matches('#model-menu > button.composer-menu-category')`), true);

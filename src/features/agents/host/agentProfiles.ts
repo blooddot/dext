@@ -55,6 +55,7 @@ export class AgentProfileStore {
     const { mode, skills: storedSkills, ...globalSelection } = storedSelection;
     void mode;
     void storedSkills;
+    if ("skillLoading" in globalSelection) delete globalSelection.skillLoading;
     this.selection = globalSelection.profileId && !this.profiles.some((profile) => profile.id === globalSelection.profileId)
       ? { ...globalSelection, profileId: this.profiles[0]?.id ?? "codex", model: "", reasoningEffort: "", speed: "", serviceTier: "" }
       : globalSelection;
@@ -113,7 +114,6 @@ export class AgentProfileStore {
       ...(selection.speed !== undefined ? { speed: selection.speed } : {}),
       ...(selection.serviceTier !== undefined ? { serviceTier: selection.serviceTier } : {}),
       ...(selection.skills !== undefined ? { skills: [...selection.skills] } : {}),
-      ...(selection.skillLoading !== undefined ? { skillLoading: selection.skillLoading } : {}),
       ...(selection.piPlugins !== undefined ? { piPlugins: [...selection.piPlugins] } : {})
     };
     // Skills belong to one conversation, so they stay in memory and never leak

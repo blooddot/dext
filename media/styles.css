@@ -5039,34 +5039,48 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 }
 
 /* Skills control: pack rows and their skills share the composer menu surface. */
-.composer-controls.skills-compact .composer-skills .composer-control-label {
+.composer-controls.skills-compact .composer-skills .composer-control-value,
+.composer-controls.skills-compact .composer-skills .composer-control > .codicon:last-child {
   display: none;
+}
+.composer-controls.skills-compact .composer-skills .composer-control {
+  padding: 0 6px;
+}
+.composer-controls.skills-compact:not(.is-tight) .composer-skills .has-skills::after {
+  content: attr(data-count);
 }
 .composer-skills .composer-control-value {
   max-width: 92px;
 }
-.composer-skills.has-skills .composer-control-value {
+.composer-skills .has-skills .composer-control-value,
+.composer-controls.skills-compact .composer-skills .has-skills {
   color: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
 }
 .composer-skills-popover {
-  min-width: 236px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  min-width: min(236px, calc(100vw - 24px));
   max-width: min(340px, calc(100vw - 24px));
-  max-height: 330px;
+  max-height: min(330px, calc(100vh - 80px));
   overflow-y: auto;
 }
-.composer-skills-popover > [role="menuitemradio"] {
-  grid-template-columns: minmax(0, 1fr) 14px;
+.composer-skills-popover > :not(.composer-pack-disclosure, .composer-skill-pack) {
+  grid-column: 1 / -1;
 }
-.composer-skill-loading-separator {
-  margin: 4px;
-  border: 0;
-  border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-widget-border));
+.composer-skills-popover > [hidden] {
+  display: none;
+}
+.composer-pack-disclosure {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  padding: 0;
 }
 .composer-skill-option {
   grid-template-columns: 14px minmax(0, 1fr);
 }
 .composer-skill-option[data-level="1"] {
-  padding-left: 20px;
+  padding-left: 44px;
 }
 .composer-skill-pack {
   font-weight: 600;
@@ -5080,8 +5094,31 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-skill-option[aria-checked="mixed"] > .codicon {
-  color: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
+/* Show an empty box even when the pack is collapsed. The chevron only
+   changes disclosure, while the checkbox and label share a selection target. */
+.composer-skill-option > .codicon[class*="codicon-"] {
+  visibility: visible;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-descriptionForeground, currentColor));
+  border-radius: 3px;
+  background: var(--vscode-checkbox-background, transparent);
+  color: var(--vscode-checkbox-foreground, currentColor);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+}
+.composer-skill-option[aria-checked="true"] > .codicon {
+  border-color: var(--vscode-focusBorder, currentColor);
+  background: var(--vscode-button-background, var(--vscode-focusBorder, transparent));
+  color: var(--vscode-button-foreground, currentColor);
+}
+.composer-skill-option[aria-checked="mixed"] > .codicon::before {
+  content: "";
+  width: 8px;
+  height: 2px;
+  background: currentColor;
 }
 
 /* Describe | Import: one explicit choice above the shared Skill input. */

@@ -405,13 +405,13 @@ Skill 是显式的包。`skill({ skill: "name", input })` 通过当前 Agent 的
 
 ### 会话级 Skills 与命令
 
-输入框底部的 **Skills** 菜单管理当前会话。勾选包可选中该包内所有可用 Skill，也可以单独勾选。新会话默认选中 **Lazy**（按需加载），初始没有勾选项。Dext 在每轮开始时按当前 Agent 解析已选版本，交给后端注册。后端根据任务决定是否使用。取消勾选后，下一轮不再注册该项。历史消息里已加载的内容仍会保留，后端独立安装的 Skill 也可能继续可用。
+输入框底部的 **Skills** 菜单管理当前会话。点击复选框或包名可选中包内所有可用 Skill，再点一次清空。折叠时也能整包勾选。新会话默认不选 Skill。Dext 在每轮开始时按当前 Agent 解析已选版本，交给后端注册。后端根据任务决定是否使用。取消勾选后，下一轮不再注册该项。历史消息里已加载的内容仍会保留，后端独立安装的 Skill 也可能继续可用。
 
-切换到 **Always**（每轮应用）会在每一轮显式调用所选 Skill。切换保留勾选项并按会话保存。Skill 和提示词命令要求受信任的本地工作区。Plan 沿用文档格式，Ask 保持只读，Code 普通输入和资源草稿沿用各自的流程。脚本 API 仍可显式加载 Skill。
+勾选项按会话保存。Skill 和提示词命令要求受信任的本地工作区。Plan 沿用文档格式，Ask 保持只读，Code 普通输入和资源草稿沿用各自的流程。脚本 API 仍可显式加载 Skill。
 
-Codex 通过 App Server 的 `skills/extraRoots/set` 注册目录，显式调用使用 `turn/start` 的 `skill` 输入。Claude Code 加载只包含选中项的临时 `--plugin-dir`，Pi 使用 `--no-skills` 和逐项 `--skill`，DeepSeek Harness 使用 `customSkillDirs`。Pi 和 Harness 在选择变化后重启进程并尝试恢复会话。Claude Code 和 Pi 一次只能展开一个命令，同时显式调用多项时，Dext 会按选择顺序生成一个临时 `SKILL.md` 供后端加载。临时资源随进程清理，无需修改用户的 Skill 目录。
+Codex 通过 App Server 的 `skills/extraRoots/set` 注册目录，显式调用使用 `turn/start` 的 `skill` 输入。Claude Code 加载只包含选中项的临时 `--plugin-dir`，Pi 使用 `--no-skills` 和逐项 `--skill`，DeepSeek Harness 使用 `customSkillDirs`。Pi 和 Harness 在选择变化后重启进程并尝试恢复会话。Claude Code 和 Pi 一次只能展开一个命令，脚本一次显式调用多项时，Dext 会按选择顺序生成一个临时 `SKILL.md` 供后端加载。临时资源随进程清理，无需修改用户的 Skill 目录。
 
-包清单还可以安装只读的 `/command` 提示词模板。在聊天输入开头输入 `/`，补全列表显示所属 Skill 已勾选的命令。命令替换 `$ARGUMENTS`（没有占位符时把剩余文本追加到末尾），命令正文放在 Plan 指令之前。在按需模式下，Dext 显式调用命令所属的 Skill，其他勾选项由后端按需使用。命令只是提示词文本。Dext 拒绝提示词模板中的 shell 命令、hook 和位置参数，并在导入时报告不受支持的语法。
+包清单还可以安装只读的 `/command` 提示词模板。在聊天输入开头输入 `/`，补全列表显示所属 Skill 已勾选的命令。命令替换 `$ARGUMENTS`（没有占位符时把剩余文本追加到末尾），命令正文放在 Plan 指令之前。Dext 显式调用命令所属的 Skill，其他勾选项由后端按需使用。命令只是提示词文本。Dext 拒绝提示词模板中的 shell 命令、hook 和位置参数，并在导入时报告不受支持的语法。
 
 ### 从 GitHub 导入 Skill 包
 

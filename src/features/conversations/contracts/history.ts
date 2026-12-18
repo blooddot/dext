@@ -1,5 +1,5 @@
 import type { ResourceDocument, ResourceSession, ResourceTarget } from "../../resources/contracts/resourceSession.js";
-import type { AgentStreamEvent, TurnTiming, AgentTodoItem, ConversationSkillLoading, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, TurnTiming, AgentTodoItem, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "../../../shared/contracts/conversationInstructions.js";
 
 /** Persisted conversation shape. This contract is safe to import from the
@@ -84,8 +84,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">
-  & Pick<DextHistorySession, "initialSkillLoading">;
+  & Pick<DextHistoryRecord, "skills" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">;
 
 export interface DextHistorySession {
   id: string;
@@ -101,8 +100,6 @@ export interface DextHistorySession {
   forkBoundary?: DextHistoryRecord["providerTurn"];
   /** Verified native instruction state, tied to the current or fork session ID. */
   providerInstructionBaselines?: Record<string, ProviderInstructionBaseline>;
-  /** A new conversation's fallback when its composer preferences are unavailable. */
-  initialSkillLoading?: ConversationSkillLoading;
   /** Explicit Plan target and lifecycle, kept with the conversation tab. */
   resource?: ResourceSession;
   activePlanPath?: string;
@@ -141,7 +138,6 @@ export interface DextHistorySummary {
   forkProviderSessions?: Record<string, string>;
   forkBoundary?: DextHistoryRecord["providerTurn"];
   providerInstructionBaselines?: Record<string, ProviderInstructionBaseline>;
-  initialSkillLoading?: ConversationSkillLoading;
   /** Where each turn's truncated text was spilled, keyed by turn id. Kept in
    * the index so pruning overflow never has to read a body. */
   spills?: Record<string, string>;
@@ -173,7 +169,7 @@ export interface HistoryBackend {
   summaries(): DextHistorySummary[];
   read(sessionId: string): Promise<DextHistorySession | undefined>;
   /** Appends one turn to a conversation, creating it when absent. */
-  appendTurn(sessionId: string, turn: DextHistoryRecord, initialSkillLoading?: ConversationSkillLoading): Promise<void>;
+  appendTurn(sessionId: string, turn: DextHistoryRecord): Promise<void>;
   /** Replaces a conversation's turns and its summary. */
   writeTurns(session: DextHistorySession): Promise<void>;
   /** Rewrites one conversation's metadata and leaves its body alone. */
@@ -207,7 +203,6 @@ export function historySummaryOf(session: DextHistorySession): DextHistorySummar
     ...(session.forkBoundary ? { forkBoundary: session.forkBoundary } : {}),
     ...(session.forkProviderSessions ? { forkProviderSessions: session.forkProviderSessions } : {}),
     ...(session.providerInstructionBaselines ? { providerInstructionBaselines: session.providerInstructionBaselines } : {}),
-    ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
     ...(Object.keys(spills).length ? { spills } : {})
   };
 }
@@ -229,7 +224,6 @@ export function historySessionOf(summary: DextHistorySummary, turns: readonly De
     ...(summary.forkBoundary ? { forkBoundary: summary.forkBoundary } : {}),
     ...(summary.forkProviderSessions ? { forkProviderSessions: summary.forkProviderSessions } : {}),
     ...(summary.providerInstructionBaselines ? { providerInstructionBaselines: summary.providerInstructionBaselines } : {}),
-    ...(summary.initialSkillLoading ? { initialSkillLoading: summary.initialSkillLoading } : {}),
     ...(summary.archivedAt !== undefined ? { archivedAt: summary.archivedAt } : {})
   };
 }
@@ -256,7 +250,6 @@ export interface ConversationHistoryStore {
   fork(
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
-    initialSkillLoading?: ConversationSkillLoading,
     providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
   ): Promise<DextHistorySession>;
   setProviderSession(sessionId: string, provider: string, providerSessionId: string, baseline?: NativeConversationBaseline): Promise<void>;

@@ -73,7 +73,7 @@ vi.mock("vscode", () => {
 vi.mock("../src/features/conversations/host/historyFileState.js", () => ({ openFileHistoryStore: vi.fn() }));
 vi.mock("../src/app/application.js", () => ({
   DextApplication: class {
-    private selection: AgentSelection = { ...defaultSelection, skillLoading: "every-turn", skills: ["source-skill"] };
+    private selection: AgentSelection = { ...defaultSelection, skills: ["source-skill"] };
     readonly agents = { currentSelection: () => this.selection };
     readonly runtime = { setWorkspaceTrusted() {} };
     readonly storage = { globalStorageUri: { fsPath: process.cwd() } };
@@ -159,7 +159,7 @@ it.each([
     expect(host.showErrorMessage).not.toHaveBeenCalled();
     expect(host.executeCommand).toHaveBeenCalledWith("dext.sidebar.focus");
     expect(post).toHaveBeenCalledWith(expect.objectContaining({
-      type: "activeConversation", activeId: fork.id, selection: { ...defaultSelection, skillLoading: "on-demand" }
+      type: "activeConversation", activeId: fork.id, selection: defaultSelection
     }));
     expect(preferences.title(fork.id)).toBe("Source title (fork)");
     expect(preferences.conversationSelection(fork.id)).toBeUndefined();
@@ -171,7 +171,7 @@ it.each([
     try {
       await reloaded.seed(sessions);
       expect(reloaded.controller.active().id).toBe(fork.id);
-      expect(reloaded.controller.selection(fork.id)).toEqual({ ...defaultSelection, skillLoading: "on-demand" });
+      expect(reloaded.controller.selection(fork.id)).toEqual(defaultSelection);
     } finally {
       reloaded.dispose();
     }
@@ -179,10 +179,10 @@ it.each([
     const reopen = host.commands.get("dext.history.continueConversation")!;
     await Promise.all([reopen({ sessionId: fork.id }), reopen({ sessionId: fork.id })]);
     expect(selectionWrites.mock.calls).toEqual([
-      [{ [fork.id]: { ...defaultSelection, skillLoading: "on-demand" } }],
-      [{ [fork.id]: { ...defaultSelection, skillLoading: "on-demand" } }]
+      [{ [fork.id]: defaultSelection }],
+      [{ [fork.id]: defaultSelection }]
     ]);
-    expect(preferences.conversationSelection(fork.id)?.skillLoading).toBe("on-demand");
+    expect(preferences.conversationSelection(fork.id)).toEqual(defaultSelection);
     expect(await history.sessions()).toHaveLength(2);
   } finally {
     for (const subscription of subscriptions.reverse()) subscription.dispose();

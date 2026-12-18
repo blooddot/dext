@@ -4,8 +4,6 @@ import type { WritableAgentPermission } from "./permissions.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "./conversationInstructions.js";
 export type MethodKind = "command" | "skill";
 export type MethodSource = "builtin" | "global" | "project";
-export const CONVERSATION_SKILL_LOADING_MODES = ["on-demand", "every-turn"] as const;
-export type ConversationSkillLoading = typeof CONVERSATION_SKILL_LOADING_MODES[number];
 export type BuiltinOutputKind =
   | "ask"
   | "plan"
@@ -338,7 +336,6 @@ export interface ExecutionMetadata {
   agentSessionId?: string;
   /** Skills enabled for this ordinary conversation turn. */
   skills?: string[];
-  skillLoading?: ConversationSkillLoading;
   /** Pi packages this turn runs with. Absent means every installed package. */
   piPlugins?: string[];
   /** An expanded `/command` prompt template. Inserted

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
@@ -874,11 +874,11 @@ describe("Dext runtime", () => {
     ]))).rejects.toThrow("rules must stay below .dext/rules.");
   });
 
-  it.each(["ask", "plan"] as const)("loads explicit script %s skills despite an on-demand conversation", async (mode) => {
+  it.each(["ask", "plan"] as const)("explicitly invokes only the skills named by a script %s call", async (mode) => {
     const { runtime } = setup();
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
-    runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["conversation-only"] });
+    runtime.setAgentSelection({ profileId: "codex", skills: ["conversation-only"] });
     runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setRuleLoader(async () => "SCRIPT_RULE");
     const runner = vi.fn<(request: AgentExecutionRequest) => Promise<{ kind: typeof mode; text: string }>>(
@@ -897,7 +897,7 @@ describe("Dext runtime", () => {
     runtime.setWorkspaceRoot(process.cwd());
     runtime.setWorkspaceTrusted(true);
     selectFakeAgent(runtime);
-    runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["composer-only"] });
+    runtime.setAgentSelection({ profileId: "codex", skills: ["composer-only"] });
     runtime.setConversationSkillLookup(async (skill) => {
       if (skill === "missing") throw new Error("SKILL.md unavailable");
       return skillEntry(skill);
@@ -1186,7 +1186,7 @@ describe("Dext runtime", () => {
       await h.seed([conversation("switching")]);
       const session = h.controller.active();
       const turn = async (provider: string, mode: "ask" | "plan" | "agent", source: string, skills: string[]) => {
-        h.controller.setSelection(session.id, { ...defaultSelection, profileId: provider, mode, skills, skillLoading: "on-demand" });
+        h.controller.setSelection(session.id, { ...defaultSelection, profileId: provider, mode, skills });
         await h.coordinator.execute(session, mode, source);
       };
       await turn("codex", "ask", "Explain the cache", ["review", "old"]);
@@ -1461,7 +1461,7 @@ describe("Dext runtime", () => {
     expect(input.endsWith("Goal:\n\nAdd a cache")).toBe(true);
   });
 
-  it("sends only on-demand metadata for selected Skills in Ask, Plan and Agent", async () => {
+  it("registers selected Skills without forcing invocation in Ask, Plan and Agent", async () => {
     const { runtime } = setup();
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
@@ -1484,7 +1484,7 @@ describe("Dext runtime", () => {
     } });
     const events: AgentStreamEvent[] = [];
     for (const mode of ["ask", "plan", "agent"] as const) {
-      await runtime.executeConversation(mode, "User task", { skillLoading: "on-demand", skills: ["a", "b", "missing"],
+      await runtime.executeConversation(mode, "User task", { skills: ["a", "b", "missing"],
         onAgentEvent: (event) => events.push(event) }, {});
     }
     for (const request of requests) {
@@ -1500,17 +1500,17 @@ describe("Dext runtime", () => {
     expect(events[0]).toMatchObject({ phase: "tool", toolKind: "step", solo: true, done: true,
       title: "Unavailable Skills", text: expect.stringContaining("missing: No current version") });
     expect(lookup.mock.calls.map(([id]) => id)).toEqual(["a", "b", "missing", "a", "b", "missing", "a", "b", "missing"]);
-    await runtime.executeConversation("ask", "No selection", { skillLoading: "on-demand" }, {});
-    await runtime.executeConversation("ask", "Only unavailable", { skillLoading: "on-demand", skills: ["missing"] }, {});
+    await runtime.executeConversation("ask", "No selection", {}, {});
+    await runtime.executeConversation("ask", "Only unavailable", { skills: ["missing"] }, {});
     expect(requests[3]?.input).toBe("No selection");
     expect(requests[4]?.input).toBe("Only unavailable");
     for (const mode of ["ask", "plan", "agent"] as const) {
-      await runtime.executeConversation(mode, "No selection", { skillLoading: "on-demand" }, {});
-      await runtime.executeConversation(mode, "Every turn", { skillLoading: "every-turn", skills: ["b", "a"] }, {});
+      await runtime.executeConversation(mode, "No selection", {}, {});
+      await runtime.executeConversation(mode, "Reordered", { skills: ["b", "a"] }, {});
     }
     for (const request of requests.slice(5)) {
       expect(request.input).not.toContain("SKILL.md");
-      if (request.input.endsWith("Every turn")) expect(request.skills).toMatchObject([{ id: "b", explicit: true }, { id: "a", explicit: true }]);
+      if (request.input.endsWith("Reordered")) expect(request.skills).toMatchObject([{ id: "b", explicit: false }, { id: "a", explicit: false }]);
       else expect(request.skills).toBeUndefined();
     }
   });
@@ -1526,7 +1526,7 @@ describe("Dext runtime", () => {
     }) });
     try {
       await h.seed([conversation("background"), conversation("visible")]);
-      h.controller.setSelection("background", { ...defaultSelection, skillLoading: "on-demand", skills: ["review", "deploy"] });
+      h.controller.setSelection("background", { ...defaultSelection, skills: ["review", "deploy"] });
       await h.coordinator.execute(h.controller.session("background")!, "agent", "Continue");
       expect(h.messages.some((message) => message.type === "agentEvent" && message.sessionId === "background")).toBe(false);
 
@@ -1573,7 +1573,7 @@ describe("Dext runtime", () => {
       requests.push(request);
       return "reply";
     } });
-    const selection = { skillLoading: "on-demand" as const, skills: ["review", "deploy"], agentSessionId: "conversation" };
+    const selection = { skills: ["review", "deploy"], agentSessionId: "conversation" };
     await runtime.executeConversation("ask", "First", selection, {});
     await runtime.executeConversation("ask", "Resumed", { ...selection, skills: ["review"], conversationProviderSessionId: "native" }, {});
     revision = "v2";
@@ -1589,7 +1589,7 @@ describe("Dext runtime", () => {
     expect(requests[3]?.input).toBe("Cleared");
   });
 
-  it("keeps the configured host tools and requests native file reading for on-demand Skills", async () => {
+  it("keeps host tools available alongside native Skills", async () => {
     const { runtime } = setup();
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
@@ -1600,13 +1600,13 @@ describe("Dext runtime", () => {
     }));
     const runner = vi.fn<(request: AgentConversationRequest) => Promise<string>>(async () => "reply");
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
-    await runtime.executeConversation("ask", "Review", { skillLoading: "on-demand", skills: ["review"] }, {});
+    await runtime.executeConversation("ask", "Review", { skills: ["review"] }, {});
     expect(runner.mock.lastCall?.[0]).toMatchObject({
       input: "Review", skills: [{ id: "review", explicit: false }], mcpServers: hostTools, permission: "read-only"
     });
   });
 
-  it("loads only a command's Skill in full for each on-demand request", async () => {
+  it("explicitly invokes only the Skill that owns the requested command", async () => {
     const { runtime } = setup();
     selectFakeAgent(runtime);
     runtime.setWorkspaceTrusted(true);
@@ -1616,7 +1616,7 @@ describe("Dext runtime", () => {
     });
     const runner = vi.fn<(request: AgentConversationRequest) => Promise<string>>(async () => "reply");
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
-    const choice = { skillLoading: "on-demand" as const, skills: ["other", "command-owner"], agentSessionId: "conversation" };
+    const choice = { skills: ["other", "command-owner"], agentSessionId: "conversation" };
     const command = { ...choice, commandInstruction: "EXPANDED_COMMAND", commandSkillId: "command-owner" };
     await runtime.executeConversation("plan", "Do work", { ...command, executePlan: true }, {});
     await runtime.executeConversation("plan", "Verify work", { ...command, executePlan: true }, {});
@@ -1640,11 +1640,9 @@ describe("Dext runtime", () => {
     runtime.setConversationSkillLookup(async (id) => skillEntry(id));
     runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async () => "reply" });
 
-    await expect(runtime.executeConversation("ask", "explain", { skills: ["ponytail"] }))
-      .rejects.toThrow("Skills require a trusted local workspace.");
     const lookup = vi.fn();
     runtime.setConversationSkillLookup(lookup);
-    await expect(runtime.executeConversation("ask", "explain", { skillLoading: "on-demand", skills: ["ponytail"] }))
+    await expect(runtime.executeConversation("ask", "explain", { skills: ["ponytail"] }))
       .rejects.toThrow("Skills require a trusted local workspace.");
     expect(lookup).not.toHaveBeenCalled();
     runtime.setWorkspaceTrusted(true);
@@ -1657,7 +1655,7 @@ describe("Dext runtime", () => {
     failing.setAgentSelection({ profileId: "codex" });
     failing.setConversationSkillLookup(async () => { throw new Error("Unknown skill 'gone'."); });
     failing.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: async () => "reply" });
-    await expect(failing.executeConversation("ask", "explain", { skills: ["gone"] }))
+    await expect(failing.executeConversation("ask", "explain", { skills: ["gone"], commandSkillId: "gone" }))
       .rejects.toThrow("Unknown skill 'gone'.");
   });
 

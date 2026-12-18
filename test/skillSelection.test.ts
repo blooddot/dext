@@ -6,8 +6,7 @@ import {
   isSlashCommandPrefix,
   packCheckState,
   selectionLabel,
-  togglePack,
-  toggleSkill
+  togglePack
 } from "../src/features/conversations/browser/skillSelection.js";
 import type { SkillCommandSummary, SkillSummary } from "../src/features/workflow/contracts/skill.js";
 
@@ -50,8 +49,8 @@ describe("skill selection tree", () => {
     expect(packCheckState(["a", "b"], ["a", "b"])).toBe("checked");
     expect(togglePack(["x"], ["a", "b"], true)).toEqual(["x", "a", "b"]);
     expect(togglePack(["x", "a", "b"], ["a", "b"], false)).toEqual(["x"]);
-    expect(toggleSkill(["a"], "b")).toEqual(["a", "b"]);
-    expect(toggleSkill(["a", "b"], "a")).toEqual(["b"]);
+    expect(togglePack(["project:a.md"], ["global:b.md"], true)).toEqual(["project:a.md", "global:b.md"]);
+    expect(togglePack(["project:a.md"], ["global:b.md"], false)).toEqual(["project:a.md"]);
   });
 
   it("dedupes, caps and labels the selection", () => {

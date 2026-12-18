@@ -221,7 +221,6 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       const changed = await this.options.changedFiles?.(wake.startedAt, sessionId, wake.turnId, writtenPaths(wake.events));
       const turnContext: TurnRecordContext = {
         timing: wake.clock.finalSnapshot(),
-        ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
         ...(changed?.length ? { changedFiles: changed } : {})
       };
       if (error) {
@@ -373,7 +372,6 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         timing: clock.finalSnapshot(),
         ...planExecution,
         ...(providerTurn ? { providerTurn } : {}),
-        ...(session.initialSkillLoading ? { initialSkillLoading: session.initialSkillLoading } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(command ? { command } : {}),
         ...(session.resource ? { resourceSource } : {}),
@@ -404,7 +402,6 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selection.serviceTier ? { serviceTier: selection.serviceTier } : {}),
         ...(selection.permission ? { agentPermission: selection.permission } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
-        ...(useConversationSkills ? { skillLoading: selection.skillLoading ?? "every-turn" } as const : {}),
         ...(selectedPlugins ? { piPlugins: selectedPlugins } : {}),
         ...(command && commandInstruction ? { commandInstruction, commandSkillId: command.skillId } : {}),
         ...(session.resource ? { resourceSource } : {}),

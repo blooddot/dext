@@ -320,7 +320,7 @@ describe("template API", () => {
 describe("template formats at runtime", () => {
   it("renders valid JSON, keeps the option out of the contract and states the format in the instruction", async () => {
     await withTemplate(async (_root, runtime) => {
-      runtime.setAgentSelection({ profileId: "codex", skillLoading: "on-demand", skills: ["conversation-only"] });
+      runtime.setAgentSelection({ profileId: "codex", skills: ["conversation-only"] });
       runtime.setConversationSkillLookup(async (id) => ({ id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false }));
       runtime.setRuleLoader(async (path) => path.endsWith("first.md") ? "RULE_FIRST" : "RULE_SECOND");
       let instruction: string | undefined;
