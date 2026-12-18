@@ -54,7 +54,8 @@ export class ReferenceProjection {
   }
 
   decode(view: string): string {
-    return Array.from(view, character => this.values.get(character) ?? character).join("");
+    if (!this.values.size) return view;
+    return view.replace(/[\ue100-\uf8ff]/g, token => this.values.get(token) ?? token);
   }
 
   toSource(view: string, offset: number): number {
@@ -74,6 +75,7 @@ export class ReferenceProjection {
 
   references(view: string): ProjectedReference[] {
     const result: ProjectedReference[] = [];
+    if (!this.values.size) return result;
     let source = 0;
     for (let i = 0; i < view.length; i++) {
       const expression = this.values.get(view[i]!);
