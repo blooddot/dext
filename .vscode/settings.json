@@ -16,12 +16,6 @@
     "dext.mcpTools": [],
     "dext.hiddenSkills": [
         "open-code-review",
-        "open-code-review-delegate",
-        "openspec-apply-change",
-        "openspec-archive-change",
-        "openspec-explore",
-        "openspec-propose",
-        "openspec-sync-specs",
-        "openspec-update-change"
+        "open-code-review-delegate"
     ]
 }
