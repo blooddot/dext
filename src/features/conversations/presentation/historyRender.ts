@@ -56,15 +56,6 @@ function copyButton(value: string, label = "Copy"): string {
   return `<button class="copy-button codicon codicon-copy" type="button" data-copy="${payload}" title="${escapedLabel}" aria-label="${escapedLabel}"></button>`;
 }
 
-/** Thin host adapter; shared components own section structure and result dispatch. */
-function historyTurnSection(
-  section: TurnRenderModel["process"], body: string,
-  options: { open?: boolean; action?: string } = {}
-): string {
-  const action = options.action === undefined ? undefined : { html: options.action };
-  return renderTurnSection(htmlUiAdapter, section, [{ html: body }], options.open, action).disclosure.html;
-}
-
 function markdownOutput(text: string): string {
   return renderTurnMarkdown(htmlUiAdapter, historyMarkdown(text)).html;
 }
@@ -248,14 +239,42 @@ function commandRow(event: AgentStreamEvent, actions: HtmlFragment[], className 
     { class: `history-disclosure ${className}` });
 }
 
-function processEvents(events: readonly AgentStreamEvent[], lines?: DextHistoryRecord["spillLines"]): HistoryTraceEvent[] {
-  return prepareHistoryTrace(events, lines)
-    .filter((event) => event.phase !== "status" && event.phase !== "todo" && event.phase !== "input");
+function isProcessEvent(event: AgentStreamEvent): boolean {
+  return event.phase !== "status" && event.phase !== "todo" && event.phase !== "input";
 }
 
-function process(record: DextHistoryRecord, spillButton: (label: string, line?: number) => string): { html: string; copyText: string } {
+function processEvents(events: readonly AgentStreamEvent[], lines?: DextHistoryRecord["spillLines"]): HistoryTraceEvent[] {
+  return prepareHistoryTrace(events, lines).filter(isProcessEvent);
+}
+
+export function historyProcessCopyText(record: DextHistoryRecord): string {
+  return processCopyText(processEvents(record.process, record.spillLines));
+}
+
+export function renderHistoryProcessBody(record: DextHistoryRecord, sessionId: string): string {
+  return processRows(processEvents(record.process, record.spillLines), record, sessionId);
+}
+
+function processSection(section: TurnRenderModel["process"], record: DextHistoryRecord, sessionId: string | undefined, lazy: boolean): string {
+  let html = historySpillButton(record, sessionId, "Open saved process text", record.spillLines?.process);
+  let action: HtmlFragment | undefined;
+  if (lazy) {
+    if (record.process.some(isProcessEvent)) {
+      html += '<span data-history-process-lazy hidden></span>';
+      action = { html: '<button class="copy-button codicon codicon-copy" type="button" data-copy-process title="Copy process" aria-label="Copy process"></button>' };
+    }
+  } else {
+    const events = processEvents(record.process, record.spillLines);
+    html += processRows(events, record, sessionId);
+    const text = processCopyText(events);
+    if (text) action = { html: copyButton(text) };
+  }
+  return renderTurnSection(htmlUiAdapter, section, [{ html }], false, action).disclosure.html;
+}
+
+function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHistoryRecord, sessionId: string | undefined): string {
   const rows: HtmlFragment[] = [];
-  const replayEvents = processEvents(record.process, record.spillLines);
+  const spillButton = (label: string, line?: number) => historySpillButton(record, sessionId, label, line);
   const actions = (event: HistoryTraceEvent): HtmlFragment[] => event.spillLine === undefined ? [] : [{
     html: spillButton(event.phase === "tool" ? "Open command output" : "Open full process text", event.spillLine)
   }];
@@ -299,9 +318,7 @@ function process(record: DextHistoryRecord, spillButton: (label: string, line?: 
     rows.push(TraceLine(htmlUiAdapter, [content, ...actions(event)], { class: "process-message agent-stream-item agent-trace-message", role: false }, "section"));
   }
   flushTools();
-  if (!rows.length) return { html: "", copyText: "" };
-  const copyText = processCopyText(replayEvents);
-  return { html: Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html, copyText };
+  return rows.length ? Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html : "";
 }
 
 /** A restored card keeps every choice the question offered, with the picked ones
@@ -344,7 +361,11 @@ function inputHistory(events: readonly AgentStreamEvent[]): string {
   }).join("");
 }
 
-function parsedResponse(record: DextHistoryRecord): InputExecutionResponse | undefined {
+function outlineResponse(record: DextHistoryRecord): InputExecutionResponse | undefined {
+  // Only executed Plans can change a row's label or status. Older records may
+  // store that flag exclusively in the serialized workflow.
+  if (record.executePlan && record.planPath && record.planOutcome) return undefined;
+  if (!record.response && !record.output.includes('"executePlan"') && !record.output.includes("\\u")) return undefined;
   return readHistoryResponse(record);
 }
 
@@ -358,9 +379,13 @@ const SESSION_ACTION_HINT = "Right-click for conversation actions";
 
 /** The prompt a turn is read by: the Plan it ran, or its whole input. */
 export function historyTurnLabel(record: DextHistoryRecord): string {
-  const planExecution = parsedResponse(record)?.executions.find((item) => item.result.kind === "plan" && item.result.executePlan);
+  const planExecution = outlineResponse(record)?.executions.find((item) => item.result.kind === "plan" && item.result.executePlan);
   const planPath = (record.executePlan ? record.planPath : undefined)
     ?? (planExecution?.result.kind === "plan" ? planExecution.result.planPath : undefined);
+  return turnLabel(record, planPath);
+}
+
+function turnLabel(record: DextHistoryRecord, planPath: string | undefined): string {
   if (planPath) return `Plan: ${planPath.split("/").pop() ?? planPath}`;
   return inputReferenceDisplayText(normalizeInputReferenceSource(record.input));
 }
@@ -370,12 +395,18 @@ export function historyTurnTitle(record: DextHistoryRecord): string {
   return record.title || historyTurnLabel(record).split(/\r?\n/, 1)[0]!.slice(0, 140);
 }
 
+function historySpillButton(record: DextHistoryRecord, sessionId: string | undefined, label: string, line?: number): string {
+  if (!sessionId || !record.spillPath || !Number.isSafeInteger(line)) return "";
+  return `<button type="button" class="turn-spill" data-history-command="dext.history.openSpill" data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(record.id)}" data-spill-line="${line}">${label}</button>`;
+}
+
 export function renderHistoryRecord(
   record: DextHistoryRecord,
   sessionId?: string,
-  acceptance: readonly PlanAcceptanceItem[] = []
+  acceptance: readonly PlanAcceptanceItem[] = [],
+  lazy = false
 ): string {
-  const response = parsedResponse(record);
+  const response = lazy ? outlineResponse(record) : readHistoryResponse(record);
   const planExecution = response?.executions.find((item) => item.result.kind === "plan" && item.result.executePlan);
   const executePlan = record.executePlan || !!planExecution;
   // An executed Plan keeps its own label and hides the instruction it was given.
@@ -384,24 +415,8 @@ export function renderHistoryRecord(
   const titleClass = `output-turn-title${record.mode === "code" ? " code-prompt" : ""}`;
   // An executed Plan hides its prompt, so its Plan name is the row label.
   const nameHidden = !record.title && !executePlan;
-  const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
-  const turn = presentTurn({ durationMs: duration, timing: record.timing });
-  const spillButton = (label: string, line?: number): string => {
-    if (!sessionId || !record.spillPath || !Number.isSafeInteger(line)) return "";
-    return `<button type="button" class="turn-spill" data-history-command="dext.history.openSpill" data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(record.id)}" data-spill-line="${line}">${label}</button>`;
-  };
+  const spillButton = (label: string, line?: number) => historySpillButton(record, sessionId, label, line);
   const lines = record.spillLines;
-  const processView = process(record, spillButton);
-  // History is read-only: the same rows render disabled checkboxes, so a
-  // confirmed state stays visible without offering a control that cannot write.
-  const todoHtml = renderAgentTodos(latestAgentTodos(record.process), acceptance) + inputHistory(record.process);
-  const changes = sessionId ? turnChanges(record) : [];
-  const decorateOutput = (html: string): string => linkChangedPaths(html, changes);
-  const outputHtml = response ? output(response, decorateOutput) : record.error ? "" : decorateOutput(
-    renderTurnJson(htmlUiAdapter, record.output, { html: copyButton(record.output) })?.html
-      ?? `<pre>${escapeHtml(record.output)}</pre>`);
-  const errorHtml = record.error ? `<pre class="error">${escapeHtml(record.error)}</pre>` : "";
-  const outputCopy = response ? turnOutputCopyText(steps(response), record.error) : record.error || record.output;
   const context = sessionId
     ? ` ${contextAttribute({
       webviewSection: "turn",
@@ -416,19 +431,41 @@ export function renderHistoryRecord(
   const planStatusHtml = executePlan ? TraceDescription(htmlUiAdapter, [
     planExecutionLabel(record.process, record.error, planOutcome, acceptance)
   ], { class: "plan-status" }).html : "";
+  const planPath = (record.executePlan ? record.planPath : undefined)
+    ?? (planExecution?.result.kind === "plan" ? planExecution.result.planPath : undefined);
+  const name = record.title || turnLabel(record, planPath).split(/\r?\n/, 1)[0]!.slice(0, 140);
   const title = TraceTitle(htmlUiAdapter, [
-    TraceTitle(htmlUiAdapter, [historyTurnTitle(record)], { class: "output-turn-title-name", hidden: nameHidden }),
+    TraceTitle(htmlUiAdapter, [name], { class: "output-turn-title-name", hidden: nameHidden }),
     { html: promptHtml }
   ], { class: titleClass });
-  const processSummary = historyTurnSection(turn.process, spillButton("Open saved process text", lines?.process) + processView.html, {
-    ...(processView.copyText ? { action: copyButton(processView.copyText) } : {})
-  });
-  const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
-    outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
   const startedAt = record.timing?.startedAt;
   const timestamp = dateLabel(startedAt ?? record.createdAt);
   const timeTitle = (startedAt === undefined ? "Recorded " : "Started ") + timestamp;
-  return `<details class="history-record"${target}${context}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines)) : ""}</summary><div class="history-record-body">${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}</div></details>`;
+  return `<details class="history-record"${target}${context}${lazy ? ' data-history-turn-lazy="true"' : ""}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines)) : ""}</summary><div class="history-record-body">${lazy ? "" : renderRecordBody(record, sessionId, acceptance, response)}</div></details>`;
+}
+
+function renderRecordBody(
+  record: DextHistoryRecord, sessionId: string | undefined, acceptance: readonly PlanAcceptanceItem[],
+  response: InputExecutionResponse | undefined, lazyProcess = false
+): string {
+  const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
+  const turn = presentTurn({ durationMs: duration, timing: record.timing });
+  const spillButton = (label: string, line?: number) => historySpillButton(record, sessionId, label, line);
+  const lines = record.spillLines;
+  // History is read-only: the same rows render disabled checkboxes, so a
+  // confirmed state stays visible without offering a control that cannot write.
+  const todoHtml = renderAgentTodos(latestAgentTodos(record.process), acceptance) + inputHistory(record.process);
+  const changes = sessionId ? turnChanges(record) : [];
+  const decorateOutput = (html: string): string => linkChangedPaths(html, changes);
+  const outputHtml = response ? output(response, decorateOutput) : record.error ? "" : decorateOutput(
+    renderTurnJson(htmlUiAdapter, record.output, { html: copyButton(record.output) })?.html
+      ?? `<pre>${escapeHtml(record.output)}</pre>`);
+  const errorHtml = record.error ? `<pre class="error">${escapeHtml(record.error)}</pre>` : "";
+  const outputCopy = response ? turnOutputCopyText(steps(response), record.error) : record.error || record.output;
+  const processSummary = processSection(turn.process, record, sessionId, lazyProcess);
+  const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
+    outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
+  return `${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line
@@ -452,15 +489,24 @@ export interface HistorySessionView {
   lazy?: boolean;
 }
 
-export function renderHistorySessionBody(session: DextHistorySession): string {
+export function renderHistorySessionBody(session: DextHistorySession, lazyTurns = false): string {
   const progress = session.planProgress;
   const acceptance = progress?.acceptance ?? [];
   // Only the newest round of the plan owns the group, matching the live panel:
   // the same requirement must not appear as two independent checkboxes.
   const ownerIndex = acceptance.length && progress?.path ? lastPlanTurnIndex(session.turns, progress.path) : -1;
   return session.turns
-    .map((turn, index) => renderHistoryRecord(turn, session.id, index === ownerIndex ? acceptance : []))
+    .map((turn, index) => renderHistoryRecord(turn, session.id, index === ownerIndex ? acceptance : [], lazyTurns))
     .join("\n");
+}
+
+export function renderHistoryTurnBody(session: DextHistorySession, turnId: string): string | undefined {
+  const record = session.turns.find(turn => turn.id === turnId);
+  if (!record) return undefined;
+  const progress = session.planProgress;
+  const acceptance = progress?.acceptance ?? [];
+  const owner = acceptance.length && progress?.path ? lastPlanTurnIndex(session.turns, progress.path) : -1;
+  return renderRecordBody(record, session.id, session.turns[owner] === record ? acceptance : [], readHistoryResponse(record), true);
 }
 
 function lastPlanTurnIndex(turns: readonly DextHistoryRecord[], planPath: string): number {
@@ -513,7 +559,7 @@ interface TurnSections {
 }
 
 function turnSections(record: DextHistoryRecord, index: number): TurnSections {
-  const response = parsedResponse(record);
+  const response = readHistoryResponse(record);
   const answer = response ? turnOutputCopyText(steps(response)) : record.error ? "" : record.output;
   // Providers can also have streamed the final answer as a Process message.
   const trace = processCopyText(processEvents(record.process)

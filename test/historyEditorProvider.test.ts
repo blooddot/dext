@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   receive: undefined as ((message: unknown) => void) | undefined,
   execute: vi.fn(),
+  writeText: vi.fn(),
   update: vi.fn(),
   post: vi.fn(),
   openReference: vi.fn(async () => {}),
@@ -16,6 +17,7 @@ vi.mock("vscode", () => ({
   workspace: { getConfiguration: () => ({ get: () => undefined, update: state.update }) },
   Uri: { joinPath: (_: unknown, ...parts: string[]) => ({ toString: () => parts.join("/") }) },
   commands: { executeCommand: state.execute },
+  env: { clipboard: { writeText: state.writeText } },
   window: {
     createWebviewPanel: () => ({
       onDidDispose: vi.fn(), dispose: vi.fn(),
@@ -127,10 +129,64 @@ describe("History turn action routing", () => {
     expect(state.execute).toHaveBeenCalledExactlyOnceWith("dext.history.renameConversation", { sessionId: "session-1" });
   });
 
+  it("copies a folded trace and renders its rows only on a separate process request", async () => {
+    await history.addSuccess("question", [
+      { phase: "message", id: "m", text: "Working" },
+      { phase: "message", id: "m", text: " on it" },
+      { phase: "tool", text: "echo hello", solo: true }
+    ], { kind: "workflow", executions: [] }, "session-1", "ask", "turn-2");
+    const reads = vi.spyOn(history, "session");
+    const target = { sessionId: "session-1", turnId: "turn-2" };
+    state.receive?.({ type: "loadHistoryTurn", ...target });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historyTurnBody", ...target, html: expect.stringContaining("data-history-process-lazy")
+    }));
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining("Working") }));
+
+    state.receive?.({ type: "copyHistoryProcess", ...target });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({ type: "historyProcessCopied", ...target }));
+    expect(state.writeText).toHaveBeenCalledExactlyOnceWith("Working on it\n\necho hello");
+
+    state.receive?.({ type: "loadHistoryProcess", ...target });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historyProcessBody", ...target, html: expect.stringContaining("Working on it")
+    }));
+    expect(state.post).toHaveBeenLastCalledWith(expect.objectContaining({ html: expect.stringContaining("process-command-solo") }));
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
   it("includes turn actions without rename when the session is expanded lazily", async () => {
+    const reads = vi.spyOn(history, "session");
     state.receive?.({ type: "loadHistorySession", sessionId: "session-1" });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-command="dext.history.copyTurn"') })));
     expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('dext.history.renameTurn') }));
+    expect(state.post).toHaveBeenLastCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-turn-lazy="true"') }));
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-turn-section="output"') }));
+    state.receive?.({ type: "loadHistoryTurn", sessionId: "session-1", turnId: "turn-1" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historyTurnBody", sessionId: "session-1", turnId: "turn-1", html: expect.stringContaining('data-turn-section="output"')
+    }));
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a failed session read when a turn is requested again", async () => {
+    const read = vi.spyOn(history, "session").mockRejectedValueOnce(new Error("read failed"));
+    const request = { type: "loadHistoryTurn", sessionId: "session-1", turnId: "turn-1" };
+    state.receive?.(request);
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({ ...request, type: "historyTurnBody", html: undefined }));
+    state.receive?.(request);
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({ ...request, type: "historyTurnBody", html: expect.stringContaining("turn-output") }));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a body reply belonging to the page before a refresh", async () => {
+    const session = await history.session("session-1");
+    vi.spyOn(history, "session").mockResolvedValue(session);
+    state.receive?.({ type: "loadHistorySession", sessionId: "session-1" });
+    panel.refresh();
+    state.receive?.({ type: "loadHistoryTurn", sessionId: "session-1", turnId: "turn-1" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ type: "historyTurnBody" })));
+    expect(state.post).toHaveBeenCalledTimes(1);
   });
 
   it("forwards a toolbar click without toggling the row", () => {

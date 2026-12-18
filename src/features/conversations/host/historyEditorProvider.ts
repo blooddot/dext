@@ -5,7 +5,9 @@ import type { ConversationPreferences } from "../contracts/preferences.js";
 import { markdownImageRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import { turnSearchText } from "../domain/historyResponse.js";
-import { historyTokenStyles, renderHistorySession, renderHistorySessionBody } from "../presentation/historyRender.js";
+import {
+  historyProcessCopyText, historyTokenStyles, renderHistoryProcessBody, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody
+} from "../presentation/historyRender.js";
 import { outputExternalLink, outputLinkReference } from "../../workspace/domain/outputLink.js";
 import { openDextFileReference, openExternalLink, resolveMarkdownImage } from "../../../platform/vscode/contextHost.js";
 import { appearanceColorStyle } from "../../../platform/vscode/appearanceColors.js";
@@ -29,6 +31,8 @@ export class DextHistoryPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly searchTexts = new Map<string, { version: string; texts: SearchTurn[]; chars: number }>();
   private searchCacheChars = 0;
+  private bodyRevision = 0;
+  private bodySession: { id: string; read: ReturnType<ConversationHistoryStore["session"]> } | undefined;
   private searchRevision = 0;
   private pendingSearch: string | undefined;
   private searching = false;
@@ -69,6 +73,8 @@ export class DextHistoryPanel implements vscode.Disposable {
     );
     this.panel.onDidDispose(() => {
       this.panel = undefined;
+      this.bodySession = undefined;
+      this.bodyRevision++;
       this.cancelHistorySearch();
       this.searchTexts.clear();
       this.searchCacheChars = 0;
@@ -94,16 +100,12 @@ export class DextHistoryPanel implements vscode.Disposable {
         void this.searchHistory(message.query);
       }
       if (message.type === "cancelHistorySearch") this.cancelHistorySearch();
-      if (message.type === "loadHistorySession" && typeof message.sessionId === "string") {
-        const sessionId = message.sessionId;
-        void this.history.session(sessionId).then((session) => {
-          if (!session) return;
-          void this.panel?.webview.postMessage({
-            type: "historySessionBody",
-            sessionId: session.id,
-            html: renderHistorySessionBody(session)
-          });
-        });
+      if (typeof message.sessionId === "string") {
+        if (message.type === "loadHistorySession") void this.loadBody(message.sessionId);
+        if (typeof message.turnId === "string" && (message.type === "loadHistoryTurn"
+          || message.type === "loadHistoryProcess" || message.type === "copyHistoryProcess")) {
+          void this.loadBody(message.sessionId, { type: message.type, turnId: message.turnId });
+        }
       }
       if ((message.type === "openFileReference" || message.type === "openOutputLink") && typeof message.reference === "string") {
         const reference = message.type === "openOutputLink" ? outputLinkReference(message.reference) : message.reference;
@@ -170,9 +172,48 @@ export class DextHistoryPanel implements vscode.Disposable {
     this.panel?.dispose();
   }
 
+  private async loadBody(sessionId: string, request?: {
+    type: "loadHistoryTurn" | "loadHistoryProcess" | "copyHistoryProcess"; turnId: string
+  }): Promise<void> {
+    const revision = this.bodyRevision;
+    if (this.bodySession?.id !== sessionId) this.bodySession = { id: sessionId, read: this.history.session(sessionId) };
+    const pending = this.bodySession;
+    const session = await pending.read.catch(() => undefined);
+    if (revision !== this.bodyRevision) return;
+    if (!session && this.bodySession === pending) this.bodySession = undefined;
+    const turnId = request?.turnId;
+    if (request && request.type !== "loadHistoryTurn") {
+      const record = session?.turns.find(turn => turn.id === turnId);
+      if (request.type === "copyHistoryProcess") {
+        const text = record && historyProcessCopyText(record);
+        if (!text) {
+          void vscode.window.showWarningMessage("No process text available to copy.");
+          return;
+        }
+        try {
+          await vscode.env.clipboard.writeText(text);
+          if (revision === this.bodyRevision) await this.panel?.webview.postMessage({ type: "historyProcessCopied", sessionId, turnId });
+        } catch (error) {
+          void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+      await this.panel?.webview.postMessage({
+        type: "historyProcessBody", sessionId, turnId, html: record && renderHistoryProcessBody(record, sessionId)
+      });
+      return;
+    }
+    const html = session && (turnId === undefined ? renderHistorySessionBody(session, true) : renderHistoryTurnBody(session, turnId));
+    await this.panel?.webview.postMessage({
+      type: turnId === undefined ? "historySessionBody" : "historyTurnBody", sessionId, turnId, html
+    });
+  }
+
   private render(): void {
     if (!this.panel) return;
     this.cancelHistorySearch();
+    this.bodySession = undefined;
+    this.bodyRevision++;
     this.panel.webview.html = this.html(this.panel.webview);
   }
 
@@ -336,12 +377,13 @@ export class DextHistoryPanel implements vscode.Disposable {
     };
     let destination;
     const revealHit = (row) => {
-      if (destination?.row !== row || row.dataset.historyLoaded !== 'true') return;
+      if (destination?.row !== row || !row.open || row.dataset.historyLoaded !== 'true') return;
       const { turnId, query } = destination;
-      destination = undefined;
       const record = [...row.querySelectorAll('.history-record')].find(item => item.dataset.turnId === turnId);
       if (!record) return;
       record.open = true;
+      if (record.dataset.historyTurnLazy) return;
+      destination = undefined;
       const walker = document.createTreeWalker(record, NodeFilter.SHOW_TEXT);
       let anchor = record;
       const ranges = [];
@@ -450,19 +492,27 @@ export class DextHistoryPanel implements vscode.Disposable {
     document.addEventListener('dext-appearance-change', () => {
       rerenderDiagrams(document.querySelector('.history-content'));
     });
+    function showCopied(copyButton) {
+      copyButton.classList.remove('codicon-copy');
+      copyButton.classList.add('codicon-check');
+      setTimeout(() => {
+        copyButton.classList.remove('codicon-check');
+        copyButton.classList.add('codicon-copy');
+      }, 900);
+    }
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;
-      const copyButton = target?.closest('button[data-copy]');
+      const copyButton = target?.closest('button[data-copy],button[data-copy-process]');
       if (copyButton) {
         event.preventDefault();
         event.stopPropagation();
-        vscode.postMessage({ type: 'copy', text: copyButton.dataset.copy || '' });
-        copyButton.classList.remove('codicon-copy');
-        copyButton.classList.add('codicon-check');
-        setTimeout(() => {
-          copyButton.classList.remove('codicon-check');
-          copyButton.classList.add('codicon-copy');
-        }, 900);
+        if (copyButton.hasAttribute('data-copy-process')) {
+          const record = copyButton.closest('.history-record');
+          vscode.postMessage({ type: 'copyHistoryProcess', sessionId: record.dataset.sessionId, turnId: record.dataset.turnId });
+        } else {
+          vscode.postMessage({ type: 'copy', text: copyButton.dataset.copy || '' });
+          showCopied(copyButton);
+        }
         return;
       }
       const reference = target?.closest('[data-open-file-reference]');
@@ -497,12 +547,23 @@ export class DextHistoryPanel implements vscode.Disposable {
     });
     document.addEventListener('toggle', (event) => {
       const target = event.target instanceof HTMLDetailsElement ? event.target : null;
+      if (destination && target && !target.open && (destination.row === target ||
+        (destination.turnId === target.dataset.turnId && destination.row.contains(target)))) destination = undefined;
       if (target?.classList.contains('history-session')) {
         const hits = target.open ? target.nextElementSibling : target.querySelector(':scope > .history-hits');
         if (hits?.classList.contains('history-hits')) {
           if (target.open) target.querySelector('.history-session-body').before(hits);
           else target.after(hits);
         }
+      }
+      if (target?.open && target.dataset.turnSection === 'process' && !target.dataset.historyLoading && target.querySelector('[data-history-process-lazy]')) {
+        const record = target.closest('.history-record');
+        target.dataset.historyLoading = 'true';
+        vscode.postMessage({ type: 'loadHistoryProcess', sessionId: record.dataset.sessionId, turnId: record.dataset.turnId });
+      }
+      if (target?.open && target.dataset.historyTurnLazy && !target.dataset.historyLoading) {
+        target.dataset.historyLoading = 'true';
+        vscode.postMessage({ type: 'loadHistoryTurn', sessionId: target.dataset.sessionId, turnId: target.dataset.turnId });
       }
       if (!target?.open || target.dataset.historyLazy !== 'true' || target.dataset.historyLoaded === 'true' || target.dataset.historyLoading === 'true') return;
       const sessionId = target.dataset.historySessionId;
@@ -532,16 +593,48 @@ export class DextHistoryPanel implements vscode.Disposable {
         filterSessions();
         return;
       }
-      if (!message || message.type !== 'historySessionBody' || typeof message.sessionId !== 'string' || typeof message.html !== 'string') return;
-      const target = [...document.querySelectorAll('details.history-session')].find((item) => item.dataset.historySessionId === message.sessionId);
+      if (!message || !['historySessionBody','historyTurnBody','historyProcessBody','historyProcessCopied'].includes(message.type) || typeof message.sessionId !== 'string') return;
+      const target = [...document.querySelectorAll('details.history-session')].find(item => item.dataset.historySessionId === message.sessionId);
       if (!target) return;
-      const body = target.querySelector('.history-session-body');
+      const record = message.type !== 'historySessionBody'
+        ? [...target.querySelectorAll('.history-record')].find(item => item.dataset.turnId === message.turnId) : undefined;
+      if (message.type !== 'historySessionBody' && !record) return;
+      if (message.type === 'historyProcessCopied') {
+        const button = record.querySelector('button[data-copy-process]');
+        if (button) showCopied(button);
+        return;
+      }
+      if (message.type === 'historyProcessBody') {
+        const marker = record.querySelector('[data-history-process-lazy]');
+        if (!marker) return;
+        delete marker.closest('details').dataset.historyLoading;
+        if (typeof message.html !== 'string') {
+          marker.hidden = false;
+          marker.textContent = 'Unable to load. Collapse and reopen to retry.';
+          return;
+        }
+        const body = marker.parentElement;
+        marker.outerHTML = message.html;
+        renderDiagrams(body);
+        return;
+      }
+      const row = record ?? target;
+      const body = row.querySelector(record ? '.history-record-body' : '.history-session-body');
       if (!body) return;
-      body.innerHTML = message.html;
+      delete row.dataset.historyLoading;
+      // Keep the open row's toolbar connected, including keyboard focus, as
+      // the reply replaces the placeholder or an earlier retry message.
+      const actions = body.querySelector(':scope > .history-turn-actions');
+      for (const child of [...body.childNodes]) if (child !== actions) child.remove();
+      if (typeof message.html !== 'string') {
+        body.prepend('Unable to load. Collapse and reopen to retry.');
+        return;
+      }
+      body.insertAdjacentHTML('afterbegin', message.html);
+      if (record) delete record.dataset.historyTurnLazy;
+      else target.dataset.historyLoaded = 'true';
       renderDiagrams(body);
-      target.dataset.historyLoaded = 'true';
-      delete target.dataset.historyLoading;
-      revealHit(target);
+      if (!record || (record.open && destination?.turnId === record.dataset.turnId)) revealHit(target);
     });
   </script>
 </body>

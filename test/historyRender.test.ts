@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { conversationMarkdown, conversationTitle, highlightTerminal, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession } from "../src/features/conversations/presentation/historyRender.js";
+import { describe, expect, it, vi } from "vitest";
+import { conversationMarkdown, conversationTitle, highlightTerminal, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 import type { RuntimeResponse } from "../src/shared/contracts/types.js";
 import { parseUiForm, type UiFormDefinition } from "../src/shared/contracts/uiForm.js";
@@ -20,6 +20,37 @@ function processBody(html: string): string {
 }
 
 describe("Dext history rendering", () => {
+  it("leaves serialized replies unparsed until their turn is opened", () => {
+    const output = JSON.stringify({ kind: "workflow", executions: [
+      { method: { id: "ask" }, result: { kind: "chat", text: "Deferred answer" }, durationMs: 1 }
+    ] });
+    const turn = { id: "turn", createdAt: 1, input: "Question", output, process: [] };
+    const session = { id: "session", createdAt: 1, updatedAt: 1, turns: [turn] };
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      renderHistorySession(session, { lazy: true });
+      expect(renderHistorySessionBody(session, true)).toContain("Question");
+      expect(parse.mock.calls.some(([value]) => value === output)).toBe(false);
+      expect(renderHistoryTurnBody(session, "turn")).toContain("Deferred answer");
+      expect(parse.mock.calls.some(([value]) => value === output)).toBe(true);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps the Plan label and hides the internal prompt when only legacy output identifies execution", () => {
+    const output = JSON.stringify({ kind: "workflow", executions: [
+      { method: { id: "plan" }, result: { kind: "chat", executePlan: true, planPath: "plans/legacy.md", text: "Done" } }
+    ] });
+    const turn = { id: "turn", createdAt: 1, input: "INTERNAL_PLAN_PROMPT", output, process: [] };
+    const session = { id: "session", createdAt: 1, updatedAt: 1, turns: [turn] };
+    const outline = renderHistorySessionBody(session, true);
+
+    expect(outline).toContain("Plan: legacy.md");
+    expect(outline).not.toContain(turn.input);
+    expect(historyTurnTitle(turn)).toBe("Plan: legacy.md");
+  });
+
   it("renders one compaction row in timeline order without replacing a same-id message", () => {
     const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Ask", output: "Done", process: [
       { phase: "compaction", id: "a", text: "Compacting context…", done: false },

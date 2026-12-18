@@ -10,7 +10,7 @@ import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 const historyBundle = await build({ entryPoints: ['src/features/conversations/presentation/historyRender.ts'], bundle: true, write: false, platform: 'node', format: 'cjs' });
 const historyModule = { exports: {} };
 new Function('require', 'module', 'exports', historyBundle.outputFiles[0].text)(createRequire(import.meta.url), historyModule, historyModule.exports);
-const { renderHistoryRecord, renderHistorySession } = historyModule.exports;
+const { renderHistoryProcessBody, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } = historyModule.exports;
 // The shared Mermaid bundle is a separate Webview entry; loading it here is what a
 // real page does when the first diagram appears.
 const mermaidBundle = await build({ entryPoints: ['src/webview/mermaid.ts'], bundle: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', minify: true, logLevel: 'silent' });
@@ -564,6 +564,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const sessionRow = '.history-session > summary';
   const turnRow = '.history-record > summary';
   for (const [row, actions] of [[sessionRow, '.history-session-actions'], [turnRow, '.history-turn-actions']]) {
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const point = await evaluate(`{
       const rect=document.querySelector('${row}').getBoundingClientRect();
       ({x:rect.left+8, y:rect.top+rect.height/2})
@@ -572,7 +573,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     assert.deepEqual(await evaluate(`{
       const style=getComputedStyle(document.querySelector('${row} > ${actions}'));
       [style.opacity,style.transitionDuration,style.backgroundColor.startsWith('rgb(')]
-    }`), ['1','0s',true], 'Opaque History actions on first hover');
+    }`), ['1','0s',true], 'Opaque History actions on first hover '+row+' at '+JSON.stringify(point));
     await click(row + ' > .disclosure-chevron');
   }
   assert.equal(await evaluate(`!!document.querySelector('.history-record-body > .history-turn-actions')`), true);
@@ -625,9 +626,46 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   });
   console.log('PASS History file links and Diff buttons send distinct requests');
 
-  // A lazily loaded History session arrives as HTML; the provider's inline script
-  // must hand it to the shared diagram renderer.
-  await evaluate(`document.body.insertAdjacentHTML('beforeend','<details class="history-session" data-history-session-id="s1"><summary>x</summary><div class="history-session-body" id="history-diagram-body"></div></details>');
-    window.dispatchEvent(new MessageEvent('message',{data:{type:'historySessionBody',sessionId:'s1',html:${JSON.stringify(renderHistoryRecord(JSON.parse(JSON.stringify(record))))}}}));`);
-  assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(document.querySelector('#history-diagram-body [data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'History renders a Mermaid fence in a lazily loaded session');
+  const history = { ...longSession, id:'lazy', turns:[record,...longSession.turns.slice(2)] };
+  const outline = renderHistorySessionBody(history, true);
+  await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistorySession(history, {lazy:true}))};
+    document.getElementById('history-fixture').insertAdjacentHTML('beforebegin','<input data-history-search value="Ordinary Markdown">');
+    window.sessionRow=document.querySelector('.history-session');
+    host({type:'historySearchResults',query:'Ordinary Markdown',matches:{lazy:[{turnId:'t1',number:1,snippet:'Ordinary Markdown'}]}});
+    document.querySelector('.history-hit').click()`);
+  await settle();
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='loadHistorySession')`), {type:'loadHistorySession',sessionId:'lazy'});
+  await evaluate(`host({type:'historySessionBody',sessionId:'lazy',html:${JSON.stringify(outline)}})`);
+  assert.equal(await evaluate(`sessionRow.querySelectorAll('[data-turn-section=output]').length`), 0);
+  await evaluate(`window.recordRow=sessionRow.querySelector('.history-record')`);
+  await settle();
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='loadHistoryTurn')`), {type:'loadHistoryTurn',sessionId:'lazy',turnId:'t1'});
+  await evaluate(`host({type:'historyTurnBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryTurnBody(history, 't1'))}})`);
+  assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(recordRow.querySelector('[data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'History renders the requested turn and its Mermaid diagram');
+  assert.equal(await evaluate(`sessionRow.querySelectorAll('[data-turn-section=output]').length`), 1);
+  assert.equal(await evaluate(`document.activeElement===recordRow.querySelector('summary') && CSS.highlights.get('history-hit').size>0`), true, 'search reveals and highlights a reply after both lazy loads');
+  await evaluate("window.traceRow=recordRow.querySelector('[data-turn-section=process]')");
+  assert.equal(await evaluate("traceRow.innerHTML.includes('Historical trace')"), false);
+  await evaluate("traceRow.querySelector('[data-copy-process]').click()");
+  assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='copyHistoryProcess')"), {type:'copyHistoryProcess',sessionId:'lazy',turnId:'t1'});
+  assert.equal(await evaluate("traceRow.open || messages.some(m=>m.type==='loadHistoryProcess')"), false);
+  await evaluate("host({type:'historyProcessCopied',sessionId:'lazy',turnId:'t1'});traceRow.open=true");
+  await settle();
+  assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='loadHistoryProcess')"), {type:'loadHistoryProcess',sessionId:'lazy',turnId:'t1'});
+  await evaluate("host({type:'historyProcessBody',sessionId:'lazy',turnId:'t1'})");
+  assert.equal(await evaluate("traceRow.innerText.includes('Unable to load')"), true);
+  await evaluate("traceRow.open=false");
+  await settle();
+  await evaluate("traceRow.open=true");
+  await settle();
+  assert.equal(await evaluate("messages.filter(m=>m.type==='loadHistoryProcess').length"), 2);
+  await evaluate(`host({type:'historyProcessBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryProcessBody(record, history.id))}})`);
+  assert.equal(await evaluate("traceRow.textContent.includes('Historical trace')"), true);
+  assert.equal(await evaluate("traceRow.querySelector('.process-command-solo .terminal-text').textContent"), command);
+  await evaluate("traceRow.open=false");
+  await settle();
+  await evaluate("traceRow.open=true");
+  await settle();
+  assert.equal(await evaluate("messages.filter(m=>m.type==='loadHistoryProcess').length"), 2);
+  console.log('PASS long conversations retain navigable summaries and mount only requested turn bodies');
 });
