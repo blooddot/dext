@@ -17,7 +17,7 @@ describe("Process copy payload", () => {
     const setProcessCopy = vi.fn<(read: () => string) => void>();
     const context = {
       trace: { renderEvent: vi.fn(), copyReader: () => copyText },
-      transcript: { active: { setProcessCopy } },
+      transcript: { active: { ensureBody: () => ({ setProcessCopy }) } },
       agentTokenUsage: undefined, agentProgressState: "Thinking",
       updateAgentProgress: vi.fn(), updateTurnTokenUsage: vi.fn()
     };

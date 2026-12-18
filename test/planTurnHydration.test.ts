@@ -19,6 +19,7 @@ function hydrate(
   options: { sessionId?: string; planPath?: string; acceptance?: PlanAcceptanceItem[] } = {}
 ) {
   const turn = {
+    ensureBody() { return this; },
     planExecutionStatus: { hidden: true, textContent: "" },
     title: { setPlanPath: vi.fn() }, todos: { setRunning: vi.fn(), setAcceptance: vi.fn() },
     processDisclosure: { open: true }, processMeta: { textContent: "" }, output: { append: vi.fn() }

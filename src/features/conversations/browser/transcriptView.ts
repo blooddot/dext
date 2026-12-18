@@ -40,6 +40,18 @@ export interface OutputTurnElements {
   /** The plan this turn executed; the Webview only shows the acceptance group on
    * the turn that owns the conversation's stored progress. */
   planPath?: string;
+  readonly mountedBody: OutputTurnBody | undefined;
+  ensureBody(): OutputTurnBody;
+  hydrated?: boolean;
+  hydrate?: () => void;
+  /** Built on request: stored Process rows cost one Markdown parse per event. */
+  processPainted?: boolean;
+  spillButton(label: string, line?: number): HTMLButtonElement;
+  hydrateProcess?: () => void;
+}
+
+interface OutputTurnBody {
+  setRunning(running: boolean): void;
   process: HTMLElement;
   processDisclosure: HTMLDetailsElement;
   processMeta?: HTMLElement;
@@ -49,15 +61,9 @@ export interface OutputTurnElements {
   /** The changed-file table; filled when the turn's changed files are known. */
   changes: HTMLElement;
   /** Read at click time: a long timeline must not be joined per event. */
-  setProcessCopy?: (read: (() => string) | undefined) => void;
-  setMetrics?: (usage?: AgentTokenUsage, timing?: TurnTiming) => void;
-  setOutputCopy?: (text: string) => void;
-  hydrated?: boolean;
-  hydrate?: () => void;
-  /** Built on request: stored Process rows cost one Markdown parse per event. */
-  processPainted?: boolean;
-  spillButton(label: string, line?: number): HTMLButtonElement;
-  hydrateProcess?: () => void;
+  setProcessCopy: (read: (() => string) | undefined) => void;
+  setMetrics: (usage?: AgentTokenUsage, timing?: TurnTiming) => void;
+  setOutputCopy: (text: string) => void;
 }
 
 export interface TranscriptTurnOptions {
@@ -112,6 +118,16 @@ export interface TranscriptHost {
  */
 export class TranscriptView {
   private readonly turns = new Map<string, OutputTurnElements>();
+  private readonly pendingCodePrompts = new WeakMap<Element, HTMLElement>();
+  private readonly visiblePrompts = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      const prompt = this.pendingCodePrompts.get(target);
+      if (prompt) this.host.colorizeSource?.(prompt);
+      this.pendingCodePrompts.delete(target);
+      this.visiblePrompts.unobserve(target);
+    }
+  });
   active: OutputTurnElements | undefined;
 
   constructor(private readonly host: TranscriptHost) {}
@@ -138,9 +154,11 @@ export class TranscriptView {
 
   set(turnId: string, turn: OutputTurnElements): void {
     this.turns.set(turnId, turn);
+    if (this.pendingCodePrompts.has(turn.disclosure)) this.visiblePrompts.observe(turn.disclosure);
   }
 
   clear(): void {
+    this.visiblePrompts.disconnect();
     this.turns.clear();
     this.active = undefined;
   }
@@ -163,8 +181,13 @@ export class TranscriptView {
     const adapter = domUiAdapter(document);
     source = normalizeInputReferenceSource(source);
     const lazy = options.lazy === true;
-    const turnPresentation = presentTurn({});
-    for (const turn of this.turns.values()) turn.disclosure.open = false;
+    // Stored turns already declare their open state. Only a new live turn
+    // needs to collapse the previously opened rows.
+    if (!lazy) {
+      for (const turn of this.turns.values()) {
+        if (turn.disclosure.open) turn.disclosure.open = false;
+      }
+    }
     const summary = DisclosureTrigger(adapter, []);
     const runningIcon = Spinner(adapter, {
       class: "turn-running codicon codicon-loading codicon-modifier-spin", hidden: true, title: "Dext turn running", role: false
@@ -195,7 +218,7 @@ export class TranscriptView {
       // colors; prose stays prose.
       if (options.mode === "code") {
         title.classList.add("code-prompt");
-        this.host.colorizeSource?.(prompt);
+        if (!lazy) this.host.colorizeSource?.(prompt);
       }
       title.append(prompt);
     }
@@ -216,6 +239,55 @@ export class TranscriptView {
     };
     updateContext();
     summary.addEventListener("contextmenu", updateContext);
+    // Keep the turn title as the primary row label, matching the history view;
+    // metadata belongs at the trailing edge of the row rather than before it.
+    const planExecutionStatus = TraceDescription(adapter, ["Running"], { class: "plan-status", hidden: !options.executePlan });
+    summary.append(runningIcon, chevron, title,
+      ...(options.executePlan ? [] : [renderTurnMode(adapter, presentTurnMode(options.mode))]),
+      planExecutionStatus, time);
+    const spillButton = (label: string, line?: number): HTMLButtonElement => {
+      const button = this.actionButton("go-to-file", label, () => {
+        if (sessionId) this.host.openSpill(sessionId, turnId, line);
+      });
+      button.className = "output-turn-action turn-spill";
+      button.append(label);
+      return button;
+    };
+    const lines = options.spill;
+    if (lines === true) {
+      // Older histories have one file without source locations.
+      summary.append(spillButton("Open saved turn text"));
+    } else if (lines?.input !== undefined) {
+      summary.append(spillButton("Open full input", lines.input));
+    }
+    const disclosure = Disclosure(adapter, summary, [], {
+      class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
+    }) as HTMLDetailsElement;
+    let mounted: OutputTurnBody | undefined;
+    const ensureBody = () => mounted ??= this.createBody(disclosure, runningIcon, turnId, sessionId, source, lines, spillButton);
+    if (!lazy) ensureBody();
+    const turn: OutputTurnElements = {
+      disclosure, title: turnTitle, planExecutionStatus, spillButton,
+      ...(options.planPath ? { planPath: options.planPath } : {}),
+      hydrated: !lazy,
+      get mountedBody() { return mounted; },
+      ensureBody,
+      setRunning: running => { if (running || mounted) ensureBody().setRunning(running); }
+    };
+    this.host.result.append(disclosure);
+    if (lazy && prompt && options.mode === "code") this.pendingCodePrompts.set(disclosure, prompt);
+    this.set(turnId, turn);
+    this.active = turn;
+    return turn;
+  }
+
+  private createBody(
+    disclosure: HTMLDetailsElement, runningIcon: HTMLElement, turnId: string,
+    sessionId: string | undefined, source: string, lines: TranscriptTurnOptions["spill"],
+    spillButton: OutputTurnElements["spillButton"]
+  ): OutputTurnBody {
+    const { document } = this.host;
+    const adapter = domUiAdapter(document);
     const body = document.createElement("div");
     body.className = "output-turn-body";
     const inputActions = document.createElement("span");
@@ -229,12 +301,6 @@ export class TranscriptView {
         this.host.copyInput(source);
       })
     );
-    // Keep the turn title as the primary row label, matching the history view;
-    // metadata belongs at the trailing edge of the row rather than before it.
-    const planExecutionStatus = TraceDescription(adapter, ["Running"], { class: "plan-status", hidden: !options.executePlan });
-    summary.append(runningIcon, chevron, title,
-      ...(options.executePlan ? [] : [renderTurnMode(adapter, presentTurnMode(options.mode))]),
-      planExecutionStatus, time);
     // Process and Output fill in as events stream, so their copy payloads are
     // read when clicked instead of being fixed at row creation.
     let readProcessCopy: (() => string) | undefined;
@@ -249,26 +315,13 @@ export class TranscriptView {
     outputCopy.hidden = true;
     // Process is a timeline the reader opens on demand, never the default view
     // of a new turn. Its single "Worked" line keeps updating while it runs.
-    const process = this.section(turnPresentation.process);
+    const process = this.section(presentTurn({}).process);
     process.summary.append(inputActions);
     process.body.append(processCopy);
     const todos = this.host.createTodos();
-    const questions = this.host.createQuestions(turnId, this.host.activeSessionId());
+    const questions = this.host.createQuestions(turnId, sessionId);
     const output = renderTurnOutput(adapter, []);
-    const spillButton = (label: string, line?: number): HTMLButtonElement => {
-      const button = this.actionButton("go-to-file", label, () => {
-        if (sessionId) this.host.openSpill(sessionId, turnId, line);
-      });
-      button.className = "output-turn-action turn-spill";
-      button.append(label);
-      return button;
-    };
-    const lines = options.spill;
-    if (lines === true) {
-      // Older histories have one file without source locations.
-      summary.append(spillButton("Open saved turn text"));
-    } else if (lines) {
-      if (lines.input !== undefined) summary.append(spillButton("Open full input", lines.input));
+    if (lines && lines !== true) {
       if (lines.process !== undefined) process.body.append(spillButton("Open saved process text", lines.process));
       if (lines.error !== undefined) output.section.append(spillButton("Open full error", lines.error));
     }
@@ -281,14 +334,9 @@ export class TranscriptView {
     let latestTiming: TurnTiming | undefined;
     footer.append(this.footerActions(sessionId, turnId, outputCopy), metrics);
     body.append(todos.element, questions.element, process.disclosure, output.section, changes, footer);
-    const disclosure = Disclosure(adapter, summary, [body], {
-      class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
-    }) as HTMLDetailsElement;
-    this.host.result.append(disclosure);
-    const turn: OutputTurnElements = {
-      disclosure,
-      title: turnTitle,
-      setRunning: (running) => {
+    disclosure.append(body);
+    return {
+      setRunning: (running: boolean) => {
         if (running === Boolean(activity)) return;
         const focus = document.activeElement;
         runningIcon.hidden = !running;
@@ -308,9 +356,6 @@ export class TranscriptView {
           focus.focus({ preventScroll: true });
         }
       },
-      planExecutionStatus,
-      ...(options.planPath ? { planPath: options.planPath } : {}),
-      spillButton,
       process: process.body,
       processDisclosure: process.disclosure,
       processMeta: process.meta,
@@ -318,7 +363,7 @@ export class TranscriptView {
       questions,
       output: output.body,
       changes,
-      setMetrics: (usage, timing) => {
+      setMetrics: (usage?: AgentTokenUsage, timing?: TurnTiming) => {
         if (timing) latestTiming = timing;
         const [next] = turnMetrics(adapter, usage, latestTiming);
         const current = metrics.firstElementChild;
@@ -338,19 +383,15 @@ export class TranscriptView {
         current.lastElementChild!.replaceWith(next.lastElementChild!);
         focus?.focus({ preventScroll: true });
       },
-      setProcessCopy: (read) => {
+      setProcessCopy: (read: (() => string) | undefined) => {
         readProcessCopy = read;
         processCopy.hidden = !read;
       },
       setOutputCopy: (text: string) => {
         outputCopyText.value = text;
         outputCopy.hidden = text.length === 0;
-      },
-      hydrated: !lazy
+      }
     };
-    this.turns.set(turnId, turn);
-    this.active = turn;
-    return turn;
   }
 
   private footerActions(sessionId: string | undefined, turnId: string, outputCopy: HTMLButtonElement): HTMLElement {
@@ -360,19 +401,19 @@ export class TranscriptView {
       outputCopy,
       this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
         if (sessionId) this.host.retryTurn(sessionId, turnId);
-      }, true),
+      }, turnId),
       this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, () => {
         if (sessionId) this.host.forkFromTurn(sessionId, turnId);
-      }, true),
+      }, turnId),
       this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, TURN_ADD_TO_INPUT_ACTION.label, () => {
         if (sessionId) this.host.addTurnToInput(sessionId, turnId);
-      }, true),
+      }, turnId),
       this.actionButton(TURN_COPY_ACTION.icon, TURN_COPY_ACTION.label, () => {
         if (sessionId) this.host.copyTurn(sessionId, turnId);
-      }, true),
+      }, turnId),
       this.actionButton(TURN_DELETE_ACTION.icon, TURN_DELETE_ACTION.label, () => {
         if (sessionId) this.host.deleteTurn(sessionId, turnId);
-      }, true)
+      }, turnId)
     );
     return actions;
   }
@@ -427,7 +468,8 @@ export class TranscriptView {
 
   /** Show the changes and link matching file mentions in the answer. */
   setChanges(turn: OutputTurnElements, sessionId: string | undefined, turnId: string, files: readonly TurnChange[]): void {
-    turn.changes.hidden = files.length === 0;
+    const { output, changes } = turn.ensureBody();
+    changes.hidden = files.length === 0;
     const document = this.host.document;
     const rows = files.map((file) => {
       const item = document.createElement("tr");
@@ -449,14 +491,14 @@ export class TranscriptView {
       actions.className = "output-turn-change-actions";
       const add = this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, "Add this file's lines to Input", () => {
         if (sessionId) this.host.addTurnChangeToInput(sessionId, turnId, file.path);
-      }, true);
+      }, turnId);
       add.classList.add("output-turn-change-add");
       actions.append(add);
       item.append(path, text, diff, actions);
       return item;
     });
-    turn.changes.querySelector("tbody")?.replaceChildren(...rows);
-    for (const code of turn.output.querySelectorAll("code")) {
+    changes.querySelector("tbody")?.replaceChildren(...rows);
+    for (const code of output.querySelectorAll("code")) {
       if (code.closest("[data-script-view], a")) continue;
       const path = code.textContent ?? "";
       // A path named by its tail counts too: that is how answers abbreviate it.
@@ -483,14 +525,20 @@ export class TranscriptView {
   }
 
   /** Keep a button inside the summary from folding the turn on click. */
-  private actionButton(icon: string, label: string, activate: () => void, disableWhileRunning = false): HTMLButtonElement {
+  turnActionsDisabled(turnId?: string): boolean {
+    return this.host.isExecuting() && (turnId === undefined || turnId === this.host.activeTurnId());
+  }
+
+  private actionButton(icon: string, label: string, activate: () => void, disableForTurn?: string): HTMLButtonElement {
     const button = this.host.document.createElement("button");
     button.type = "button";
     button.className = "output-turn-action icon-button compact";
     button.title = label;
     button.setAttribute("aria-label", label);
-    button.disabled = disableWhileRunning && this.host.isExecuting();
-    if (disableWhileRunning) button.dataset.disableWhileRunning = "true";
+    if (disableForTurn !== undefined) {
+      button.disabled = this.turnActionsDisabled(disableForTurn);
+      button.dataset.disableWhileRunning = "true";
+    }
     const glyph = this.host.document.createElement("i");
     glyph.className = `codicon codicon-${icon}`;
     button.append(glyph);

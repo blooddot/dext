@@ -177,7 +177,7 @@ describe("sidebar panel layout", () => {
     expect(main).not.toContain("toggleSection");
     expect(main).not.toContain("syncResultToggle");
     // The turns themselves are still native disclosures.
-    expect(transcript).toContain('const disclosure = Disclosure(adapter, summary, [body]');
+    expect(transcript).toContain('const disclosure = Disclosure(adapter, summary,');
   });
 
   it("uses exactly Mode, Agent, and Model controls for the input footer", async () => {
@@ -587,14 +587,14 @@ describe("sidebar panel layout", () => {
   it("updates the footer on both provider usage and live timing events", async () => {
     const main = await source("src/webview/main.ts");
     expect(main).toContain("let agentTokenUsage: AgentTokenUsage | undefined;");
-    expect(main).toContain("transcript.active?.setMetrics?.(agentTokenUsage)");
+    expect(main).toContain("transcript.active?.ensureBody().setMetrics?.(agentTokenUsage)");
     expect(main).toMatch(/message\.type === "turnTiming"[\s\S]*?setMetrics\?\.\(agentTokenUsage, message\.timing\)/);
   });
 
   it("keeps Process as the only disclosure around the live agent timeline", async () => {
     const main = await source("src/webview/main.ts");
     const css = await source("media/styles.css");
-    expect(main).toMatch(/function agentStreamPanel[\s\S]*?transcript\.active\?\.process[\s\S]*?transcript\.active\?\.processMeta/);
+    expect(main).toMatch(/function agentStreamPanel[\s\S]*?transcript\.active\?\.ensureBody\(\)\.process[\s\S]*?transcript\.active\?\.ensureBody\(\)\.processMeta/);
     expect(main).not.toContain('trace.className = "agent-run-disclosure"');
     expect(css).not.toContain(".agent-run-disclosure");
   });
@@ -774,7 +774,7 @@ describe("sidebar panel layout", () => {
     expect(extension).not.toContain("ViewColumn.Beside");
     // Only destructive actions on the active turn go dead while a turn is
     // running; copying and editing older turns remains available.
-    expect(main).toMatch(/function syncTurnActions[\s\S]*?data-disable-while-running[\s\S]*?button\.disabled = executing &&/);
+    expect(main).toMatch(/function syncTurnActions[\s\S]*?data-disable-while-running[\s\S]*?button\.disabled = transcript\.turnActionsDisabled/);
     expect(main).toMatch(/function updateRunState[\s\S]*?syncTurnActions\(\);/);
     expect(sidebar).toMatch(/case "retryTurn":[\s\S]*?dext\.history\.retryTurn[\s\S]*?sessionId: request.sessionId \?\? this\.activeSession\.id/);
     expect(sidebar).toMatch(/case "forkFromTurn":[\s\S]*?dext\.history\.forkFromTurn[\s\S]*?sessionId: request.sessionId \?\? this\.activeSession\.id/);
@@ -1199,7 +1199,7 @@ describe("sidebar panel layout", () => {
 
   it("copies turns through the host without changing the active stream", async () => {
     const transcript = await source("src/features/conversations/browser/transcriptView.ts");
-    expect(transcript).toMatch(/this\.actionButton\(TURN_COPY_ACTION\.icon, TURN_COPY_ACTION\.label, \(\) => \{\s*if \(sessionId\) this\.host\.copyTurn\(sessionId, turnId\);\s*\}, true\)/);
+    expect(transcript).toMatch(/this\.actionButton\(TURN_COPY_ACTION\.icon, TURN_COPY_ACTION\.label, \(\) => \{\s*if \(sessionId\) this\.host\.copyTurn\(sessionId, turnId\);\s*\}, turnId\)/);
   });
 
   it("explains an empty Harness model picker instead of showing a blank menu", async () => {

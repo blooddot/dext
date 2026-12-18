@@ -480,7 +480,7 @@ function cacheRenderedConversation(): void {
   // its process events are replayed when the tab becomes active again. Do
   // not cache that transient DOM or those events would be appended twice.
   if (runningConversationIds.has(browser.renderedId)) {
-    for (const turn of transcript.values()) turn.questions?.suspend();
+    for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
     elements.result.replaceChildren();
     return;
   }
@@ -496,7 +496,7 @@ function cacheRenderedConversation(): void {
     ...(activeTurnId ? { activeTurnId } : {}),
     signature: browser.renderedSignature
   });
-  for (const turn of transcript.values()) turn.questions?.suspend();
+  for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
   elements.result.replaceChildren();
 }
 
@@ -515,7 +515,7 @@ function clearVisibleConversation(): void {
   cacheRenderedConversation();
   resetAgentTrace();
   clearInputError();
-  for (const turn of transcript.values()) turn.questions?.suspend();
+  for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
   elements.result.replaceChildren();
   transcript.clear();
   transcript.active = undefined;
@@ -547,7 +547,7 @@ function focusPendingAgentInput(): void {
     if (!turn) return;
     turn.hydrate?.();
     turn.disclosure.open = true;
-    if (turn.questions.focusRequest(target.kind, target.requestId)) scroll.setFollowing(false);
+    if (turn.ensureBody().questions.focusRequest(target.kind, target.requestId)) scroll.setFollowing(false);
   });
 }
 
@@ -1818,7 +1818,7 @@ function copyableText(content: string): HTMLElement {
 function syncTurnActions(): void {
   for (const button of elements.result.querySelectorAll<HTMLButtonElement>(".output-turn-action[data-disable-while-running], .plan-action.primary")) {
     const turn = button.closest<HTMLElement>(".output-turn");
-    button.disabled = executing && (!turn || turn.dataset.turnId === activeTurnId);
+    button.disabled = transcript.turnActionsDisabled(turn?.dataset.turnId);
   }
 }
 
@@ -1835,7 +1835,7 @@ function renderExecution(response: RuntimeResponse): DocumentFragment {
 }
 
 function renderResult(response: InputExecutionResponse, error?: string): void {
-  const target = transcript.active?.output ?? elements.result;
+  const target = transcript.active?.ensureBody().output ?? elements.result;
   target.replaceChildren();
   const entries: WorkflowStepResponse[] = response.steps ?? response.executions.map((execution) => ({
     method: execution.method.id,
@@ -1889,7 +1889,7 @@ function renderResult(response: InputExecutionResponse, error?: string): void {
     item.dataset.branch = String(step.branch + 1);
     fanOut.append(item);
   }
-  transcript.active?.setOutputCopy?.(turnOutputCopyText(entries, error));
+  transcript.active?.ensureBody().setOutputCopy?.(turnOutputCopyText(entries, error));
   elements.resultSection.classList.remove("hidden");
 }
 
@@ -1906,11 +1906,11 @@ function renderInputError(message: unknown): void {
 
 function renderOutputError(message: unknown, response?: InputExecutionResponse): void {
   const text = message instanceof Error ? message.message : String(message);
-  const target = transcript.active?.output ?? elements.result;
+  const target = transcript.active?.ensureBody().output ?? elements.result;
   if (response) renderResult(response, text);
   else {
     target.replaceChildren();
-    transcript.active?.setOutputCopy?.(text);
+    transcript.active?.ensureBody().setOutputCopy?.(text);
   }
   const summary = document.createElement("pre");
   summary.className = "error-output";
@@ -1932,11 +1932,10 @@ function navigationTurn(): HTMLElement | undefined {
 
 /** The visible row before or after the current turn, in transcript order. */
 function neighboringTurn(offset: -1 | 1): HTMLElement | undefined {
-  const rows = [...elements.result.querySelectorAll<HTMLElement>("details.output-turn")];
-  const current = navigationTurn();
-  if (!current) return undefined;
-  const index = rows.indexOf(current);
-  return index < 0 ? undefined : rows[index + offset];
+  const direction = offset < 0 ? "previousElementSibling" : "nextElementSibling";
+  let row = navigationTurn()?.[direction];
+  while (row && !row.matches("details.output-turn")) row = row[direction];
+  return row instanceof HTMLElement ? row : undefined;
 }
 
 /** Make one exchange the current view: collapse every other turn, then reveal
@@ -1948,7 +1947,7 @@ function activateNavigationTurn(target: HTMLElement): void {
   const turn = transcript.get(turnId);
   if (!turn) return;
   turnAnchorId = turnId;
-  for (const row of elements.result.querySelectorAll<HTMLDetailsElement>("details.output-turn")) {
+  for (const row of elements.result.querySelectorAll<HTMLDetailsElement>(":scope > details.output-turn[open]")) {
     if (row !== target) row.open = false;
   }
   turn.disclosure.open = true;
@@ -1975,7 +1974,7 @@ function syncResultScrollGutter(): void {
  * visible. Keeping the disclosure closed is an explicit reader choice; new
  * events must not reopen it or pull the reader back to the live end. */
 function resultFollowAllowed(): boolean {
-  return !executing || !transcript.active?.processDisclosure || transcript.active.processDisclosure.open;
+  return !executing || !transcript.active?.mountedBody || transcript.active.mountedBody.processDisclosure.open;
 }
 
 function pinResultToBottom(): void {
@@ -1990,7 +1989,7 @@ function agentStreamPanel(): HTMLElement {
   if (agentStream?.isConnected) return agentStream;
   const panel = document.createElement("section");
   panel.className = "agent-stream-panel";
-  (transcript.active?.process ?? elements.result).append(panel);
+  (transcript.active?.ensureBody().process ?? elements.result).append(panel);
   agentStream = panel;
   return panel;
 }
@@ -2016,43 +2015,43 @@ function updateAgentProgress(label?: string): void {
 function startAgentProgress(): void {
   agentStreamPanel();
   // Replaying a saved timeline must not overwrite its completed summary.
-  const element = transcript.active?.processMeta;
+  const element = transcript.active?.ensureBody().processMeta;
   agentProgress = element && { element, label: "" };
   updateAgentProgress("Thinking");
 }
 
 function finishAgentProgress(): void {
-  transcript.active?.todos.setRunning(false);
-  transcript.active?.questions?.setRunning(false);
+  transcript.active?.ensureBody().todos.setRunning(false);
+  transcript.active?.ensureBody().questions?.setRunning(false);
   updateAgentProgress("Worked");
 }
 
 function revealWaitingCard(kind: "agent" | "ui", requestId: string, blocking: boolean): void {
   // A question the agent answers in parallel does not park the turn; leaving
   // the reader where they were is the honest behaviour for it.
-  if (!blocking || !transcript.active?.questions.focusRequest(kind, requestId)) return;
+  if (!blocking || !transcript.active?.ensureBody().questions?.focusRequest(kind, requestId)) return;
   scroll.setFollowing(false);
   syncJumpToLatest();
 }
 
 function renderAgentEvent(event: AgentStreamEvent, replay = false, spillButton?: HTMLElement): void {
   if (event.phase === "input") {
-    if (event.userInput && transcript.active?.questions?.update(event.userInput)) {
+    if (event.userInput && transcript.active?.ensureBody().questions?.update(event.userInput)) {
       revealWaitingCard("agent", event.userInput.id, event.userInput.blocking);
     }
-    if (event.uiInteraction && transcript.active?.questions?.updateUi(event.uiInteraction)) {
+    if (event.uiInteraction && transcript.active?.ensureBody().questions?.updateUi(event.uiInteraction)) {
       revealWaitingCard("ui", event.uiInteraction.requestId, true);
     }
     return;
   }
   if (event.phase === "todo") {
-    if (event.todos) transcript.active?.todos.update(event.todos);
+    if (event.todos) transcript.active?.ensureBody().todos.update(event.todos);
     return;
   }
   // A saved turn already has its final usage and timing in the footer.
   if (!replay && event.usage) {
     agentTokenUsage = updateTurnTokenUsage(agentTokenUsage, event.usage);
-    transcript.active?.setMetrics?.(agentTokenUsage);
+    transcript.active?.ensureBody().setMetrics?.(agentTokenUsage);
   }
   if (event.phase === "status") {
     if (event.text) updateAgentProgress(event.text);
@@ -2061,7 +2060,7 @@ function renderAgentEvent(event: AgentStreamEvent, replay = false, spillButton?:
   trace.renderEvent(event, spillButton);
   // A getter: replaying a long turn calls this once per event, and joining the
   // whole timeline each time made hydration quadratic in its length.
-  transcript.active?.setProcessCopy?.(trace.copyReader());
+  transcript.active?.ensureBody().setProcessCopy?.(trace.copyReader());
 }
 
 function resetAgentTrace(): void {
@@ -2182,7 +2181,7 @@ function refreshPlanLabel(turn: OutputTurnElements): void {
 function refreshVisiblePlanAcceptance(sessionId: string, planPath: string): void {
   for (const turn of transcript.values()) {
     if (turn.planPath !== planPath) continue;
-    turn.todos.setAcceptance(acceptanceForTurn(sessionId, turn));
+    turn.mountedBody?.todos.setAcceptance(acceptanceForTurn(sessionId, turn));
     refreshPlanLabel(turn);
   }
 }
@@ -2198,6 +2197,8 @@ function hydrateStoredTurn(record: DextHistoryRecord, turn: OutputTurnElements, 
 }
 
 function renderStoredTurn(record: DextHistoryRecord, turn: OutputTurnElements, sessionId: string | undefined): void {
+  const body = turn.ensureBody();
+  body.processDisclosure.open = false;
   const response = storedResponse(record);
   // The links come from the same stored text, so they arrive with the answer.
   if (record.changedFiles !== undefined) transcript.setChanges(turn, sessionId, record.id, turnChanges(record));
@@ -2220,24 +2221,22 @@ function renderStoredTurn(record: DextHistoryRecord, turn: OutputTurnElements, s
     }
   }
 
-  const replay = typeof prepareHistoryTrace === "undefined" ? record.process : prepareHistoryTrace(record.process);
   // Only the events whose cards sit outside Process (todos and agent questions)
   // paint here; the timeline itself waits for its first expand.
-  for (const event of replay) if (event.phase === "todo" || event.phase === "input") renderAgentEvent(event);
+  for (const event of record.process) if (event.phase === "todo" || event.phase === "input") renderAgentEvent(event);
   if (agentStream) finishAgentProgress();
   const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
-  if (turn.processMeta) turn.processMeta.textContent = presentTurn({ durationMs: duration, timing: record.timing }).process.detail ?? "";
-  turn.setMetrics?.(turnUsage(record.process), record.timing);
-  turn.todos.setRunning(false);
+  if (body.processMeta) body.processMeta.textContent = presentTurn({ durationMs: duration, timing: record.timing }).process.detail ?? "";
+  body.setMetrics?.(turnUsage(record.process), record.timing);
+  body.todos.setRunning(false);
   // Only the newest round of this plan gets the user's checkboxes; the others
   // pass an empty list so the same requirement is not offered twice.
-  turn.todos.setAcceptance(acceptanceForTurn(sessionId, turn));
-  turn.processDisclosure.open = false;
+  body.todos.setAcceptance(acceptanceForTurn(sessionId, turn));
   if (record.error) renderOutputError(record.error, response);
   else if (response) renderResult(response);
   else if (record.output) {
-    turn.output.append(jsonOutput(record.output));
-    turn.setOutputCopy?.(record.output);
+    body.output.append(jsonOutput(record.output));
+    body.setOutputCopy?.(record.output);
   }
 }
 
@@ -2305,7 +2304,7 @@ function renderOutputSession(session: DextHistorySession): void {
     && [...cached.turns.keys()].every((turnId) => sessionTurnIds.has(turnId));
   if (!liveTurn && cached && cached.signature === signature && cacheMatchesSession) {
     elements.result.replaceChildren(...cached.nodes);
-    for (const turn of cached.turns.values()) turn.questions?.resume();
+    for (const turn of cached.turns.values()) turn.mountedBody?.questions.resume();
     restoreCachedAgentRenders(cached);
     transcript.clear();
     for (const [turnId, turn] of cached.turns) transcript.set(turnId, turn);
@@ -2324,7 +2323,7 @@ function renderOutputSession(session: DextHistorySession): void {
   }
 
   clearInputError();
-  for (const turn of transcript.values()) turn.questions?.suspend();
+  for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
   elements.result.replaceChildren();
   transcript.clear();
   transcript.active = undefined;
@@ -2348,7 +2347,7 @@ function renderOutputSession(session: DextHistorySession): void {
       ...(record.spillPath ? { spill: record.spillLines ?? true } : {})
     });
     // Closed history rows need their final status before deferred hydration.
-    if (turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);
+    if (record.executePlan && turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);
     turn.hydrate = () => hydrateStoredTurn(record, turn, session.id);
     turn.hydrateProcess = () => hydrateStoredProcess(record, turn);
     if (latest) latestTurn = turn;
@@ -2390,7 +2389,7 @@ function renderOutputSessionRef(sessionId: string, signature: string, switchId?:
     return;
   }
   elements.result.replaceChildren(...cached.nodes);
-  for (const turn of cached.turns.values()) turn.questions?.resume();
+  for (const turn of cached.turns.values()) turn.mountedBody?.questions.resume();
   restoreCachedAgentRenders(cached);
   transcript.clear();
   for (const [turnId, turn] of cached.turns) transcript.set(turnId, turn);
@@ -2945,7 +2944,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     renderOutputError(message.message, message.response);
   }
   if (message.type === "turnTiming" && message.sessionId === browser.activeId && message.turnId === activeTurnId) {
-    transcript.get(message.turnId)?.setMetrics?.(agentTokenUsage, message.timing);
+    transcript.get(message.turnId)?.ensureBody().setMetrics?.(agentTokenUsage, message.timing);
   }
   if (message.type === "agentEvent" && message.sessionId === browser.activeId) {
     renderAgentEvent(message.event);
@@ -3001,8 +3000,8 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       // A new or resumed live turn becomes the turn the stepping controls move
       // around; transcript.create already collapsed the exchange before it.
       turnAnchorId = message.turnId;
-      transcript.active?.todos.setRunning(true);
-      transcript.active?.questions?.setRunning(true);
+      transcript.active?.ensureBody().todos.setRunning(true);
+      transcript.active?.ensureBody().questions?.setRunning(true);
       elements.resultSection.classList.remove("hidden");
       syncJumpToLatest();
     } else {
@@ -3015,9 +3014,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       // with this message instead.
       if (ended && message.changes?.length) transcript.setChanges(ended, message.sessionId, message.turnId, message.changes);
       finishAgentProgress();
-      ended?.setMetrics?.(agentTokenUsage, message.timing);
+      ended?.ensureBody().setMetrics?.(agentTokenUsage, message.timing);
       if (transcript.active) {
-        transcript.active.processDisclosure.open = false;
+        transcript.active.ensureBody().processDisclosure.open = false;
         // Collapsing the process timeline changes the height around the reader;
         // a following reader keeps the reply end.
         pinResultToBottom();

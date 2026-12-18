@@ -909,6 +909,15 @@ main {
   margin: 0 8px 0 0;
 }
 
+/* Keep native summaries in tab and find order while Chromium skips layout
+   and painting for collapsed rows well outside the scrollport. */
+.history-session:not([open]),
+.history-record:not([open]),
+.output-turn:not([open]) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 30px;
+}
+
 .history-session > summary,
 .history-disclosure > summary {
   min-height: 30px;

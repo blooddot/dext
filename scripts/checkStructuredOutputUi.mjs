@@ -537,6 +537,22 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(markdownRecord)}]}});`);
   await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
 
+  const longSession = { id: 'active', createdAt: 1, updatedAt: 400, turns: Array.from({length:400}, (_,i)=>({
+    id:'t'+i, createdAt:i+1, input:'Question '+i, output:'answer '+i, process:[{phase:'message',text:'reasoning '+i}]
+  })) };
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:${JSON.stringify(longSession)}})`);
+  await settle();
+  assert.deepEqual(await evaluate(`['.output-turn','.output-turn-body'].map(selector=>document.querySelectorAll(selector).length)`), [400,1]);
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'live-lazy',source:'Running',mode:'agent',startedAt:Date.now()});
+    document.querySelector('[data-turn-id=t0]').open=true`);
+  await settle();
+  assert.deepEqual(await evaluate(`[document.querySelectorAll('.output-turn-body').length,document.querySelector('[data-turn-id=t0] .turn-output-body').textContent.includes('answer 0')]`), [3,true]);
+  const disabledActions = `['t0','t399','live-lazy'].map(id=>[...document.querySelectorAll('[data-turn-id='+id+'] .turn-footer [data-disable-while-running]')].map(b=>b.disabled))`;
+  const enabled = Array(5).fill(false);
+  assert.deepEqual(await evaluate(disabledActions), [enabled,enabled,Array(5).fill(true)]);
+  await evaluate("host({type:'executing',value:false,sessionId:'active',turnId:'live-lazy'})");
+  assert.deepEqual(await evaluate(disabledActions), [enabled,enabled,enabled]);
+
   // History's HTML adapter and the shipped delegated copy handler.
   const historyProvider = await readFile('src/features/conversations/host/historyEditorProvider.ts', 'utf8');
   const historyScriptStart = historyProvider.indexOf('<script nonce="${nonce}">') + '<script nonce="${nonce}">'.length;

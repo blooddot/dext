@@ -74,6 +74,7 @@ function harness() {
   let nextFrame = 10;
   const liveItem = { isConnected: true };
   const turn = {
+    ensureBody() { return this; },
     disclosure: new Disclosure(),
     processDisclosure: { open: true }, processMeta: { textContent: "" }, setMetrics: vi.fn(),
     todos: { setRunning: vi.fn(), setAcceptance: vi.fn() }, output: { append: vi.fn() }, hydrated: false
