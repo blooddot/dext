@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { ui, type UiNode } from "dext";
 
-export async function inspectConfig(path = "openspec/config.yaml") {
+export async function inspectConfig(path = "package.json") {
   const exists = await stat(path).then(
     (entry) => entry.isFile(),
     (error: NodeJS.ErrnoException) => {

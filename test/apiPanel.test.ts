@@ -171,7 +171,7 @@ describe("Resources page scopes", () => {
     expect(panel.html).toContain('aria-current="page">ui.render');
     expect(panel.html).toContain('<section data-ui="section" class="resource-api-reference"><h3>Types</h3>');
     expect(panel.html).toContain('<h3>Example</h3><pre class="resource-api-example"><code>import { ui } from ');
-    expect(panel.html).toContain('schema: spec-driven');
+    expect(panel.html).toContain('package.json');
     expect(host.created).toHaveLength(1);
   });
 

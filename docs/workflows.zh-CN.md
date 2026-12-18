@@ -485,16 +485,16 @@ Code 运行会在 Node 内核中立即执行。每次 Dext API 调用都会派�
 
 ### 检查报告示例
 
-示例会检查工作区内的 OpenSpec 配置并显示摘要、详情和说明。配置存在时显示空态。配置缺失时，表单询问修复范围，确认后打印并返回 `{ path, scope }`，关闭或取消会打印并返回表单取消结果。报告和已答表单可在 History 中查阅。[检查报告源文件](./examples/ui-inspection-report.ts)
+示例会检查工作区根目录的 `package.json`并显示摘要、详情和说明。配置存在时显示空态。配置缺失时，表单询问修复范围，确认后打印并返回 `{ path, scope }`，关闭或取消会打印并返回表单取消结果。报告和已答表单可在 History 中查阅。[检查报告源文件](./examples/ui-inspection-report.ts)
 
-在 Code 模式中粘贴示例源文件，并在末尾加上 `await inspectConfig()`。可传入 `"openspec/missing.yaml"` 查看缺失分支。
+在 Code 模式中粘贴示例源文件，并在末尾加上 `await inspectConfig()`。可传入 `"missing.json"` 查看缺失分支。
 
 也可以把源文件保存为 `.dext/api/inspection-report.ts`，然后在 Code 模式或其他自定义 API 中调用它。
 
 ```ts
 import { inspectConfig } from "dext/api/inspection-report";
 
-const result = await inspectConfig("openspec/missing.yaml");
+const result = await inspectConfig("missing.json");
 ```
 
 ### 表单和快捷交互

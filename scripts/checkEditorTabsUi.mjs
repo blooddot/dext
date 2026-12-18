@@ -284,7 +284,7 @@ try {
   await provider.handleMessage(provider.listTabKey, openRender);
   await load(providerBody);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
-  assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*schema: spec-driven/);
+  assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   assert.equal(await evaluate(`document.querySelectorAll('.resource-api-type-index a').length`), 21);
   const [width, viewport] = await evaluate(`[document.documentElement.scrollWidth, innerWidth]`);
   assert.ok(width <= viewport, `the ui.render detail is ${width}px wide in a ${viewport}px editor tab`);
