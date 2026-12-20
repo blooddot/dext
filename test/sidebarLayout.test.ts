@@ -673,24 +673,20 @@ describe("sidebar panel layout", () => {
     expect(editor).toMatch(/this\.options\.parent\.style\.height = next;/);
   });
 
-  it("keeps the jump-to-latest control clear of the host scrollbar", async () => {
+  it("places the jump rail over the host scrollbar and lets scrolling reclaim it", async () => {
     const css = await source("media/styles.css");
     const main = await source("src/webview/main.ts");
-    // The host owns the webview scrollbar width (VS Code paints a 10px slider,
-    // Chromium a wider one). A fixed offset can land the floating control on the
-    // track, which hides the thumb exactly where the reader drags it to reach the
-    // end of the output, so the control uses the gutter main.ts measures.
-    expect(css).toMatch(/\.stream-jump-latest \{[\s\S]*?right: calc\(var\(--dext-result-scroll-gutter, \d+px\) \+ \d+px\);/);
-    expect(css).not.toMatch(/\.stream-jump-latest \{[\s\S]*?right: 28px;/);
-    // The stack floats over the conversation, so it rests half faded and comes
-    // fully up on its own hover or focus. Hovering the output does not count:
-    // the pointer rests on the transcript to read it.
+    // The rail owns the scrollbar's visual column while idle; the controller
+    // hides it during a scroll so the native track and thumb remain usable.
+    expect(css).toMatch(/\.stream-jump-latest \{[\s\S]*?right: var\(--dext-result-scrollbar-right, 0px\);/);
+    expect(css).toMatch(/\.result-section\.is-result-scrolling :is\([\s\S]*?pointer-events: none;/);
     expect(css).toMatch(/\.stream-jump-latest \{[\s\S]*?opacity: 0\.\d+;/);
-    expect(css).not.toMatch(/\.result-section:hover :is\(\.stream-jump-top/);
     const scrollSource = await source("src/features/conversations/browser/outputScrollController.ts");
-    expect(scrollSource).toMatch(/syncGutter\(\): void \{[\s\S]*?body\.offsetWidth - body\.clientWidth/);
-    expect(main).toMatch(/elements\.resultSection\.append\(jumpToTop\);\s*elements\.resultSection\.append\(jumpToPrevTurn\);\s*elements\.resultSection\.append\(jumpToNextTurn\);\s*elements\.resultSection\.append\(jumpToLatest\);\s*syncResultScrollGutter\(\);/);
-    expect(main).toMatch(/addEventListener\("resize", syncResultScrollGutter/);
+    expect(scrollSource).toMatch(/markScrolling\(\): void \{[\s\S]*?is-result-scrolling/);
+    expect(scrollSource).toMatch(/RESULT_JUMP_REVEAL_DELAY_MS = 500/);
+    expect(main).toMatch(/elements\.resultSection\.append\(jumpToTop\);\s*elements\.resultSection\.append\(jumpToPrevTurn\);\s*elements\.resultSection\.append\(jumpToNextTurn\);\s*elements\.resultSection\.append\(jumpToLatest\);/);
+    expect(css).toMatch(/#dext-main > \.result-section \{\s*--dext-result-scrollbar-right: 24px;/);
+    expect(main).not.toMatch(/syncResultScrollGutter|syncGutter/);
   });
 
   it("pairs persistent previous and next turn controls with the transcript ends", async () => {
@@ -719,8 +715,8 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/currentTurn: \(\) => navigationTurn\(\)/);
     expect(main).toMatch(/adjacentTurn: \(offset\) => neighboringTurn\(offset\)/);
     expect(main).toMatch(/activateTurn: \(turn\) => activateNavigationTurn\(turn\)/);
-    expect(main).toMatch(/jumpToPrevTurn\.addEventListener\("click", \(\) => \{\s*scroll\.jumpToPreviousTurn\(\);/);
-    expect(main).toMatch(/jumpToNextTurn\.addEventListener\("click", \(\) => \{\s*scroll\.jumpToNextTurn\(\);/);
+    expect(main).toMatch(/jumpToPrevTurn\.addEventListener\("click", \(\) => \{[\s\S]*?scroll\.jumpToPreviousTurn\(\);/);
+    expect(main).toMatch(/jumpToNextTurn\.addEventListener\("click", \(\) => \{[\s\S]*?scroll\.jumpToNextTurn\(\);/);
     // Expanding an exchange folds the one the reader is leaving.
     expect(main).toMatch(/function activateNavigationTurn\(target: HTMLElement\): void \{[\s\S]*?if \(row !== target\) row\.open = false;[\s\S]*?turn\.disclosure\.open = true;/);
     // Expanding or folding an exchange moves the navigation anchor, and the

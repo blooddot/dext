@@ -21,8 +21,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, artifacts }) => {
   await evaluate(`document.getElementById('result').innerHTML='<div style="height:1400px">tall output</div>'`);
   await settle();
 
-  // The host paints webview scrollbars itself, and the width it picks is what
-  // used to decide whether the floating control landed on the track.
+  // The jump rail intentionally shares the scrollbar's visual column. The
+  // controller hides it while a scroll is active, so the native track remains
+  // available during movement.
   const box = () => evaluate(`{
     const rect=selector=>document.querySelector(selector).getBoundingClientRect();
     const body=document.getElementById('result-body');
@@ -33,24 +34,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, artifacts }) => {
     const bodyRect=rect('#result-body');
     const buttonRect=button.getBoundingClientRect();
     const trackLeft=bodyRect.right-bar;
-    const hitAt=(x,y)=>{const el=document.elementFromPoint(x,y);return el?(el.className||el.tagName):null;};
     ({bar,bodyRight:bodyRect.right,bodyBottom:bodyRect.bottom,buttonLeft:buttonRect.left,buttonRight:buttonRect.right,buttonBottom:buttonRect.bottom,
       sectionBottom:section.getBoundingClientRect().bottom,trackLeft,
-      hitTrackBottom:hitAt(trackLeft+bar/2,bodyRect.bottom-3),
-      hitThumbRest:hitAt(trackLeft+bar/2,bodyRect.bottom-24),
-      gutter:getComputedStyle(section).getPropertyValue('--dext-result-scroll-gutter').trim(),
       sectionRight:section.getBoundingClientRect().right})
   }`);
 
   const check = async (label) => {
     await settle();
     const geometry = await box();
-    assert.equal(geometry.hitTrackBottom, 'collapsible-body result-body', `${label}: the end of the track stays clickable (${JSON.stringify(geometry)})`);
-    assert.equal(geometry.hitThumbRest, 'collapsible-body result-body', `${label}: the thumb can rest at the track end`);
-    assert.ok(geometry.buttonRight <= geometry.trackLeft, `${label}: the control clears the scrollbar track: ${JSON.stringify(geometry)}`);
-    assert.ok(geometry.buttonRight < geometry.bodyRight, `${label}: the control stays left of the scrollbar`);
+    assert.ok(geometry.buttonLeft < geometry.trackLeft, `${label}: the rail overlaps the scrollbar column: ${JSON.stringify(geometry)}`);
+    assert.ok(Math.abs(geometry.buttonRight - geometry.bodyRight) <= 1, `${label}: the rail is flush with the scrollbar edge`);
     assert.ok(geometry.buttonBottom <= geometry.sectionBottom, `${label}: the control stays inside the result section`);
-    assert.equal(geometry.gutter, `${Math.round(geometry.sectionRight - geometry.trackLeft)}px`.replace(/(\.\d+)?px$/, 'px'), `${label}: published gutter is measured, got ${geometry.gutter}`);
     return geometry;
   };
 
@@ -59,10 +53,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, artifacts }) => {
       style.textContent='#result-body::-webkit-scrollbar{width:${width}px}';document.head.append(style)})()`);
     const geometry = await check(`${width}px scrollbar`);
     assert.equal(geometry.bar, width, `${width}px scrollbar: the host width is in effect, got ${geometry.bar}`);
-    console.log(`PASS ${width}px scrollbar clears the jump-to-latest control`);
+    console.log(`PASS ${width}px scrollbar aligns the jump rail with the track`);
   }
 
   const shot = await send('Page.captureScreenshot');
   await writeFile(join(artifacts, 'stream-jump-scrollbar.png'), Buffer.from(shot.data, 'base64'));
-  console.log('PASS jump-to-latest control never covers the conversation scrollbar');
+  console.log('PASS jump rail aligns with the conversation scrollbar');
 });

@@ -30,7 +30,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
         overflowAnchor:getComputedStyle(b).overflowAnchor};};
     window.track=()=>{const b=document.getElementById('result-body');const r=b.getBoundingClientRect();
       const bar=b.offsetWidth-b.clientWidth;const h=b.clientHeight;const thumb=Math.max(20,h*b.clientHeight/Math.max(1,b.scrollHeight));
-      return {x:r.right-bar/2,left:r.left,right:r.right,bottom:r.bottom,bar,h,
+      return {x:r.right-Math.max(1,bar/2),left:r.left,right:r.right,bottom:r.bottom,bar,h,
         thumbTop:r.top+(h-thumb)*b.scrollTop/Math.max(1,b.scrollHeight-b.clientHeight),thumbHeight:thumb};};`);
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
   await settle();
@@ -97,6 +97,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
   }`);
   for (let n = 20; n <= 24; n++) {
     await evaluate(`stream(${n})`);
+    await settle();
     await settle();
     current = await state();
     assert.equal(current.gap, 0, `a following reader stays at the end of a streamed batch, got ${JSON.stringify(current)}`);
@@ -210,6 +211,14 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
   console.log('PASS wheeling up releases the follow');
 
   // The jump control is the way back, and following resumes there.
+  // The rail waits for scrolling to settle before reclaiming the scrollbar
+  // column, so give the idle reveal its full debounce window.
+  await settle();
+  await settle();
+  await settle();
+  await settle();
+  await settle();
+  await settle();
   await click('.stream-jump-latest');
   current = await state();
   assert.ok(current.gap <= 24, `the jump control reaches the newest output, got ${JSON.stringify(current)}`);
@@ -244,6 +253,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
   // The jump control hands the reader a keyboard scroller (#result-body), and
   // the same rules apply to the keys that move it.
   await wheel(-300);
+  await settle();
+  await settle();
+  await settle();
+  await settle();
+  await settle();
+  await settle();
   await click('.stream-jump-latest');
   const afterJump = await state();
   assert.ok(afterJump.gap <= 24, `the jump control focuses the reader at the end, got ${JSON.stringify(afterJump)}`);

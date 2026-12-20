@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DextHistorySession } from "../src/features/conversations/contracts/history.js";
 import { ComposerDraftStore } from "../src/features/conversations/browser/composerController.js";
 import {
@@ -92,6 +92,10 @@ describe("ComposerDraftStore", () => {
 });
 
 describe("OutputScrollController", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   interface TurnState {
     current?: HTMLElement;
     previous?: HTMLElement;
@@ -113,12 +117,16 @@ describe("OutputScrollController", () => {
       getBoundingClientRect: () => ({ top: 0, bottom: 400, right: 100 }),
       focus: () => undefined
     };
+    const sectionClasses = new Set<string>();
     const section = {
       scrollTop: 0, scrollHeight: 0, clientHeight: 0, offsetWidth: 0, clientWidth: 0,
       getBoundingClientRect: () => ({ bottom: 400, right: 100 }),
       focus: () => undefined,
       style: { setProperty: () => undefined },
-      classList: { remove: () => undefined }
+      classList: {
+        add: (name: string) => sectionClasses.add(name),
+        remove: (name: string) => sectionClasses.delete(name)
+      }
     };
     const jumpToLatest = { hidden: true };
     const jumpToPrevTurn = { hidden: true };
@@ -158,6 +166,7 @@ describe("OutputScrollController", () => {
     return {
       controller, body, cancelled, navigation, turnAt,
       jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop,
+      sectionClasses,
       frameCount: () => frames.size,
       flush
     };
@@ -332,6 +341,34 @@ describe("OutputScrollController", () => {
     h.body.scrollTop = 600;
     h.controller.onScroll();
     expect(h.controller.following).toBe(true);
+  });
+
+  it("hides the rail while scrolling and reveals it after the idle delay", () => {
+    vi.useFakeTimers();
+    const h = harness();
+
+    h.controller.onWheel(-1);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
+
+    vi.advanceTimersByTime(499);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(false);
+
+    h.controller.dispose();
+  });
+
+  it("turns a moving press on the overlaid rail into scrollbar movement", () => {
+    vi.useFakeTimers();
+    const h = harness();
+
+    h.controller.beginJumpRailPointer({ clientY: 200 });
+    expect(h.controller.moveJumpRailPointer({ clientY: 203 })).toBe(false);
+    expect(h.controller.moveJumpRailPointer({ clientY: 300 })).toBe(true);
+    expect(h.body.scrollTop).toBeGreaterThan(0);
+    expect(h.controller.endJumpRailPointer()).toBe(true);
+
+    h.controller.dispose();
   });
 
   it("does not release following when the browser reports a layout change", () => {

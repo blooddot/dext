@@ -775,6 +775,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   #dext-main #result-body {
     padding-inline: 0;
   }
+  #dext-main > .result-section {
+    --dext-result-scrollbar-right: 24px;
+  }
 }
 
 button {
@@ -3223,6 +3226,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .input-section #mode
 
 .result-section {
   margin-top: 0;
+  --dext-result-scrollbar-right: 0px;
   /* The rows carry their own inset; the section adds no side gutter. */
   padding: 0;
   border-top: 0;
@@ -3426,12 +3430,10 @@ button.primary.stopping {
 .stream-jump-next-turn,
 .stream-jump-latest {
   position: absolute;
-  /* Clear #result-body's vertical scrollbar. The host decides how wide that
-     scrollbar is (VS Code paints a 10px slider, Chromium a wider one), so
-     main.ts republishes the measured gutter; the fallback covers the
-     section padding plus a typical 10px slider. A control that lands on the
-     track hides the thumb and blocks it from reaching the end of the output. */
-  right: calc(var(--dext-result-scroll-gutter, 20px) + 8px);
+  /* Share the scrollbar's visual column instead of reserving a second gutter
+     beside it. The rail is removed while the reader scrolls, so the native
+     track and thumb get the column back whenever they need pointer input. */
+  right: var(--dext-result-scrollbar-right, 0px);
   bottom: 14px;
   z-index: 3;
   width: 28px;
@@ -3454,11 +3456,25 @@ button.primary.stopping {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  /* The stack floats over the conversation, so it rests half faded and only its
-     own hover or focus brings it fully up. Any lower and the controls stop
-     being findable; any higher and they read as content. */
-  opacity: 0.45;
+  /* A solid surface separates navigation from the transcript; the controls
+     themselves remain quiet until hovered or focused. */
+  opacity: 0.78;
+  will-change: opacity, visibility;
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+/* Scroll owns the scrollbar column. The controller removes this class after a
+   short idle period so the rail can return without changing the transcript's
+   layout. */
+.result-section.is-result-scrolling :is(
+  .stream-jump-top,
+  .stream-jump-prev-turn,
+  .stream-jump-next-turn,
+  .stream-jump-latest
+) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* The stack reads outward from the newest edge: latest, next turn, previous

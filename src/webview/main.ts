@@ -271,17 +271,13 @@ elements.resultSection.append(jumpToTop);
 elements.resultSection.append(jumpToPrevTurn);
 elements.resultSection.append(jumpToNextTurn);
 elements.resultSection.append(jumpToLatest);
-syncResultScrollGutter();
-window.addEventListener("resize", syncResultScrollGutter, { passive: true });
 if (typeof ResizeObserver === "function") {
-  // Docked, collapsed, and resized panels all change the scrollbar gutter.
-  // A following reader also expects the newest output to stay in view when the
+  // A following reader expects the newest output to stay in view when the
   // composer grows or the panel is maximized under the same conversation. The
   // result itself is observed as well: streamed Markdown, fonts, and hydrated
   // disclosures can grow the scrollHeight without changing the scroll port's
   // own size.
   const syncResultLayout = (): void => {
-    syncResultScrollGutter();
     syncJumpToLatest();
     scroll.measureLayout();
     pinResultToBottom();
@@ -1971,10 +1967,6 @@ function syncJumpToLatest(): void {
   scroll.syncJumpControls();
 }
 
-function syncResultScrollGutter(): void {
-  scroll.syncGutter();
-}
-
 /** A running turn follows its Process timeline only while that timeline is
  * visible. Keeping the disclosure closed is an explicit reader choice; new
  * events must not reopen it or pull the reader back to the live end. */
@@ -2547,6 +2539,20 @@ elements.result.addEventListener("click", (event) => {
 elements.resultBody.addEventListener("scroll", () => {
   scroll.onScroll();
 }, { passive: true });
+let suppressJumpRailClick = false;
+const jumpRailSelector = ".stream-jump-top, .stream-jump-prev-turn, .stream-jump-next-turn, .stream-jump-latest";
+elements.resultSection.addEventListener("pointerdown", (event) => {
+  const target = event.target instanceof Element ? event.target : undefined;
+  if (!target?.closest(jumpRailSelector)) return;
+  scroll.beginJumpRailPointer(event);
+}, true);
+const moveJumpRailPointer = (event: PointerEvent): void => {
+  if (!scroll.moveJumpRailPointer(event)) return;
+  suppressJumpRailClick = true;
+  event.preventDefault();
+};
+elements.resultSection.addEventListener("pointermove", moveJumpRailPointer, { capture: true, passive: false });
+window.addEventListener("pointermove", moveJumpRailPointer, { passive: false });
 elements.resultBody.addEventListener("pointerdown", (event) => {
   // Overlay scrollbars report no width through offsetWidth/clientWidth, even
   // though their thumb still receives pointer input. The controller keeps a
@@ -2557,11 +2563,15 @@ const endResultScrollGesture = (event: PointerEvent): void => {
   // A drag whose height was measured before the last batch can stop short of
   // the real end. Releasing against the track's end still means "newest
   // output", so the controller snaps with the height of this frame.
+  if (scroll.endJumpRailPointer()) {
+    suppressJumpRailClick = event.type === "pointerup";
+    event.preventDefault();
+  }
   scroll.endPointerGesture(event);
 };
 // On the window: a drag that ends outside the panel must still end the gesture.
-window.addEventListener("pointerup", endResultScrollGesture, { passive: true });
-window.addEventListener("pointercancel", endResultScrollGesture, { passive: true });
+window.addEventListener("pointerup", endResultScrollGesture, { passive: false });
+window.addEventListener("pointercancel", endResultScrollGesture, { passive: false });
 elements.resultBody.addEventListener("wheel", (event) => {
   // Wheeling up is a deliberate move into earlier output. Wheeling down is
   // handled by the scroll handler, so returning to the end resumes following.
@@ -2579,16 +2589,32 @@ elements.resultBody.addEventListener("keydown", (event) => {
   scroll.onKeydown(event);
 });
 jumpToLatest.addEventListener("click", () => {
+  if (suppressJumpRailClick) {
+    suppressJumpRailClick = false;
+    return;
+  }
   scroll.followToBottom();
   elements.resultBody.focus({ preventScroll: true });
 });
 jumpToTop.addEventListener("click", () => {
+  if (suppressJumpRailClick) {
+    suppressJumpRailClick = false;
+    return;
+  }
   scroll.jumpToTop();
 });
 jumpToPrevTurn.addEventListener("click", () => {
+  if (suppressJumpRailClick) {
+    suppressJumpRailClick = false;
+    return;
+  }
   scroll.jumpToPreviousTurn();
 });
 jumpToNextTurn.addEventListener("click", () => {
+  if (suppressJumpRailClick) {
+    suppressJumpRailClick = false;
+    return;
+  }
   scroll.jumpToNextTurn();
 });
 elements.problems.addEventListener("click", () => editor.goToFirstDiagnostic());

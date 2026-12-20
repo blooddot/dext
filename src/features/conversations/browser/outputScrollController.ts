@@ -10,6 +10,10 @@ const RESULT_END_TOLERANCE = 24;
 /** How close to the track's end a released scrollbar drag must be to count as
  * "show me the newest output" rather than "stop at this earlier position". */
 const RESULT_TRACK_END_TOLERANCE = 6;
+const RESULT_JUMP_DRAG_THRESHOLD = 4;
+/** Keep the navigation rail out of the way while the reader is moving the
+ * transcript, then let it settle back in once the scroll has stopped. */
+const RESULT_JUMP_REVEAL_DELAY_MS = 500;
 export interface ScrollViewport {
   /** The scroll port (#result-body). */
   body: HTMLElement;
@@ -47,6 +51,8 @@ export interface OutputScrollOptions {
  * cannot move a different conversation. */
 export class OutputScrollController {
   private frame: number | undefined;
+  private jumpRevealTimer: ReturnType<typeof setTimeout> | undefined;
+  private jumpRailPointer: { startY: number; dragging: boolean } | undefined;
   private generation = 0;
   // The browser can emit a scroll event when content or the scroll port changes
   // size. Keep the last laid-out dimensions so that event is not mistaken for a
@@ -107,6 +113,18 @@ export class OutputScrollController {
       next === undefined && (current === undefined || this.atTurnStart(current));
   }
 
+  /** The navigation rail shares the scrollbar's visual column. Hide it for
+   * the duration of a scroll so the native track and thumb remain unobstructed
+   * while the reader is moving through the transcript. */
+  private markScrolling(): void {
+    this.viewport.section.classList.add("is-result-scrolling");
+    if (this.jumpRevealTimer !== undefined) clearTimeout(this.jumpRevealTimer);
+    this.jumpRevealTimer = setTimeout(() => {
+      this.jumpRevealTimer = undefined;
+      this.viewport.section.classList.remove("is-result-scrolling");
+    }, RESULT_JUMP_REVEAL_DELAY_MS);
+  }
+
   /** The scroll offset where a turn's own title begins, measured against the
    * port's content box so nested transforms and gutters cannot skew it. */
   private turnTop(turn: HTMLElement): number {
@@ -161,20 +179,6 @@ export class OutputScrollController {
     const forced = this.forceInitialScroll;
     this.forceInitialScroll = false;
     return forced;
-  }
-
-  /** #result-body owns the vertical scrollbar while the floating control is
-   * positioned against the section, so the button needs the measured gutter.
-   * Hosts pick that width themselves (VS Code paints a 10px slider, Chromium a
-   * wider one). A control placed on a guessed width can land on the track,
-   * which hides the thumb exactly where the reader drags it to reach the end. */
-  syncGutter(): void {
-    const { body, section } = this.viewport;
-    const scrollbar = Math.max(0, body.offsetWidth - body.clientWidth);
-    const padding = section.getBoundingClientRect().right - body.getBoundingClientRect().right;
-    const gutter = padding + scrollbar;
-    // Leave the stylesheet fallback in place until the panel has been laid out.
-    if (gutter > 0) section.style.setProperty("--dext-result-scroll-gutter", `${gutter}px`);
   }
 
   /** Write the live end into the scroll port. A scrollbar drag and a deferred
@@ -290,6 +294,7 @@ export class OutputScrollController {
     // hit strip so releasing that thumb at the track end gets a fresh snap.
     const hitWidth = scrollbar > 0 ? scrollbar : 16;
     if (event.clientX < rect.right - hitWidth) return false;
+    this.markScrolling();
     this.gesture = true;
     // The reader is choosing a position by hand, so the stream must not pull the
     // view back while the thumb is held.
@@ -312,10 +317,43 @@ export class OutputScrollController {
   /** Wheeling up is a deliberate move into earlier output. Wheeling down is
    * left to the scroll handler, so returning to the end resumes following. */
   onWheel(deltaY: number): void {
+    if (deltaY !== 0) this.markScrolling();
     if (deltaY < 0) this.followingEnd = false;
   }
 
+  /** A rail button sits on top of the native track. Treat a pointer that moves
+   * after pressing a button as a scrollbar drag, while a stationary press still
+   * reaches the button's normal click handler. */
+  beginJumpRailPointer(event: { clientY: number }): void {
+    this.jumpRailPointer = { startY: event.clientY, dragging: false };
+  }
+
+  moveJumpRailPointer(event: { clientY: number }): boolean {
+    const pointer = this.jumpRailPointer;
+    if (!pointer) return false;
+    if (!pointer.dragging && Math.abs(event.clientY - pointer.startY) < RESULT_JUMP_DRAG_THRESHOLD) return false;
+    pointer.dragging = true;
+    this.markScrolling();
+    const { body } = this.viewport;
+    const rect = body.getBoundingClientRect();
+    const trackHeight = body.clientHeight;
+    const thumbHeight = Math.min(trackHeight, Math.max(20, trackHeight * trackHeight / Math.max(trackHeight, body.scrollHeight)));
+    const travel = Math.max(1, trackHeight - thumbHeight);
+    const maximum = Math.max(0, body.scrollHeight - body.clientHeight);
+    const fraction = Math.min(1, Math.max(0, (event.clientY - rect.top - thumbHeight / 2) / travel));
+    this.followingEnd = false;
+    body.scrollTop = fraction * maximum;
+    return true;
+  }
+
+  endJumpRailPointer(): boolean {
+    const dragging = this.jumpRailPointer?.dragging ?? false;
+    this.jumpRailPointer = undefined;
+    return dragging;
+  }
+
   beginTouchGesture(): void {
+    this.markScrolling();
     this.gesture = true;
     this.followingEnd = false;
   }
@@ -330,10 +368,14 @@ export class OutputScrollController {
    * keyboard scroller; these are the keys that move it. */
   onKeydown(event: { key: string; preventDefault?(): void }): void {
     if (event.key === "End" || event.key === "PageDown" || event.key === "ArrowDown") {
+      this.markScrolling();
       this.followToBottom();
       return;
     }
-    if (event.key === "Home" || event.key === "PageUp" || event.key === "ArrowUp") this.followingEnd = false;
+    if (event.key === "Home" || event.key === "PageUp" || event.key === "ArrowUp") {
+      this.markScrolling();
+      this.followingEnd = false;
+    }
   }
 
   /** Return to the current turn's title, then step to the previous turn on the
@@ -401,6 +443,10 @@ export class OutputScrollController {
    * or animation callback behind. */
   dispose(): void {
     this.cancelScheduled();
+    if (this.jumpRevealTimer !== undefined) clearTimeout(this.jumpRevealTimer);
+    this.jumpRevealTimer = undefined;
+    this.viewport.section.classList.remove("is-result-scrolling");
+    this.jumpRailPointer = undefined;
     this.gesture = false;
     this.forceInitialScroll = false;
   }
