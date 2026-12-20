@@ -153,7 +153,8 @@ export function resourceFiles(value: unknown, limits: ResourceFileLimits = {}): 
     paths.add(key);
     const bytes = new TextEncoder().encode(file.content).byteLength;
     size += bytes;
-    if (!file.content.trim() || bytes > maxFileBytes || size > maxTotalBytes) throw new Error("Supporting files are empty or too large.");
+    const emptyAllowed = limits.allowSkillPacks === true;
+    if ((!emptyAllowed && !file.content.trim()) || bytes > maxFileBytes || size > maxTotalBytes) throw new Error("Supporting files are empty or too large.");
     return { path: file.path, content: file.content };
   });
 }

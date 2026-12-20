@@ -28,6 +28,10 @@ interface TreeEntry {
 
 const MAX_INDEX_BYTES = 8 * 1024 * 1024;
 const MAX_INDEX_ENTRIES = 100_000;
+// A codeload archive contains the whole repository, while the normal raw-file
+// path is limited to the selected files. Keep the normal budget unchanged, but
+// allow a larger bounded archive when it is used as a transport fallback.
+const FALLBACK_ARCHIVE_MAX_COMPRESSED_BYTES = 100 * 1024 * 1024;
 
 async function withTimeout<T>(options: FetchArchiveOptions, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
@@ -53,9 +57,22 @@ function safePath(path: string): boolean {
     && path.split("/").every((part) => Boolean(part) && part !== "." && part !== ".." && !part.includes(":"));
 }
 
+function shouldFallbackToArchive(error: unknown): boolean {
+  return (error instanceof GithubHttpError && (error.status === 403 || error.status === 429))
+    || (error instanceof Error && /GitHub did not respond within \d+ ms/i.test(error.message));
+}
+
+function fallbackArchiveOptions(options: FetchArchiveOptions): FetchArchiveOptions {
+  if (options.limits?.maxCompressedBytes !== undefined) return options;
+  return {
+    ...options,
+    limits: { ...options.limits, maxCompressedBytes: FALLBACK_ARCHIVE_MAX_COMPRESSED_BYTES }
+  };
+}
+
 /** Uses a pinned Git tree and raw files, so unrelated assets never consume the
- * import's byte budget. Rate-limited or truncated indexes use the bounded tar
- * downloader for compatibility with public repositories. */
+ * import's byte budget. Rate-limited, timed-out or truncated requests use the
+ * bounded tar downloader for compatibility with public repositories. */
 export async function fetchGithubSkillSnapshot(source: GithubSource, options: FetchArchiveOptions = {}): Promise<GithubSkillSnapshot> {
   const limits = { ...DEFAULT_ARCHIVE_LIMITS, ...options.limits };
   const fetcher = options.fetch ?? globalThis.fetch;
@@ -69,7 +86,7 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
   const releaseTag = resolvedRef.releaseTag;
   const fallback = async (): Promise<GithubSkillSnapshot> => {
     // HEAD works without a default-branch lookup when the API is limited.
-    const archive = await fetchGithubArchive({ ...source, ref: commit ?? ref }, options);
+    const archive = await fetchGithubArchive({ ...source, ref: commit ?? ref }, fallbackArchiveOptions(options));
     return {
       ...archive, source, ref,
       ...(releaseTag ? { releaseTag } : {}),
@@ -95,7 +112,7 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
     if (!Array.isArray(index.tree) || index.tree.length > MAX_INDEX_ENTRIES) throw new Error("The GitHub file index is invalid or too large.");
     entries = index.tree;
   } catch (error) {
-    if (error instanceof GithubHttpError && (error.status === 403 || error.status === 429)) return await fallback();
+    if (shouldFallbackToArchive(error)) return await fallback();
     throw error;
   }
   if (truncated) return await fallback();
@@ -132,30 +149,47 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
         plannedBytes += entry.size!;
       }
       if (plannedBytes > maxBytes) throw new Error(`The selected GitHub files exceed the ${(maxBytes / 1024 / 1024).toFixed(1)} MiB download limit.`);
-      await withTimeout(options, async (signal) => {
-        // Four workers keep raw-file requests bounded without serial round trips.
-        let next = 0;
-        const download = async (): Promise<void> => {
-          while (next < pending.length) {
-            signal.throwIfAborted();
-            const path = pending[next++]!;
-            const entry = indexed.get(path)!;
-            const url = `https://raw.githubusercontent.com/${source.owner}/${source.repo}/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`;
-            // GitHub gzips the transfer, and for a file of a few dozen bytes the
-            // framing makes it larger than the raw size; the exact size is
-            // checked after the download, so a small padding cannot hide a lie.
-            const bytes = await fetchGithubBytes(url, fetcher, signal,
-              { ...limits, maxCompressedBytes: entry.size! + 1024 }, `GitHub file '${path}'`);
-            if (bytes.byteLength !== entry.size) throw new Error(`GitHub returned an unexpected size for '${path}'.`);
-            files.set(path, bytes);
-            downloadedBytes += bytes.byteLength;
-          }
-        };
-        // Observe all workers even when one fails; no downloads outlive a load.
-        const results = await Promise.allSettled(Array.from({ length: Math.min(4, pending.length) }, download));
-        const failure = results.find((result) => result.status === "rejected");
-        if (failure?.status === "rejected") throw failure.reason;
-      });
+      try {
+        await withTimeout(options, async (signal) => {
+          // Four workers keep raw-file requests bounded without serial round trips.
+          let next = 0;
+          const download = async (): Promise<void> => {
+            while (next < pending.length) {
+              signal.throwIfAborted();
+              const path = pending[next++]!;
+              const entry = indexed.get(path)!;
+              const url = `https://raw.githubusercontent.com/${source.owner}/${source.repo}/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`;
+              // GitHub gzips the transfer, and for a file of a few dozen bytes the
+              // framing makes it larger than the raw size; the exact size is
+              // checked after the download, so a small padding cannot hide a lie.
+              const bytes = await fetchGithubBytes(url, fetcher, signal,
+                { ...limits, maxCompressedBytes: entry.size! + 1024 }, `GitHub file '${path}'`);
+              if (bytes.byteLength !== entry.size) throw new Error(`GitHub returned an unexpected size for '${path}'.`);
+              files.set(path, bytes);
+              downloadedBytes += bytes.byteLength;
+            }
+          };
+          // Observe all workers even when one fails; no downloads outlive a load.
+          const results = await Promise.allSettled(Array.from({ length: Math.min(4, pending.length) }, download));
+          const failure = results.find((result) => result.status === "rejected");
+          if (failure?.status === "rejected") throw failure.reason;
+        });
+      } catch (error) {
+        if (!shouldFallbackToArchive(error)) throw error;
+        // Raw-file requests can take too long for large, otherwise valid packs.
+        // A single bounded archive is both faster and avoids leaving workers in
+        // flight after the timeout. Files already downloaded above are reused.
+        const archive = await fetchGithubArchive({ ...source, ref: commit ?? ref }, fallbackArchiveOptions(options));
+        for (const path of pending) {
+          if (files.has(path)) continue;
+          const bytes = archive.files.get(path);
+          const entry = indexed.get(path)!;
+          if (!bytes) throw new Error(`The GitHub archive has no file '${path}'.`);
+          if (bytes.byteLength !== entry.size) throw new Error(`GitHub returned an unexpected size for '${path}'.`);
+          files.set(path, bytes);
+          downloadedBytes += bytes.byteLength;
+        }
+      }
     }
   };
 }

@@ -19,6 +19,7 @@ import {
   type SkillPackSkillRecord
 } from "../domain/skillPack.js";
 import {
+  skillCandidateDirectory,
   validateSkillImportSelection,
   type SkillCandidateSummary,
   type SkillImportAnalyzer
@@ -28,7 +29,10 @@ import { fetchGithubSkillSnapshot } from "./githubSkillSnapshot.js";
 import { PLUGIN_MANIFEST, collectSkillVariants, fileHash, logicalSkillDirectory, skillSourceDeclarations, sourceAgent } from "./skillVariants.js";
 import { hookUpstreamPaths, readSkillPackHooks } from "./skillHooks.js";
 
-export const SKILL_PACK_MAX_FILES = 500;
+/** Published Skills may ship a substantial runtime alongside SKILL.md. Keep a
+ * finite cap, but leave room for packs such as Archify while the 50 MiB byte
+ * budget remains the primary bound. */
+export const SKILL_PACK_MAX_FILES = 1000;
 export const SKILL_PACK_MAX_BYTES = 50 * 1024 * 1024;
 export const SKILL_FILE_MAX_BYTES = 1024 * 1024;
 export const SKILL_SUPPORT_FILE_MAX_BYTES = 25 * 1024 * 1024;
@@ -345,42 +349,74 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
       reason: candidate.shallow.reason ?? "invalid skill"
     }))
   ];
-  if (discovery.deterministic) {
+  const sourceName = repositoryName(source);
+  const repositoryNamedCandidates = discovery.valid.filter((candidate) =>
+    candidate.id === sourceName && (candidate.directory === "" || candidate.directory === sourceName));
+  if (repositoryNamedCandidates.length === 1) {
+    // A repository that publishes a Skill with its own name has an explicit
+    // package entry point. Prefer it over unrelated internal or companion
+    // Skills, so a normal repository URL remains deterministic.
+    selected = repositoryNamedCandidates;
+    packName = repositoryName(source);
+    for (const candidate of discovery.valid) {
+      if (selected.includes(candidate)) continue;
+      skipped.push({ path: candidate.directory || ".", reason: "repository-named Skill selected deterministically" });
+    }
+  } else if (discovery.deterministic) {
     selected = discovery.valid;
     packName = repositoryName(source);
   } else {
     if (!options.analyzer) throw ambiguityFailure(reportSource, discovery.valid, discovery.ambiguity);
     if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+    const analysisRequest = {
+      repository: source.repositoryUrl,
+      sourceUrl: input.trim(),
+      candidates: discovery.valid.map(candidateSummary),
+      ...(options.signal ? { signal: options.signal } : {})
+    };
     let response: unknown;
     try {
-      response = await options.analyzer({
-        repository: source.repositoryUrl,
-        sourceUrl: input.trim(),
-        candidates: discovery.valid.map(candidateSummary),
-        ...(options.signal ? { signal: options.signal } : {})
-      });
+      response = await options.analyzer(analysisRequest);
     } catch (error) {
       if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
       throw ambiguityFailure(reportSource, discovery.valid, `Dext could not analyze this repository: ${error instanceof Error ? error.message : String(error)}`);
     }
     let selection;
-    try {
-      selection = validateSkillImportSelection(response, discovery.valid.map(candidateSummary));
-    } catch (error) {
-      throw ambiguityFailure(reportSource, discovery.valid, error instanceof Error ? error.message : String(error));
+    let selectionError: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        selection = validateSkillImportSelection(response, analysisRequest.candidates);
+        break;
+      } catch (error) {
+        selectionError = error instanceof Error ? error.message : String(error);
+        if (attempt === 1) {
+          throw ambiguityFailure(reportSource, discovery.valid, selectionError);
+        }
+        if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+        try {
+          response = await options.analyzer({ ...analysisRequest, repair: selectionError });
+        } catch (retryError) {
+          if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+          throw ambiguityFailure(reportSource, discovery.valid, `Dext could not repair the analysis: ${retryError instanceof Error ? retryError.message : String(retryError)}`);
+        }
+      }
     }
-    const byDirectory = new Map(discovery.valid.map((candidate) => [candidate.directory, candidate]));
+    if (!selection) throw ambiguityFailure(reportSource, discovery.valid, selectionError ?? "AI analysis did not return a selection.");
+    const byDirectory = new Map(discovery.valid.map((candidate) => [skillCandidateDirectory(candidate.directory), candidate]));
     selected = selection.skillDirectories.map((directory) => byDirectory.get(directory)!);
     const selectedIds = new Set(selected.map((candidate) => candidate.id));
     selected = discovery.valid.filter((candidate) => selectedIds.has(candidate.id));
     selectedFromAnalysis = new Set(selected.map((candidate) => candidate.directory));
-    packName = selection.packName;
+    // The analyzer chooses Skill directories, but it must not rename the
+    // upstream pack. Keeping the source-derived name makes updates stable and
+    // keeps `skill-packs/<id>` recognizable beside the GitHub repository.
+    packName = repositoryName(source);
     analysisMode = "ai";
     summary = selection.summary || undefined;
     confidence = selection.confidence === "low" ? undefined : selection.confidence;
     for (const candidate of discovery.valid) {
       if (selectedFromAnalysis.has(candidate.directory)) continue;
-      const excluded = selection.excluded.find((entry) => entry.path === candidate.directory);
+      const excluded = selection.excluded.find((entry) => entry.path === skillCandidateDirectory(candidate.directory));
       skipped.push({ path: candidate.directory || ".", reason: excluded?.reason ?? "not selected by the analysis" });
     }
   }
@@ -596,7 +632,7 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
   for (const file of generated) {
     const key = file.path.toLowerCase();
     if (deduped.has(key)) throw new Error(`The imported pack writes '${file.path}' twice.`);
-    if (!file.content) throw new Error(`The imported pack would write an empty file: ${file.path}`);
+    if (typeof file.content !== "string") throw new Error(`The imported pack would write an unreadable file: ${file.path}`);
     deduped.set(key, file);
   }
   const filesList = [...deduped.values()];

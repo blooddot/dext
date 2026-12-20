@@ -106,11 +106,52 @@ describe("skill pack import", () => {
     const result = await importSkillPack("https://github.com/acme/skills", { archive: files, analyzer });
     expect(analyzer).toHaveBeenCalledOnce();
     expect(result.manifest.analysis.mode).toBe("ai");
+    expect(result.manifest.name).toBe("skills");
     expect(result.manifest.skills.map((item) => item.id)).toEqual(["review"]);
     expect(result.manifest.analysis.skipped).toEqual([
       { path: "packages/b/skills/deploy", reason: "separate deployment pack" }
     ]);
     expect((result.draft.files ?? []).some((file) => file.path.startsWith("skills/deploy"))).toBe(false);
+  });
+
+  it("selects the repository-named Skill without invoking the analyzer", async () => {
+    const analyzer = vi.fn();
+    const result = await importSkillPack("https://github.com/acme/archify", { archive: archive({
+      "archify/SKILL.md": skill("archify"),
+      "archify-pr/SKILL.md": skill("archify-pr"),
+      ".agents/skills/archify-review/SKILL.md": skill("archify-review")
+    }), analyzer });
+    expect(analyzer).not.toHaveBeenCalled();
+    expect(result.manifest.name).toBe("archify");
+    expect(result.manifest.skills.map((item) => item.id)).toEqual(["archify"]);
+    expect(result.manifest.analysis.skipped).toEqual([
+      { path: ".agents/skills/archify-review", reason: "repository-named Skill selected deterministically" },
+      { path: "archify-pr", reason: "repository-named Skill selected deterministically" }
+    ]);
+  });
+
+  it("retries once with the validation error when the analyzer invents a directory", async () => {
+    const files = archive({
+      "packages/a/skills/review/SKILL.md": skill("review"),
+      "packages/b/skills/deploy/SKILL.md": skill("deploy")
+    });
+    const analyzer = vi.fn()
+      .mockResolvedValueOnce({
+        packName: "review-pack", skillDirectories: [".agents/skills/review"], excluded: [], confidence: "high", summary: "Review only."
+      })
+      .mockImplementationOnce(async (request: SkillImportAnalysisRequest) => {
+        expect(request.repair).toContain("not a candidate");
+        return {
+          packName: "review-pack",
+          skillDirectories: ["packages/a/skills/review"],
+          excluded: [{ path: "packages/b/skills/deploy", reason: "separate deployment pack" }],
+          confidence: "high",
+          summary: "Review only."
+        };
+      });
+    const result = await importSkillPack("https://github.com/acme/skills", { archive: files, analyzer });
+    expect(analyzer).toHaveBeenCalledTimes(2);
+    expect(result.manifest.skills.map((item) => item.id)).toEqual(["review"]);
   });
 
   it("fails an ambiguous repository with candidate URLs when no analyzer exists", async () => {
@@ -165,6 +206,14 @@ describe("skill pack import", () => {
       "skills/review/SKILL.md": skill("review"), "skills/review/library/data.json": content
     }) });
     expect(result.draft.files!.find((file) => file.path.endsWith("data.json"))!.content).toBe(content);
+  });
+
+  it("preserves an empty supporting file from a Skill package", async () => {
+    const result = await importSkillPack("https://github.com/acme/skills", { archive: archive({
+      "skills/review/SKILL.md": skill("review"),
+      "skills/review/test/fixtures/__init__.py": ""
+    }) });
+    expect(result.draft.files).toContainEqual({ path: "skills/review/test/fixtures/__init__.py", content: "" });
   });
 
   it("rejects a pack whose supporting files exceed the total byte limit", async () => {

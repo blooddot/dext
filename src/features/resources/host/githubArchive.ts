@@ -205,6 +205,54 @@ export function extractTarGz(archive: Uint8Array, options: Partial<ArchiveLimits
 const branchCache = new Map<string, Promise<{ branch: string }>>();
 const MAX_RELEASE_BYTES = 1024 * 1024;
 
+function releaseTagFromUrl(value: string): string | undefined {
+  const match = /\/releases\/tag\/([^/?#]+)/i.exec(value);
+  if (!match) return undefined;
+  try {
+    const tag = decodeURIComponent(match[1]!);
+    return tag.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** GitHub's web release endpoint redirects to the current tag without using
+ * the API quota. It is only a fallback for API rate limits; the API remains
+ * authoritative when available. */
+async function latestReleaseFromWeb(
+  source: GithubSource,
+  fetcher: typeof globalThis.fetch,
+  signal: AbortSignal
+): Promise<string | undefined> {
+  const response = await fetcher(`https://github.com/${source.owner}/${source.repo}/releases/latest`, {
+    headers: { "User-Agent": "Dext", Accept: "text/html" },
+    redirect: "follow",
+    signal
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const fromUrl = releaseTagFromUrl(response.url);
+  if (fromUrl) {
+    await response.body?.cancel();
+    return fromUrl;
+  }
+  // Some injected fetch implementations omit Response.url. The canonical
+  // release URL is present in GitHub's page metadata, so inspect only a small
+  // bounded prefix rather than treating the page as an archive.
+  const body = await response.text();
+  if (body.length > MAX_RELEASE_BYTES * 2) return undefined;
+  const match = /\/releases\/tag\/([^"'<>?#\s]+)/i.exec(body);
+  if (!match) return undefined;
+  try {
+    const tag = decodeURIComponent(match[1]!);
+    return tag.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function resetGithubArchiveCache(): void {
   branchCache.clear();
 }
@@ -237,6 +285,13 @@ async function latestRelease(
     if (error instanceof GithubHttpError) {
       if (error.status === 404) return undefined;
       if (error.status === 403 || error.status === 429) {
+        try {
+          const fallback = await latestReleaseFromWeb(source, fetcher, signal);
+          if (fallback) return fallback;
+        } catch {
+          // Keep the API rate-limit diagnostic below when the web fallback is
+          // unavailable as well.
+        }
         throw new Error(`GitHub could not resolve the latest release (HTTP ${error.status}). Try again later, or paste a tree URL with a release tag.`);
       }
     }

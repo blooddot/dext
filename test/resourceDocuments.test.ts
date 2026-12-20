@@ -869,6 +869,10 @@ describe("resource documents", () => {
     expect(await readdir(root)).toEqual([]);
     expect(() => resourceFiles([{ path: "skills/review/data.txt", content: "界界" }], { maxFileBytes: 5 })).toThrow("too large");
     expect(() => resourceFiles([{ path: "skills/review/data.txt", content: "界界" }], { maxTotalBytes: 5 })).toThrow("too large");
+    expect(() => resourceFiles([{ path: "skills/review/test/fixtures/__init__.py", content: "" }])).toThrow("empty");
+    expect(resourceFiles([{ path: "skills/review/test/fixtures/__init__.py", content: "" }], { allowSkillPacks: true })).toEqual([
+      { path: "skills/review/test/fixtures/__init__.py", content: "" }
+    ]);
   });
 
   it("applies per-kind skill limits and allows skill-packs only for imported drafts", async () => {

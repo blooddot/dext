@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseSkillImportSelectionText,
   skillImportPrompt,
+  skillImportSelectionJsonSchema,
   validateSkillImportSelection,
   type SkillCandidateSummary
 } from "../src/features/resources/domain/skillImportAnalysis.js";
@@ -38,6 +39,18 @@ describe("skill import analysis", () => {
       summary: "Review pack"
     }, candidates);
     expect(selection.skillDirectories).toEqual(["packages/a/skills/review"]);
+  });
+
+  it("constrains structured output to exact candidate paths and accepts a root candidate", () => {
+    const schema = skillImportSelectionJsonSchema([
+      { directory: "", id: "root", fileCount: 1, shallow: "ok" },
+      candidates[0]!
+    ]) as { properties: { skillDirectories: { items: { enum: string[] } }; excluded: { items: { properties: { path: { enum: string[] } } } } } };
+    expect(schema.properties.skillDirectories.items.enum).toEqual([".", "packages/a/skills/review"]);
+    expect(schema.properties.excluded.items.properties.path.enum).toEqual([".", "packages/a/skills/review"]);
+    expect(validateSkillImportSelection({
+      packName: "root-pack", skillDirectories: ["."], excluded: [], confidence: "high", summary: "Root skill"
+    }, [{ directory: "", id: "root", fileCount: 1, shallow: "ok" }]).skillDirectories).toEqual(["."]);
   });
 
   it("rejects unknown, duplicate, out-of-scope, selected-and-excluded and low-confidence answers", () => {

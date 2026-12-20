@@ -57,7 +57,7 @@ import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js"
 import {
   parseSkillImportSelectionText,
   skillImportPrompt,
-  SKILL_IMPORT_SELECTION_JSON_SCHEMA,
+  skillImportSelectionJsonSchema,
   type SkillImportAnalyzer
 } from "../features/resources/domain/skillImportAnalysis.js";
 import { insideRealRoot, insideRoot } from "../platform/node/insideRoot.js";
@@ -1696,7 +1696,7 @@ export class DextApplication {
         text = response.result.text;
       } else {
         try {
-          text = (await this.runtime.executeStructuredJson(prompt, SKILL_IMPORT_SELECTION_JSON_SCHEMA, narrow)).text;
+          text = (await this.runtime.executeStructuredJson(prompt, skillImportSelectionJsonSchema(request.candidates), narrow)).text;
         } catch (error) {
           if (metadata.signal?.aborted) throw error;
           const message = error instanceof Error ? error.message : String(error);

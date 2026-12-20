@@ -189,6 +189,23 @@ describe("fetchGithubArchive", () => {
     expect(codeload).toHaveBeenCalledOnce();
   });
 
+  it("falls back to the web latest-release redirect when the API is rate limited", async () => {
+    resetGithubArchiveCache();
+    const releasePage = response("");
+    (releasePage as unknown as { url: string }).url = "https://github.com/acme/skills/releases/tag/v2.1.0";
+    const codeload = vi.fn(async () => response(fixture(["SKILL.md"])));
+    const fetch = vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.endsWith("/releases/latest") && url.startsWith("https://api.github.com")) return response(null, { status: 403 });
+      if (url === "https://github.com/acme/skills/releases/latest") return releasePage;
+      return codeload();
+    });
+    const result = await fetchGithubArchive(githubRepo(), { fetch: fetch as never });
+    expect(result.ref).toBe("v2.1.0");
+    expect(result.releaseTag).toBe("v2.1.0");
+    expect(codeload).toHaveBeenCalledOnce();
+  });
+
   it("caches the default branch and downloads one snapshot when no release exists", async () => {
     resetGithubArchiveCache();
     const release = vi.fn(async () => response(null, { status: 404 }));

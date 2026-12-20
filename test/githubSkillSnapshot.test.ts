@@ -189,6 +189,47 @@ describe("selective GitHub skill downloads", () => {
     expect(archive.mock.calls[0]?.[0].ref).toBe(reason === "truncated" ? COMMIT : "v1.2.3");
   });
 
+  it("falls back to the bounded archive when the tree index times out", async () => {
+    const archive = vi.spyOn(archives, "fetchGithubArchive").mockResolvedValue({
+      source, ref: COMMIT, commit: COMMIT, files: new Map([["SKILL.md", new TextEncoder().encode(skill("skills"))]])
+    });
+    const normal = backend({}).fetch;
+    const fetch = vi.fn((input: string, init?: RequestInit) => {
+      if (String(input).includes("/git/trees/")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      return normal(input);
+    });
+    const result = await fetchGithubSkillSnapshot(source, { fetch: fetch as never, limits: { timeoutMs: 5 } });
+    expect(result.paths).toEqual(["SKILL.md"]);
+    expect(archive).toHaveBeenCalledOnce();
+    expect(archive.mock.calls[0]?.[0].ref).toBe(COMMIT);
+    expect(archive.mock.calls[0]?.[1]?.limits?.maxCompressedBytes).toBe(100 * 1024 * 1024);
+  });
+
+  it("falls back to the bounded archive when raw supporting downloads time out", async () => {
+    const content = skill("skills");
+    const archive = vi.spyOn(archives, "fetchGithubArchive").mockResolvedValue({
+      source, ref: COMMIT, commit: COMMIT, files: new Map([["SKILL.md", new TextEncoder().encode(content)]])
+    });
+    const normal = backend({ "SKILL.md": content }).fetch;
+    const fetch = vi.fn((input: string, init?: RequestInit) => {
+      if (String(input).startsWith("https://raw.githubusercontent.com/")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      return normal(input);
+    });
+    const snapshot = await fetchGithubSkillSnapshot(source, { fetch: fetch as never, limits: { timeoutMs: 5 } });
+    await snapshot.loadFiles(["SKILL.md"]);
+    expect(new TextDecoder().decode(snapshot.files.get("SKILL.md"))).toBe(content);
+    expect(archive).toHaveBeenCalledOnce();
+    expect(archive.mock.calls[0]?.[0].ref).toBe(COMMIT);
+  });
+
   it("does not hide an invalid repository behind an archive retry", async () => {
     const archive = vi.spyOn(archives, "fetchGithubArchive");
     const fetch = vi.fn(async () => new Response(null, { status: 404 }));

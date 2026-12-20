@@ -436,13 +436,13 @@ Codex 通过 App Server 的 `skills/extraRoots/set` 注册目录，显式调用�
 
 Import 是确定性安装器，只有候选存在歧义时才使用当前 Agent。Dext 固定一个 commit，读取文件目录，并下载链接范围内候选的 `SKILL.md`。选定后再下载所选 Skill 的附带文件、链接范围内的命令模板和根许可证，不下载仓库中的无关资源。嵌套的 `SKILL.md` 视为外层 Skill 的附带文件，根目录的 `SKILL.md` 则拥有整个仓库。只有一个候选，或所有候选都是同一个非根目录（例如 `skills/`）的直接子目录时，不调用模型。只有候选分散在互不相关的目录时，Agent 才会收到受限元数据——目录、id、截断到 300 字符的名称和描述、文件数、浅校验状态——并且只返回选择结果。返回的每个路径都必须对应真实候选；未知、重复、越界、低置信度或空选择都会失败，并列出每个候选的 `tree` 链接；没有可用 Agent 时同样失败，绝不猜测。
 
-按需下载的文件合计上限为 50 MiB、5,000 个文件。如果 GitHub API 被限流，或递归目录被截断，Dext 会回退到整仓归档下载，上限为压缩 50 MiB、解压 200 MiB、5,000 个文件。下载期间一旦超限就停止，即使响应未声明大小也会检查。每个网络阶段超时为 60 秒，并支持停止。下载限制与下述最终 Skill 包的校验限制分开计算。
+按需下载的文件合计上限为 50 MiB、5,000 个文件。如果 GitHub API 被限流，或递归目录被截断，Dext 会回退到整仓归档下载，上限为压缩 100 MiB、解压 200 MiB、5,000 个文件。下载期间一旦超限就停止，即使响应未声明大小也会检查。每个网络阶段超时为 60 秒，并支持停止。下载限制与下述最终 Skill 包的校验限制分开计算。
 
 多 Agent 仓库会一次导入链接范围内的所有 Skill 版本，不再弹出 CLI 或版本选择框。Dext 会识别共享的 `skills/`、`.agents/skills/`，以及 `.codex/skills/`、`.claude/skills/` 等专用目录，并读取 Codex/Claude 插件清单声明的 Skill 路径。每个 Skill 在 Input 中只显示一项，每一轮自动加载实际执行的 Agent 专用版，没有专用版时使用共享版；切换 Agent 后会更新采用的版本和可用 command。两种版本都没有时，Input 会标记不可用，执行时明确报缺失，不借用其他 CLI 的指令。未知来源保存为 `unknown`，不会当作共享回退。同一 Agent 版本的重复副本只有在完整目录内容一致时才去重；同名但不同内容的同 Agent 来源会报冲突并列出路径，可以用更具体的目录链接导入。
 
 Command 校验后也按每一轮的“Agent 专用版 → 共享版”解析。兼容的 OpenCode 提示词模板会转换为共享 Dext command，并记录原始来源；不兼容的专用模板不会阻挡可用的共享模板。预览和保存的 `SOURCE.md` 会列出所有导入版本、来源路径、忽略的命令路由字段，以及未安装的原生插件功能。各版本分别保留自己的附属文件。Dext 不会改写正文中的 Agent 专用工具名或路径，也不会启用原生 hooks。清单声明了 `hooks` 时，这些文件会按仓库原路径复制到 `.dext/skill-packs/<pack>/upstream/`，它的 command handler 记录在包清单里，因此上游只改 hook 也会进入内容比对；Dext 不执行其中任何东西。新导入使用版本 2 包清单；已有版本 1 包仍可使用原来安装的内容，需要重新导入才能获得额外版本。`version` 表示清单格式，不是仓库发布版本；仓库导入会记录已发布 Release 的 `releaseTag`、仓库在 `package.json` 或插件清单中声明的 `upstreamVersion`，以及解析后的 `commit`。
 
-Create 之前，每个被选中的 Skill 都会完整校验（front matter、标量 description、非空正文、id、安全路径、每个包最多 499 个附属文件、`SKILL.md` 上限 1 MiB、单文件上限 25 MiB、整包上限 50 MiB）；任一选中项失败则整包失败。其他资源草稿的 32 个文件、单文件 200 KB、总计 1 MB 限制不适用于 Skill 包。front matter 格式非法会失败，但缺少 front matter 只是警告。草稿把每个 Skill 放在 `skills/<id>/`，在 `skill-packs/<pack>/` 下写入清单和报告，把可用提示词命令复制到 `skill-packs/<pack>/commands/`，并在仓库提供 LICENSE 时保留它。Import 本身不写盘。Create 原子写入整个包，重新检查已存在的包目录和 Skill 目录，并且不会自动启用新 Skill；之后需在 Skills 控件中勾选。
+Create 之前，每个被选中的 Skill 都会完整校验（front matter、标量 description、非空正文、id、安全路径、每个包最多 999 个附属文件、`SKILL.md` 上限 1 MiB、单文件上限 25 MiB、整包上限 50 MiB）；任一选中项失败则整包失败。其他资源草稿的 32 个文件、单文件 200 KB、总计 1 MB 限制不适用于 Skill 包。front matter 格式非法会失败，但缺少 front matter 只是警告。草稿把每个 Skill 放在 `skills/<id>/`，在 `skill-packs/<pack>/` 下写入清单和报告，把可用提示词命令复制到 `skill-packs/<pack>/commands/`，并在仓库提供 LICENSE 时保留它。Import 本身不写盘。Create 原子写入整个包，重新检查已存在的包目录和 Skill 目录，并且不会自动启用新 Skill；之后需在 Skills 控件中勾选。
 
 修改已有资源时，打开 **Resources** 并切换到它所在的 **Project / Global**，悬浮或键盘聚焦资源行，可选择 **Edit in Dext**、打开文件、打开所在目录、删除。**Edit in Dext** 会以该文档为初始目标打开资源对话——就是 **New API / New MCP / New Rule / New Skill** 打开的那个专用 Tab——描述改动、预览草稿后再保存。移除旧版本时使用同一行的删除按钮。独立 Skill 会连同自己的附属文件目录一起移除；导入包中的任意 Skill 的删除按钮会卸载整个包，包括所有 Skill、Agent 版本、commands、清单和报告，确认框会列出范围。删除使用系统回收站，存在未保存文件时会阻止操作。删除后 Resources 和 Input 会刷新。
 
