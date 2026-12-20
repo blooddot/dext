@@ -829,6 +829,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
               // Changing destination makes an explicit copy; it never moves or overwrites the source.
               const document = resource.draft ?? resource.target;
               session.resource = { type: resource.type, scope: requestedScope,
+                ...(resource.origin ? { origin: resource.origin } : {}),
                 ...(document ? { draft: { name: document.name, content: document.content, ...(document.files ? { files: structuredClone(document.files) } : {}) } } : {}) };
             }
             await this.persistResource(session);

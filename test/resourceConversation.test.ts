@@ -379,6 +379,21 @@ describe("resource conversations", () => {
     });
   });
 
+  it("keeps import mode when changing the destination scope", async () => {
+    const harness = createSidebarHarness();
+    const sessionId = await harness.seed({
+      type: "skill", scope: "global", origin: "import",
+      draft: { name: "archify", content: "# Archify", files: [{ path: "skill-packs/archify/LICENSE", content: "MIT" }] }
+    });
+
+    await harness.receive({ type: "resourceOptions", sessionId, resourceType: "skill", scope: "project" });
+
+    expect((await harness.history.sessions())[0]?.resource).toEqual({
+      type: "skill", scope: "project", origin: "import",
+      draft: { name: "archify", content: "# Archify", files: [{ path: "skill-packs/archify/LICENSE", content: "MIT" }] }
+    });
+  });
+
   it("keeps drafts on save failure and reports errors to the owning tab", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({ type: "rule", scope: "global" });
