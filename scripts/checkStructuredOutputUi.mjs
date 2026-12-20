@@ -141,6 +141,31 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     return header;
   };
   assert.equal(await checkUsage('live usage'), 'Thinking');
+  const hover = async (selector, offsetX) => {
+    const rect = await evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`);
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', x:rect.left+(offsetX ?? rect.width/2), y:rect.top+rect.height/2});
+  };
+  const liveActions = '.turn-activity .output-turn-actions';
+  const hitActions = () => evaluate(`[...document.querySelectorAll('${liveActions} > button')].filter(button=>{
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.left+rect.width/2, rect.top+rect.height/2));
+  }).map(button=>button.title)`);
+  for (const width of [760, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await hover(`${processSummary} .turn-section-meta`);
+    assert.deepEqual(await hitActions(), ['Edit input in Dext', 'Copy input only'], `Thinking reveals both actions at ${width}px`);
+    await hover(liveActions, -10);
+    assert.deepEqual(await hitActions(), ['Edit input in Dext', 'Copy input only'], `Crossing the row keeps both actions clickable at ${width}px`);
+    const copy = `${liveActions} [title="Copy input only"]`;
+    await evaluate('messages.length = 0');
+    await hover(copy);
+    await click(copy);
+    assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`), record.input);
+    assert.equal(await evaluate(`document.querySelector('[data-turn-section="process"]').open`), false);
+    await hover('.output-turn > summary');
+    assert.deepEqual(await hitActions(), [], `Hovering the prompt leaves live actions hidden at ${width}px`);
+  }
+  console.log('PASS Thinking actions stay clickable across the running row');
   await evaluate(`{
     const summary=document.querySelector('.turn-metrics > summary');
     summary.click();
@@ -160,6 +185,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await checkPanels(false, true);
   await click(processSummary);
   await checkPanels(true, true);
+  await hover('[data-turn-section="process"] > .turn-section-body');
+  assert.deepEqual(await hitActions(), [], 'The open timeline does not reveal the live actions');
   for (const width of [760, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await settle();

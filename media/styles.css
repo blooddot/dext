@@ -454,8 +454,23 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 .conversation-tab .conversation-tab-activity.codicon {
   display: none;
   flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  font-size: 0;
+  line-height: 0;
+  animation: dext-loading-spin 700ms linear infinite;
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
-  font-size: 14px;
+}
+
+/* The loading codicon is a font glyph whose optical centre shifts while it
+   rotates. Draw a geometric ring instead so the activity indicator stays
+   centred on its own box at every angle. */
+.conversation-tab .conversation-tab-activity.codicon::before {
+  content: "";
 }
 
 .conversation-tab.running .conversation-tab-activity {
@@ -3561,12 +3576,24 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
 .turn-running {
   flex: 0 0 12px;
   width: 12px;
-  font-size: 12px;
-  /* An empty icon box lands on the baseline, which puts the glyph above the
-     eye line of the 13px label, so it drops to the text's optical center. */
+  height: 12px;
+  align-self: center;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  font-size: 0;
+  line-height: 0;
+  animation: dext-loading-spin 700ms linear infinite;
+  /* The geometric ring already has a centred box, so it does not need the
+     font glyph's baseline correction. */
   position: relative;
-  top: 2.5px;
+  top: 0;
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+}
+
+.turn-running.codicon::before {
+  content: "";
 }
 
 /* The codicon font sets display on every icon, so this needs its specificity. */
@@ -3576,6 +3603,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
 
 .turn-running:not([hidden]) + .disclosure-chevron {
   display: none;
+}
+
+/* An expanded prompt can span several lines. Keep its activity indicator on
+   the first line instead of centering it against the whole prompt height. */
+.output-turn[open] > summary > .turn-running {
+  align-self: baseline;
 }
 
 
@@ -3700,8 +3733,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   font-size: 13px;
 }
 
-/* The title stays a single fold target. Reveal its two actions on the process
-   line, including when crossing a question or todo between the two rows. */
+/* Keep the input actions on the process line without shifting the label. */
 .output-turn-actions {
   display: flex;
   flex: none;
@@ -3719,10 +3751,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   white-space: nowrap;
 }
 
-.output-turn:has(> summary:is(:hover, :focus-visible)) .output-turn-actions,
-.output-turn-body:has(> :hover ~ :is(.turn-section, .turn-activity)) .output-turn-actions,
-.turn-activity:has(.turn-metrics > summary:hover) .output-turn-actions,
-.turn-section > summary:is(:hover, :focus-visible, :has(:focus-visible)) .output-turn-actions {
+.output-turn:has(> summary:is(:hover, :focus-visible)) > .output-turn-body > .turn-section .output-turn-actions,
+.output-turn-body:has(> :hover ~ .turn-section) > .turn-section .output-turn-actions,
+.turn-section > summary:is(:hover, :focus-visible, :has(:focus-visible)) > .output-turn-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -3762,6 +3793,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 .turn-activity :is(.turn-section, .turn-metrics):not([open])::details-content { display: none; }
 .turn-activity > .turn-section > summary { max-width: calc(100% - var(--input-actions-width)); }
 .turn-activity .output-turn-actions { position: absolute; top: 2px; right: 0; }
+/* The live summaries use only as much width as their labels. Include the
+   space leading to the actions so the pointer can reach them. */
+.turn-activity:hover:not(:has(.turn-section-body:hover, .metric-panels:hover)) .output-turn-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
 .turn-activity .turn-metrics > summary {
   position: relative;
   flex: none;
