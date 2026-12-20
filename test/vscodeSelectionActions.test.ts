@@ -151,9 +151,10 @@ describe("problem Add to Dext overlay", () => {
   it("adds only errors and warnings under the pointer with a navigable file range", async () => {
     const action = provider.provideHover(state.document!, position);
     const content = action!.contents[0] as VSCode.MarkdownString;
-    expect(content.isTrusted).toEqual({ enabledCommands: ["dext.addProblemToChat"] });
+    expect(content.isTrusted).toEqual({ enabledCommands: ["dext.addProblemToChat", "dext.fixProblem"] });
     const args = /command:dext.addProblemToChat\?([^\s]+)/.exec(content.value)![1]!;
     const problem = (JSON.parse(decodeURIComponent(args)) as ProblemTarget[])[0]!;
+    expect(content.value).toContain("command:dext.fixProblem?");
     state.editor = undefined;
     expect(await problemReferences(problem)).toEqual([
       "@src/app.ts#L2,4-L2,6 error ts 7008 Implicit any",

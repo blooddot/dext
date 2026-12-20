@@ -273,6 +273,10 @@
         "title": "Add to Dext"
       },
       {
+        "command": "dext.fixProblem",
+        "title": "Fix with Dext"
+      },
+      {
         "command": "dext.addTerminalSelectionToChat",
         "title": "Add to Dext",
         "icon": "$(comment-discussion)"
@@ -552,6 +556,10 @@
         },
         {
           "command": "dext.addProblemToChat",
+          "when": "false"
+        },
+        {
+          "command": "dext.fixProblem",
           "when": "false"
         },
         {

@@ -893,6 +893,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await focusSidebar();
       })
     ),
+    vscode.commands.registerCommand("dext.fixProblem", (target: ProblemTarget) =>
+      reportCommandError(async () => {
+        const references = await problemReferences(target);
+        await focusSidebar();
+        sidebar.showChat();
+        await sidebar.fixProblem(references);
+      })
+    ),
     vscode.commands.registerCommand("dext.addTerminalSelectionToChat", () =>
       reportCommandError(async () => {
         await sidebar.addTerminalSelectionToChat();

@@ -73,6 +73,7 @@ async function runHostChecks(): Promise<void> {
     assert.ok(commands.includes("dext.review." + action), `Diff review action ${action} is registered.`);
   }
   assert.ok(commands.includes("dext.addProblemToChat"), "Problem action is registered.");
+  assert.ok(commands.includes("dext.fixProblem"), "Problem fix action is registered.");
   assert.ok(commands.includes("dext.addTerminalSelectionToChat"), "Terminal selection action is registered.");
   assert.ok(commands.includes("dext.copySelectionWithContext"), "Context copy command is registered.");
   assert.ok(commands.includes("dext.copyFilePathWithFiles"), "Explorer file copy command is registered.");
@@ -129,7 +130,7 @@ async function runHostChecks(): Promise<void> {
     const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", file, new vscode.Position(1, 3));
     const link = hovers.flatMap(hover => hover.contents)
       .find((part): part is vscode.MarkdownString => typeof part !== "string" && "value" in part && part.value.includes("command:dext.addProblemToChat?"));
-    assert.deepEqual(link?.isTrusted, { enabledCommands: ["dext.addProblemToChat"] });
+    assert.deepEqual(link?.isTrusted, { enabledCommands: ["dext.addProblemToChat", "dext.fixProblem"] });
     const encoded = /command:dext.addProblemToChat\?([^\s]+)/.exec(link.value)?.[1];
     assert.ok(encoded, "A diagnostic hover offers Add to Dext without a selection.");
     const [problemTarget] = JSON.parse(decodeURIComponent(encoded)) as ProblemTarget[];

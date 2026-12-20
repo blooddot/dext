@@ -504,6 +504,19 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "insertFileReferences", expressions: [...expressions] });
   }
 
+  /** Start an Agent turn directly from an editor diagnostic, keeping the
+   * diagnostic references in the prompt so the Agent can inspect and edit the
+   * exact files and ranges reported by VS Code. */
+  async fixProblem(references: readonly string[]): Promise<void> {
+    if (!references.length) throw new Error("No diagnostic is available to fix.");
+    await this.run("agent", [
+      "Fix the following editor diagnostic(s) in the workspace.",
+      "Inspect the referenced code, make the smallest correct change, and run a focused check when practical.",
+      "",
+      ...references.map(reference => `- ${reference}`)
+    ].join("\n"));
+  }
+
   /** Routes a resource tab action into the existing edit/creation conversation flow.
    * With a target, the new tab opens on that saved document so the first request
    * revises it instead of creating another resource. */

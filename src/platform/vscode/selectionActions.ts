@@ -32,12 +32,14 @@ export async function problemReferences(target: ProblemTarget): Promise<string[]
   return entries;
 }
 
-function addHover(command: string, target: SelectionTarget | ProblemTarget, title: string, range: vscode.Range, diff = false): vscode.Hover {
+function addHover(command: string, target: SelectionTarget | ProblemTarget, title: string, range: vscode.Range, diff = false, fix = false): vscode.Hover {
   const args = encodeURIComponent(JSON.stringify([target]));
   const add = `[Add to Dext](command:${command}?${args} "${title}")`;
+  const repair = `[Fix with Dext](command:dext.fixProblem?${args} "Fix this diagnostic with Dext")`;
   const comment = `[Comment](command:dext.review.comment?${args} "Add a Dext comment on these lines")`;
-  const content = new vscode.MarkdownString(diff ? add + "  ·  " + comment : add);
-  content.isTrusted = { enabledCommands: diff ? [command, "dext.review.comment"] : [command] };
+  const links = [add, ...(fix ? [repair] : []), ...(diff ? [comment] : [])];
+  const content = new vscode.MarkdownString(links.join("  ·  "));
+  content.isTrusted = { enabledCommands: [command, ...(fix ? ["dext.fixProblem"] : []), ...(diff ? ["dext.review.comment"] : [])] };
   return new vscode.Hover(content, range);
 }
 
@@ -82,7 +84,7 @@ export class DextSelectionActions implements vscode.HoverProvider, vscode.Dispos
       if (!problem) return;
       return addHover("dext.addProblemToChat", {
         uri: document.uri.toString(), version: document.version, line: position.line, character: position.character
-      }, "Add the problems at this location to Dext Input", problem.range);
+      }, "Add the problems at this location to Dext Input", problem.range, false, true);
     }
 
     const { start, end } = editor.selection;
