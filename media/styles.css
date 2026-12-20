@@ -5046,6 +5046,16 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 .composer-controls.skills-compact .composer-skills .composer-control {
   padding: 0 6px;
 }
+/* Once one of the primary controls has to fall back to its icon, keep the
+   whole primary row consistent. Mode and Permission have their own leading
+   icons, so they can use the same compact treatment as Skills and Rules. */
+.composer-controls.skills-compact > .composer-menu > .composer-control .composer-control-value,
+.composer-controls.skills-compact > .composer-menu > .composer-control > .codicon:last-child {
+  display: none;
+}
+.composer-controls.skills-compact > .composer-menu > .composer-control {
+  padding: 0 6px;
+}
 .composer-controls.skills-compact:not(.is-tight) .composer-skills .has-skills::after {
   content: attr(data-count);
 }

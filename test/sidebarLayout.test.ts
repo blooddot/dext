@@ -246,6 +246,9 @@ describe("sidebar panel layout", () => {
     // The compact popover opens above the ... trigger on the right edge.
     const compactExtras = css.match(/\.composer-controls\.is-compact \.composer-extras \{([^}]*)\}/);
     expect(compactExtras?.[1]).toMatch(/right: 0;[\s\S]*?left: auto;/);
+    // When Skills/Rules lose their labels, Mode/Permission use their leading
+    // icons too instead of leaving mixed text and icon treatments in the row.
+    expect(css).toMatch(/\.composer-controls\.skills-compact > \.composer-menu > \.composer-control \.composer-control-value,[\s\S]*?\.composer-controls\.skills-compact > \.composer-menu > \.composer-control > \.codicon:last-child \{[\s\S]*?display: none;/);
   });
 
   it("centers wide and full-screen hosts on one shared canvas width", async () => {
