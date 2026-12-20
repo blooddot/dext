@@ -374,6 +374,35 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key, artifacts })
     'highlighting keeps the authored source: ' + JSON.stringify(codePrompt.text));
   console.log('PASS a turn row carries its prompt without an Input section');
 
+  // Expanding a multi-line prompt must leave its first line and its metadata
+  // in place. Measure relative to the row so scrolling cannot affect the check.
+  const positions = await evaluate(`(()=>{
+    const row=document.querySelector('[data-turn-id="code-turn"]');
+    const summary=row.querySelector('summary');
+    const prompt=summary.querySelector('.output-turn-prompt');
+    const time=summary.querySelector('.output-turn-time');
+    const spinner=summary.querySelector('.turn-running');
+    const measure=()=>{
+      const top=summary.getBoundingClientRect().top;
+      const range=document.createRange();
+      range.selectNodeContents(prompt);
+      return {
+        text:range.getClientRects()[0].top-top,
+        time:time.getBoundingClientRect().top-top,
+        spinner:spinner.offsetTop+spinner.offsetHeight/2
+      };
+    };
+    row.open=false;
+    const collapsed=measure();
+    row.open=true;
+    return {collapsed,expanded:measure()};
+  })()`);
+  for (const key of ['text', 'time', 'spinner']) {
+    assert.ok(Math.abs(positions.collapsed[key] - positions.expanded[key]) <= 0.25,
+      `the ${key} stays on the first line: ${JSON.stringify(positions)}`);
+  }
+  console.log('PASS the turn first line stays in place when expanded');
+
   const shot = await send('Page.captureScreenshot');
   await writeFile(join(artifacts, 'conversation-scroll.png'), Buffer.from(shot.data, 'base64'));
 });

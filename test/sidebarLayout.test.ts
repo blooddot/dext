@@ -150,7 +150,7 @@ describe("sidebar panel layout", () => {
     expect(html).not.toContain("<span>Input</span>");
     expect(html).not.toContain("<span>Conversation</span>");
     expect(css).toMatch(/\.output-turn \{[\s\S]*?margin: 0;/);
-    expect(css).toMatch(/\.output-turn > summary \{[\s\S]*?min-height: 30px;[\s\S]*?padding: 0 4px;/);
+    expect(css).toMatch(/\.output-turn > summary \{[^}]*min-height: 30px;/);
     expect(css).toMatch(/\.output-turn > summary > \.disclosure-chevron,[\s\S]*?opacity: 0;/);
     expect(css).toMatch(/\.output-turn > summary:hover \{\s*background: color-mix\(in srgb, var\(--vscode-foreground\) 5\.5%, transparent\);/);
     expect(css).toMatch(/\.turn-output \{[\s\S]*?margin-top: 14px;[\s\S]*?border-top: 1px solid color-mix\(in srgb, var\(--vscode-foreground\) 16%, transparent\);/);
@@ -159,10 +159,8 @@ describe("sidebar panel layout", () => {
     expect(css).toMatch(/\.turn-running:not\(\[hidden\]\) \+ \.disclosure-chevron \{\s*display: none;/);
     // Use a fixed geometric ring instead of rotating the loading font glyph,
     // whose optical centre shifts between frames.
-    expect(css).toMatch(/\.turn-running \{[\s\S]*?width: 12px;[\s\S]*?height: 12px;[\s\S]*?align-self: center;[\s\S]*?border: 1\.5px solid currentColor;[\s\S]*?border-radius: 50%;/);
+    expect(css).toMatch(/\.turn-running \{[^}]*width: 12px;[^}]*height: 12px;[^}]*border: 1\.5px solid currentColor;[^}]*border-radius: 50%;/);
     expect(css).toMatch(/\.turn-running\.codicon::before \{\s*content: "";/);
-    // Expanded multi-line prompts keep the spinner on the first line.
-    expect(css).toMatch(/\.output-turn\[open\] > summary > \.turn-running \{\s*align-self: baseline;/);
     // Opening a turn changes ink and weight only, so the row cannot jump.
     expect(css).toMatch(/\.output-turn-title \{[\s\S]*?font-size: 13px;[\s\S]*?line-height: 1\.6;/);
     expect(css).toMatch(/\.output-turn\[open\] > summary \.output-turn-title,[\s\S]*?\.history-record\[open\] > summary \.output-turn-title \{[\s\S]*?color: var\(--vscode-foreground\);[\s\S]*?font-weight: 500;/);

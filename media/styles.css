@@ -951,9 +951,9 @@ main {
 
 .history-record > summary {
   min-height: 30px;
-  padding: 0 8px 0 2px;
+  padding: 5px 8px 5px 2px;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   border-radius: 4px;
   cursor: pointer;
@@ -3552,9 +3552,9 @@ button.primary.stopping {
 
 .output-turn > summary {
   min-height: 30px;
-  padding: 0 4px;
+  padding: 5px 4px;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   border-radius: 4px;
   cursor: pointer;
@@ -3569,6 +3569,8 @@ button.primary.stopping {
   flex: 0 0 12px;
   width: 12px;
   font-size: 12px;
+  align-self: flex-start;
+  margin-top: 4px;
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
@@ -3593,7 +3595,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   flex: 0 0 12px;
   width: 12px;
   height: 12px;
-  align-self: center;
+  align-self: flex-start;
+  margin-top: 4px;
   box-sizing: border-box;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
@@ -3621,27 +3624,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   display: none;
 }
 
-/* An expanded prompt can span several lines. Keep its activity indicator on
-   the first line instead of centering it against the whole prompt height. */
-.output-turn[open] > summary > .turn-running {
-  align-self: baseline;
-}
-
-
-
-/* A multi-line prompt keeps the time and mode on its first line; baseline
-   alignment follows each font's own metrics instead of guessing an offset. */
-.output-turn[open] > summary,
-.history-record[open] > summary {
-  align-items: baseline;
-  padding-top: 5px;
-  padding-bottom: 5px;
-}
-
-.output-turn[open] > summary > .output-turn-time,
-.output-turn[open] > summary > .turn-mode,
-.history-record[open] > summary > .turn-mode,
-.history-record[open] > summary > .history-record-time {
+/* Keep metadata on the same first-line baseline in both disclosure states. */
+.output-turn > summary > .output-turn-time,
+.history-record > summary > .history-record-time {
   line-height: 1;
 }
 
@@ -3719,6 +3704,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 .output-turn[open] > summary .output-turn-prompt,
 .history-record[open] > summary .output-turn-prompt {
   display: block;
+}
+
+/* Only a named turn needs space between its title and the revealed prompt. */
+.output-turn-title-name:not([hidden]) + .output-turn-prompt {
   margin-top: 2px;
 }
 
