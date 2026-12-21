@@ -26,6 +26,7 @@ export interface MarkdownImageResponse {
 
 const conversationSchemaList = [
   markdownImageRequestSchema,
+  z.object({ type: z.literal("inputNotificationAction"), id: z.string().min(1), open: z.boolean() }),
   z.object({
     type: z.literal("executeInput"),
     mode: z.enum(["agent", "ask", "plan", "code"]),
@@ -141,6 +142,7 @@ export type LiveAgentEvent = AgentStreamEvent & { previewLimit?: number };
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
   | MarkdownImageResponse
+  | { type: "inputNotifications"; ids: string[] }
   | { type: "steering"; sessionId: string; turnId: string; available: boolean }
   | { type: "steerResult"; sessionId: string; turnId: string; error?: string }
   | { type: "queueRejected"; sessionId: string; message: string }

@@ -4,8 +4,9 @@ import type { ConversationWebviewResponse } from "../src/features/conversations/
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { uiCallForm } from "../src/shared/contracts/uiForm.js";
 
-const host = vi.hoisted(() => ({ showInformationMessage: vi.fn(), executeCommand: vi.fn() }));
+const host = vi.hoisted(() => ({ withProgress: vi.fn(), executeCommand: vi.fn() }));
 vi.mock("vscode", () => ({
+  ProgressLocation: { Notification: 15 },
   window: host,
   commands: host,
   extensions: { getExtension: () => undefined },
@@ -96,6 +97,8 @@ async function sidebarHarness(visible: boolean) {
   const messages: WebviewResponse[] = [];
   const sidebar = new DextSidebarProvider({} as never, application as never, history, preferences);
   const internals = sidebar as unknown as {
+    receive(raw: unknown): Promise<void>;
+    inputNotices: { refresh(): void };
     view: { visible: boolean; webview: { postMessage(message: WebviewResponse): Promise<boolean> } };
     messageQueue: { markReady(): void };
     conversation: {
@@ -112,19 +115,23 @@ async function sidebarHarness(visible: boolean) {
   await internals.conversation.controller.loadOpenSession("background");
   await internals.conversation.controller.loadOpenSession("foreground");
   internals.conversation.controller.activate(internals.conversation.controller.session("foreground"));
-  let dismiss!: () => void;
-  host.showInformationMessage.mockImplementation(() => new Promise<void>((resolve) => { dismiss = resolve; }));
+  let cancel!: () => void;
+  const closed = vi.fn();
+  host.withProgress.mockImplementation((_options, task: (progress: unknown, token: unknown) => Promise<void>) => task({}, {
+    onCancellationRequested: (listener: () => void) => { cancel = listener; return { dispose: closed }; }
+  }));
+  const ids = () => messages.filter((message) => message.type === "inputNotifications").at(-1)?.ids ?? [];
+  const workbenchLink = () => {
+    const { title } = host.withProgress.mock.calls[0]![0] as { title: string };
+    const uri = new URL(title.match(/\[View question\]\((command:[^)]+)\)/)![1]!);
+    expect(uri.pathname).toBe(DextSidebarProvider.openInputNotificationCommand);
+    return (JSON.parse(decodeURIComponent(uri.search.slice(1))) as [string])[0];
+  };
   return {
-    internals, messages, executeConversation,
-    clickLink: () => {
-      const call = host.showInformationMessage.mock.calls[0]!;
-      expect(call).toHaveLength(1);
-      const uri = new URL((call[0] as string).match(/\[View question\]\((command:[^)]+)\)/)![1]!);
-      expect(uri.pathname).toBe(DextSidebarProvider.openInputNotificationCommand);
-      const [id] = JSON.parse(decodeURIComponent(uri.search.slice(1))) as [string];
-      sidebar.acceptInputNotification(id);
-    },
-    dismiss: () => dismiss(),
+    internals, messages, executeConversation, ids, closed, workbenchLink,
+    sidebarAction: (id: string, open: boolean) => internals.receive({ type: "inputNotificationAction", id, open }),
+    workbenchAction: () => sidebar.acceptInputNotification(workbenchLink()),
+    cancel: () => cancel(),
     dispose: () => sidebar.dispose(),
     release: () => gates.shift()?.()
   };
@@ -227,10 +234,17 @@ describe("sidebar input notifications", () => {
     const background = h.internals.conversation.controller.session("background");
     const execution = h.internals.conversation.coordinator.execute(background, "agent", "background question");
     await vi.waitFor(() => expect(h.internals.conversation.coordinator.running("background")).toBe(true));
-    await vi.waitFor(() => expect(host.showInformationMessage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(visible ? h.ids().length : host.withProgress.mock.calls.length).toBe(1));
     const turnId = h.internals.conversation.coordinator.turnOf("background")!;
 
-    h.clickLink();
+    if (visible) {
+      expect(host.withProgress).not.toHaveBeenCalled();
+      await h.sidebarAction(h.ids()[0]!, true);
+      expect(h.ids()).toEqual([]);
+    } else {
+      h.workbenchAction();
+      await vi.waitFor(() => expect(h.closed).toHaveBeenCalledOnce());
+    }
     await vi.waitFor(() => expect(h.messages.some((message): message is ConversationWebviewResponse & { type: "focusAgentInput" } =>
       message.type === "focusAgentInput" && message.sessionId === "background"
       && message.turnId === turnId && message.requestId === "question" && message.kind === "agent"
@@ -255,24 +269,51 @@ describe("sidebar input notifications", () => {
     await vi.waitFor(() => expect(h.executeConversation).toHaveBeenCalled());
     h.release();
     await execution;
-    h.dismiss();
     h.dispose();
   });
 
-  it("ignores a notification link after the notification has been dismissed", async () => {
-    const h = await sidebarHarness(true);
+  it("moves a hidden question into the visible sidebar and dismisses it without navigating", async () => {
+    const h = await sidebarHarness(false);
     const background = h.internals.conversation.controller.session("background");
     const execution = h.internals.conversation.coordinator.execute(background, "agent", "background question");
-    await vi.waitFor(() => expect(host.showInformationMessage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(host.withProgress).toHaveBeenCalledOnce());
+    const id = h.workbenchLink();
+    h.internals.view.visible = true;
+    h.internals.inputNotices.refresh();
+    expect(h.ids()).toEqual([id]);
+    await vi.waitFor(() => expect(h.closed).toHaveBeenCalledOnce());
 
-    h.dismiss();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    h.clickLink();
+    await h.sidebarAction(id, false);
+    expect(h.ids()).toEqual([]);
+    h.workbenchAction();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(h.messages.some((message) => message.type === "activeConversation" && message.activeId === "background")).toBe(false);
 
     h.release();
     await execution;
+    h.dispose();
+  });
+
+  it("closes a visible notice when its turn ends", async () => {
+    const h = await sidebarHarness(true);
+    const execution = h.internals.conversation.coordinator.execute(h.internals.conversation.controller.session("background"), "agent", "question");
+    await vi.waitFor(() => expect(h.ids()).toHaveLength(1));
+    h.release();
+    await execution;
+    expect(h.ids()).toEqual([]);
+    h.dispose();
+  });
+
+  it("cancels a hidden sidebar's workbench reminder without opening the question", async () => {
+    const h = await sidebarHarness(false);
+    const execution = h.internals.conversation.coordinator.execute(h.internals.conversation.controller.session("background"), "agent", "question");
+    await vi.waitFor(() => expect(host.withProgress).toHaveBeenCalledOnce());
+    h.cancel();
+    await vi.waitFor(() => expect(h.closed).toHaveBeenCalledOnce());
+    h.workbenchAction();
+    h.release();
+    await execution;
+    expect(h.messages.some((message) => message.type === "focusAgentInput")).toBe(false);
     h.dispose();
   });
 });

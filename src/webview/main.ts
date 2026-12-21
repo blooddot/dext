@@ -46,6 +46,7 @@ import { CLI_SPEEDS } from "../features/agents/domain/builtinCli.js";
 import { DEFAULT_HARNESS_PRESET, harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
 import { presentAgentSelection } from "../features/agents/presentation/agentSelectionDefaults.js";
 import { AgentInputView } from "../features/conversations/browser/agentInputView.js";
+import { createInputNotificationView } from "../features/conversations/browser/inputNotificationView.js";
 import { AgentTodoView } from "../features/conversations/browser/agentTodoView.js";
 import { AgentTraceView } from "../features/conversations/browser/agentTraceView.js";
 import { ComposerDraftStore } from "../features/conversations/browser/composerController.js";
@@ -2821,8 +2822,15 @@ document.addEventListener("keydown", (event) => {
   closeComposerExtras();
   closeComposerMenus();
 });
+const showInputNotifications = createInputNotificationView((id, open) => {
+  vscode.postMessage({ type: "inputNotificationAction", id, open });
+});
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
+  if (message.type === "inputNotifications") {
+    showInputNotifications(message.ids);
+    return;
+  }
   if (clipboard.accept(message) || fileSearch.accept(message) || fileDrop.accept(message)) return;
   if (message.type === "steering") {
     if (message.available) steerableTurns.add(message.turnId);

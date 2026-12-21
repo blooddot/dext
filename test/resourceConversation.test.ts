@@ -156,7 +156,8 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
       postMessage: async (message: WebviewResponse) => { posted.push(structuredClone(message)); },
       asWebviewUri: (value: unknown) => value
     },
-    onDidDispose: vi.fn()
+    onDidDispose: vi.fn(),
+    onDidChangeVisibility: vi.fn()
   };
   sidebar.resolveWebviewView(view as unknown as vscode.WebviewView);
 

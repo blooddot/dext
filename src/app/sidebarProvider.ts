@@ -15,6 +15,7 @@ import { DEFAULT_HISTORY_LIMITS, TRANSCRIPT_PAGE_SIZE, type ConversationHistoryS
 import type { ConversationPreferences } from "../features/conversations/contracts/preferences.js";
 import { planPathSegments } from "../features/conversations/domain/planFile.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
+import { InputNotificationPresenter } from "../features/conversations/host/inputNotificationPresenter.js";
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
 import { harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
 import { installedPiPlugins } from "../features/agents/host/piPlugins.js";
@@ -83,10 +84,19 @@ const MAX_TURN_BASELINES = 64;
  * Conversation state lives in the controllers created by conversationSetup. */
 export class DextSidebarProvider implements vscode.WebviewViewProvider {
   static readonly viewType = "dext.sidebar";
-  static readonly openInputNotificationCommand = "dext.openInputNotification";
+  static readonly openInputNotificationCommand = InputNotificationPresenter.openCommand;
   private view: vscode.WebviewView | undefined;
   private readonly messageQueue = new ReadyMessageQueue<WebviewResponse>();
-  private readonly inputNotificationActions = new Map<string, (accepted: boolean) => void>();
+  private readonly inputNotices = new InputNotificationPresenter(
+    () => this.view?.visible === true,
+    (ids) => {
+      // A fresh document receives the current snapshot on ready. Replaying
+      // an older snapshot from the message queue could revive a closed notice.
+      if (this.messageQueue.isReady && !this.disposed) {
+        void this.view?.webview.postMessage({ type: "inputNotifications", ids } satisfies WebviewResponse);
+      }
+    }
+  );
   /** The Output channel that says whether the composer's types were sent. */
   private composerLog: vscode.OutputChannel | undefined;
   private selectingTab: Promise<void> | undefined;
@@ -181,7 +191,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         this.turnBaselines.set(turnId, baseline);
         return baseline.then(() => undefined);
       },
-      notifyInput: () => this.notifyInput(),
+      notifyInput: (signal) => this.inputNotices.notify(signal),
       openInputTarget: (target) => this.openInputTarget(target),
       postActiveExecution: (sessionId, switchId, hostInitiated) => this.postActiveExecution(sessionId, switchId, hostInitiated),
       flushAttachmentDeletes: () => this.flushAttachmentDeletes(),
@@ -269,6 +279,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     void this.conversation.controller.hydrate().catch(() => undefined);
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw));
+    view.onDidChangeVisibility(() => this.inputNotices.refresh());
+    this.inputNotices.refresh();
     void this.discoverHarnessModelsOnce().then(
       () => this.refresh(),
       // The picker remains usable with the last known models when dsh is not
@@ -280,6 +292,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       if (this.view === view) {
         this.fileSearch.dispose();
         this.view = undefined;
+        if (!this.disposed) this.inputNotices.refresh();
         this.composerNodeTypes = undefined;
         this.messageQueue.markNotReady();
       }
@@ -749,8 +762,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   dispose(): void {
     this.fileSearch.dispose();
     this.disposed = true;
-    for (const resolve of this.inputNotificationActions.values()) resolve(false);
-    this.inputNotificationActions.clear();
     this.conversation.dispose();
     for (const session of this.conversation.controller.sessionsList()) {
       if (this.conversation.coordinator.running(session.id)) this.application.endAgentSession(session.id);
@@ -774,6 +785,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       // Keep actions sent immediately after a cold tab press on the selected conversation.
       while (this.selectingTab) await this.selectingTab;
       switch (request.type) {
+        case "inputNotificationAction":
+          this.inputNotices.respond(request.id, request.open);
+          break;
         case "resolveMarkdownImage": {
           const webview = this.view?.webview;
           if (webview) await webview.postMessage(await resolveMarkdownImage(request.source, this.application.storage, webview));
@@ -786,6 +800,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           this.composerNodeTypes = undefined;
           this.composerTypesRequested = false;
           const pendingMessages = this.messageQueue.markReady();
+          this.inputNotices.refresh();
           await this.conversation.controller.hydrate();
           this.updateRunningContext();
           await this.refresh();
@@ -1370,23 +1385,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (focus) this.postWhenReady({ type: "focusAgentInput", ...focus });
   }
 
-  private async notifyInput(): Promise<boolean> {
-    const id = randomBytes(12).toString("hex");
-    const args = encodeURIComponent(JSON.stringify([id]));
-    const action = new Promise<boolean>((resolve) => this.inputNotificationActions.set(id, resolve));
-    try {
-      // Closing a focused toast can restore the editor before the extension
-      // sees the button selection. Clicking a message link leaves it open.
-      const message = `Dext: AI needs your response. [View question](command:${DextSidebarProvider.openInputNotificationCommand}?${args})`;
-      const dismissed = Promise.resolve(vscode.window.showInformationMessage(message)).then(() => false);
-      return await Promise.race([action, dismissed]);
-    } finally {
-      this.inputNotificationActions.delete(id);
-    }
-  }
-
   acceptInputNotification(id: unknown): void {
-    if (typeof id === "string") this.inputNotificationActions.get(id)?.(true);
+    if (typeof id === "string") this.inputNotices.respond(id, true);
   }
 
   private async openInputTarget(target: InputNotificationTarget): Promise<void> {

@@ -19,7 +19,8 @@ describe("conversation protocol", () => {
     expect(types).toContain("retryTurn");
     expect(types).toContain("steer");
     expect(types).not.toContain("renameTurn");
-    expect(types).toHaveLength(28);
+    expect(types).toContain("inputNotificationAction");
+    expect(types).toHaveLength(29);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 

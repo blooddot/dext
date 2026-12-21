@@ -5246,3 +5246,37 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
   display: none !important;
 }
 
+.input-notifications:popover-open {
+  position: fixed;
+  inset: auto 8px 8px auto;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 2px;
+  max-width: calc(100% - 16px);
+  max-height: 50vh;
+  overflow: auto;
+  background: transparent;
+  border: 0;
+}
+.input-notification {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: var(--vscode-notifications-background, var(--vscode-editor-background));
+  color: var(--vscode-notifications-foreground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-notificationToast-border, var(--vscode-widget-border, currentColor));
+  border-radius: 4px;
+}
+.input-notification button {
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.input-notification .input-notification-open {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+}

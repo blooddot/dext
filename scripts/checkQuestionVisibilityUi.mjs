@@ -11,7 +11,7 @@ import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 // question must be revealed, the follow must be released so the next batch cannot
 // push it back out, and a question the agent answers in parallel must not move the
 // reader at all.
-await runWebviewChecks(async ({ evaluate, settle }) => {
+await runWebviewChecks(async ({ evaluate, settle, click }) => {
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
@@ -167,6 +167,18 @@ await runWebviewChecks(async ({ evaluate, settle }) => {
   assert.deepEqual(rows.map(row => [row.selected, row.custom]), [[false, false], [true, false]],
     `a settled API form keeps its options, got ${JSON.stringify(rows)}`);
   console.log('PASS a settled API form keeps its options');
+
+  await evaluate(`host({type:'inputNotifications',ids:['first','second']})`);
+  await click('.input-notification button[aria-label="Dismiss notification"]');
+  assert.equal(await evaluate("document.querySelectorAll('.input-notification').length"), 1);
+  await click('.input-notification-open');
+  assert.equal(await evaluate("document.querySelectorAll('.input-notification').length"), 0);
+  assert.deepEqual(await evaluate("sent.filter(m=>m.type==='inputNotificationAction')"), [
+    {type:'inputNotificationAction',id:'first',open:false},
+    {type:'inputNotificationAction',id:'second',open:true}
+  ]);
+  await evaluate(`host({type:'inputNotifications',ids:[]})`);
+  console.log('PASS dismissing and opening each remove only the clicked question notification');
 
   await evaluate(`{
     const sessionId='background';
