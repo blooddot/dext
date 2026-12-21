@@ -59,6 +59,18 @@ beforeEach(async () => {
 });
 
 describe("History turn action routing", () => {
+  it("pages a long session and includes a searched turn beyond the next page", async () => {
+    const turns = Array.from({ length: 160 }, (_, i) => ({ id: String(i), input: "prompt " + i, createdAt: i, process: [], output: "answer" }));
+    const read = vi.spyOn(history, "session").mockResolvedValue({ id: "long", createdAt: 0, updatedAt: 159, turns });
+    state.receive!({ type: "loadHistorySession", sessionId: "long" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-offset="48"') })));
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-turn-id="48"') }));
+    state.receive!({ type: "loadHistoryPage", sessionId: "long", offset: 48, turnId: "123" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ type: "historySessionPage", offset: 48, html: expect.stringContaining('data-turn-id="123"') })));
+    expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringContaining('data-history-offset="124"') }));
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["C:/outside/design%20notes.md:14", "C:/outside/design notes.md:14"],
     ["./docs/workflow.md", "docs/workflow.md"]

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import type { ConversationHistoryStore } from "../contracts/history.js";
+import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore } from "../contracts/history.js";
 import type { ConversationPreferences } from "../contracts/preferences.js";
 import { markdownImageRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
@@ -80,7 +80,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       this.searchCacheChars = 0;
     });
     this.panel.webview.onDidReceiveMessage((raw: unknown) => {
-      const message = raw as { type?: string; theme?: string; text?: string; reference?: string; command?: string; line?: number; sessionId?: string; turnId?: string; path?: string; query?: string };
+      const message = raw as { offset?: number; type?: string; theme?: string; text?: string; reference?: string; command?: string; line?: number; sessionId?: string; turnId?: string; path?: string; query?: string };
       if (message.type === "resolveMarkdownImage") {
         const request = markdownImageRequestSchema.safeParse(raw);
         const webview = this.panel?.webview;
@@ -102,6 +102,9 @@ export class DextHistoryPanel implements vscode.Disposable {
       if (message.type === "cancelHistorySearch") this.cancelHistorySearch();
       if (typeof message.sessionId === "string") {
         if (message.type === "loadHistorySession") void this.loadBody(message.sessionId);
+        if (message.type === "loadHistoryPage" && typeof message.offset === "number" && Number.isSafeInteger(message.offset) && message.offset > 0) {
+          void this.loadBody(message.sessionId, undefined, message.offset, typeof message.turnId === "string" ? message.turnId : undefined);
+        }
         if (typeof message.turnId === "string" && (message.type === "loadHistoryTurn"
           || message.type === "loadHistoryProcess" || message.type === "copyHistoryProcess")) {
           void this.loadBody(message.sessionId, { type: message.type, turnId: message.turnId });
@@ -174,7 +177,7 @@ export class DextHistoryPanel implements vscode.Disposable {
 
   private async loadBody(sessionId: string, request?: {
     type: "loadHistoryTurn" | "loadHistoryProcess" | "copyHistoryProcess"; turnId: string
-  }): Promise<void> {
+  }, offset = 0, throughTurnId?: string): Promise<void> {
     const revision = this.bodyRevision;
     if (this.bodySession?.id !== sessionId) this.bodySession = { id: sessionId, read: this.history.session(sessionId) };
     const pending = this.bodySession;
@@ -203,9 +206,18 @@ export class DextHistoryPanel implements vscode.Disposable {
       });
       return;
     }
-    const html = session && (turnId === undefined ? renderHistorySessionBody(session, true) : renderHistoryTurnBody(session, turnId));
+    if (turnId === undefined) {
+      const target = throughTurnId ? session?.turns.findIndex(turn => turn.id === throughTurnId) : undefined;
+      const end = Math.max(offset + TRANSCRIPT_PAGE_SIZE, (target ?? -1) + 1);
+      await this.panel?.webview.postMessage({
+        type: offset ? "historySessionPage" : "historySessionBody", sessionId,
+        ...(offset ? { offset } : {}), html: session && renderHistorySessionBody(session, true, offset, end)
+      });
+      return;
+    }
+    const html = session && renderHistoryTurnBody(session, turnId);
     await this.panel?.webview.postMessage({
-      type: turnId === undefined ? "historySessionBody" : "historyTurnBody", sessionId, turnId, html
+      type: "historyTurnBody", sessionId, turnId, html
     });
   }
 
@@ -376,11 +388,23 @@ export class DextHistoryPanel implements vscode.Disposable {
       vscode.postMessage({ type: 'cancelHistorySearch' });
     };
     let destination;
+    const loadPage = (more, turnId) => {
+      if (!more || more.disabled) return;
+      more.disabled = true;
+      vscode.postMessage({ type: 'loadHistoryPage', sessionId: more.closest('.history-session').dataset.historySessionId, offset: Number(more.dataset.historyOffset), turnId });
+    };
+    const pages = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) loadPage(entry.target);
+    }, { rootMargin: '160px' }) : undefined;
+    const observePage = (row) => {
+      const more = row.querySelector('[data-history-offset]');
+      if (more) pages?.observe(more);
+    };
     const revealHit = (row) => {
       if (destination?.row !== row || !row.open || row.dataset.historyLoaded !== 'true') return;
       const { turnId, query } = destination;
       const record = [...row.querySelectorAll('.history-record')].find(item => item.dataset.turnId === turnId);
-      if (!record) return;
+      if (!record) { loadPage(row.querySelector('[data-history-offset]'), turnId); return; }
       record.open = true;
       if (record.dataset.historyTurnLazy) return;
       destination = undefined;
@@ -501,6 +525,8 @@ export class DextHistoryPanel implements vscode.Disposable {
       }, 900);
     }
     document.addEventListener('click', (event) => {
+      const more = event.target?.closest?.('[data-history-offset]');
+      if (more) { loadPage(more); return; }
       const target = event.target instanceof Element ? event.target : null;
       const copyButton = target?.closest('button[data-copy],button[data-copy-process]');
       if (copyButton) {
@@ -593,9 +619,20 @@ export class DextHistoryPanel implements vscode.Disposable {
         filterSessions();
         return;
       }
-      if (!message || !['historySessionBody','historyTurnBody','historyProcessBody','historyProcessCopied'].includes(message.type) || typeof message.sessionId !== 'string') return;
+      if (!message || !['historySessionBody','historySessionPage','historyTurnBody','historyProcessBody','historyProcessCopied'].includes(message.type) || typeof message.sessionId !== 'string') return;
       const target = [...document.querySelectorAll('details.history-session')].find(item => item.dataset.historySessionId === message.sessionId);
       if (!target) return;
+      if (message.type === 'historySessionPage') {
+        const more = target.querySelector('[data-history-offset]');
+        if (!more || Number(more.dataset.historyOffset) !== message.offset) return;
+        if (typeof message.html !== 'string') { more.disabled = false; return; }
+        pages?.unobserve(more);
+        more.insertAdjacentHTML('beforebegin', message.html);
+        more.remove();
+        observePage(target);
+        revealHit(target);
+        return;
+      }
       const record = message.type !== 'historySessionBody'
         ? [...target.querySelectorAll('.history-record')].find(item => item.dataset.turnId === message.turnId) : undefined;
       if (message.type !== 'historySessionBody' && !record) return;
@@ -632,7 +669,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       }
       body.insertAdjacentHTML('afterbegin', message.html);
       if (record) delete record.dataset.historyTurnLazy;
-      else target.dataset.historyLoaded = 'true';
+      else { target.dataset.historyLoaded = 'true'; observePage(target); }
       renderDiagrams(body);
       if (!record || (record.open && destination?.turnId === record.dataset.turnId)) revealHit(target);
     });

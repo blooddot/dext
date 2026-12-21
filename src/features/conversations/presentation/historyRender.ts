@@ -489,15 +489,16 @@ export interface HistorySessionView {
   lazy?: boolean;
 }
 
-export function renderHistorySessionBody(session: DextHistorySession, lazyTurns = false): string {
+export function renderHistorySessionBody(session: DextHistorySession, lazyTurns = false, start = 0, end = session.turns.length): string {
   const progress = session.planProgress;
   const acceptance = progress?.acceptance ?? [];
   // Only the newest round of the plan owns the group, matching the live panel:
   // the same requirement must not appear as two independent checkboxes.
   const ownerIndex = acceptance.length && progress?.path ? lastPlanTurnIndex(session.turns, progress.path) : -1;
-  return session.turns
-    .map((turn, index) => renderHistoryRecord(turn, session.id, index === ownerIndex ? acceptance : [], lazyTurns))
+  const rows = session.turns.slice(start, end)
+    .map((turn, index) => renderHistoryRecord(turn, session.id, start + index === ownerIndex ? acceptance : [], lazyTurns))
     .join("\n");
+  return end < session.turns.length ? rows + `<button type="button" data-history-offset="${end}">Show more turns</button>` : rows;
 }
 
 export function renderHistoryTurnBody(session: DextHistorySession, turnId: string): string | undefined {
