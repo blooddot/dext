@@ -135,6 +135,9 @@ export interface ConversationSummary {
   running: boolean;
 }
 
+/** A bounded append applies the same head/tail preview as the host's saved row. */
+export type LiveAgentEvent = AgentStreamEvent & { previewLimit?: number };
+
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
   | MarkdownImageResponse
@@ -180,7 +183,7 @@ export type ConversationWebviewResponse =
   }
   | { type: "execution"; sessionId: string; turnId: string; response: InputExecutionResponse }
   | { type: "executionFailed"; sessionId: string; turnId: string; message: string; planOutcome?: PlanExecutionOutcome; response?: InputExecutionResponse }
-  | { type: "agentEvent"; sessionId: string; event: AgentStreamEvent }
+  | { type: "agentEvent"; sessionId: string; event: LiveAgentEvent }
   | { type: "turnTiming"; sessionId: string; turnId: string; timing: TurnTiming }
   | { type: "focusAgentInput"; sessionId: string; turnId: string; requestId: string; kind: "agent" | "ui" }
   | { type: "agentEvents"; sessionId: string; events: AgentStreamEvent[]; switchId?: number }

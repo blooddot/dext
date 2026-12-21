@@ -100,6 +100,30 @@ describe("AgentEventStream", () => {
     expect(posted.map((message) => message.type === "agentEvent" ? message.event.text : "")).toEqual(["Hello"]);
   });
 
+  it.each(["append", "snapshot"])("sends a bounded tail for batched %s updates and a full row for rewrites and completion", (mode) => {
+    const { events, posted } = stream();
+    const log: AgentStreamEvent[] = [];
+    let source = "a".repeat(64_000);
+    const send = (text: string, replace: boolean, done = false) =>
+      events.append("session", log, { phase: "tool", id: "t", text, replace, done });
+    send(source, true);
+    events.flush();
+    for (const tail of ["bc", "de"]) {
+      source += tail;
+      send(mode === "append" ? tail : source, mode !== "append");
+    }
+    events.flush();
+    source = "z" + source.slice(1) + "f";
+    send(source, true);
+    events.flush();
+    send(source + "g", true, true);
+    events.flush();
+    const rows = posted.flatMap(message => message.type === "agentEvent" ? [message.event] : []);
+    expect(rows[1]).toMatchObject({ text: "bcde", replace: false, previewLimit: 64_000 });
+    expect(rows[2]).toMatchObject({ replace: true, text: expect.stringMatching(/^z.*bcdef$/s) });
+    expect(rows[3]).toEqual(log[0]);
+  });
+
   it("compacts Pi snapshots across interleaved usage and parallel tools", () => {
     const { events, posted } = stream();
     const log: AgentStreamEvent[] = [];

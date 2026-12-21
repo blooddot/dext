@@ -86,7 +86,10 @@ export function createConversationServices(dependencies: ConversationSetupDepend
     application: {
       currentSelection: dependencies.currentSelection,
       setAgentSelection: dependencies.setAgentSelection,
-      endAgentSession: dependencies.endAgentSession
+      endAgentSession: sessionId => {
+        events.resetSession(sessionId);
+        dependencies.endAgentSession(sessionId);
+      }
     },
     execution: {
       running: (sessionId) => executionRef.coordinator?.running(sessionId) ?? false,

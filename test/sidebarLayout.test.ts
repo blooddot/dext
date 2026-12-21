@@ -1059,7 +1059,6 @@ describe("sidebar panel layout", () => {
     expect((await h.history.sessions(true)).find((session) => session.id === "two")!.turns.at(-1)).toMatchObject({ id: secondTurn, mode: "agent" });
     h.dispose();
     expect(protocol).toContain('running: boolean;');
-    expect(protocol).toContain('{ type: "agentEvent"; sessionId: string; event: AgentStreamEvent }');
     expect(main).toContain("const runningConversationIds = new Set<string>();");
     expect(main).toMatch(/function selectConversation[\s\S]*?sessionId === browser\.activeId/);
     expect(main).toMatch(/const activeChanged = browser\.setActiveId\(activeId\);[\s\S]*?activeChanged \|\| !runningConversationIds\.has\(activeId\)/);
@@ -1149,11 +1148,6 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/!message\.hostInitiated && browser\.activeId && message\.session\.id !== browser\.activeId/);
     expect(main).toMatch(/!message\.hostInitiated && message\.switchId === undefined && browser\.activeId && message\.activeId !== browser\.activeId/);
     expect(main).toMatch(/const activeChanged = browser\.activeId !== message\.activeId;[\s\S]*?activeExecutionSessionId = undefined;[\s\S]*?clearVisibleConversation\(\);/);
-  });
-
-  it("snapshots replay events before awaiting the executing message", async () => {
-    const sidebar = await source("src/app/sidebarProvider.ts");
-    expect(sidebar).toMatch(/const replayEvents = \[\.\.\.execution\.events\];[\s\S]*?await this\.post\(\{[\s\S]*?type: "executing"[\s\S]*?\}\);[\s\S]*?events: replayEvents/);
   });
 
   it("restores a running conversation without relying on an evictable DOM cache", async () => {

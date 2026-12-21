@@ -2,7 +2,7 @@ import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
-import type { ConversationSummary, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
+import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
 import { prepareHistoryTrace } from "../features/conversations/domain/agentTraceReplay.js";
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
 import { renderTurnDisclosureSummary, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
@@ -2061,7 +2061,7 @@ function revealWaitingCard(kind: "agent" | "ui", requestId: string, blocking: bo
   scroll.setFollowing(false);
 }
 
-function renderAgentEvent(event: AgentStreamEvent, replay = false, spillButton?: HTMLElement): void {
+function renderAgentEvent(event: LiveAgentEvent, replay = false, spillButton?: HTMLElement): void {
   if (event.phase === "input") {
     if (event.userInput && transcript.active?.ensureBody().questions?.update(event.userInput)) {
       revealWaitingCard("agent", event.userInput.id, event.userInput.blocking);
@@ -3057,6 +3057,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     transcript.get(message.turnId)?.ensureBody().setMetrics?.(agentTokenUsage, message.timing);
   }
   if (message.type === "agentEvent" && message.sessionId === browser.activeId) {
+    if (pendingAgentEventBatches.length) flushAgentEventBatches();
     renderAgentEvent(message.event);
     if (scroll.consumeForcedInitialScroll()) {
       scrollResultToBottom();

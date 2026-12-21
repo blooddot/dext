@@ -1,4 +1,6 @@
 import type { AgentStreamEvent, AgentToolKind, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import type { LiveAgentEvent } from "../contracts/protocol.js";
+import { TRUNCATION_MARKER, truncateMiddle } from "../domain/truncation.js";
 import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
 import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
@@ -26,6 +28,13 @@ interface CommandBody {
   ansi: boolean;
   completeLength: number;
   lastCompleteNode: ChildNode | null;
+  previewLimit?: number;
+}
+
+function streamText(previous: string, event: LiveAgentEvent): string {
+  if (event.replace) return event.text;
+  const text = previous + event.text;
+  return event.previewLimit === undefined ? text : truncateMiddle(text, event.previewLimit);
 }
 
 export interface AgentToolCommand {
@@ -179,7 +188,7 @@ export class AgentTraceView {
   }
 
   /** Renders a process event into the current panel. */
-  renderEvent(event: AgentStreamEvent, spillButton?: HTMLElement): void {
+  renderEvent(event: LiveAgentEvent, spillButton?: HTMLElement): void {
     if (event.phase === "reasoning" || event.phase === "message") this.host.updateProgress("Thinking");
     const panel = this.host.panel();
     if (event.phase === "compaction") {
@@ -219,16 +228,18 @@ export class AgentTraceView {
       }
       const copyKey = event.id ? `tool:${event.id}` : `event:${this.copySequence++}`;
       const previous = this.copyEvents.get(copyKey);
-      const raw = event.replace ? event.text : (previous?.text ?? "") + event.text;
+      const raw = streamText(previous?.text ?? "", event);
       const title = event.title ?? previous?.title;
       this.copyEvents.set(copyKey, { phase: "tool", text: raw, ...(title ? { title } : {}) });
       const body = this.bodies.get(command.code);
       if (body?.kind === "command") {
         body.raw = raw;
-        if (event.replace) {
+        if (event.replace || (event.previewLimit !== undefined && event.previewLimit !== body.previewLimit)) {
           body.completeLength = 0;
           body.lastCompleteNode = null;
-          body.ansi = false;
+          body.ansi = raw.includes("\x1b");
+          if (event.previewLimit !== undefined) body.previewLimit = event.previewLimit;
+          else delete body.previewLimit;
         }
         body.ansi ||= event.text.includes("\x1b");
         this.markPending(command.code);
@@ -257,7 +268,7 @@ export class AgentTraceView {
     if (body) {
       const state = this.bodies.get(body);
       if (state?.kind === "message") {
-        state.raw = event.replace ? event.text : state.raw + event.text;
+        state.raw = streamText(state.raw, event);
         state.final ||= Boolean(event.done);
         this.copyEvents.set(copyKey, { phase: event.phase, text: state.raw });
         this.markPending(body);
@@ -422,7 +433,11 @@ export class AgentTraceView {
     // A bare CR can redraw the unfinished line; complete plain lines are stable.
     while (code.lastChild && code.lastChild !== state.lastCompleteNode) code.lastChild.remove();
     const tail = state.raw.slice(state.completeLength);
-    const end = tail.lastIndexOf("\n") + 1;
+    // Once the preview rolls, only complete lines in its fixed head survive
+    // the next update. Keep those DOM nodes and repaint the moving tail.
+    const marker = state.previewLimit === undefined ? -1 : state.raw.indexOf(TRUNCATION_MARKER);
+    const end = state.previewLimit === undefined ? tail.lastIndexOf("\n") + 1
+      : marker < 0 ? 0 : Math.max(0, marker + TRUNCATION_MARKER.length - state.completeLength);
     if (end) {
       code.append(this.host.terminal(tail.slice(0, end)));
       state.completeLength += end;

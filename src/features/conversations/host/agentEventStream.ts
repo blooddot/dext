@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { AgentStreamEvent } from "../../../shared/contracts/types.js";
-import type { ConversationWebviewResponse } from "../contracts/protocol.js";
+import type { ConversationWebviewResponse, LiveAgentEvent } from "../contracts/protocol.js";
 import { DEFAULT_HISTORY_LIMITS } from "../contracts/history.js";
 import { agentEventKey, appendAgentEvent } from "../domain/agentEventLog.js";
+import { truncateMiddle } from "../domain/truncation.js";
 
 export interface AgentEventStreamOptions {
   /** The conversation the Webview currently shows. Background conversations
@@ -24,20 +25,40 @@ function streamRow(event: AgentStreamEvent): boolean {
   return event.phase === "tool" || event.phase === "message" || event.phase === "reasoning";
 }
 
-function streamKey(sessionId: string, event: AgentStreamEvent): string {
-  return `${sessionId}:${agentEventKey(event) ?? randomBytes(8).toString("hex")}`;
-}
-
 /** Live streams a batch may still remember. Older ones fall back to one full
  * send per frame, which is what they would have done anyway. */
 const MAX_REMEMBERED_STREAMS = 64;
 
+interface StreamFrame {
+  sessionId: string;
+  event: AgentStreamEvent;
+  sourceLength: number;
+  limit: number;
+}
+
+function frameDelta(frame: StreamFrame, previous: StreamFrame | undefined): LiveAgentEvent {
+  const { event, limit } = frame;
+  if (!previous || !event.replace || event.done) return event;
+  const before = previous.event.text;
+  if (event.text.startsWith(before)) return { ...event, text: event.text.slice(before.length), replace: false };
+  const added = frame.sourceLength - previous.sourceLength;
+  if (event.text.length === limit && added > 0 && added < limit) {
+    const tail = event.text.slice(-added);
+    // A provider may rewrite a snapshot or the configured limit may change.
+    // Only send an append if the receiver will reproduce the exact preview.
+    if (truncateMiddle(before + tail, limit) === event.text) {
+      return { ...event, text: tail, replace: false, previewLimit: limit };
+    }
+  }
+  return event;
+}
+
 /** Compacts the coordinator's per-turn log and batches its IPC updates. */
 export class AgentEventStream {
-  private pending = new Map<string, AgentStreamEvent>();
+  private pending = new Map<string, StreamFrame>();
   /** Text already sent for a live stream, so a growing log travels as deltas
    * instead of resending the whole text on every frame. */
-  private sent = new Map<string, string>();
+  private sent = new Map<string, StreamFrame>();
   private readonly logPositions = new WeakMap<AgentStreamEvent[], Map<string, number>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -62,42 +83,23 @@ export class AgentEventStream {
     }
     const configured = this.options.maxTextLength?.() ?? DEFAULT_HISTORY_LIMITS.maxOutputLength;
     const limit = Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_HISTORY_LIMITS.maxOutputLength;
+    const rowKey = agentEventKey(event);
+    const continuing = rowKey !== undefined && positions.has(rowKey);
     const update = appendAgentEvent(events, positions, event, limit);
-    this.publish(sessionId, update);
-    return update;
-  }
-
-  publish(sessionId: string, event: AgentStreamEvent): void {
-    if (this.options.disposed()) return;
-    this.options.observe?.(sessionId, event);
-    // Keep collecting events for background conversations so they can be
-    // replayed when the user returns, but do not flood the Webview IPC queue
-    // while another tab is visible. The active conversation is restored via
-    // the coordinator's replay batch.
-    if (this.options.activeSessionId() !== sessionId) return;
-    const key = streamKey(sessionId, event);
-    // Providers report the text so far; send only the part the Webview lacks.
-    // `replace` stays meaningful for rewrites, which do not extend the row.
-    // The last event of a stream repeats the whole text, so a Webview that
-    // missed earlier frames recovers without the host tracking its state.
-    const sent = streamRow(event) && event.replace && !event.done ? this.sent.get(key) : undefined;
-    const delta = sent !== undefined && event.text.startsWith(sent) ? event.text.slice(sent.length) : undefined;
-    if (streamRow(event)) this.remember(key, event.text, event.done);
-    const wire = delta === undefined ? event : { ...event, text: delta, replace: false };
-    this.enqueue(key, wire);
-    if (this.timer === undefined) this.timer = this.schedule(() => this.flush(), this.options.flushDelayMs ?? 16);
-  }
-
-  /** Batches one frame's events. An append stays an append only while the frame
-   * starts with an append; a leading full replacement stays a replacement. */
-  private enqueue(key: string, wire: AgentStreamEvent): void {
-    const previous = this.pending.get(key);
-    if (!previous || previous.phase !== wire.phase || wire.replace || !streamRow(wire)) {
-      this.pending.set(key, wire);
-      return;
+    if (this.options.disposed()) return update;
+    this.options.observe?.(sessionId, update);
+    const key = `${sessionId}:${rowKey ?? randomBytes(8).toString("hex")}`;
+    if (this.options.activeSessionId() !== sessionId) {
+      this.sent.delete(key);
+      this.pending.delete(key);
+      return update;
     }
-    const text = `${previous.text}${wire.text}`;
-    this.pending.set(key, previous.replace ? { ...wire, text, replace: true } : { ...wire, text, replace: false });
+    if (!continuing) this.sent.delete(key);
+    const prior = continuing && !event.replace ? this.pending.get(key) ?? this.sent.get(key) : undefined;
+    const sourceLength = (prior?.sourceLength ?? 0) + event.text.length;
+    this.pending.set(key, { sessionId, event: update, sourceLength, limit });
+    if (this.timer === undefined) this.timer = this.schedule(() => this.flush(), this.options.flushDelayMs ?? 16);
+    return update;
   }
 
   /** Sends everything buffered. The coordinator calls this before a turn is
@@ -107,10 +109,19 @@ export class AgentEventStream {
     this.timer = undefined;
     const pending = this.pending;
     this.pending = new Map();
-    for (const [pendingKey, pendingEvent] of pending) {
-      const separator = pendingKey.indexOf(":");
-      this.options.post({ type: "agentEvent", sessionId: pendingKey.slice(0, separator), event: pendingEvent });
+    for (const [key, frame] of pending) {
+      const row = streamRow(frame.event) && frame.event.id;
+      const event = row ? frameDelta(frame, this.sent.get(key)) : frame.event;
+      if (row) this.remember(key, frame);
+      this.options.post({ type: "agentEvent", sessionId: frame.sessionId, event });
     }
+  }
+
+  /** A restored view receives the canonical rows, including any unflushed
+   * changes. Start its next frame from a fresh baseline. */
+  resetSession(sessionId: string): void {
+    for (const [key, frame] of this.pending) if (frame.sessionId === sessionId) this.pending.delete(key);
+    for (const [key, frame] of this.sent) if (frame.sessionId === sessionId) this.sent.delete(key);
   }
 
   dispose(): void {
@@ -120,10 +131,10 @@ export class AgentEventStream {
     this.sent.clear();
   }
 
-  private remember(key: string, text: string, done: boolean | undefined): void {
+  private remember(key: string, frame: StreamFrame): void {
     this.sent.delete(key);
-    if (done) return;
-    this.sent.set(key, text);
+    if (frame.event.done) return;
+    this.sent.set(key, frame);
     while (this.sent.size > MAX_REMEMBERED_STREAMS) {
       const oldest = this.sent.keys().next().value;
       if (oldest === undefined) break;

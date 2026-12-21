@@ -1345,11 +1345,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private async postActiveExecution(sessionId: string, switchId?: number, hostInitiated = false): Promise<void> {
     const execution = this.conversation.coordinator.active(sessionId);
     if (!execution) return;
-    // Snapshot before awaiting the executing message. Events arriving after
-    // this point are delivered through the normal single-event path and must
-    // not be replayed a second time in the restore batch.
+    // Queue the execution and its baseline together, before another frame
+    // can send a live delta for that same row.
+    this.conversation.events.resetSession(sessionId);
     const replayEvents = [...execution.events];
-    await this.post({
+    const started = this.post({
       type: "executing",
       sessionId,
       value: true,
@@ -1363,11 +1363,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       ...(switchId !== undefined ? { switchId } : {}),
       ...(hostInitiated ? { hostInitiated: true as const } : {})
     });
-    if (replayEvents.length) {
-      // A tab restore can contain dozens of buffered events. Send one IPC
-      // message instead of awaiting one Webview post per event.
-      await this.post({ type: "agentEvents", sessionId, events: replayEvents, ...(switchId !== undefined ? { switchId } : {}) });
-    }
+    const replay = replayEvents.length ? this.post({ type: "agentEvents", sessionId, events: replayEvents,
+      ...(switchId !== undefined ? { switchId } : {}) }) : undefined;
+    await Promise.all([started, replay]);
     const focus = this.conversation.interactions.pendingFocus(sessionId, execution.turnId);
     if (focus) this.postWhenReady({ type: "focusAgentInput", ...focus });
   }
@@ -1426,10 +1424,12 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.messageQueue.markNotReady();
-    this.messageQueue.enqueue(message);
+    if (message.type !== "agentEvent" && message.type !== "agentEvents") this.messageQueue.enqueue(message);
   }
 
   private postWhenReady(message: WebviewResponse): void {
+    // On ready, the current execution is replayed from the coordinator.
+    if (!this.messageQueue.isReady && message.type === "agentEvent") return;
     if (this.messageQueue.enqueue(message)) {
       return;
     }

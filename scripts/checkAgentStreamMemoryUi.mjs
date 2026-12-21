@@ -107,6 +107,24 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     return until(()=>message.querySelector('a')?.textContent==='guide');
   })()`);
   assert.equal(linked, true, 'a trailing chunk resolves an earlier Markdown reference without a final event');
+  const wire = [], rollingLog = [];
+  const rolling = new AgentEventStream({ activeSessionId: () => 'active', disposed: () => false,
+    maxTextLength: () => 128, post: message => wire.push(message), schedule: () => 0, cancelSchedule: () => {} });
+  for (const text of ['start\n'.repeat(21), '12345', '67890']) {
+    rolling.append('active', rollingLog, { phase: 'tool', id: 'rolling', title: 'Rolling', solo: true, text });
+    rolling.flush();
+  }
+  assert.equal(wire[2].event.text, '67890');
+  await evaluate(`host({type:'agentEvents',sessionId:'active',events:[${JSON.stringify(wire[0].event)}]});host(${JSON.stringify(wire[1])});
+    window.rollingCommand=Array.from(terminalTurn.querySelectorAll('.agent-trace-command')).at(-1);
+    rollingCommand.open=true;window.rollingCode=rollingCommand.querySelector('code')`);
+  await settle();
+  await evaluate(`window.stableHead=rollingCode.firstChild;host(${JSON.stringify(wire[2])})`);
+  await settle();
+  assert.deepEqual(await evaluate('[rollingCode.textContent,rollingCode.firstChild===stableHead]'), [rollingLog[0].text, true]);
+  await click('[data-turn-id="terminal"] .turn-section-body > .output-copy');
+  assert.ok((await evaluate("messages.findLast(m=>m.type==='clipboardWrite').text")).endsWith(rollingLog[0].text));
+  console.log('PASS rolling preview keeps the displayed head and copies the same text as history');
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'terminal'});
     window.archive={id:'archive',createdAt:1,updatedAt:2,turns:[{id:'saved',createdAt:2,input:'saved',output:'',process:[]}]};
     window.showTabs=(ids,activeId)=>host({type:'conversations',sessions:ids.map(id=>({id,title:id,updatedAt:2,

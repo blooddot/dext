@@ -293,13 +293,18 @@ describe("shared History and Conversation actions", () => {
     const backend = new MemoryHistoryBackend();
     const history = new DextHistoryStore(backend);
     const session: DextHistorySession = { id: "first-session", createdAt: 1, updatedAt: 1, turns: [] };
+    const tool = { phase: "tool" as const, id: "tool", text: "before restore" };
+    let queuedBaseline: WebviewResponse | undefined;
     const execute = async (metadata: ExecutionMetadata) => {
-      await (sidebar as unknown as { postActiveExecution(id: string, switchId: number): Promise<void> }).postActiveExecution(session.id, 77);
+      metadata.onAgentEvent?.(tool);
+      const replay = internals.postActiveExecution(session.id, 77);
+      queuedBaseline = messages.find(message => message.type === "agentEvents" && message.switchId === 77);
+      await replay;
       metadata.onAgentSessionId?.("codex", "first-cli-thread");
       if (fail) throw new Error("execution failed");
       return { kind: "workflow" as const, executions: [] };
     };
-    const { sidebar, messages } = sidebarFixture({
+    const { sidebar, messages, internals } = sidebarFixture({
       history,
       application: {
         agentProfiles: () => [{ id: "codex", provider: "codex" }],
@@ -324,6 +329,7 @@ describe("shared History and Conversation actions", () => {
     await provider.conversation.controller.open((await history.sessions())[0] ?? session);
     await provider.conversation.coordinator.execute(provider.conversation.controller.active(), mode, "first prompt");
     expect(messages).toContainEqual(expect.objectContaining({ type: "executing", value: true, mode, source: "first prompt" }));
+    if (mode !== "code") expect(queuedBaseline).toMatchObject({ events: expect.arrayContaining([expect.objectContaining(tool)]) });
     const restored = (await new DextHistoryStore(backend).sessions())[0]!;
     expect(restored.providerSessions).toEqual({ codex: "first-cli-thread" });
     expect(restored.turns).toHaveLength(1);
