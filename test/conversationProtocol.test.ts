@@ -19,7 +19,7 @@ describe("conversation protocol", () => {
     expect(types).toContain("retryTurn");
     expect(types).toContain("steer");
     expect(types).not.toContain("renameTurn");
-    expect(types).toHaveLength(27);
+    expect(types).toHaveLength(28);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -29,6 +29,7 @@ describe("conversation protocol", () => {
     };
     const accepted = [
       { type: "resolveMarkdownImage", source: "C:/workspace/screenshot.png" },
+      { type: "loadStoredTurn", sessionId: "conversation", turnId: "turn" },
       { type: "executeInput", mode: "agent", source: "hello" },
       { type: "executeInput", mode: "agent", source: "queued", sessionId: "session" },
       { type: "steer", sessionId: "session", turnId: "turn", source: "also check TypeScript" },

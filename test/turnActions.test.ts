@@ -57,6 +57,21 @@ function sidebarFixture(options: {
 }
 
 describe("shared History and Conversation actions", () => {
+  it("sends previews for old turns and delivers their full content when opened", async () => {
+    const { sidebar, messages, internals } = sidebarFixture({ history: new DextHistoryStore(new MemoryHistoryBackend()) });
+    const turns = Array.from({ length: 100 }, (_, i) => ({
+      id: String(i), createdAt: i, input: "prompt " + i, output: "answer " + i, process: []
+    }));
+    await sidebar.openConversation({ id: "long", createdAt: 0, updatedAt: 99, turns });
+    await vi.waitFor(() => expect(messages.some(message => message.type === "outputSession")).toBe(true));
+    const snapshot = messages.find(message => message.type === "outputSession")!;
+    expect(snapshot.session.previewCount).toBe(99);
+    expect(snapshot.session.turns[12]).toMatchObject({ input: "prompt 12", output: "" });
+    expect(snapshot.session.turns.at(-1)).toEqual(turns[99]);
+    await internals.receive({ type: "loadStoredTurn", sessionId: "long", turnId: "12" });
+    expect(messages).toContainEqual({ type: "storedTurn", sessionId: "long", turn: turns[12] });
+  });
+
   it("keeps an existing conversation's Harness preset when a late selection arrives", async () => {
     const history = new DextHistoryStore(new MemoryHistoryBackend());
     await history.addSuccess("hello", [], { kind: "workflow", executions: [] }, "active", "agent", "turn");

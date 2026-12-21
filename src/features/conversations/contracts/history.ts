@@ -5,6 +5,8 @@ import type { NativeConversationBaseline, ProviderInstructionBaseline } from "..
 /** Persisted conversation shape. This contract is safe to import from the
  * browser bundle: it has no VS Code, filesystem or timer dependency. */
 
+export const TRANSCRIPT_PAGE_SIZE = 48;
+
 export interface DextHistoryLimits {
   /** Turns kept across all conversations. The oldest are dropped first.
    * `0` keeps every turn: nothing is trimmed. */

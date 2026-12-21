@@ -569,7 +569,13 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   })) };
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:${JSON.stringify(longSession)}})`);
   await settle();
-  assert.deepEqual(await evaluate(`['.output-turn','.output-turn-body'].map(selector=>document.querySelectorAll(selector).length)`), [400,1]);
+  const rowCounts = () => evaluate(`['.output-turn','.output-turn-body'].map(selector=>document.querySelectorAll(selector).length)`);
+  assert.deepEqual(await rowCounts(), [48,1]);
+  await evaluate(`document.getElementById('result-body').scrollTop=0`);
+  await settle();
+  assert.deepEqual(await rowCounts(), [96,1]);
+  await evaluate(`document.querySelector('.stream-jump-top').click()`);
+  assert.deepEqual(await rowCounts(), [400,1]);
   await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'live-lazy',source:'Running',mode:'agent',startedAt:Date.now()});
     document.querySelector('[data-turn-id=t0]').open=true`);
   await settle();

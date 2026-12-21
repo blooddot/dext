@@ -1,8 +1,8 @@
 import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
-import type { DextHistoryRecord, DextHistorySession } from "../features/conversations/contracts/history.js";
-import type { ConversationSummary } from "../features/conversations/contracts/protocol.js";
+import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
+import type { ConversationSummary, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
 import { prepareHistoryTrace } from "../features/conversations/domain/agentTraceReplay.js";
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
 import { renderTurnDisclosureSummary, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
@@ -456,7 +456,11 @@ const trace = new AgentTraceView({
 // Keep the rendered DOM for recently visited conversations. Rebuilding a
 // long conversation means reparsing every process event and rerendering every
 // diff, which made an ordinary tab switch scale with conversation size.
+type EarlierTurns = { session: SidebarHistorySession; remaining: number };
+let earlierTurns: EarlierTurns | undefined;
+
 type CachedConversationViewState = {
+  earlier?: EarlierTurns;
   nodes: Node[];
   turns: Map<string, OutputTurnElements>;
   pendingAgentItems: HTMLElement[];
@@ -484,6 +488,7 @@ function cacheRenderedConversation(): void {
     nodes: [...elements.result.childNodes],
     turns: new Map(transcript.entries()),
     pendingAgentItems,
+    ...(earlierTurns ? { earlier: earlierTurns } : {}),
     ...(activeTurnId ? { activeTurnId } : {}),
     signature: browser.renderedSignature
   });
@@ -504,6 +509,7 @@ function clearVisibleConversation(keepView = true): void {
   pendingAgentInputFocus = undefined;
   scroll.beginSwitch();
   if (keepView) cacheRenderedConversation();
+  earlierTurns = undefined;
   resetAgentTrace();
   clearInputError();
   for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
@@ -540,6 +546,9 @@ function focusPendingAgentInput(): void {
 }
 
 function restoreCachedAgentRenders(cached: CachedConversationViewState): void {
+  for (const turn of cached.turns.values()) {
+    if (turn.disclosure.open && turn.disclosure.dataset.awaitingStoredTurn) turn.hydrate?.();
+  }
   for (const item of cached.pendingAgentItems) {
     if (item.isConnected) trace.scheduleMessageRender(item);
   }
@@ -1958,7 +1967,9 @@ function navigationTurn(): HTMLElement | undefined {
 /** The visible row before or after the current turn, in transcript order. */
 function neighboringTurn(offset: -1 | 1): HTMLElement | undefined {
   const direction = offset < 0 ? "previousElementSibling" : "nextElementSibling";
-  let row = navigationTurn()?.[direction];
+  const current = navigationTurn();
+  if (offset < 0 && current && !current.previousElementSibling) revealEarlierTurns();
+  let row = current?.[direction];
   while (row && !row.matches("details.output-turn")) row = row[direction];
   return row instanceof HTMLElement ? row : undefined;
 }
@@ -2286,7 +2297,57 @@ function hydrateOutputTurnOnOpen(event: Event): void {
   pinResultToBottom();
 }
 
-function renderOutputSession(session: DextHistorySession): void {
+function bindStoredTurn(turn: OutputTurnElements, sessionId: string, record: DextHistoryRecord): void {
+  turn.hydrate = () => hydrateStoredTurn(record, turn, sessionId);
+  turn.hydrateProcess = () => hydrateStoredProcess(record, turn);
+}
+
+function createStoredTurn(session: SidebarHistorySession, index: number, parent?: DocumentFragment): OutputTurnElements {
+  const record = session.turns[index]!;
+  const latest = index === session.turns.length - 1;
+  const turn = transcript.create(record.id, record.input, {
+    startedAt: record.timing?.startedAt,
+    createdAt: record.createdAt,
+    lazy: true,
+    open: latest,
+    sessionId: session.id,
+    mode: record.mode,
+    ...(record.executePlan ? { executePlan: true, ...(record.planPath ? { planPath: record.planPath } : {}) } : {}),
+    ...(record.title ? { title: record.title } : {}),
+    ...(record.spillPath ? { spill: record.spillLines ?? true } : {})
+  }, parent);
+  // Closed history rows need their final status before deferred hydration.
+  if (record.executePlan && turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);
+  if (index < (session.previewCount ?? 0) && !record.executePlan) {
+    turn.hydrate = () => {
+      turn.disclosure.dataset.awaitingStoredTurn = "true";
+      vscode.postMessage({ type: "loadStoredTurn", sessionId: session.id, turnId: record.id });
+    };
+  } else bindStoredTurn(turn, session.id, record);
+
+  return turn;
+}
+
+/** Prepend a page without moving the row the reader is looking at. */
+function revealEarlierTurns(count = TRANSCRIPT_PAGE_SIZE): void {
+  if (!earlierTurns) return;
+  const { session, remaining } = earlierTurns;
+  const first = elements.result.firstElementChild;
+  const before = first?.getBoundingClientRect().top;
+  const start = Math.max(0, remaining - count);
+  const planRows: OutputTurnElements[] = [];
+  transcript.prependPage(rows => {
+    for (let index = start; index < remaining; index++) {
+      const turn = createStoredTurn(session, index, rows);
+      if (turn.planExecutionStatus) planRows.push(turn);
+    }
+  });
+  for (const turn of planRows) refreshPlanLabel(turn);
+  earlierTurns = start ? { session, remaining: start } : undefined;
+  if (first && before !== undefined) elements.resultBody.scrollTop += first.getBoundingClientRect().top - before;
+}
+
+function renderOutputSession(session: SidebarHistorySession): void {
   const signature = conversationSignature(session);
   // The session payload is the authority for acceptance; the toggles below only
   // ever mirror what it said.
@@ -2294,7 +2355,7 @@ function renderOutputSession(session: DextHistorySession): void {
   const sessionTurnIds = new Set(session.turns.map((turn) => turn.id));
   // A newly streamed row is newer than the last historical signature. Deleting
   // that row can return to the same signature while the DOM still contains it.
-  const visibleTurnsMatch = transcript.size === sessionTurnIds.size
+  const visibleTurnsMatch = transcript.size + (earlierTurns?.remaining ?? 0) === sessionTurnIds.size
     && [...transcript.keys()].every((turnId) => sessionTurnIds.has(turnId));
   if (browser.renderedId === session.id && browser.renderedSignature === signature && visibleTurnsMatch) {
     return;
@@ -2315,12 +2376,13 @@ function renderOutputSession(session: DextHistorySession): void {
   // the live row, so blindly restoring such a snapshot would keep delete and
   // retry actions broken until the webview was fully reloaded.
   const cacheMatchesSession = cached
-    && cached.turns.size === sessionTurnIds.size
+    && cached.turns.size + (cached.earlier?.remaining ?? 0) === sessionTurnIds.size
     && [...cached.turns.keys()].every((turnId) => sessionTurnIds.has(turnId));
   if (!liveTurn && cached && cached.signature === signature && cacheMatchesSession) {
     elements.result.replaceChildren(...cached.nodes);
     for (const turn of cached.turns.values()) turn.mountedBody?.questions.resume();
     restoreCachedAgentRenders(cached);
+    earlierTurns = cached.earlier;
     transcript.clear();
     for (const [turnId, turn] of cached.turns) transcript.set(turnId, turn);
     transcript.active = cached.activeTurnId ? transcript.get(cached.activeTurnId) : [...transcript.values()].at(-1);
@@ -2344,27 +2406,10 @@ function renderOutputSession(session: DextHistorySession): void {
   turnAnchorId = undefined;
   const renderGeneration = browser.beginRender();
   let latestTurn: OutputTurnElements | undefined;
-  for (const [index, record] of session.turns.entries()) {
-    // Keep all historical payload parsing lazy. The newest turn is hydrated
-    // after the browser paints the loading viewport; older turns parse their
-    // response only when the user expands them.
-    const latest = index === session.turns.length - 1;
-    const turn = transcript.create(record.id, record.input, {
-      startedAt: record.timing?.startedAt,
-      createdAt: record.createdAt,
-      lazy: true,
-      open: latest,
-      sessionId: session.id,
-      mode: record.mode,
-      ...(record.executePlan ? { executePlan: true, ...(record.planPath ? { planPath: record.planPath } : {}) } : {}),
-      ...(record.title ? { title: record.title } : {}),
-      ...(record.spillPath ? { spill: record.spillLines ?? true } : {})
-    });
-    // Closed history rows need their final status before deferred hydration.
-    if (record.executePlan && turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);
-    turn.hydrate = () => hydrateStoredTurn(record, turn, session.id);
-    turn.hydrateProcess = () => hydrateStoredProcess(record, turn);
-    if (latest) latestTurn = turn;
+  const start = Math.max(0, session.turns.length - TRANSCRIPT_PAGE_SIZE);
+  earlierTurns = start ? { session, remaining: start } : undefined;
+  for (let index = start; index < session.turns.length; index++) {
+    latestTurn = createStoredTurn(session, index);
   }
   if (liveTurn && liveTurnId) {
     elements.result.append(liveTurn.disclosure);
@@ -2403,6 +2448,7 @@ function renderOutputSessionRef(sessionId: string, signature: string, switchId?:
   elements.result.replaceChildren(...cached.nodes);
   for (const turn of cached.turns.values()) turn.mountedBody?.questions.resume();
   restoreCachedAgentRenders(cached);
+  earlierTurns = cached.earlier;
   transcript.clear();
   for (const [turnId, turn] of cached.turns) transcript.set(turnId, turn);
   transcript.active = cached.activeTurnId ? transcript.get(cached.activeTurnId) : [...transcript.values()].at(-1);
@@ -2548,6 +2594,8 @@ elements.result.addEventListener("click", (event) => {
   if (target?.closest("summary") && !target.closest("button")) scroll.holdPosition();
 }, true);
 elements.resultBody.addEventListener("scroll", () => {
+  if (earlierTurns && elements.resultBody.scrollTop < elements.resultBody.clientHeight / 2
+    && !elements.resultBody.dataset.loading) revealEarlierTurns();
   scroll.onScroll();
 }, { passive: true });
 let suppressJumpRailClick = false;
@@ -2622,6 +2670,7 @@ jumpToTop.addEventListener("click", () => {
     suppressJumpRailClick = false;
     return;
   }
+  if (earlierTurns) revealEarlierTurns(earlierTurns.remaining);
   scroll.jumpToTop();
 });
 jumpToPrevTurn.addEventListener("click", () => {
@@ -2889,6 +2938,14 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       && elements.resultBody.dataset.loading !== "true") return;
     renderOutputSession(message.session);
     if (!editor) requestAnimationFrame(() => setTimeout(composer, 0));
+  }
+  if (message.type === "storedTurn" && message.sessionId === browser.renderedId) {
+    const turn = transcript.get(message.turn.id);
+    if (turn?.disclosure.dataset.awaitingStoredTurn) {
+      delete turn.disclosure.dataset.awaitingStoredTurn;
+      bindStoredTurn(turn, message.sessionId, message.turn);
+      if (turn.disclosure.open) turn.hydrate?.();
+    }
   }
   if (message.type === "outputSessionRef") {
     if (message.switchId !== undefined && message.switchId !== browser.switchId) return;

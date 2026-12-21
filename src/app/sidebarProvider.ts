@@ -11,7 +11,7 @@ MAX_PASTED_VIDEO_BYTES,
 writeExactClipboardText
 } from "../shared/lib/attachmentStore.js";
 import type { AgentSelection } from "../features/agents/contracts/agent.js";
-import { DEFAULT_HISTORY_LIMITS, type ConversationHistoryStore, type DextHistorySession } from "../features/conversations/contracts/history.js";
+import { DEFAULT_HISTORY_LIMITS, TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type DextHistorySession } from "../features/conversations/contracts/history.js";
 import type { ConversationPreferences } from "../features/conversations/contracts/preferences.js";
 import { planPathSegments } from "../features/conversations/domain/planFile.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
@@ -956,6 +956,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           try { await selection; } finally { this.selectingTab = undefined; }
           break;
         }
+        case "loadStoredTurn": {
+          const turn = this.sessionInMap(request.sessionId)?.turns.find(record => record.id === request.turnId);
+          if (turn) await this.post({ type: "storedTurn", sessionId: request.sessionId, turn });
+          break;
+        }
         case "outputSessionRefMiss": {
           const selected = this.sessionInMap(request.sessionId);
           if (!selected) break;
@@ -1407,7 +1412,17 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (!this.messageQueue.isReady || !view) {
       return;
     }
-    if (await view.webview.postMessage(message) !== false) {
+    if (message.type === "outputSession" && message.session.turns.length > TRANSCRIPT_PAGE_SIZE) {
+      const { session } = message;
+      const previewCount = session.turns.length - 1;
+      const turns = session.turns.map((record, i) => {
+        if (i >= previewCount || record.executePlan) return record;
+        const { id, input, title, mode, createdAt, timing, spillPath, spillLines } = record;
+        return { id, input, createdAt, process: [], output: "", ...(title && { title }), ...(mode && { mode }),
+          ...(timing && { timing }), ...(spillPath && { spillPath }), ...(spillLines && { spillLines }) };
+      });
+      if (await view.webview.postMessage({ ...message, session: { ...session, turns, previewCount } }) !== false) return;
+    } else if (await view.webview.postMessage(message) !== false) {
       return;
     }
     this.messageQueue.markNotReady();

@@ -8,7 +8,7 @@ const main = readFileSync("src/webview/main.ts", "utf8");
 const browserModule = readFileSync("src/features/conversations/browser/conversationController.ts", "utf8");
 const source = [
   browserModule.slice(browserModule.indexOf("export function conversationSignature("), browserModule.indexOf("/** Keep the rendered DOM")).replace("export function conversationSignature", "function conversationSignature"),
-  main.slice(main.indexOf("function renderOutputSession("), main.indexOf("function renderOutputSessionRef(")),
+  main.slice(main.indexOf("function bindStoredTurn("), main.indexOf("function renderOutputSessionRef(")),
   `function receiveSnapshot(message) { ${main.slice(main.indexOf('  if (message.type === "outputSession") {'), main.indexOf('  if (message.type === "outputSessionRef") {'))} }`
 ].join("\n");
 const renderer = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -64,7 +64,7 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
     create: (id: string) => { const turn = row(); outputTurns.set(id, turn); transcript.active = turn; return turn; }
   };
   const context = {
-    session: stored, browser, conversationViewCache, editor: {},
+    session: stored, browser, conversationViewCache, earlierTurns: undefined, TRANSCRIPT_PAGE_SIZE: 48, editor: {},
     executing: false, activeExecutionSessionId: undefined, activeTurnId: undefined,
     transcript,
     outputTurns,

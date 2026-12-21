@@ -11,6 +11,8 @@ import type { TurnChange } from "../domain/turnDiff.js";
  * `src/platform/webviewProtocol.ts` composes this list with the other features, so a
  * conversation change never edits the host's whole message union. */
 
+export interface SidebarHistorySession extends DextHistorySession { previewCount?: number }
+
 export const markdownImageRequestSchema = z.object({
   type: z.literal("resolveMarkdownImage"),
   source: z.string().min(1).max(8192)
@@ -78,6 +80,7 @@ const conversationSchemaList = [
   z.object({ type: z.literal("choosePlan") }),
   z.object({ type: z.literal("newConversation") }),
   z.object({ type: z.literal("selectConversation"), sessionId: z.string().min(1), switchId: z.number().int().positive().optional() }),
+  z.object({ type: z.literal("loadStoredTurn"), sessionId: z.string().min(1), turnId: z.string().min(1) }),
   z.object({ type: z.literal("outputSessionRefMiss"), sessionId: z.string().min(1), signature: z.string(), switchId: z.number().int().positive().optional(), hostInitiated: z.literal(true).optional() }),
   z.object({ type: z.literal("closeConversation"), sessionId: z.string().min(1) }),
   z.object({
@@ -138,7 +141,8 @@ export type ConversationWebviewResponse =
   | { type: "steering"; sessionId: string; turnId: string; available: boolean }
   | { type: "steerResult"; sessionId: string; turnId: string; error?: string }
   | { type: "queueRejected"; sessionId: string; message: string }
-  | { type: "outputSession"; session: DextHistorySession; switchId?: number; hostInitiated?: true }
+  | { type: "storedTurn"; sessionId: string; turn: DextHistorySession["turns"][number] }
+  | { type: "outputSession"; session: SidebarHistorySession; switchId?: number; hostInitiated?: true }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }
   | {
     type: "activeConversation";

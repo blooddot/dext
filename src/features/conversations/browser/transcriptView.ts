@@ -117,7 +117,7 @@ export interface TranscriptHost {
  * and a live one can never keep separate copies of the same turn.
  */
 export class TranscriptView {
-  private readonly turns = new Map<string, OutputTurnElements>();
+  private turns = new Map<string, OutputTurnElements>();
   private readonly pendingCodePrompts = new WeakMap<Element, HTMLElement>();
   private readonly visiblePrompts = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
@@ -168,6 +168,21 @@ export class TranscriptView {
     return this.active;
   }
 
+  /** Keep iteration chronological when older rows are mounted above the current page. */
+  prependPage(render: (fragment: DocumentFragment) => void): void {
+    const mounted = this.turns;
+    const active = this.active;
+    const page = this.host.document.createDocumentFragment();
+    this.turns = new Map();
+    try {
+      render(page);
+      this.host.result.prepend(page);
+    } finally {
+      for (const [id, turn] of mounted) this.turns.set(id, turn);
+      this.active = active;
+    }
+  }
+
   last(): OutputTurnElements | undefined {
     return [...this.turns.values()].at(-1);
   }
@@ -175,7 +190,8 @@ export class TranscriptView {
   create(
     turnId: string,
     source: string,
-    options: TranscriptTurnOptions = {}
+    options: TranscriptTurnOptions = {},
+    parent: HTMLElement | DocumentFragment = this.host.result
   ): OutputTurnElements {
     const { document } = this.host;
     const adapter = domUiAdapter(document);
@@ -274,7 +290,7 @@ export class TranscriptView {
       ensureBody,
       setRunning: running => { if (running || mounted) ensureBody().setRunning(running); }
     };
-    this.host.result.append(disclosure);
+    parent.append(disclosure);
     if (lazy && prompt && options.mode === "code") this.pendingCodePrompts.set(disclosure, prompt);
     this.set(turnId, turn);
     this.active = turn;
