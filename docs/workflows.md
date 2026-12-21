@@ -371,7 +371,7 @@ VS Code's own TypeScript service then gives completion, hover, F12 and diagnosti
 
 ## Steering, queues and context references
 
-During a turn, use Enter (Ctrl/Cmd+Enter if Enter to send is off) to queue messages in that conversation. Drag messages to reorder them. Hover over a message or tab to its buttons to reveal Steer (when available), Edit and Withdraw. You can also pause or clear the queue. After an edit, a failure or a stop, choose **Resume queue** to continue. Each message retains its mode, Agent and model. Permissions apply when the turn starts.
+During a turn, use Enter (Ctrl/Cmd+Enter if Enter to send is off) to queue messages in that conversation. Drag messages to reorder them. Hover over a message or tab to its buttons to reveal Steer (when available), Edit and Withdraw. The queue waits while you edit and continues after you save or cancel. If the queue was paused manually or after a failure or stop, choose **Resume queue** to continue. You can also clear the queue. Each message retains its mode, Agent and model. Permissions apply when the turn starts.
 
 When Codex, Claude Code or Pi accepts live instructions, click the curved arrow (**Steer the running turn**) beside a queued message to send it to the running turn. Only that message leaves the queue once accepted. To send a draft directly, press Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS). Accepted instructions appear under **User instruction** in Process. A rejected draft stays in the composer. A rejected queued message stays in the queue and pauses it for review. Steer uses the running model and sends eligible images through its native image input. Claude Code can start a second response if the first one ends before the instruction arrives.
 
