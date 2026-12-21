@@ -128,14 +128,7 @@ describe("OutputScrollController", () => {
         remove: (name: string) => sectionClasses.delete(name)
       }
     };
-    const jumpToLatest = { hidden: true };
-    const jumpToPrevTurn = { hidden: true };
-    const jumpToNextTurn = { hidden: true };
-    const jumpToTop = { hidden: true };
-    const viewport = {
-      body, section,
-      jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop
-    } as unknown as ScrollViewport;
+    const viewport = { body, section } as unknown as ScrollViewport;
     const navigation: TurnState = { activated: [], ...state };
     const controller = new OutputScrollController({
       viewport,
@@ -165,7 +158,6 @@ describe("OutputScrollController", () => {
       } as unknown as HTMLElement);
     return {
       controller, body, cancelled, navigation, turnAt,
-      jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop,
       sectionClasses,
       frameCount: () => frames.size,
       flush
@@ -177,16 +169,12 @@ describe("OutputScrollController", () => {
     h.navigation.current = h.turnAt(250);
     h.navigation.previous = h.turnAt(0);
     h.body.scrollTop = 600;
-    h.controller.syncJumpControls();
-    expect(h.jumpToPrevTurn.hidden).toBe(false);
 
     // The first press restores the current exchange without leaving it.
     h.controller.jumpToPreviousTurn();
     expect(h.body.scrollTop).toBe(250);
     expect(h.navigation.activated).toEqual([]);
     expect(h.controller.following).toBe(false);
-    // Arriving at the title must not hide the persistent control.
-    expect(h.jumpToPrevTurn.hidden).toBe(false);
 
     // The second press steps to the earlier exchange and reveals it.
     h.controller.jumpToPreviousTurn();
@@ -199,15 +187,11 @@ describe("OutputScrollController", () => {
     h.navigation.current = h.turnAt(100);
     h.navigation.next = h.turnAt(400);
     h.body.scrollTop = 100;
-    h.controller.syncJumpControls();
-    expect(h.jumpToNextTurn.hidden).toBe(false);
 
     h.controller.jumpToNextTurn();
     expect(h.navigation.activated).toEqual([h.navigation.next]);
     expect(h.body.scrollTop).toBe(400);
     expect(h.controller.following).toBe(false);
-    // The control stays available at its target, unlike the old single jump.
-    expect(h.jumpToNextTurn.hidden).toBe(false);
   });
 
   it("returns to the current exchange before stepping forward when it is below the port", () => {
@@ -256,61 +240,42 @@ describe("OutputScrollController", () => {
     expect(h.body.scrollTop).toBe(600);
   });
 
-  it("hides an empty direction while its exchange is on screen", () => {
+  it.each(["previous", "next"] as const)("keeps the aligned turn in place when there is no %s turn", (direction) => {
     const h = harness();
     h.navigation.current = h.turnAt(250);
     h.body.scrollTop = 250;
-    h.controller.syncJumpControls();
-    expect(h.jumpToPrevTurn.hidden).toBe(true);
-    expect(h.jumpToNextTurn.hidden).toBe(true);
 
-    h.navigation.previous = h.turnAt(0);
-    h.navigation.next = h.turnAt(500);
-    h.controller.syncJumpControls();
-    expect(h.jumpToPrevTurn.hidden).toBe(false);
-    expect(h.jumpToNextTurn.hidden).toBe(false);
+    if (direction === "previous") h.controller.jumpToPreviousTurn();
+    else h.controller.jumpToNextTurn();
+
+    expect(h.body.scrollTop).toBe(250);
+    expect(h.navigation.activated).toEqual([]);
   });
 
-  it("keeps the next control available to return to a last exchange that scrolled away", () => {
+  it("returns to the last exchange when it is below the viewport", () => {
     const h = harness();
     h.navigation.current = h.turnAt(900);
-    h.body.scrollTop = 0;
-    h.controller.syncJumpControls();
-    // The last exchange is below the port, so the forward control still has a
-    // job: bring the reader back to the conversation they left open.
-    expect(h.jumpToNextTurn.hidden).toBe(false);
 
     h.controller.jumpToNextTurn();
+
     expect(h.body.scrollTop).toBe(600);
     expect(h.navigation.activated).toEqual([]);
-
-    // Back at the visible last exchange there is nowhere further to step.
-    h.controller.syncJumpControls();
-    expect(h.jumpToNextTurn.hidden).toBe(true);
   });
 
-  it("keeps the previous control available to return to a first exchange that scrolled away", () => {
+  it("returns to the first exchange when its title scrolled out of view", () => {
     const h = harness();
     h.navigation.current = h.turnAt(0);
     h.body.scrollTop = 600;
-    h.controller.syncJumpControls();
-    // There is no earlier exchange, but the only turn's title is above the
-    // port, so the backward control still has a job.
-    expect(h.jumpToPrevTurn.hidden).toBe(false);
 
     h.controller.jumpToPreviousTurn();
+
     expect(h.body.scrollTop).toBe(0);
     expect(h.navigation.activated).toEqual([]);
-    // Aligned at its title, the first exchange has nowhere further back to go.
-    expect(h.jumpToPrevTurn.hidden).toBe(true);
   });
 
-  it("ignores previous-turn requests when no turn is rendered", () => {
+  it("ignores turn navigation when no turn is rendered", () => {
     const h = harness();
     h.body.scrollTop = 120;
-    h.controller.syncJumpControls();
-    expect(h.jumpToPrevTurn.hidden).toBe(true);
-    expect(h.jumpToNextTurn.hidden).toBe(true);
     h.controller.jumpToPreviousTurn();
     h.controller.jumpToNextTurn();
     expect(h.body.scrollTop).toBe(120);
@@ -330,7 +295,6 @@ describe("OutputScrollController", () => {
   it("releases following on the reader's gesture and resumes at the end", () => {
     const h = harness();
     h.body.scrollTop = 600;
-    h.controller.syncJumpControls();
     expect(h.controller.following).toBe(true);
     h.controller.onWheel(-1);
     expect(h.controller.following).toBe(false);
@@ -350,12 +314,44 @@ describe("OutputScrollController", () => {
     h.controller.onWheel(-1);
     expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
 
-    vi.advanceTimersByTime(499);
+    vi.advanceTimersByTime(999);
+    h.controller.onScroll();
+    vi.advanceTimersByTime(999);
     expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
     vi.advanceTimersByTime(1);
     expect(h.sectionClasses.has("is-result-scrolling")).toBe(false);
 
     h.controller.dispose();
+  });
+
+  it.each(["scrollbar", "touch"] as const)("keeps the rail hidden when a %s gesture starts during the idle delay and for 1 second after release", (input) => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.controller.onWheel(-1);
+    vi.advanceTimersByTime(800);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
+
+    if (input === "scrollbar") h.controller.beginPointerGesture({ clientX: 95 });
+    else h.controller.beginTouchGesture();
+    vi.advanceTimersByTime(2000);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
+
+    h.controller.endPointerGesture(input === "scrollbar" ? { clientY: 200 } : undefined);
+    vi.advanceTimersByTime(999);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(false);
+  });
+
+  it("restores navigation when switching conversations during a scrollbar drag", () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.controller.beginPointerGesture({ clientX: 95 });
+
+    h.controller.beginSwitch();
+
+    expect(h.controller.isGestureActive()).toBe(false);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(false);
   });
 
   it("turns a moving press on the overlaid rail into scrollbar movement", () => {
@@ -366,7 +362,11 @@ describe("OutputScrollController", () => {
     expect(h.controller.moveJumpRailPointer({ clientY: 203 })).toBe(false);
     expect(h.controller.moveJumpRailPointer({ clientY: 300 })).toBe(true);
     expect(h.body.scrollTop).toBeGreaterThan(0);
+    vi.advanceTimersByTime(2000);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(true);
     expect(h.controller.endJumpRailPointer()).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(h.sectionClasses.has("is-result-scrolling")).toBe(false);
 
     h.controller.dispose();
   });
@@ -391,7 +391,6 @@ describe("OutputScrollController", () => {
     expect(h.frameCount()).toBe(0);
     h.flush();
     expect(h.body.scrollTop).toBe(300);
-    expect(h.jumpToLatest.hidden).toBe(false);
   });
 
   it("treats a scrollbar drag against the end as a request for the newest output", () => {

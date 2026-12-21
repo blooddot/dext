@@ -764,6 +764,24 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   overflow-wrap: anywhere;
 }
 
+@media (width < 1200px) {
+  /* Move the Webview's right inset inside the content so the scrollbar
+     reaches the edge without shifting the text or composer. */
+  body:has(> .dext-topbar) {
+    --dext-sidebar-inset: 20px;
+    padding-right: 0;
+  }
+
+  .dext-topbar,
+  #dext-main #result-body {
+    padding-right: var(--dext-sidebar-inset);
+  }
+
+  #dext-main > .input-section {
+    margin-right: calc(var(--dext-sidebar-inset) - 10px);
+  }
+}
+
 @media (min-width: 1200px) {
   /* The canvas itself is capped on .app-shell, so a wide panel and a
      maximized view share the same centered column. These rules only move the
@@ -3226,7 +3244,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .input-section #mode
 
 .result-section {
   margin-top: 0;
-  --dext-result-scrollbar-right: 0px;
+  /* Centre the 28px buttons in the 34px between the answer and sidebar edge. */
+  --dext-result-scrollbar-right: 3px;
   /* The rows carry their own inset; the section adds no side gutter. */
   padding: 0;
   border-top: 0;
@@ -3378,6 +3397,9 @@ button.primary.stopping {
      keeps Markdown lines and disclosure headers from shifting horizontally
      when a turn becomes scrollable. */
   scrollbar-gutter: stable;
+  /* Use the Webview's scrollbar parts even when the theme sets an inherited
+     scrollbar-color. Changing only the thumb paint keeps the gutter stable. */
+  scrollbar-color: auto;
   /* Markdown is re-rendered from the accumulated stream text on every batch,
      which removes the node Chromium had picked as its scroll anchor. Its
      re-anchoring moved the view off the newest output while the reader was
@@ -3388,6 +3410,27 @@ button.primary.stopping {
   padding-inline: 0;
 }
 
+#result-body::-webkit-scrollbar {
+  background: transparent;
+}
+
+#result-body::-webkit-scrollbar-thumb:vertical {
+  background-color: var(--dext-scrollbar-thumb, var(--vscode-scrollbarSlider-background, GrayText));
+  border-radius: 999px;
+}
+
+#result-body::-webkit-scrollbar-thumb:vertical:hover {
+  background-color: var(--vscode-scrollbarSlider-hoverBackground, GrayText);
+}
+
+#result-body::-webkit-scrollbar-thumb:vertical:active {
+  background-color: var(--vscode-scrollbarSlider-activeBackground, GrayText);
+}
+
+/* Keep the path to the jump buttons clear when the pointer crosses the track. */
+.result-section:not(.is-result-scrolling) #result-body::-webkit-scrollbar-thumb:vertical {
+  background-color: transparent;
+}
 
 /* A restored conversation is initially painted as an empty viewport while
    its latest turn is hydrated on the next frame. Do not expose a dead
@@ -3423,6 +3466,8 @@ button.primary.stopping {
 
 #result {
   padding-right: 0;
+  /* Nested scroll ports keep their theme independently of the outer thumb. */
+  scrollbar-color: var(--dext-scrollbar-thumb) transparent;
 }
 
 .stream-jump-top,
@@ -3477,9 +3522,7 @@ button.primary.stopping {
   pointer-events: none;
 }
 
-/* The stack reads outward from the newest edge: latest, next turn, previous
-   turn, then the top of the whole transcript. The two turn controls are
-   persistent, so the stack keeps four slots whenever both are available. */
+/* All four controls keep their positions at both ends of the transcript. */
 .stream-jump-next-turn {
   bottom: 48px;
 }
@@ -3533,13 +3576,6 @@ button.primary.stopping {
 .stream-jump-top .codicon[class*='codicon-'],
 .stream-jump-latest .codicon[class*='codicon-'] {
   line-height: 0.4;
-}
-
-.stream-jump-top[hidden],
-.stream-jump-prev-turn[hidden],
-.stream-jump-next-turn[hidden],
-.stream-jump-latest[hidden] {
-  display: none;
 }
 
 /* A turn row is a list item, not a table cell: no separators, the hover

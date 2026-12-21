@@ -45,7 +45,6 @@ await runWebviewChecks(async ({ evaluate, settle }) => {
       return {scrollTop:Math.round(b.scrollTop),max:Math.round(b.scrollHeight-b.clientHeight),
         gap:Math.round(b.scrollHeight-b.scrollTop-b.clientHeight),
         cards:cards.length,forms:document.querySelectorAll('.agent-input-card form').length,
-        jumpHidden:document.querySelector('.stream-jump-latest').hidden,
         visible:Boolean(r)&&r.bottom>view.top&&r.top<view.bottom,
         fullyVisible:Boolean(r)&&r.top>=view.top&&r.bottom<=view.bottom,
         panel:r?Math.round(r.top-view.top):null,view:Math.round(view.height)};};`);
@@ -74,7 +73,7 @@ await runWebviewChecks(async ({ evaluate, settle }) => {
   assert.equal(current.forms, 1, `the card is answerable, got ${JSON.stringify(current)}`);
   assert.equal(current.visible, true, `the question is brought into view, got ${JSON.stringify(current)}`);
   assert.equal(current.fullyVisible, true, `the whole form fits the conversation viewport, got ${JSON.stringify(current)}`);
-  assert.equal(current.jumpHidden, false, `revealing the question releases the follow, got ${JSON.stringify(current)}`);
+  assert.ok(current.gap > 24, `revealing the question releases the follow, got ${JSON.stringify(current)}`);
   console.log('PASS a blocking question in a long live turn is revealed and the follow is released');
 
   // The turn is parked on the question: later output must not sweep the card
@@ -110,7 +109,7 @@ await runWebviewChecks(async ({ evaluate, settle }) => {
   await settle();
   current = await evaluate('box()');
   assert.equal(current.visible, false, `a parallel question does not move the reader, got ${JSON.stringify(current)}`);
-  assert.equal(current.jumpHidden, true, `a parallel question keeps the follow, got ${JSON.stringify(current)}`);
+  assert.equal(current.gap, 0, `a parallel question keeps the follow, got ${JSON.stringify(current)}`);
   console.log('PASS a question the agent answers in parallel does not move the reader');
 
   // API forms park a workflow the same way, and land in the same card area.

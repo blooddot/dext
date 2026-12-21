@@ -106,7 +106,7 @@ function harness() {
     document: { createElement: () => ({ append: vi.fn(), setAttribute: vi.fn() }) },
     copyButton: vi.fn(), jsonOutput: vi.fn((text: string) => text),
     renderAgentEvent: vi.fn(), renderAgentMessageItem: vi.fn(),
-    updateAgentProgress: vi.fn(), syncJumpToLatest: vi.fn(),
+    updateAgentProgress: vi.fn(),
     pinResultToBottom: vi.fn(), scrollResultToBottom: vi.fn(),
     requestAnimationFrame: (callback: () => void) => { const id = ++nextFrame; frames.set(id, callback); return id; },
     cancelAnimationFrame: vi.fn((id: number) => frames.delete(id))

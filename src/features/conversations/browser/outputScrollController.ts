@@ -11,20 +11,13 @@ const RESULT_END_TOLERANCE = 24;
  * "show me the newest output" rather than "stop at this earlier position". */
 const RESULT_TRACK_END_TOLERANCE = 6;
 const RESULT_JUMP_DRAG_THRESHOLD = 4;
-/** Keep the navigation rail out of the way while the reader is moving the
- * transcript, then let it settle back in once the scroll has stopped. */
-const RESULT_JUMP_REVEAL_DELAY_MS = 500;
+/** Leave time to reach and grab the thumb after the last wheel event. */
+const RESULT_JUMP_REVEAL_DELAY_MS = 1000;
 export interface ScrollViewport {
   /** The scroll port (#result-body). */
   body: HTMLElement;
   /** The section that positions the floating jump controls. */
   section: HTMLElement;
-  jumpToLatest: HTMLElement;
-  /** Returns to the previous turn's title, stepping through the exchange. */
-  jumpToPrevTurn: HTMLElement;
-  /** Moves to the next turn's title. */
-  jumpToNextTurn: HTMLElement;
-  jumpToTop: HTMLElement;
 }
 
 export interface OutputScrollOptions {
@@ -92,33 +85,15 @@ export class OutputScrollController {
     return scrollHeight - scrollTop - clientHeight <= RESULT_END_TOLERANCE;
   }
 
-  syncJumpControls(): void {
-    // The control is useful for both a live stream and already-finished
-    // conversations. Tying visibility to `executing` (or to an active stream
-    // panel) made it disappear as soon as a response finished, even when the
-    // reader had scrolled away from the newest output.
-    this.viewport.jumpToLatest.hidden = this.isNearBottom();
-    this.viewport.jumpToTop.hidden = this.viewport.body.scrollTop <= 1;
-    // Arriving at a turn does not hide either turn control: the reader can
-    // keep stepping in that direction, and an exchange whose title scrolled
-    // away keeps its restore action. The pair is only hidden at the first or
-    // last exchange while that exchange is aligned to its own title.
-    const previous = this.options.adjacentTurn?.(-1);
-    const first = previous === undefined ? this.options.currentTurn?.() : undefined;
-    this.viewport.jumpToPrevTurn.hidden =
-      previous === undefined && (first === undefined || this.atTurnStart(first));
-    const next = this.options.adjacentTurn?.(1);
-    const current = next === undefined ? this.options.currentTurn?.() : undefined;
-    this.viewport.jumpToNextTurn.hidden =
-      next === undefined && (current === undefined || this.atTurnStart(current));
-  }
-
   /** The navigation rail shares the scrollbar's visual column. Hide it for
    * the duration of a scroll so the native track and thumb remain unobstructed
    * while the reader is moving through the transcript. */
   private markScrolling(): void {
     this.viewport.section.classList.add("is-result-scrolling");
     if (this.jumpRevealTimer !== undefined) clearTimeout(this.jumpRevealTimer);
+    this.jumpRevealTimer = undefined;
+    // Holding a thumb still is part of the drag. Start the idle delay on release.
+    if (this.gesture || this.jumpRailPointer?.dragging) return;
     this.jumpRevealTimer = setTimeout(() => {
       this.jumpRevealTimer = undefined;
       this.viewport.section.classList.remove("is-result-scrolling");
@@ -156,12 +131,10 @@ export class OutputScrollController {
   /** A conversation switch starts a fresh follow state and invalidates any
    * frame queued for the conversation that was just replaced. */
   beginSwitch(): void {
-    this.cancelScheduled();
-    this.forceInitialScroll = false;
+    this.resetScrollState();
     // The next conversation opens at its newest reply, whatever position the
     // reader had left the previous one in.
     this.followingEnd = true;
-    this.gesture = false;
   }
 
   setFollowing(following: boolean): void {
@@ -190,7 +163,6 @@ export class OutputScrollController {
     if (body.scrollTop !== end) body.scrollTop = end;
     this.measuredScrollHeight = body.scrollHeight;
     this.measuredClientHeight = body.clientHeight;
-    this.syncJumpControls();
   }
 
   /** A batch of output has been rendered: keep a reader who is following at the
@@ -218,7 +190,6 @@ export class OutputScrollController {
   holdPosition(): void {
     this.followingEnd = false;
     this.cancelScheduled();
-    this.syncJumpControls();
   }
 
   /** The reader asked for the newest output: the jump control, a drag released
@@ -264,10 +235,10 @@ export class OutputScrollController {
   }
 
   onScroll(): void {
-    if (this.gesture) {
-      this.syncJumpControls();
-      return;
-    }
+    // Extend a reader-initiated scroll through inertia, but keep the buttons
+    // available during automatic stream updates and consecutive turn jumps.
+    if (this.jumpRevealTimer !== undefined) this.markScrolling();
+    if (this.gesture) return;
     // Reaching the end - by wheel, keyboard, or our own correction - resumes
     // following. A scroll event away from the end is not enough to release the
     // follow: content growth, a font reflow, and the browser's own clamping can
@@ -279,7 +250,6 @@ export class OutputScrollController {
       || this.measuredClientHeight !== body.clientHeight;
     if (this.isNearBottom()) this.followingEnd = true;
     else if (!layoutChanged) this.followingEnd = false;
-    this.syncJumpControls();
   }
 
   /** A pointer press on the scrollbar strip never reaches the track itself, so
@@ -294,23 +264,25 @@ export class OutputScrollController {
     // hit strip so releasing that thumb at the track end gets a fresh snap.
     const hitWidth = scrollbar > 0 ? scrollbar : 16;
     if (event.clientX < rect.right - hitWidth) return false;
-    this.markScrolling();
     this.gesture = true;
+    this.markScrolling();
     // The reader is choosing a position by hand, so the stream must not pull the
     // view back while the thumb is held.
     this.followingEnd = false;
     return true;
   }
 
-  endPointerGesture(event: { clientY: number }): void {
+  endPointerGesture(event?: { clientY: number }): void {
     if (!this.gesture) return;
     this.gesture = false;
+    this.markScrolling();
     const body = this.viewport.body;
     // A drag whose height was measured before the last batch can stop short of
     // the real end. Releasing against the track's end still means "newest
     // output", so snap with the height of this frame instead of the one the
     // drag was computed from.
-    const releasedAtTrackEnd = event.clientY >= body.getBoundingClientRect().bottom - RESULT_TRACK_END_TOLERANCE;
+    const releasedAtTrackEnd = event !== undefined
+      && event.clientY >= body.getBoundingClientRect().bottom - RESULT_TRACK_END_TOLERANCE;
     if (releasedAtTrackEnd || this.isNearBottom()) this.followToBottom();
   }
 
@@ -349,19 +321,14 @@ export class OutputScrollController {
   endJumpRailPointer(): boolean {
     const dragging = this.jumpRailPointer?.dragging ?? false;
     this.jumpRailPointer = undefined;
+    if (dragging) this.markScrolling();
     return dragging;
   }
 
   beginTouchGesture(): void {
-    this.markScrolling();
     this.gesture = true;
+    this.markScrolling();
     this.followingEnd = false;
-  }
-
-  endTouchGesture(): void {
-    if (!this.gesture) return;
-    this.gesture = false;
-    if (this.isNearBottom()) this.followToBottom();
   }
 
   /** #result-body is focusable so the jump control can hand the reader a
@@ -415,7 +382,6 @@ export class OutputScrollController {
     this.followingEnd = false;
     this.cancelScheduled();
     this.viewport.body.scrollTop = this.turnJumpTarget(turn);
-    this.syncJumpControls();
     this.viewport.body.focus({ preventScroll: true });
   }
 
@@ -427,7 +393,6 @@ export class OutputScrollController {
     this.cancelScheduled();
     this.options.activateTurn?.(turn);
     this.viewport.body.scrollTop = this.turnJumpTarget(turn);
-    this.syncJumpControls();
     this.viewport.body.focus({ preventScroll: true });
   }
 
@@ -435,13 +400,16 @@ export class OutputScrollController {
     this.followingEnd = false;
     this.cancelScheduled();
     this.viewport.body.scrollTop = 0;
-    this.syncJumpControls();
     this.viewport.body.focus({ preventScroll: true });
   }
 
   /** Disposal invalidates queued frames so unloading the view leaves no timer
    * or animation callback behind. */
   dispose(): void {
+    this.resetScrollState();
+  }
+
+  private resetScrollState(): void {
     this.cancelScheduled();
     if (this.jumpRevealTimer !== undefined) clearTimeout(this.jumpRevealTimer);
     this.jumpRevealTimer = undefined;

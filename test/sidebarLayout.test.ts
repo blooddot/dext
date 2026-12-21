@@ -681,7 +681,7 @@ describe("sidebar panel layout", () => {
     expect(css).toMatch(/\.stream-jump-latest \{[\s\S]*?opacity: 0\.\d+;/);
     const scrollSource = await source("src/features/conversations/browser/outputScrollController.ts");
     expect(scrollSource).toMatch(/markScrolling\(\): void \{[\s\S]*?is-result-scrolling/);
-    expect(scrollSource).toMatch(/RESULT_JUMP_REVEAL_DELAY_MS = 500/);
+    expect(scrollSource).toMatch(/RESULT_JUMP_REVEAL_DELAY_MS = 1000/);
     expect(main).toMatch(/elements\.resultSection\.append\(jumpToTop\);\s*elements\.resultSection\.append\(jumpToPrevTurn\);\s*elements\.resultSection\.append\(jumpToNextTurn\);\s*elements\.resultSection\.append\(jumpToLatest\);/);
     expect(css).toMatch(/#dext-main > \.result-section \{\s*--dext-result-scrollbar-right: 24px;/);
     expect(main).not.toMatch(/syncResultScrollGutter|syncGutter/);
@@ -696,8 +696,6 @@ describe("sidebar panel layout", () => {
     expect(css).toMatch(/\.stream-jump-next-turn \{\s*bottom: 48px;\s*\}/);
     expect(css).toMatch(/\.stream-jump-prev-turn \{\s*bottom: 82px;\s*\}/);
     expect(css).toMatch(/\.stream-jump-top \{\s*bottom: 116px;\s*\}/);
-    expect(css).toMatch(/\.stream-jump-prev-turn\[hidden\]/);
-    expect(css).toMatch(/\.stream-jump-next-turn\[hidden\]/);
     expect(main).toMatch(/jumpToPrevTurn\.className = "stream-jump-prev-turn";/);
     expect(main).toMatch(/jumpToNextTurn\.className = "stream-jump-next-turn";/);
     // Every glyph in the jump stack is a codicon, so one font update moves them all.
@@ -717,20 +715,14 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/jumpToNextTurn\.addEventListener\("click", \(\) => \{[\s\S]*?scroll\.jumpToNextTurn\(\);/);
     // Expanding an exchange folds the one the reader is leaving.
     expect(main).toMatch(/function activateNavigationTurn\(target: HTMLElement\): void \{[\s\S]*?if \(row !== target\) row\.open = false;[\s\S]*?turn\.disclosure\.open = true;/);
-    // Expanding or folding an exchange moves the navigation anchor, and the
-    // boundary controls have to be re-evaluated with it.
-    expect(main).toMatch(/elements\.result\.addEventListener\("toggle", rememberNavigationTurn, true\);[\s\S]*?elements\.result\.addEventListener\("toggle", syncJumpToLatest, true\);/);
+    expect(main).toContain('elements.result.addEventListener("toggle", rememberNavigationTurn, true);');
     expect(scrollSource).toMatch(/jumpToPreviousTurn\(\): void \{[\s\S]*?if \(!this\.atTurnStart\(current\)\) \{[\s\S]*?this\.scrollToTurn\(current\);[\s\S]*?this\.activateAndScroll\(previous\);/);
     // Next mirrors the restore behavior: an exchange whose title scrolled away
     // is realigned before the control steps forward.
     expect(scrollSource).toMatch(/jumpToNextTurn\(\): void \{[\s\S]*?const current = this\.options\.currentTurn\?\.\(\);[\s\S]*?if \(!this\.atTurnStart\(current\)\) \{[\s\S]*?this\.scrollToTurn\(current\);[\s\S]*?this\.activateAndScroll\(next\);/);
-    // The last exchange keeps the forward control available while its title is
-    // not aligned, because pressing it returns to that open exchange.
-    expect(scrollSource).toMatch(/syncJumpControls\(\): void \{[\s\S]*?const current = next === undefined \? this\.options\.currentTurn\?\.\(\) : undefined;[\s\S]*?jumpToNextTurn\.hidden =[\s\S]*?this\.atTurnStart\(current\)/);
     expect(scrollSource).toMatch(/private activateAndScroll\(turn: HTMLElement\): void \{[\s\S]*?this\.options\.activateTurn\?\.\(turn\);[\s\S]*?this\.viewport\.body\.scrollTop = this\.turnJumpTarget\(turn\);/);
     expect(scrollSource).toMatch(/private turnTop\(turn: HTMLElement\): number \{[\s\S]*?turn\.getBoundingClientRect\(\)\.top/);
-    // A title that cannot reach the top edge (the transcript ends below it)
-    // must not offer a jump that would not move the view.
+    // A title near the end is clamped to the last reachable offset.
     expect(scrollSource).toMatch(/private turnJumpTarget\(turn: HTMLElement\): number \{[\s\S]*?Math\.min\(this\.turnTop\(turn\), this\.maxScrollTop\(\)\)/);
   });
 

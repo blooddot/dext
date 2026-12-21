@@ -72,7 +72,7 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
     cacheRenderedConversation: vi.fn(), restoreCachedAgentRenders: vi.fn(), clearInputError: vi.fn(),
     // The Webview's mirror of the host's acceptance state; not part of this test.
     storePlanAcceptance: vi.fn(), setPlanLabel: vi.fn(),
-    finishConversationLoading: vi.fn(), syncJumpToLatest: vi.fn(), scrollResultToBottom: vi.fn(),
+    finishConversationLoading: vi.fn(), scrollResultToBottom: vi.fn(),
     requestAnimationFrame: (callback: () => void) => callback(), setTimeout: (callback: () => void) => callback(),
     hydrateStoredTurn: vi.fn()
   };

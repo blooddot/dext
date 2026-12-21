@@ -226,14 +226,12 @@ jumpToLatest.className = "stream-jump-latest";
 jumpToLatest.append(...jumpGlyph("down"));
 jumpToLatest.setAttribute("aria-label", "Jump to latest output");
 jumpToLatest.title = "Jump to latest output";
-jumpToLatest.hidden = true;
 const jumpToTop = document.createElement("button");
 jumpToTop.type = "button";
 jumpToTop.className = "stream-jump-top";
 jumpToTop.append(...jumpGlyph("up"));
 jumpToTop.setAttribute("aria-label", "Jump to top");
 jumpToTop.title = "Jump to top";
-jumpToTop.hidden = true;
 const jumpToPrevTurn = document.createElement("button");
 jumpToPrevTurn.type = "button";
 jumpToPrevTurn.className = "stream-jump-prev-turn";
@@ -243,7 +241,6 @@ jumpToPrevTurnIcon.setAttribute("aria-hidden", "true");
 jumpToPrevTurn.append(jumpToPrevTurnIcon);
 jumpToPrevTurn.setAttribute("aria-label", "Jump to previous turn");
 jumpToPrevTurn.title = "Jump to previous turn";
-jumpToPrevTurn.hidden = true;
 const jumpToNextTurn = document.createElement("button");
 jumpToNextTurn.type = "button";
 jumpToNextTurn.className = "stream-jump-next-turn";
@@ -253,12 +250,8 @@ jumpToNextTurnIcon.setAttribute("aria-hidden", "true");
 jumpToNextTurn.append(jumpToNextTurnIcon);
 jumpToNextTurn.setAttribute("aria-label", "Jump to next turn");
 jumpToNextTurn.title = "Jump to next turn";
-jumpToNextTurn.hidden = true;
 const scroll = new OutputScrollController({
-  viewport: {
-    body: elements.resultBody, section: elements.resultSection,
-    jumpToLatest, jumpToPrevTurn, jumpToNextTurn, jumpToTop
-  },
+  viewport: { body: elements.resultBody, section: elements.resultSection },
   conversation: { activeId: () => browser.activeId, renderedId: () => browser.renderedId },
   canFollow: () => resultFollowAllowed(),
   currentTurn: () => navigationTurn(),
@@ -278,7 +271,6 @@ if (typeof ResizeObserver === "function") {
   // disclosures can grow the scrollHeight without changing the scroll port's
   // own size.
   const syncResultLayout = (): void => {
-    syncJumpToLatest();
     scroll.measureLayout();
     pinResultToBottom();
   };
@@ -520,9 +512,6 @@ function clearVisibleConversation(): void {
   transcript.active = undefined;
   turnAnchorId = undefined;
   browser.clearRendered();
-  jumpToLatest.hidden = true;
-  jumpToPrevTurn.hidden = true;
-  jumpToNextTurn.hidden = true;
   elements.resultBody.dataset.loading = "true";
   elements.resultBody.setAttribute("aria-busy", "true");
 }
@@ -1965,10 +1954,6 @@ function rememberNavigationTurn(event: Event): void {
   }
 }
 
-function syncJumpToLatest(): void {
-  scroll.syncJumpControls();
-}
-
 /** A running turn follows its Process timeline only while that timeline is
  * visible. Keeping the disclosure closed is an explicit reader choice; new
  * events must not reopen it or pull the reader back to the live end. */
@@ -2030,7 +2015,6 @@ function revealWaitingCard(kind: "agent" | "ui", requestId: string, blocking: bo
   // the reader where they were is the honest behaviour for it.
   if (!blocking || !transcript.active?.ensureBody().questions?.focusRequest(kind, requestId)) return;
   scroll.setFollowing(false);
-  syncJumpToLatest();
 }
 
 function renderAgentEvent(event: AgentStreamEvent, replay = false, spillButton?: HTMLElement): void {
@@ -2087,7 +2071,6 @@ function flushAgentEventBatches(): void {
   } else {
     pinResultToBottom();
   }
-  syncJumpToLatest();
 }
 
 function queueAgentEvents(sessionId: string, events: readonly AgentStreamEvent[]): void {
@@ -2316,7 +2299,6 @@ function renderOutputSession(session: DextHistorySession): void {
     browser.renderedSignature = signature;
     elements.resultSection.classList.remove("hidden");
     finishConversationLoading();
-    syncJumpToLatest();
     scrollResultToBottom();
     return;
   }
@@ -2361,7 +2343,6 @@ function renderOutputSession(session: DextHistorySession): void {
   browser.renderedId = session.id;
   browser.renderedSignature = signature;
   elements.resultSection.classList.remove("hidden");
-  syncJumpToLatest();
   // Let the empty viewport paint first. This prevents a large restored turn
   // from blocking wheel/touch input for the duration of Markdown rendering.
   requestAnimationFrame(() => {
@@ -2371,7 +2352,6 @@ function renderOutputSession(session: DextHistorySession): void {
       // hydration has its own trace state, so both can remain visible.
       latestTurn?.hydrate?.();
       finishConversationLoading();
-      syncJumpToLatest();
       scrollResultToBottom();
     }, 0);
   });
@@ -2399,7 +2379,6 @@ function renderOutputSessionRef(sessionId: string, signature: string, switchId?:
   browser.renderedSignature = signature;
   elements.resultSection.classList.remove("hidden");
   finishConversationLoading();
-  syncJumpToLatest();
   scrollResultToBottom();
 }
 
@@ -2524,9 +2503,6 @@ elements.result.addEventListener("toggle", (event) => {
   if (event.target instanceof HTMLDetailsElement && event.target.open) trace.revealPending(event.target);
 }, true);
 elements.result.addEventListener("toggle", rememberNavigationTurn, true);
-// Opening or closing a turn can move the navigation anchor or change which
-// exchange is adjacent, so the stepping controls are refreshed with it.
-elements.result.addEventListener("toggle", syncJumpToLatest, true);
 // Expanding a command's output or a stored turn changes the height under the
 // reader. A following reader keeps the newest output in view; one who scrolled
 // away is left where they are.
@@ -2546,6 +2522,8 @@ const jumpRailSelector = ".stream-jump-top, .stream-jump-prev-turn, .stream-jump
 elements.resultSection.addEventListener("pointerdown", (event) => {
   const target = event.target instanceof Element ? event.target : undefined;
   if (!target?.closest(jumpRailSelector)) return;
+  // A drag can release outside the button without ever dispatching a click.
+  suppressJumpRailClick = false;
   scroll.beginJumpRailPointer(event);
 }, true);
 const moveJumpRailPointer = (event: PointerEvent): void => {
@@ -2569,11 +2547,19 @@ const endResultScrollGesture = (event: PointerEvent): void => {
     suppressJumpRailClick = event.type === "pointerup";
     event.preventDefault();
   }
-  scroll.endPointerGesture(event);
+  // Touch scrolling can cancel pointer events before the finger lifts.
+  if (event.pointerType === "touch") return;
+  if (event.type === "pointerup") scroll.endPointerGesture(event);
+  else scroll.endPointerGesture();
 };
 // On the window: a drag that ends outside the panel must still end the gesture.
 window.addEventListener("pointerup", endResultScrollGesture, { passive: false });
 window.addEventListener("pointercancel", endResultScrollGesture, { passive: false });
+window.addEventListener("blur", () => {
+  scroll.endJumpRailPointer();
+  scroll.endPointerGesture();
+  suppressJumpRailClick = false;
+});
 elements.resultBody.addEventListener("wheel", (event) => {
   // Wheeling up is a deliberate move into earlier output. Wheeling down is
   // handled by the scroll handler, so returning to the end resumes following.
@@ -2582,9 +2568,9 @@ elements.resultBody.addEventListener("wheel", (event) => {
 elements.resultBody.addEventListener("touchstart", () => {
   scroll.beginTouchGesture();
 }, { passive: true });
-elements.resultBody.addEventListener("touchend", () => {
-  scroll.endTouchGesture();
-}, { passive: true });
+for (const type of ["touchend", "touchcancel"]) {
+  elements.resultBody.addEventListener(type, () => scroll.endPointerGesture(), { passive: true });
+}
 // #result-body is focusable so the jump control can hand the reader a keyboard
 // scroller; these are the keys that move it.
 elements.resultBody.addEventListener("keydown", (event) => {
@@ -2986,7 +2972,6 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     } else {
       pinResultToBottom();
     }
-    syncJumpToLatest();
   }
   if (message.type === "agentEvents"
     && (message.switchId === undefined || message.switchId === browser.switchId)
@@ -3036,7 +3021,6 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       transcript.active?.ensureBody().todos.setRunning(true);
       transcript.active?.ensureBody().questions?.setRunning(true);
       elements.resultSection.classList.remove("hidden");
-      syncJumpToLatest();
     } else {
       scroll.consumeForcedInitialScroll();
       if (activeTurnId === message.turnId) activeTurnId = undefined;
@@ -3054,7 +3038,6 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
         // a following reader keeps the reply end.
         pinResultToBottom();
       }
-      syncJumpToLatest();
     }
     updateRunState();
     renderQueuedTurn();

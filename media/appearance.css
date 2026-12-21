@@ -472,5 +472,6 @@ body[data-dext-theme="dark"]:not(.vscode-high-contrast):not(.vscode-high-contras
 
 body[data-dext-theme="light"]:not(.vscode-high-contrast):not(.vscode-high-contrast-light),
 body[data-dext-theme="dark"]:not(.vscode-high-contrast):not(.vscode-high-contrast-light) {
-  scrollbar-color: color-mix(in srgb, var(--vscode-foreground) 26%, transparent) transparent;
+  --dext-scrollbar-thumb: color-mix(in srgb, var(--vscode-foreground) 26%, transparent);
+  scrollbar-color: var(--dext-scrollbar-thumb) transparent;
 }
