@@ -85,7 +85,7 @@ lines.on("line", async (line) => {
       if (process.argv.includes("--no-handshake")) return;
       process.stderr.write("fixture diagnostic\n");
       return result({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {}, list: {} } }, authMethods: [],
-        _meta: { clientCapabilities: p.clientCapabilities ?? null } });
+        _meta: { pid: process.pid, clientCapabilities: p.clientCapabilities ?? null } });
     case "session/new": {
       if (process.argv.includes("--internal-error")) return send({ id: message.id, error: { code: -32603, message: "Internal error", data: { details: "Cannot read properties of undefined (reading 'session')" } } });
       const id = randomUUID(); sessions.set(id, options()); return result({ sessionId: id, configOptions: options() });

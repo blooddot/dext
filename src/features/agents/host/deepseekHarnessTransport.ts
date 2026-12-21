@@ -187,12 +187,15 @@ export class DeepSeekHarnessTransport {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([this.exited, new Promise<void>((resolve) => { timer = setTimeout(resolve, 1500); })]);
     if (timer) clearTimeout(timer);
-    if (this.child.exitCode === null && this.child.pid) {
+    if (this.child.exitCode === null && this.child.signalCode === null && this.child.pid) {
       if (process.platform === "win32") {
-        await new Promise<void>((resolve) => {
-          const kill = spawn("taskkill", ["/pid", String(this.child.pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
-          kill.on("error", () => resolve()); kill.on("exit", () => resolve());
+        const killedTree = await new Promise<boolean>((resolve) => {
+          const kill = spawn("taskkill", ["/pid", String(this.child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 2000 });
+          kill.once("error", () => resolve(false));
+          kill.once("exit", (code) => resolve(code === 0));
         });
+        // A failed or timed-out taskkill can leave the Harness itself running.
+        if (!killedTree && this.child.exitCode === null) this.child.kill("SIGKILL");
       } else {
         // `detached` above makes the Harness lead its own process group.
         try { process.kill(-this.child.pid, "SIGKILL"); } catch { this.child.kill("SIGKILL"); }

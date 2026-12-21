@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeepSeekHarnessTransport, harnessSpawnCommand } from "../src/features/agents/host/deepseekHarnessTransport.js";
 const connections: DeepSeekHarnessTransport[] = [];
 const directories: string[] = [];
@@ -16,6 +16,7 @@ function advertised(transport: DeepSeekHarnessTransport): Record<string, unknown
   return (transport.capabilities?._meta ?? {}) as Record<string, unknown>;
 }
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(connections.splice(0).map((item) => item.close()));
   await Promise.all(directories.splice(0).map((item) => rm(item, { recursive: true, force: true })));
 });
@@ -26,13 +27,24 @@ describe("Harness ACP transport", () => {
     expect(new Set(responses.map((item) => item.sessionId)).size).toBe(3);
     await transport.close(); expect(transport.alive).toBe(false);
   });
-  it("terminates an owned process that ignores EOF", async () => {
-    const transport = connection(["--hang-on-close"]); await transport.initialize();
-    const started = Date.now();
-    await transport.close();
-    expect(transport.alive).toBe(false);
-    expect(Date.now() - started).toBeLessThan(4500);
-  });
+  it.each(process.platform === "win32" ? ["default", "missing taskkill"] : ["default"])(
+    "terminates an owned process that ignores EOF (%s)", async (scenario) => {
+      const transport = connection(["--hang-on-close"]);
+      await transport.initialize();
+      const { pid } = advertised(transport);
+      if (typeof pid !== "number" || pid <= 0) throw new Error("Missing ACP fixture PID");
+      if (scenario === "missing taskkill") vi.stubEnv("PATH", "");
+
+      try {
+        await transport.close();
+        expect(transport.alive).toBe(false);
+        await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })), { timeout: 3000 });
+      } catch (error) {
+        try { process.kill(pid); } catch { /* Already exited. */ }
+        throw error;
+      }
+    }
+  );
   it("bounds a missing handshake", async () => {
     const transport = connection(["--no-handshake"]);
     await expect(transport.wait(transport.initialize(), 100)).rejects.toThrow(/timed out/);
