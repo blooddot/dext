@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { insideRealRoot } from "../../../platform/node/insideRoot.js";
+import { insideRealRoot } from "../../../platform/node/localPath.js";
 import type { ResourceScope } from "../../resources/contracts/resourceSession.js";
 import { isRuleId, MAX_SELECTED_RULES, type RuleSummary } from "../contracts/rule.js";
 

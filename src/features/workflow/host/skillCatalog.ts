@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { open, readdir, readFile, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { insideRealRoot, insideRoot } from "../../../platform/node/insideRoot.js";
+import { insideRealRoot, insideRoot, localPathKey, sameLocalPath, uniqueLocalPaths } from "../../../platform/node/localPath.js";
 import { parseSkillMetadata } from "../domain/skillMetadata.js";
 import { parseCommandSource, resolvedCommand, type ParsedSkillCommand } from "../domain/skillCommand.js";
 import type { ConversationSkillEntry, SkillCommandResolution, SkillCommandSummary } from "../contracts/skill.js";
@@ -70,10 +70,6 @@ const MAX_SKILL_SCAN_DEPTH = 6;
 // A named pipe substituted for SKILL.md must not block the open before stat.
 const SKILL_READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 
-function unique<T>(values: readonly T[]): T[] {
-  return [...new Set(values)];
-}
-
 async function readSkillFile(handle: FileHandle): Promise<{ content: Buffer; revision: string }> {
   const file = await handle.stat();
   if (!file.isFile()) throw new Error("The registered path does not resolve to a SKILL.md file.");
@@ -128,21 +124,22 @@ export class SkillCatalog {
     this.skillVariants.clear();
     this.notes.length = 0;
     const projectRoots = [join(workspaceRoot, ".dext", "skills"), join(workspaceRoot, ".dext", THIRD_PARTY_DIRECTORY)];
-    const roots = unique([
+    const roots = uniqueLocalPaths([
       ...projectRoots,
       ...skillDirs.map((directory) => resolve(workspaceRoot, directory)),
       ...(globalRoot ? [resolve(globalRoot)] : [])
     ]);
-    const globalSkills = globalRoot ? resolve(globalRoot) : undefined;
-    const priorityOf = (root: string): number =>
-      projectRoots.some((project) => resolve(project) === resolve(root)) ? 0 : root === globalSkills ? 2 : 1;
+    const projectKeys = new Set(projectRoots.map(localPathKey));
+    const globalSkills = globalRoot ? localPathKey(globalRoot) : undefined;
     // Commands live beside the Skill they belong to, which a vendored layout
     // puts below the root rather than directly in it.
-    const skillDirectories = new Map<string, string[]>();
+    const skillDirectories: Array<{ directories: string[]; priority: number }> = [];
     for (const root of roots) {
-      const global = root === globalSkills;
+      const key = localPathKey(root);
+      const priority = projectKeys.has(key) ? 0 : key === globalSkills ? 2 : 1;
+      const global = priority === 2;
       const scope = global ? dirname(root) : insideRoot(workspaceRoot, root) ? workspaceRoot : root;
-      skillDirectories.set(root, await this.addSkillsRoot(root, scope, global));
+      skillDirectories.push({ directories: await this.addSkillsRoot(root, scope, global), priority });
     }
     const packRoots = [
       { root: join(workspaceRoot, ".dext", SKILL_PACKS_DIRECTORY), base: join(workspaceRoot, ".dext"), priority: 0 },
@@ -158,7 +155,7 @@ export class SkillCatalog {
     // Loose commands come last so a pack's manifest (registered first at the
     // same priority) wins; the priority check still lets a local loose command
     // replace one from a global pack.
-    for (const root of roots) await this.addLooseCommands(skillDirectories.get(root) ?? [], priorityOf(root));
+    for (const { directories, priority } of skillDirectories) await this.addLooseCommands(directories, priority);
   }
 
   list(agent = "shared"): SkillDescriptor[] {
@@ -301,7 +298,7 @@ export class SkillCatalog {
         found.push(skillDirectory);
         const existing = this.entries.get(entry.name);
         if (existing) {
-          if (existing.source.sourcePath !== sourcePath) this.notes.push(`${entry.name}: also defined at ${sourcePath}; the earlier package wins.`);
+          if (!sameLocalPath(existing.source.sourcePath, sourcePath)) this.notes.push(`${entry.name}: also defined at ${sourcePath}; the earlier package wins.`);
           continue;
         }
         const { diagnostics, ...fields } = metadata;

@@ -1,5 +1,6 @@
 import { imageInput, providerAnswers } from "./imageInput.js";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
+import { localPathKey, lookupLocalPath } from "../../../platform/node/localPath.js";
 import { prepareNativeSkills, type NativeSkills } from "./nativeSkills.js";
 import { randomUUID } from "node:crypto";
 import type { AgentConversationRequest } from "./agentRunner.js";
@@ -240,19 +241,20 @@ export async function runCodexConversation(request: AgentConversationRequest, op
       skills = await prepareNativeSkills("codex", request.skills);
       await connection.request("skills/extraRoots/set", { extraRoots: skills.files.map((file) => dirname(file.path)) });
       const { data } = await connection.request("skills/list", { cwds: [request.cwd], forceReload: true });
-      const found = new Map<string, string>();
+      const found = new Map<string, { name: string; path: string }>();
       for (const entry of Array.isArray(data) ? data : []) {
         const list = object(entry).skills;
         if (!Array.isArray(list)) continue;
         for (const item of list) {
           const { name, path, enabled } = object(item);
-          if (typeof name === "string" && typeof path === "string" && enabled !== false) found.set(resolve(path), name);
+          if (typeof name === "string" && name && typeof path === "string" && enabled !== false) found.set(localPathKey(path), { name, path });
         }
       }
       for (const file of skills.files) {
-        const name = found.get(resolve(file.path));
-        if (!name) throw new Error(`Codex did not register Skill '${file.id}' from ${file.path}.`);
-        file.name = name;
+        const registered = await lookupLocalPath(found, file.path);
+        if (!registered) throw new Error(`Codex did not register Skill '${file.id}' from ${file.path}.`);
+        file.name = registered.name;
+        file.path = registered.path;
       }
       request.metadata.onTurnPhase?.("startup");
     }

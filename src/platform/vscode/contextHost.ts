@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { extname } from "node:path";
-import { insideRealRoot, insideRoot } from "../node/insideRoot.js";
+import { insideRealRoot, insideRoot, localPathKey } from "../node/localPath.js";
 import type { MarkdownImageResponse } from "../../features/conversations/contracts/protocol.js";
 import { outputLinkReference } from "../../features/workspace/domain/outputLink.js";
 import type { ContextHost, TextSnapshot } from "../../shared/contracts/context.js";
@@ -170,12 +170,12 @@ async function validatedDocumentRange(
 function openTabUri(uri: vscode.Uri): vscode.Uri {
   const local = (candidate: vscode.Uri): boolean => candidate.scheme === "file" || candidate.scheme === "vscode-userdata";
   if (!local(uri)) return uri;
-  const key = (value: string): string => process.platform === "win32" ? value.toLowerCase() : value;
+  const key = localPathKey(uri.fsPath);
   const open = vscode.window.tabGroups.all
     .flatMap((group) => group.tabs)
     .map((tab) => tab.input instanceof vscode.TabInputText ? tab.input.uri : undefined)
     .filter((candidate): candidate is vscode.Uri =>
-      candidate !== undefined && local(candidate) && key(candidate.fsPath) === key(uri.fsPath));
+      candidate !== undefined && local(candidate) && localPathKey(candidate.fsPath) === key);
   return open.find((candidate) => candidate.scheme === uri.scheme) ?? open[0] ?? uri;
 }
 

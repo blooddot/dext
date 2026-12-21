@@ -43,6 +43,19 @@ function manifest(skills: Array<{ id: string; directory?: string }>, commands: A
 }
 
 describe("SkillCatalog", () => {
+  it.skipIf(process.platform !== "win32")("keeps global scope when a configured root spells the same directory differently", async () => {
+    const workspace = await tempRoot();
+    const shared = join(workspace, "shared");
+    const skill = join(shared, "demo", "SKILL.md");
+    await mkdir(join(shared, "demo"), { recursive: true });
+    await writeFile(skill, "---\nname: demo\ndescription: A shared Skill.\n---\n");
+    const catalog = new SkillCatalog();
+
+    await catalog.reload(workspace, ["SHARED"], shared);
+
+    expect(catalog.warnings()).toEqual([]);
+    await expect(catalog.describeForConversation("demo", workspace, "codex")).resolves.toMatchObject({ path: await realpath(skill) });
+  });
   it("discovers only the Dext-owned default directory and loads SKILL.md", async () => {
     const root = await tempRoot();
     await mkdir(join(root, ".dext", "skills", "dev-feat"), { recursive: true });

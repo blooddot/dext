@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
 import * as vscode from "vscode";
-import { insideRoot } from "../platform/node/insideRoot.js";
+import { insideRoot } from "../platform/node/localPath.js";
 import { createConversationServices, type ConversationServices } from "./conversationSetup.js";
 import type { DextApplication } from "./application.js";
 import {

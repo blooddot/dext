@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { insideRealRoot, insideRoot } from "../src/platform/node/insideRoot.js";
+import { insideRealRoot, insideRoot } from "../src/platform/node/localPath.js";
 
 const root = join(process.cwd(), "workspace");
 
@@ -55,6 +55,14 @@ describe("insideRealRoot", () => {
     const aliasRoot = join(alias, ".dext", "rules");
     expect(await insideRealRoot(missingRoot, aliasRoot)).toBe(true);
     expect(await insideRealRoot(missingRoot, aliasRoot, { allowRoot: false })).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("preserves a literal backslash in the parent of a missing POSIX file", async () => {
+    const { workspace } = await aliasedWorkspace();
+    const directory = join(workspace, "draft\\archive");
+    await mkdir(directory);
+
+    expect(await insideRealRoot(directory, join(directory, "missing.md"))).toBe(true);
   });
 
   it("climbs out of a link to a target inside the workspace", async () => {

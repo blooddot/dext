@@ -115,7 +115,8 @@ describe("native image input", () => {
     const bytes = Buffer.alloc(size);
     bytes.write("GIF89a");
     await Promise.all(files.map(path => writeFile(path, bytes)));
-    const request = { ...conversationRequest("Describe", "chat"), workspaceTrusted: true, metadata: { imagePaths: [...files, ...files] } };
+    const aliases = process.platform === "win32" ? files.map(path => path.toUpperCase()) : files;
+    const request = { ...conversationRequest("Describe", "chat"), workspaceTrusted: true, metadata: { imagePaths: [...files, ...aliases] } };
 
     const local = await imageInput(request, true, true);
     const inline = await imageInput(request, true);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { insideRoot } from "../../../platform/node/insideRoot.js";
+import { insideRoot, sameLocalPath } from "../../../platform/node/localPath.js";
 import type { ResourceEntry } from "../contracts/resourceDocuments.js";
 import { RESOURCE_DIRECTORIES, resourcePathSegments } from "../contracts/resourceSession.js";
 import { isSkillId } from "../../workflow/contracts/skill.js";
@@ -15,10 +15,6 @@ export interface ResourceRemovalPlan {
   revision: string;
 }
 
-function samePath(left: string, right: string): boolean {
-  return relative(resolve(left), resolve(right)) === "";
-}
-
 /** Resolve from trusted root + resource id; never trust a Webview's path. */
 export function managedResourcePath(entry: ResourceEntry, root: string): string {
   if (entry.reference || entry.source.kind !== entry.scope || !entry.source.path) {
@@ -27,7 +23,7 @@ export function managedResourcePath(entry: ResourceEntry, root: string): string 
   resourcePathSegments(entry.kind, entry.path);
   const kindRoot = resolve(root, RESOURCE_DIRECTORIES[entry.kind]);
   const path = resolve(kindRoot, entry.path);
-  if (!insideRoot(kindRoot, path, { allowRoot: false }) || relative(path, resolve(entry.source.path)) !== "") {
+  if (!insideRoot(kindRoot, path, { allowRoot: false }) || !sameLocalPath(path, entry.source.path)) {
     throw new Error("The resource path is outside its managed directory.");
   }
   return path;
@@ -82,20 +78,20 @@ export async function resourceRemovalPlan(entry: ResourceEntry, root: string): P
   if (entry.kind === "skill") {
     const installed = await packs(root);
     const canonicalFile = (id: string) => resolve(root, "skills", id, "SKILL.md");
-    const owners = installed.filter((pack) => pack.manifest.skills.some((skill) => samePath(source, canonicalFile(skill.id))));
+    const owners = installed.filter((pack) => pack.manifest.skills.some((skill) => sameLocalPath(source, canonicalFile(skill.id))));
     if (owners.length > 1) throw new Error("This Skill is claimed by more than one pack. Resolve the conflicting manifests before removing it.");
     const owner = owners[0];
     if (owner) {
       skills = [...new Set(owner.manifest.skills.map((skill) => skill.id))];
       if (!skills.every(isSkillId)) throw new Error("The Skill pack contains an unsafe Skill id.");
-      if (installed.some((pack) => pack !== owner && pack.manifest.skills.some((skill) => skills.some((id) => samePath(canonicalFile(id), canonicalFile(skill.id)))))) {
+      if (installed.some((pack) => pack !== owner && pack.manifest.skills.some((skill) => skills.some((id) => sameLocalPath(canonicalFile(id), canonicalFile(skill.id)))))) {
         throw new Error("Another pack also owns a Skill in this pack. Resolve its ownership before removing it.");
       }
       const packRoot = resolve(root, "skill-packs", owner.id);
       for (const skill of owner.manifest.skills) {
         if (!skill.file) continue; // Legacy packs use the canonical skills directory.
         const file = resolve(root, skill.file);
-        if (relative(file, resolve(root, "skills", skill.id, "SKILL.md")) !== "" && !insideRoot(packRoot, file, { allowRoot: false })) {
+        if (!sameLocalPath(file, resolve(root, "skills", skill.id, "SKILL.md")) && !insideRoot(packRoot, file, { allowRoot: false })) {
           throw new Error("The pack manifest points to a Skill outside its owned directories.");
         }
       }
@@ -116,7 +112,7 @@ export async function removeManagedResource(entry: ResourceEntry, root: string, 
   trash(path: string): Promise<void>;
 }): Promise<boolean> {
   const checkDirty = (plan: ResourceRemovalPlan): void => {
-    if (host.dirtyPaths().some((path) => plan.targets.some((target) => relative(resolve(target), resolve(path)) === "" || insideRoot(target, path, { allowRoot: false })))) {
+    if (host.dirtyPaths().some((path) => plan.targets.some((target) => insideRoot(target, path)))) {
       throw new Error("This resource has unsaved files. Save or discard those changes before deleting it.");
     }
   };

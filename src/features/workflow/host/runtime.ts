@@ -14,7 +14,7 @@ import type { MethodRegistry } from "../domain/registry.js";
 import type { AgentResult, DirRef, McpRawResult } from "../../../shared/contracts/types.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { patchResultFrom } from "../../../shared/protocol/patch.js";
-import { insideRealRoot } from "../../../platform/node/insideRoot.js";
+import { insideRealRoot } from "../../../platform/node/localPath.js";
 import { CONVERSATION_METHODS } from "../domain/methodSignature.js";
 import type { AgentMcpServer, AgentPermission, AgentProfile, AgentProvider, AgentSelection, AgentSkill, WritableAgentPermission } from "../../agents/contracts/agent.js";
 import { DefaultAgentRunner } from "../../agents/host/agentRouter.js";

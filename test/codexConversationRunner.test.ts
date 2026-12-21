@@ -1,6 +1,6 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { displayName, name, version } from "../package.json";
 import { runCodexConversation, codexAppServerArguments } from "../src/features/agents/host/codexConversationRunner.js";
@@ -229,16 +229,35 @@ describe("Codex interactive conversations over stdio", () => {
     expect(events.find((e) => e.userInput?.status === "answered")?.userInput?.answers).toEqual({});
   });
   it("registers selected roots before resume and passes only explicit Skills with the result schema", async () => {
+    const selectedPath = (id: string) => resolve(id, "SKILL.md").replace(/^[A-Z]:/, drive => drive.toLowerCase());
     const skills = ["first", "second"].map((id, index) => ({
-      id, name: id, path: resolve(id, "SKILL.md"), revision: "1", explicit: index === 1
+      id, name: id, path: selectedPath(id), revision: "1", explicit: index === 1
     }));
     const { run } = setup("skills", { input: "Review", skills });
     const outputSchema = { type: "object" };
     const response = await run({ resumeId: "source", outputSchema });
     expect(JSON.parse(response.slice("Received: ".length))).toEqual({
-      extraRoots: [resolve("first"), resolve("second")], outputSchema,
-      input: [{ type: "text", text: "Review", text_elements: [] }, { type: "skill", name: "native-1", path: resolve("second", "SKILL.md") }]
+      extraRoots: skills.map(skill => dirname(skill.path)), outputSchema,
+      input: [{ type: "text", text: "Review", text_elements: [] }, {
+        type: "skill", name: "native-1", path: resolve("second", "SKILL.md").replace(/^[a-z]:/, drive => drive.toUpperCase())
+      }]
     });
+  });
+  it("sends the registered physical Skill path when the workspace uses a directory link", async () => {
+    const directory = await mkdtemp(resolve(tmpdir(), "dext-codex-linked-"));
+    try {
+      const root = resolve(directory, "actual");
+      const alias = resolve(directory, "alias");
+      await mkdir(root);
+      await writeFile(resolve(root, "SKILL.md"), "# Demo");
+      await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+      const skill = { id: "demo", name: "demo", path: resolve(alias, "SKILL.md"), explicit: true, revision: "1" };
+      const { run } = setup("linked-skill", { skills: [skill] });
+
+      const reply = await run();
+
+      expect(configReply(reply).input).toContainEqual({ type: "skill", name: "native-0", path: await realpath(skill.path) });
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
   it("fails before dispatch if Codex disables a selected Skill", async () => {
     const { run, onThread } = setup("disabled-skill", { skills: [

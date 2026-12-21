@@ -1,5 +1,6 @@
 import { open } from "node:fs/promises";
 import { extname } from "node:path";
+import { uniqueLocalPaths } from "../../../platform/node/localPath.js";
 import type { AgentConversationRequest } from "./agentRunner.js";
 import type { AgentInputAnswers, AgentInputQuestion, ExecutionMetadata } from "../../../shared/contracts/types.js";
 
@@ -60,7 +61,7 @@ export async function imageInput(request: AgentConversationRequest, enabled: boo
   // part of startup, never reset the phase for a follow-up message.
   const initialImages = imagePaths === request.metadata.imagePaths && imagePaths?.length;
   if (initialImages) request.metadata.onTurnPhase?.("attachments");
-  for (const path of new Set(imagePaths)) {
+  for (const path of uniqueLocalPaths(imagePaths ?? [])) {
     const mimeType = IMAGE_TYPES[extname(path).toLowerCase()];
     // An attachment can expire between composition and dispatch.
     const image = enabled && request.workspaceTrusted && mimeType

@@ -60,7 +60,7 @@ import {
   skillImportSelectionJsonSchema,
   type SkillImportAnalyzer
 } from "../features/resources/domain/skillImportAnalysis.js";
-import { insideRealRoot, insideRoot } from "../platform/node/insideRoot.js";
+import { insideRealRoot, insideRoot, localPathKey } from "../platform/node/localPath.js";
 
 /** How many API modules the composer's TypeScript worker is given, and how many
  * bytes of source, so a large workspace cannot flood the Webview channel. */
@@ -550,12 +550,9 @@ export class DextApplication {
       } catch (error) {
         if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
           const projectRulesRoot = vscode.Uri.joinPath(vscode.Uri.file(this.workspaceRoot), ".dext", "rules").fsPath;
-          const relativePath = path.startsWith(`${projectRulesRoot}${sep}`)
-            ? path.slice(projectRulesRoot.length + 1)
-            : undefined;
-          if (relativePath) {
+          if (insideRoot(projectRulesRoot, path, { allowRoot: false })) {
             try {
-              const globalFile = vscode.Uri.joinPath(this.storage.globalStorageUri, "rules", ...relativePath.split(/[\\\\/]/));
+              const globalFile = vscode.Uri.joinPath(this.storage.globalStorageUri, "rules", ...relativePath(projectRulesRoot, path).split(sep));
               const bytes = await vscode.workspace.fs.readFile(globalFile);
               return new TextDecoder().decode(bytes);
             } catch (globalError) {
@@ -938,6 +935,22 @@ export class DextApplication {
     this.reservedKernels.clear();
   }
 
+  private mcpDirectories(folder: vscode.WorkspaceFolder | undefined, includeGlobal: boolean): Array<{ uri: vscode.Uri; scope: "project" | "global" }> {
+    const directories: Array<{ uri: vscode.Uri; scope: "project" | "global" }> = [];
+    if (folder?.uri.scheme === "file") {
+      const seen = new Set<string>();
+      for (const entry of [".dext/mcp", ...this.workspaceDirectories("mcpDirectories")]) {
+        const uri = vscode.Uri.joinPath(folder.uri, entry);
+        const key = localPathKey(uri.fsPath);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        directories.push({ uri, scope: "project" });
+      }
+    }
+    if (includeGlobal) directories.push({ uri: vscode.Uri.joinPath(this.storage.globalStorageUri, "mcp"), scope: "global" });
+    return directories;
+  }
+
   /** Project and global MCP manifests use the same format. One file per server
    * keeps the allowlist and its API contract together rather than split across settings. */
   private async loadMcpManifests(folder: vscode.WorkspaceFolder | undefined, includeGlobal = true): Promise<{
@@ -952,13 +965,6 @@ export class DextApplication {
     projectDiagnostics: string[];
     globalDiagnostics: string[];
   }> {
-    const directories: Array<{ uri: vscode.Uri; scope: "project" | "global" }> = [];
-    if (folder?.uri.scheme === "file") directories.push({ uri: vscode.Uri.joinPath(folder.uri, ".dext", "mcp"), scope: "project" });
-    if (folder?.uri.scheme === "file") {
-      for (const entry of this.workspaceDirectories("mcpDirectories")) directories.push({ uri: vscode.Uri.joinPath(folder.uri, entry), scope: "project" });
-    }
-    if (includeGlobal) directories.push({ uri: vscode.Uri.joinPath(this.storage.globalStorageUri, "mcp"), scope: "global" });
-    const uniqueDirectories = directories.filter((item, index, all) => all.findIndex((candidate) => candidate.scope === item.scope && candidate.uri.fsPath === item.uri.fsPath) === index);
     const servers: McpServerConfig[] = [];
     const tools: McpToolConfig[] = [];
     const methods: CallableDefinition[] = [];
@@ -969,7 +975,7 @@ export class DextApplication {
     const seenServerNames = new Set<string>();
     let manifestFiles = 0;
     let manifestCapReported = false;
-    for (const { uri: directory, scope } of uniqueDirectories) {
+    for (const { uri: directory, scope } of this.mcpDirectories(folder, includeGlobal)) {
       const visit = async (current: vscode.Uri, depth: number): Promise<void> => {
         if (depth > 12) return;
         let entries: [string, vscode.FileType][];
@@ -2251,13 +2257,7 @@ export class DextApplication {
     const server = this.assertCredentialServer(serverName);
     const discovered = await this.mcp.discoverServerTools(serverName);
     const folder = vscode.workspace.workspaceFolders?.[0];
-    const directories: Array<{ uri: vscode.Uri; scope: "project" | "global" }> = [];
-    if (folder?.uri.scheme === "file") directories.push({ uri: vscode.Uri.joinPath(folder.uri, ".dext", "mcp"), scope: "project" });
-    if (folder?.uri.scheme === "file") {
-      for (const entry of this.workspaceDirectories("mcpDirectories")) directories.push({ uri: vscode.Uri.joinPath(folder.uri, entry), scope: "project" });
-    }
-    directories.push({ uri: vscode.Uri.joinPath(this.storage.globalStorageUri, "mcp"), scope: "global" });
-    for (const { uri: directory, scope } of directories) {
+    for (const { uri: directory, scope } of this.mcpDirectories(folder, true)) {
       if (server.scope && server.scope !== scope) continue;
       let files = 0;
       const visit = async (current: vscode.Uri, depth: number): Promise<number | undefined> => {

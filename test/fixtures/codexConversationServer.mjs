@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
 const scenario = process.env.DEXT_QUESTION_TEST ?? "blocking";
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -32,7 +33,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     extraRoots = params.extraRoots;
     send({ id, result: {} });
   } else if (method === "skills/list") {
-    const skills = extraRoots.map((path, index) => ({ path: join(path, "SKILL.md"), name: `native-${index}`, enabled: scenario !== "disabled-skill" }));
+    const skills = await Promise.all(extraRoots.map(async (path, index) => ({
+      path: scenario === "linked-skill" ? await realpath(join(path, "SKILL.md"))
+        : join(process.platform === "win32" ? path.replace(/^[a-z]:/i, drive => drive.toUpperCase()) : path, "SKILL.md"),
+      name: `native-${index}`, enabled: scenario !== "disabled-skill"
+    })));
     send({ id, result: { data: [{ skills }] } });
   }
   else if (method === "config/read") {
@@ -62,7 +67,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       finish("private final answer");
       continue;
     }
-    if (scenario === "skills") { finish(JSON.stringify({ extraRoots, ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
+    if (scenario === "skills" || scenario === "linked-skill") { finish(JSON.stringify({ extraRoots, ephemeral: config.ephemeral, input: params.input, outputSchema: params.outputSchema })); continue; }
     if (scenario.startsWith("approval-")) {
       const kind = scenario.slice(9);
       if (kind === "fileChange") notify("item/started", { item: { type: "fileChange", id: "call-1",

@@ -1,10 +1,38 @@
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
-/** A path that climbs with `..`, where Windows and POSIX disagree: Windows
- * collapses the segment before it touches the filesystem, POSIX resolves the
- * link first and then climbs from the link's target. */
-const climbsParent = /(^|[\\/])\.\.([\\/]|$)/;
+/** Lexical identity for indexing local paths. Keep the original spelling for I/O and CLI protocols. */
+export function localPathKey(path: string): string {
+  const absolute = resolve(path);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+/** Compare local spellings using the host's path rules, without accessing disk. */
+export function sameLocalPath(left: string, right: string): boolean {
+  return localPathKey(left) === localPathKey(right);
+}
+
+/** Look up an index keyed by localPathKey. A provider can also return a link's physical path. */
+export async function lookupLocalPath<T>(index: ReadonlyMap<string, T>, path: string): Promise<T | undefined> {
+  const key = localPathKey(path);
+  if (index.has(key)) return index.get(key);
+  const physical = await realpath(path).catch(() => undefined);
+  return physical === undefined ? undefined : index.get(localPathKey(physical));
+}
+
+/** Preserve the first spelling and its position in discovery order. */
+export function uniqueLocalPaths(paths: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return paths.filter((path) => {
+    const key = localPathKey(path);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// A backslash is a filename character on POSIX, and a separator on Windows.
+const segmentSeparator = sep === "\\" ? /[\\/]/ : "/";
 
 /** Whether `candidate` stays inside `root`. Pure path arithmetic, so a symlink
  * inside the root can still point outside; use `insideRealRoot` for that. */
@@ -31,7 +59,7 @@ export async function insideRealRoot(
 async function realOrResolve(path: string): Promise<string> {
   // One `realpath` call is enough when nothing climbs a parent: it canonicalizes
   // every existing segment and reports the first missing one.
-  if (!climbsParent.test(path)) {
+  if (!path.split(segmentSeparator).includes("..")) {
     try {
       return await realpath(path);
     } catch (error) {
@@ -52,7 +80,7 @@ async function resolveSegmentBySegment(path: string): Promise<string> {
   const { root } = parse(absolute);
   let resolved = root;
   const missing: string[] = [];
-  for (const segment of absolute.slice(root.length).split(/[\\/]+/)) {
+  for (const segment of absolute.slice(root.length).split(segmentSeparator)) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (missing.length > 0) missing.pop();

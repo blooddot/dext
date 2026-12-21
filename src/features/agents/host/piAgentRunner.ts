@@ -12,7 +12,7 @@ import { decodePiSession, encodePiSession, parsePiModelId, piModelId, piModelOpt
 import { agentTimeout, DEFAULT_AGENT_IDLE_TIMEOUT_MS, DEFAULT_AGENT_TIMEOUT_MS, type AgentTimeout } from "../domain/agentTimeout.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { formatDiagnostics, stripNullProperties } from "../../../shared/protocol/resultBoundary.js";
-import { insideRoot } from "../../../platform/node/insideRoot.js";
+import { insideRoot } from "../../../platform/node/localPath.js";
 import { resultToolParameters } from "../domain/harnessResultTool.js";
 import { agentPayload, bootstrappedConversationInput, type AgentConversationRequest, type AgentExecutionRequest, type AgentRunner } from "./agentRunner.js";
 import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkills.js";
