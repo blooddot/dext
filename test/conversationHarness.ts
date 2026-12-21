@@ -178,7 +178,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
   executionRef.coordinator = coordinator;
 
   /** Stores sessions, then hydrates the controller so they become the tabs. */
-  async function seed(sessions: readonly DextHistorySession[]): Promise<void> {
+  async function seed(sessions: readonly DextHistorySession[], visited = true): Promise<void> {
     backend.seed(sessions);
     // Without an explicit layout, seed the tabs the test just created so they
     // are open and the last one is active.
@@ -189,6 +189,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
       });
     }
     await controller.hydrate();
+    if (visited) await Promise.all(controller.ordered().map(id => controller.loadOpenSession(id)));
   }
 
   return {

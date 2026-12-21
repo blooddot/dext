@@ -17,9 +17,17 @@ describe("ConversationController", () => {
       layout: { openConversationIds: ["middle"], activeConversationId: "old" },
       pinned: ["pinned"]
     });
-    await h.seed([conversation("old"), conversation("pinned"), conversation("middle")]);
+    const reads = vi.spyOn(h.history, "session");
+    await h.seed([conversation("old"), conversation("pinned"), conversation("middle")], false);
+    expect(reads.mock.calls).toEqual([["old"]]);
+    expect(h.controller.summarize("middle")).toMatchObject({ id: "middle", turnCount: 0 });
     expect(h.controller.active().id).toBe("old");
     expect(h.controller.ordered()).toEqual(["pinned", "middle", "old"]);
+    await h.controller.close("old");
+    expect(h.controller.active().id).toBe("middle");
+    await h.controller.select("pinned");
+    expect(h.controller.active().id).toBe("pinned");
+    expect(reads.mock.calls).toEqual([["old"], ["middle"], ["pinned"]]);
   });
 
   it("resets a stale running plan status when nothing is running", async () => {
@@ -173,7 +181,11 @@ describe("ConversationController", () => {
     await running;
     await h.controller.close("b");
     expect(h.controller.ordered()).not.toContain("b");
+    expect(h.controller.session("b")).toBeUndefined();
     expect(h.controller.active().id).toBe("a");
+    const saved = await h.history.session("b");
+    await h.controller.open(saved!);
+    expect(h.controller.active()).toBe(saved);
   });
 
   it("republishes the tab strip when an already open tab is activated", async () => {

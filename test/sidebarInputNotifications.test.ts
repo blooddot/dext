@@ -99,7 +99,7 @@ async function sidebarHarness(visible: boolean) {
     view: { visible: boolean; webview: { postMessage(message: WebviewResponse): Promise<boolean> } };
     messageQueue: { markReady(): void };
     conversation: {
-      controller: { hydrate(): Promise<void>; activate(session: unknown): void; session(id: string): unknown };
+      controller: { hydrate(): Promise<void>; loadOpenSession(id: string): Promise<unknown>; activate(session: unknown): void; session(id: string): unknown };
       coordinator: { execute(session: unknown, mode: "agent", source: string): Promise<void>; running(id: string): boolean; turnOf(id: string): string | undefined };
     };
   };
@@ -109,6 +109,8 @@ async function sidebarHarness(visible: boolean) {
   };
   internals.messageQueue.markReady();
   await internals.conversation.controller.hydrate();
+  await internals.conversation.controller.loadOpenSession("background");
+  await internals.conversation.controller.loadOpenSession("foreground");
   internals.conversation.controller.activate(internals.conversation.controller.session("foreground"));
   let dismiss!: () => void;
   host.showInformationMessage.mockImplementation(() => new Promise<void>((resolve) => { dismiss = resolve; }));

@@ -89,6 +89,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly inputNotificationActions = new Map<string, (accepted: boolean) => void>();
   /** The Output channel that says whether the composer's types were sent. */
   private composerLog: vscode.OutputChannel | undefined;
+  private selectingTab: Promise<void> | undefined;
   private composerTypesRequested = false;
   private composerTypesRequest: { view: vscode.WebviewView; pending: Promise<void> } | undefined;
   private composerNodeTypes: {
@@ -265,6 +266,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? [])
       ]
     };
+    void this.conversation.controller.hydrate().catch(() => undefined);
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw));
     void this.discoverHarnessModelsOnce().then(
@@ -393,7 +395,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   private async resourceAction(sessionId: string, action: (session: DextHistorySession, resource: ResourceSession) => Promise<void>): Promise<void> {
-    const session = this.sessionInMap(sessionId);
+    const session = this.sessionInMap(sessionId) ?? await this.conversation.controller.loadOpenSession(sessionId);
     if (!session?.resource) throw new Error("This resource conversation is no longer available.");
     if (this.running(sessionId) || this.resourceOperations.has(sessionId)) throw new Error("Wait for the current resource operation to finish.");
     this.resourceOperations.add(sessionId);
@@ -769,6 +771,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     }
     const request = parsed.data;
     try {
+      // Keep actions sent immediately after a cold tab press on the selected conversation.
+      while (this.selectingTab) await this.selectingTab;
       switch (request.type) {
         case "resolveMarkdownImage": {
           const webview = this.view?.webview;
@@ -947,9 +951,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           await this.newConversation();
           break;
         case "selectConversation": {
-          const selected = this.sessionInMap(request.sessionId);
-          if (!selected) throw new Error("Conversation not found.");
-          this.conversation.controller.activate(selected, request.switchId);
+          const selection = this.conversation.controller.select(request.sessionId, request.switchId);
+          this.selectingTab = selection.catch(() => undefined);
+          try { await selection; } finally { this.selectingTab = undefined; }
           break;
         }
         case "outputSessionRefMiss": {
@@ -1299,7 +1303,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private async run(mode: "agent" | "ask" | "plan" | "code", source: string, planPath?: string, executePlan = false, resourceSource?: "describe" | "import",
     queuedSessionId?: string, queuedAgent?: Pick<AgentSelection, "profileId" | "model" | "reasoningEffort" | "speed" | "serviceTier">): Promise<void> {
     await this.conversation.controller.hydrate();
-    const session = queuedSessionId ? this.sessionInMap(queuedSessionId) : this.activeSession;
+    const session = queuedSessionId ? this.sessionInMap(queuedSessionId) ?? await this.conversation.controller.loadOpenSession(queuedSessionId) : this.activeSession;
     if (!session) throw new Error("This conversation is no longer open.");
     await this.conversation.coordinator.execute(session, mode, normalizeInputReferenceSource(source), {
       ...(planPath !== undefined ? { planPath } : {}),

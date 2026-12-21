@@ -77,6 +77,7 @@ export class ConversationController {
   // Metadata for every conversation: a tab's title and turn count must render
   // without reading the conversation body.
   private readonly summaries = new Map<string, DextHistorySummary>();
+  private selectionRevision = 0;
   private hydration?: Promise<void>;
   private readonly pendingSelectionSaves = new Map<string, Promise<void> | undefined>();
   private readonly postedSessionSignatures = new Map<string, string>();
@@ -156,24 +157,13 @@ export class ConversationController {
     if (!opened.size && stored.length) {
       opened.add([...stored].sort((left, right) => right.updatedAt - left.updatedAt)[0]!.id);
     }
-    for (const sessionId of opened) {
-      const session = await this.history.session(sessionId);
-      if (!session) continue;
-      // The index already carries the corrected status; apply it here so the tab
-      // does not wait for that metadata write to land.
-      const status = this.summaries.get(session.id)?.planStatus;
-      if (session.planStatus === "running" && status !== undefined) session.planStatus = status;
-      this.sessions.set(session.id, session);
-    }
+    const latest = [...opened].map(id => this.summaries.get(id)).filter(summary => summary !== undefined)
+      .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+    const selected = layout.activeConversationId ? this.summaries.get(layout.activeConversationId) ?? latest : latest;
     const initialSession = this.activeSession;
-    const latest = [...this.sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!this.sessions.has(initialSession.id)) this.sessions.set(initialSession.id, initialSession);
-    const restored = layout.openConversationIds.filter((id) => this.sessions.has(id));
-    const previouslyActive = layout.activeConversationId
-      ? this.sessions.get(layout.activeConversationId)
-      : undefined;
-    if (previouslyActive) this.activeSession = previouslyActive;
-    else if (latest) this.activeSession = latest;
+    if (selected) this.activeSession = await this.readSession(selected.id) ?? initialSession;
+    this.sessions.set(this.activeSession.id, this.activeSession);
+    const restored = layout.openConversationIds.filter(id => this.summaries.has(id));
     const storedSelection = this.preferences.conversationSelection(this.activeSession.id);
     const isNew = this.activeSession === initialSession && !this.summaries.has(initialSession.id);
     const initialSelection = storedSelection ?? defaultConversationSelection(this.options.application.currentSelection());
@@ -185,8 +175,34 @@ export class ConversationController {
     // Keep every tab the user left open, including non-pinned ones. Pins still
     // provide a backwards-compatible fallback for layouts saved before this
     // state was introduced.
-    const pinnedOpen = pinned.filter((id) => this.sessions.has(id));
+    const pinnedOpen = pinned.filter((id) => this.summaries.has(id));
     this.openConversations = [...new Set([...restored, ...pinnedOpen, this.activeSession.id])];
+  }
+
+  private async readSession(sessionId: string): Promise<DextHistorySession | undefined> {
+    const session = await this.history.session(sessionId);
+    const status = this.summaries.get(sessionId)?.planStatus;
+    if (session?.planStatus === "running" && status !== undefined) session.planStatus = status;
+    return session;
+  }
+
+  /** Restore a background tab on demand, preserving the live instance if another request opened it. */
+  async loadOpenSession(sessionId: string): Promise<DextHistorySession | undefined> {
+    const existing = this.sessions.get(sessionId);
+    if (existing || !this.openConversations.includes(sessionId)) return existing;
+    const body = await this.readSession(sessionId);
+    if (!body || !this.openConversations.includes(sessionId)) return undefined;
+    const session = this.sessions.get(sessionId) ?? body;
+    this.sessions.set(sessionId, session);
+    return session;
+  }
+
+  async select(sessionId: string, switchId?: number): Promise<void> {
+    const revision = ++this.selectionRevision;
+    const session = this.sessions.get(sessionId) ?? await this.loadOpenSession(sessionId);
+    if (revision === this.selectionRevision && session && this.openConversations.includes(sessionId)) {
+      this.activate(session, switchId);
+    }
   }
 
   /** A plan that was running when the window closed can never still be running.
@@ -311,6 +327,7 @@ export class ConversationController {
   }
 
   activate(session: DextHistorySession, switchId?: number, hostInitiated = false): void {
+    this.selectionRevision++;
     const wasOpen = this.openConversations.includes(session.id);
     this.activeSession = session;
     const cachedSelection = this.conversationSelections.get(session.id);
@@ -376,6 +393,7 @@ export class ConversationController {
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
   async start(replaceActiveTab = false, resource?: ResourceSession): Promise<DextHistorySession> {
+    this.selectionRevision++;
     const previousSelection = this.conversationSelections.get(this.activeSession.id) ?? this.options.application.currentSelection();
     const index = replaceActiveTab ? this.openConversations.indexOf(this.activeSession.id) : -1;
     if (replaceActiveTab) this.options.application.endAgentSession(this.activeSession.id);
@@ -454,6 +472,8 @@ export class ConversationController {
     }
     this.options.application.endAgentSession(sessionId);
     this.openConversations = this.openConversations.filter((id) => id !== sessionId);
+    this.sessions.delete(sessionId);
+    this.postedSessionSignatures.delete(sessionId);
     // Closing is an explicit dismissal, so a pinned conversation must not come
     // back on the next reload — and the Webview already discarded its draft.
     if (this.preferences.isPinned(sessionId)) await this.preferences.setPinned(sessionId, false);
@@ -465,7 +485,9 @@ export class ConversationController {
     }
     const remaining = visible.filter((id) => id !== sessionId);
     const neighbour = remaining[index] ?? remaining[index - 1];
-    const session = neighbour ? this.sessions.get(neighbour) : undefined;
+    const revision = ++this.selectionRevision;
+    const session = neighbour ? this.sessions.get(neighbour) ?? await this.loadOpenSession(neighbour) : undefined;
+    if (revision !== this.selectionRevision) return;
     if (!session) {
       await this.start();
       return;
@@ -538,7 +560,7 @@ export class ConversationController {
     if (this.options.execution.running(sessionId)) {
       throw new Error("Stop this Dext turn before deleting a conversation turn.");
     }
-    const session = this.sessions.get(sessionId) ?? await this.history.session(sessionId);
+    const session = await this.loadOpenSession(sessionId) ?? await this.history.session(sessionId);
     const index = session?.turns.findIndex((turn) => turn.id === turnId) ?? -1;
     if (!session || index === -1) throw new Error("Conversation turn not found.");
     const removed = await this.history.removeTurn(sessionId, turnId, session.providerSessions);

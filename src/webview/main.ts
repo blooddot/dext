@@ -499,11 +499,11 @@ function cacheRenderedConversation(): void {
  * selected tab is lagging behind.  An empty result viewport is an honest
  * loading state and lets the browser paint the selection change immediately.
  */
-function clearVisibleConversation(): void {
+function clearVisibleConversation(keepView = true): void {
   browser.renderGeneration += 1;
   pendingAgentInputFocus = undefined;
   scroll.beginSwitch();
-  cacheRenderedConversation();
+  if (keepView) cacheRenderedConversation();
   resetAgentTrace();
   clearInputError();
   for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
@@ -1680,7 +1680,11 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
   for (const conversation of sessions) {
     if (conversation.running) runningConversationIds.add(conversation.id);
   }
-  queuedTurns.retain(sessions.map((conversation) => conversation.id));
+  const openIds = sessions.map(conversation => conversation.id);
+  if (browser.renderedId && !openIds.includes(browser.renderedId)) clearVisibleConversation(false);
+  conversationViewCache.retain(openIds);
+  for (const id of resourceSessions.keys()) if (!openIds.includes(id)) resourceSessions.delete(id);
+  queuedTurns.retain(openIds);
   persistQueuedTurns();
   // The next scoped `executing` message installs the selected conversation's
   // turn id. Clear the previous one even when both tabs happen to be running,
@@ -1699,8 +1703,6 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
     panel: elements.resultSection,
     actions: { select: selectConversation, close: closeConversation, pin: pinConversation }
   }, sessions, activeId);
-  conversationTabDrag.refresh();
-  if (!conversationTabDrag.tracking()) activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
   conversationTabDrag.refresh();
   if (!conversationTabDrag.tracking()) activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
   flushQueuedTurn();

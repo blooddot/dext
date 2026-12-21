@@ -109,6 +109,10 @@ export class ConversationViewStore<T extends CachedConversationView> {
     this.views.delete(sessionId);
   }
 
+  retain(openIds: readonly string[]): void {
+    for (const id of this.views.keys()) if (!openIds.includes(id)) this.views.delete(id);
+  }
+
   clear(): void {
     this.views.clear();
   }

@@ -107,4 +107,17 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     return until(()=>message.querySelector('a')?.textContent==='guide');
   })()`);
   assert.equal(linked, true, 'a trailing chunk resolves an earlier Markdown reference without a final event');
+  await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'terminal'});
+    window.archive={id:'archive',createdAt:1,updatedAt:2,turns:[{id:'saved',createdAt:2,input:'saved',output:'',process:[]}]};
+    window.showTabs=(ids,activeId)=>host({type:'conversations',sessions:ids.map(id=>({id,title:id,updatedAt:2,
+      turnCount:id==='archive'?1:0,pinned:false,running:false})),activeId,hostInitiated:true,selection});
+    showTabs(['archive','other'],'archive');host({type:'outputSession',session:archive,hostInitiated:true})`);
+  await settle();
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-turn-id=saved]'))"), true);
+  await evaluate(`showTabs(['other'],'other');
+    host({type:'outputSession',session:{id:'other',createdAt:1,updatedAt:1,turns:[]},hostInitiated:true});
+    showTabs(['other','archive'],'archive');
+    host({type:'outputSessionRef',sessionId:'archive',signature:'2:1:saved:0',hostInitiated:true})`);
+  assert.equal(await evaluate("messages.findLast(m=>m.type==='outputSessionRefMiss')?.sessionId"), 'archive');
+  console.log('PASS reopening a closed tab requests its body after the rendered view is released');
 });

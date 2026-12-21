@@ -98,13 +98,13 @@ describe("shared History and Conversation actions", () => {
     const { sidebar, internals } = fixture;
     const provider = sidebar as unknown as {
       conversation: {
-        controller: { hydrate(): Promise<void>; session(id: string): DextHistorySession | undefined; active(): DextHistorySession; activate(session: DextHistorySession): void; selection(id: string): AgentSelection | undefined };
+        controller: { hydrate(): Promise<void>; loadOpenSession(id: string): Promise<DextHistorySession | undefined>; session(id: string): DextHistorySession | undefined; active(): DextHistorySession; activate(session: DextHistorySession): void; selection(id: string): AgentSelection | undefined };
         coordinator: { running(id: string): boolean; execute(session: DextHistorySession, mode: string, source: string): Promise<void> };
       };
     };
     await provider.conversation.controller.hydrate();
     const active = provider.conversation.controller.session("active")!;
-    const background = provider.conversation.controller.session("background")!;
+    const background = (await provider.conversation.controller.loadOpenSession("background"))!;
     provider.conversation.controller.activate(active);
     // Activation itself may persist the tab's selection; the late-click guard
     // is about what happens while that conversation runs.

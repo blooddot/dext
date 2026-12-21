@@ -538,7 +538,7 @@ describe("sidebar panel layout", () => {
     await h.controller.close("two");
     // The session store backs history, so closing a tab must never delete it.
     expect((await h.history.sessions(true)).map((session) => session.id).sort()).toEqual(["one", "two"]);
-    expect(h.controller.session("two")).toBeDefined();
+    expect(h.controller.session("two")).toBeUndefined();
     expect(h.controller.layout().openConversationIds).toEqual(["one"]);
     // The neighbour replaces the closed tab instead of leaving a blank view.
     expect(h.controller.active().id).toBe("one");
