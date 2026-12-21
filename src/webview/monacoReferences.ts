@@ -1,5 +1,5 @@
 import type * as Monaco from "monaco-editor";
-import { contextReferenceOccurrences, contextReferenceLabel, type ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
+import { atReferenceOccurrences, contextReferenceOccurrences, contextReferenceLabel, type ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
 
 export interface ProjectedReference {
   viewFrom: number;
@@ -11,7 +11,7 @@ export interface ProjectedReference {
 
 /** One BMP character per reference makes native selections, multi-cursor edits
  * and undo atomic. The dictionary lives as long as the model's undo history.
- * Only decode() output may leave the editor. No private markers are persisted. */
+ * Only serialized text leaves the editor. No private markers are persisted. */
 export class ReferenceProjection {
   private readonly values = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
@@ -56,6 +56,22 @@ export class ReferenceProjection {
   decode(view: string): string {
     if (!this.values.size) return view;
     return view.replace(/[\ue100-\uf8ff]/g, token => this.values.get(token) ?? token);
+  }
+
+  /** Native edits can remove either separator around an atomic chip. Restore
+   * only boundaries the plain-text parser would lose, outside edit offsets. */
+  serialize(view: string): string {
+    if (!this.values.size) return view;
+    return view.replace(/[\ue100-\uf8ff]/g, (token: string, offset: number) => {
+      const expression = this.values.get(token) ?? token;
+      if (!expression.startsWith("@")) return expression;
+      const before = view[offset - 1];
+      const after = view[offset + 1];
+      const prefix = before && /\S/.test(before) && !atReferenceOccurrences(before + expression).length;
+      const suffix = after && /\S/.test(after) && (this.values.get(after)?.startsWith("@")
+        || atReferenceOccurrences(expression + after)[0]?.expression !== expression);
+      return (prefix ? " " : "") + expression + (suffix ? " " : "");
+    });
   }
 
   toSource(view: string, offset: number): number {

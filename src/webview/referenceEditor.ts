@@ -199,7 +199,9 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.element.addEventListener("mouseup", pointer, capture);
   }
 
-  get source(): string { return this.projection.decode(this.model.getValue()); }
+  get source(): string { return this.projection.serialize(this.model.getValue()); }
+  /** Edit offsets refer to the exact model text before output separators are added. */
+  protected get editSource(): string { return this.projection.decode(this.model.getValue()); }
   private sourceRange(from: number, to: number): monaco.Range {
     const text = this.model.getValue();
     return monaco.Range.fromPositions(this.model.getPositionAt(this.projection.toView(text, from)), this.model.getPositionAt(this.projection.toView(text, to, "right")));
@@ -237,7 +239,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
 
   insertReview(text: string): void {
     const { from, to } = this.selection();
-    const source = this.source;
+    const source = this.editSource;
     const prefix = from && source[from - 1] !== "\n" ? "\n" : "";
     const suffix = to < source.length && source[to] !== "\n" ? "\n" : "";
     this.edit(from, to, prefix + text + suffix, prefix.length + text.length);
@@ -251,8 +253,14 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
   }
 
   removeFileReference(payload: string): void {
-    const ref = inputReferenceProjections(this.source).find(ref => ref.reference.payload === payload);
-    if (!ref) return; const edit = fileReferenceRemovalEdit(this.source, ref); this.edit(edit.from, edit.to, edit.insert);
+    const chip = this.projection.references(this.model.getValue()).find(ref => ref.reference.payload === payload);
+    const source = this.editSource;
+    const ref = chip
+      ? { reference: chip.reference, interpolationStart: chip.sourceFrom, interpolationEnd: chip.sourceTo }
+      : inputReferenceProjections(source).find(ref => ref.reference.payload === payload);
+    if (!ref) return;
+    const edit = fileReferenceRemovalEdit(source, ref);
+    this.edit(edit.from, edit.to, edit.insert);
   }
   private renderReferences(): void {
     const font = this.view.getOption(monaco.editor.EditorOption.fontInfo) as { typicalHalfwidthCharacterWidth: number };
@@ -274,7 +282,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     const ref = this.projection.references(this.model.getValue())[index]; if (!ref) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (close) {
-      const edit = fileReferenceRemovalEdit(this.source, { reference: ref.reference, interpolationStart: ref.sourceFrom, interpolationEnd: ref.sourceTo });
+      const edit = fileReferenceRemovalEdit(this.editSource, { reference: ref.reference, interpolationStart: ref.sourceFrom, interpolationEnd: ref.sourceTo });
       this.edit(edit.from, edit.to, edit.insert);
     } else this.options.onOpenReference?.(ref.reference);
   }
@@ -283,9 +291,9 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     const values: string[] = [];
     let previousLine = 0;
     for (const selection of selections) {
-      if (!selection.isEmpty()) values.push(this.projection.decode(this.model.getValueInRange(selection)));
+      if (!selection.isEmpty()) values.push(this.projection.serialize(this.model.getValueInRange(selection)));
       else if (this.view.getOption(monaco.editor.EditorOption.emptySelectionClipboard) && selection.startLineNumber !== previousLine) {
-        values.push(this.projection.decode(this.model.getLineContent(selection.startLineNumber)) + "\n");
+        values.push(this.projection.serialize(this.model.getLineContent(selection.startLineNumber)) + "\n");
       }
       previousLine = selection.startLineNumber;
     }
@@ -297,7 +305,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.view.pushUndoStop();
   }
   private async paste(eventText?: string, raw = false): Promise<void> {
-    const source = this.source, revision = this.dropRevision, selection = this.selection();
+    const source = this.editSource, revision = this.dropRevision, selection = this.selection();
     const selections = JSON.stringify(this.view.getSelections());
     let text = eventText;
     try {

@@ -26,6 +26,34 @@ function dropHarness(source: string, selection = 0) {
 }
 
 describe("Monaco file-reference drop", () => {
+  it.each([
+    ["参考", "做成静态类?"],
+    ["参考 ", "做成静态类?"],
+    ["参考", " 做成静态类?"]
+  ])("keeps a chip between '%s' and '%s' when the draft is reopened", (before, after) => {
+    const file = "@assets/main_game/Script/Utility/GameUtils.ts";
+    const { editor } = dropHarness("@src/XutianUtils.ts @src/XutianDefine.ts 要不参考 " + file);
+    const view = editor.model.getValue().replace("参考 ", before) + after;
+    editor.model.setValue(view);
+
+    const source = editor.source;
+    const restored = dropHarness(source).editor;
+
+    expect(source).toBe(`@src/XutianUtils.ts @src/XutianDefine.ts 要不参考 ${file} 做成静态类?`);
+    expect(editor.model.getValue()).toBe(view);
+    expect(restored.projection.references(restored.model.getValue()).map(ref => ref.reference.expression))
+      .toEqual(["@src/XutianUtils.ts", "@src/XutianDefine.ts", file]);
+  });
+
+  it("removes an adjacent chip using the original edit offsets", () => {
+    const { editor } = dropHarness("看 @src/a.ts 和 @src/b.ts 结尾");
+    editor.model.setValue(editor.model.getValue().replaceAll(" ", ""));
+
+    editor.removeFileReference("src/b.ts");
+
+    expect(editor.source).toBe("看 @src/a.ts 和 结尾");
+  });
+
   function eventHarness(source = "解释代码", selection = 2) {
     const { editor, focus, toggle, posAtCoords } = dropHarness(source, selection);
     const resolveDroppedFiles = vi.fn<(paths: string[]) => Promise<string[]>>()

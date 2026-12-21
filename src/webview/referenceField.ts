@@ -34,7 +34,7 @@ export class ReferenceField extends ReferenceEditor implements InteractionRefere
   }
 
   protected referenceEdit(from: number, to: number, expressions: readonly string[]) {
-    const edit = referenceInsertion(this.source, from, to, expressions);
+    const edit = referenceInsertion(this.editSource, from, to, expressions);
     const text = edit.value.slice(from, edit.caret);
     return { from, to, text, cursorOffset: text.length };
   }

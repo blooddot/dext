@@ -3,6 +3,32 @@ import { ReferenceProjection } from "../src/webview/monacoReferences.js";
 import { formatReviewSnapshot, inputReferenceDisplayText } from "../src/features/workspace/domain/fileReference.js";
 
 describe("Monaco reference source mapping", () => {
+  it("separates adjacent chips and keeps Chinese filenames distinct from following text", () => {
+    const projection = new ReferenceProjection();
+    const first = "@src/a.ts#L1,1-L2,2";
+    const second = "@目录/界面.ts";
+    const view = projection.encode(first) + projection.encode(second) + "说明";
+
+    const source = projection.serialize(view);
+
+    expect(source).toBe(`${first} ${second} 说明`);
+    expect(inputReferenceDisplayText(source)).toBe("a.ts 1-2 界面.ts 说明");
+    expect(projection.decode(view)).toBe(first + second + "说明");
+    expect(projection.toSource(view, 2)).toBe(first.length + second.length);
+  });
+
+  it.each([
+    'agent(input="参考  @目录/文件.ts")',
+    "person@example.com 和 @目录/文件.ts\n",
+    "日志@.dext-global/attachments/test.log",
+    "(@src/a.ts), @src/components/",
+    "参考@src/a.ts做成静态类?"
+  ])("leaves intact separators and literal text unchanged in %j", source => {
+    const projection = new ReferenceProjection();
+    const view = projection.encode(source);
+    expect(projection.serialize(view)).toBe(source);
+  });
+
   it("keeps each diff snapshot atomic, leaving comments editable and nested code references inert", () => {
     const range = { start: { line: 2, character: 0 }, end: { line: 4, character: 3 } };
     const first = formatReviewSnapshot("src/old name.md", range, "before", "```ts\r\n@src/inner.ts\r\n```", "t1");
@@ -11,6 +37,7 @@ describe("Monaco reference source mapping", () => {
     const projection = new ReferenceProjection();
     const view = projection.encode(source);
     expect(projection.decode(view)).toBe(source);
+    expect(projection.serialize(view)).toBe(source);
     expect(projection.references(view).map(ref => ref.reference.payload)).toEqual([
       "src/old name.md#L3,1-L5,4", "src/new.ts#L3,1-L5,4", "src/other.ts"
     ]);
@@ -62,8 +89,10 @@ describe("Monaco reference source mapping", () => {
   });
   it("treats user private-use characters as literal text, including previously allocated markers", () => {
     const projection = new ReferenceProjection(); const marker = projection.encode("@src/a.ts");
-    const literal = `literal ${marker} @src/b.ts`;
-    expect(projection.decode(projection.encode(literal))).toBe(literal);
+    const literal = `literal ${marker} \uf8ff @src/b.ts`;
+    const view = projection.encode(literal);
+    expect(projection.decode(view)).toBe(literal);
+    expect(projection.serialize(view)).toBe(literal);
     expect(projection.decode(marker)).toBe("@src/a.ts");
   });
   it("keeps native multi-range and find replacement operations reversible", () => {

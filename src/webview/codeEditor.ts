@@ -108,7 +108,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   }
 
   protected referenceEdit(from: number, to: number, expressions: readonly string[]) {
-    return fileReferenceInsertion(this.source, from, to, expressions);
+    return fileReferenceInsertion(this.editSource, from, to, expressions);
   }
 
   protected sourceChanged(): void {
@@ -133,7 +133,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   /** Appends a block of text at the caret. `executeEdits` keeps the undo stack, so
    * a user who does not want the annotations can press Ctrl+Z. */
   insertText(text: string): void {
-    const source = this.source, selection = this.selection();
+    const source = this.editSource, selection = this.selection();
     const prefix = source.slice(0, selection.from).trim() ? "\n\n" : "";
     const suffix = source.slice(selection.to).trim() ? "\n\n" : "\n";
     this.edit(selection.from, selection.to, `${prefix}${text}${suffix}`, prefix.length + text.length);
@@ -141,7 +141,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   /** Updates an earlier `insertText` block in place; re-annotating an image should
    * not stack a second copy. Falls back to inserting when the user edited it away. */
   replaceText(previous: string, text: string): void {
-    const index = this.source.indexOf(previous);
+    const index = this.editSource.indexOf(previous);
     if (index < 0) { this.insertText(text); return; }
     this.edit(index, index + previous.length, text, text.length);
   }
