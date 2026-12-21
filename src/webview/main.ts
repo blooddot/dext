@@ -1372,7 +1372,9 @@ function renderModelMenu(
       selected: effective.model,
       onSelect: (model) => {
         const next = options.find((item) => item.id === model);
-        submitAgentSelection({ model, reasoningEffort: next?.defaultReasoningEffort ?? "", speed: "", serviceTier: "" });
+        // Let Codex resolve its configured effort before the model's advertised default.
+        const reasoningEffort = profile?.provider === "codex" ? "" : next?.defaultReasoningEffort ?? "";
+        submitAgentSelection({ model, reasoningEffort, speed: "", serviceTier: "" });
       }
     },
     {

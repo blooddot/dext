@@ -215,7 +215,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     {id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model','other-model'],
       modelOptions:[
         {id:'test-model',label:'Current model',group:'Primary',reasoningEfforts:['low'],speedTiers:[],serviceTiers:[]},
-        {id:'other-model',label:'Other model',group:'Secondary',reasoningEfforts:[],speedTiers:[],serviceTiers:[]}
+        {id:'other-model',label:'Other model',group:'Secondary',defaultReasoningEffort:'low',reasoningEfforts:['low','medium','high'],speedTiers:[],serviceTiers:[]}
       ]}
   ]};host({type:'state',state:menuState});document.getElementById('skills-control').click();`);
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-menu-empty').textContent.startsWith('No skills are installed')`), true);
@@ -236,7 +236,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await key('ArrowDown', 40);
   assert.equal(await evaluate(`document.activeElement.textContent`), 'Other model');
   await key('Enter', 13);
-  assert.equal(await evaluate(`sent.findLast(m=>m.type==='agentSelection')?.selection.model`), 'other-model');
+  const modelSelection = await evaluate(`sent.findLast(m=>m.type==='agentSelection').selection`);
+  assert.equal(modelSelection.model, 'other-model');
+  assert.equal(modelSelection.reasoningEffort, '', 'Changing Codex models leaves reasoning under CLI control');
+  for (const [defaults, label] of [[{reasoningEffort:'high'}, 'High'], [{reasoningEffort:'medium'}, 'Medium'], [{}, 'Low']]) {
+    await evaluate(`host({type:'state',state:{...menuState,agentSelection:${JSON.stringify(modelSelection)},
+      agentProfiles:[{...menuState.agentProfiles[0],defaults:${JSON.stringify(defaults)}}]}})`);
+    assert.equal(await evaluate(`document.getElementById('model-control-value').textContent`), 'Other model ' + label);
+  }
+  await evaluate(`host({type:'state',state:menuState})`);
 
   const boxes = () => evaluate(`(() => {
     const rect=selector=>{const {left,right,top,bottom,width,height}=document.querySelector(selector).getBoundingClientRect();return {left,right,top,bottom,width,height};};
