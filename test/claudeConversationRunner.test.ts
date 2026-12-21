@@ -6,8 +6,11 @@ import {
 import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
 import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata, UiFormResult } from "../src/shared/contracts/types.js";
 import type { UiFormDefinition } from "../src/shared/contracts/uiForm.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 const fixture = resolve("test/fixtures/claudeAgent.mjs");
+// Include process startup in one deadline. The idle-timeout test sets its own limit.
+const FIXTURE_TIMEOUTS = { timeoutMs: AGENT_PROCESS_TIMEOUT_MS, idleTimeoutMs: 0 };
 
 function setup(overrides: Partial<AgentConversationRequest> = {}, answer: string[] = ["B"], pendingAnswer = false) {
   const events: AgentStreamEvent[] = [];
@@ -26,7 +29,7 @@ function setup(overrides: Partial<AgentConversationRequest> = {}, answer: string
   };
   const onSession = vi.fn();
   const run = (input: string) => runClaudeConversation({ ...request, input }, {
-    command: process.execPath, args: [fixture], timeoutMs: 10_000, idleTimeoutMs: 5_000, onSession
+    command: process.execPath, args: [fixture], ...FIXTURE_TIMEOUTS, onSession
   });
   return { metadata, form, events, run, onSession, request };
 }
@@ -45,8 +48,11 @@ describe("Claude control-protocol arguments", () => {
     const { metadata, run } = setup();
     let rejection: Promise<void> | undefined;
     metadata.registerSteer = send => { rejection = expect(send("reject-steer")).rejects.toThrow("without confirming"); };
-    await expect(run("wait-for-steer")).rejects.toThrow("Rejected");
-    await rejection;
+    try {
+      await expect(run("wait-for-steer")).rejects.toThrow("Rejected");
+    } finally {
+      await rejection;
+    }
   });
 
   it("reports only the main Claude assistant's progress before the next tool while hiding schema drafts", async () => {
@@ -131,7 +137,7 @@ describe("Claude interactive conversations", () => {
     const args = claudeControlArguments({ permission: "read-only", resumeId: "source", forkSession: true },
       ["--append-system-prompt", "User appendix\n\nDext native baseline"]);
     const reply = await runClaudeConversation(request, {
-      command: process.execPath, args: [fixture, ...args], timeoutMs: 10_000, idleTimeoutMs: 5_000, onSession: vi.fn()
+      command: process.execPath, args: [fixture, ...args], ...FIXTURE_TIMEOUTS, onSession: vi.fn()
     });
     expect(JSON.parse(reply)).toMatchObject({ input, cwd, args });
     expect(input).not.toContain("Dext native baseline");

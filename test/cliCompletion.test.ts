@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cliCompletion } from "../src/features/agents/domain/cliCompletion.js";
 import { CliAgentRunner, boundedTail, runProcess } from "../src/features/agents/host/agentRunner.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 describe("boundedTail", () => {
   it("concatenates below the limit and keeps only the tail above it", () => {
@@ -36,7 +37,7 @@ describe("CLI protocol completion", () => {
     const terminal = provider === "codex" ? { type: "turn.completed" } : { type: "result", result: "Finished", is_error: false };
     const stdout = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Finished" } }) + "\n" + JSON.stringify(terminal);
     const controller = new AbortController();
-    const deadline = setTimeout(() => controller.abort(), 2000);
+    const deadline = setTimeout(() => controller.abort(), AGENT_PROCESS_TIMEOUT_MS);
     try {
       const result = await runProcess(process.execPath,
         ["-e", `process.stdout.write(${JSON.stringify(stdout)});setInterval(()=>{},1000);`], "", process.cwd(), controller.signal,
@@ -48,7 +49,7 @@ describe("CLI protocol completion", () => {
 
   it("reports a terminal failure even if the failed CLI stays alive", async () => {
     const controller = new AbortController();
-    const deadline = setTimeout(() => controller.abort(), 2000);
+    const deadline = setTimeout(() => controller.abort(), AGENT_PROCESS_TIMEOUT_MS);
     try {
       const result = await runProcess(process.execPath,
         ["-e", 'console.log(JSON.stringify({type:"turn.failed",error:{message:"Task failed"}}));setInterval(()=>{},1000);'],
@@ -84,14 +85,22 @@ describe("CLI protocol completion", () => {
   it("releases inherited output pipes after completion without terminating a spawned service", async () => {
     let servicePid: number | undefined;
     const controller = new AbortController();
-    const deadline = setTimeout(() => controller.abort(), 2000);
+    const deadline = setTimeout(() => controller.abort(), AGENT_PROCESS_TIMEOUT_MS);
     try {
-      const script = 'const {spawn}=require("node:child_process"); const service=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:["ignore",1,2],windowsHide:true,detached:true}); service.unref(); console.log(JSON.stringify({servicePid:service.pid})); console.log(JSON.stringify({type:"turn.completed"}));';
+      // Outlive the watchdog, but self-expire if the CLI cannot report the PID.
+      const script = `
+        const { spawn } = require("node:child_process");
+        const service = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${AGENT_PROCESS_TIMEOUT_MS * 2})"],
+          { stdio: ["ignore", 1, 2], windowsHide: true, detached: true });
+        service.unref();
+        console.log(JSON.stringify({ servicePid: service.pid }));
+        console.log(JSON.stringify({ type: "turn.completed" }));
+      `;
       const result = await runProcess(process.execPath, ["-e", script], "", process.cwd(), controller.signal,
-        (chunk) => {
-          const match = /"servicePid":(\d+)/.exec(chunk);
-          if (match) servicePid = Number(match[1]);
-        }, undefined, { consume: cliCompletion("codex"), graceMs: 50 });
+        undefined, undefined, { consume: cliCompletion("codex"), graceMs: 50 });
+      const match = /"servicePid":(\d+)\}/.exec(result.stdout);
+      if (match) servicePid = Number(match[1]);
+      expect(controller.signal.aborted).toBe(false);
       expect(result.code).toBe(0);
       expect(servicePid).toBeDefined();
       expect(() => process.kill(servicePid!, 0)).not.toThrow();
@@ -102,7 +111,7 @@ describe("CLI protocol completion", () => {
   });
 
   it("finishes the conversation with its final answer despite a hanging Codex process", async () => {
-    const runner = new CliAgentRunner(2000, async (_command, args, input, cwd, signal, onStdout, env, completion) => {
+    const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async (_command, args, input, cwd, signal, onStdout, env, completion) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       expect(completion).toBeDefined();
       const output = [

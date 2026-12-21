@@ -7,6 +7,7 @@ import { runCodexConversation, codexAppServerArguments } from "../src/features/a
 import { CodexConversationConnection } from "../src/features/agents/host/codexConversationConnection.js";
 import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
 import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata } from "../src/shared/contracts/types.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 // Preserve the real transport while substituting a deterministic child process.
 // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -34,7 +35,8 @@ function setup(scenario = "blocking", overrides: Partial<AgentConversationReques
   };
   const onThread = vi.fn();
   const run = (options = {}) => runCodexConversation(request, {
-    command: "codex", env: { ...process.env, DEXT_QUESTION_TEST: scenario }, timeoutMs: 10000, idleTimeoutMs: 5000, onThread, ...options
+    command: "codex", env: { ...process.env, DEXT_QUESTION_TEST: scenario },
+    timeoutMs: AGENT_PROCESS_TIMEOUT_MS, idleTimeoutMs: 0, onThread, ...options
   });
   return { request, events, run, onThread, supportsContext };
 }

@@ -12,10 +12,11 @@ import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import * as presets from "../src/features/agents/host/harnessPresets.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 const runners: DeepSeekHarnessRunner[] = [];
 const fixture = resolve("test/fixtures/acpAgent.mjs");
-function runner(timeout = 15000) {
+function runner(timeout = AGENT_PROCESS_TIMEOUT_MS) {
   const value = new DeepSeekHarnessRunner(timeout,
     (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), async () => undefined);
   runners.push(value); return value;
@@ -35,13 +36,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-describe("Harness runner", { timeout: 15000 }, () => {
+describe("Harness runner", () => {
   it("updates the native language on change and recovers the binding after a refused resume or a fork", async () => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
     const append = vi.spyOn(DeepSeekHarnessTransport.prototype, "appendPersona");
     const nativeRunner = () => {
-      const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+      const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) =>
         new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), async () => undefined);
       runners.push(value);
       return value;
@@ -75,7 +76,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
     const append = vi.spyOn(DeepSeekHarnessTransport.prototype, "appendPersona");
-    const runner = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+    const runner = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), async () => undefined);
     runners.push(runner);
     const turn = { ...request("Task"), metadata: { agentSessionId: "rules" }, conversationInstructions: { outputLanguage: null } };
@@ -90,7 +91,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
   it("uses the inline source when the ACP composition cannot confirm the suffix", async () => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture, "--persona-unavailable"], cwd, client), async () => undefined);
     runners.push(value);
     const text = await value.runConversation({ ...request(), conversationInstructions: { outputLanguage: "en" } });
@@ -100,7 +101,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
   it.each([true, false])("keeps the Harness result tool and picks one structured source when the suffix ack is %s", async (available) => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture, ...(available ? [] : ["--persona-unavailable"])], cwd, client), async () => undefined);
     runners.push(value);
     const send = vi.spyOn(HarnessConnection.prototype, "prompt");
@@ -121,7 +122,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
     const source = await mkdtemp(join(tmpdir(), "dext-acp-skill-"));
     const path = join(source, "SKILL.md");
     const patches: string[] = [];
-    const instance = new DeepSeekHarnessRunner(15000, (_command, args, cwd, client) => {
+    const instance = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, args, cwd, client) => {
       patches.push(readFileSync(args.at(-1)!, "utf8"));
       return new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client);
     }, async () => undefined);
@@ -164,7 +165,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
   });
   it("loads Harness settings once, unless an explicit refresh requests a new snapshot", async () => {
     const loader = vi.fn(async () => undefined);
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), loader);
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client), loader);
     runners.push(value);
     await Promise.all([value.preloadSettings(), value.preloadSettings()]);
     expect(loader).toHaveBeenCalledOnce();
@@ -173,7 +174,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
   });
   it("disposes model discovery while its handshake is pending", async () => {
     const initialize = vi.spyOn(DeepSeekHarnessTransport.prototype, "initialize");
-    const value = new DeepSeekHarnessRunner(15000,
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS,
       (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture, "--no-handshake"], cwd, client), async () => undefined);
     runners.push(value);
     const discovery = expect(value.discoverModels(request().profile, process.cwd())).rejects.toThrow();
@@ -183,7 +184,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
   });
   it("closes the old connection and creates a new provider session after ending a conversation", async () => {
     const transports: DeepSeekHarnessTransport[] = [];
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) => {
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) => {
       const transport = new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client);
       transports.push(transport);
       return transport;
@@ -420,7 +421,7 @@ describe("Harness runner", { timeout: 15000 }, () => {
     expect(await runner().run(executionRequest("wrapped-json"))).toBe(raw);
   });
   it.each([true, false])("includes the schema in the prompt only when the registered tool is hidden (visible=%s)", async (visible) => {
-    const value = new DeepSeekHarnessRunner(15000, (_command, _args, cwd, client) =>
+    const value = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS, (_command, _args, cwd, client) =>
       new DeepSeekHarnessTransport(process.execPath, [fixture, ...(visible ? [] : ["--tool-hidden"])], cwd, client), async () => undefined);
     runners.push(value);
     const request = executionRequest("echo-prompt");

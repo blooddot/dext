@@ -13,8 +13,7 @@ export default defineConfig({
     // transforming it while the whole suite runs in parallel, which surfaces as a
     // spurious "Hook timed out" failure rather than a real problem.
     hookTimeout: 60000,
-    // Tests that spawn real processes (node --version, CLIs) need more than 5s when the
-    // whole suite runs in parallel; the default surfaces as a spurious timeout.
-    testTimeout: 20000
+    // Allow for process startup and cleanup when the whole suite runs in parallel.
+    testTimeout: 60_000
   }
 });

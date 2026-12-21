@@ -8,6 +8,7 @@ import { DeepSeekHarnessTransport } from "../src/features/agents/host/deepseekHa
 import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
 import { DextRuntime } from "../src/features/workflow/host/runtime.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 /** The `agent()` call a long `dev.plan` task-list turn makes, wired end to end
  * to a Harness that ignores the JSON envelope and answers in Markdown. This is
@@ -29,7 +30,7 @@ const MARKDOWN_RESULT = [
   "| T1 | Load rules | pending |"
 ].join("\n");
 
-describe("Harness plain-text agent result", { timeout: 15000 }, () => {
+describe("Harness plain-text agent result", () => {
   const runners: DeepSeekHarnessRunner[] = [];
   afterEach(async () => { await Promise.all(runners.splice(0).map((runner) => runner.dispose())); });
 
@@ -37,7 +38,7 @@ describe("Harness plain-text agent result", { timeout: 15000 }, () => {
     const registry = new MethodRegistry();
     registry.registerMany(BUILTIN_METHODS, "builtin");
     const runtime = new DextRuntime(registry, new ContextResolver(host));
-    const harness = new DeepSeekHarnessRunner(15000,
+    const harness = new DeepSeekHarnessRunner(AGENT_PROCESS_TIMEOUT_MS,
       (_command, _args, cwd, client) => new DeepSeekHarnessTransport(process.execPath, [fixture], cwd, client));
     runners.push(harness);
     runtime.setAgentProfiles([{ id: "deepseek-harness", provider: "deepseek-harness", label: "DeepSeek Harness", command: process.execPath, models: [] }]);

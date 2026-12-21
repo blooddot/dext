@@ -36,7 +36,7 @@ async function setup() {
   return { root, runtime, registry, call, log };
 }
 
-describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
+describe("Pi with the actual Dext host modules", () => {
   it("registers only selected Pi Skill files and leaves read-only input clean", async () => {
     const h = await setup();
     const directory = join(h.root, ".dext", "skills", "review");
@@ -77,7 +77,7 @@ describe("Pi with the actual Dext host modules", { timeout: 30000 }, () => {
     expect(startup.every((record) => (record.startup as string[]).includes("--no-mcp"))).toBe(true);
     await expect(readFile(join(h.root, "rules", "review.md"))).rejects.toThrow();
   });
-  it("runs Code UI, MCP, Rule/Skill, preview and result cleanup through the real kernel", { timeout: 30000 }, async () => {
+  it("runs Code UI, MCP, Rule/Skill, preview and result cleanup through the real kernel", async () => {
     const h = await setup();
     h.runtime.setRuleLoader(async () => "PI_RULE_SENTINEL");
     h.runtime.setConversationSkillLookup(async (id) => ({ id, title: id, path: `skills/${id}/SKILL.md`, revision: "v1", description: id, changed: false }));

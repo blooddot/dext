@@ -35,6 +35,7 @@ import { CodexConversationConnection } from "../src/features/agents/host/codexCo
 import { imageInput } from "../src/features/agents/host/imageInput.js";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../src/shared/contracts/types.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -559,7 +560,7 @@ describe("CLI command resolution", () => {
       return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
     });
     try {
-      const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
       const base = request();
       const common = { profile: { ...base.profile, command: process.execPath }, cwd: process.cwd() };
       const outputSchema = base.contract.outputJsonSchema;
@@ -576,7 +577,7 @@ describe("CLI command resolution", () => {
       return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
     });
     try {
-      const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
       const base = request();
       const events: AgentStreamEvent[] = [];
       const phases: string[] = [];
@@ -913,19 +914,22 @@ describe("CLI command resolution", () => {
 
   it.skipIf(process.platform === "win32")("stops the processes a cancelled CLI started", async () => {
     const controller = new AbortController();
-    let command: number | undefined;
+    let output = "";
     const script = 'const {spawn}=require("node:child_process");'
       + 'console.log("child:"+spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"}).pid);'
       + "setInterval(()=>{},1000);";
     const running = runProcess(process.execPath, ["-e", script], "", process.cwd(), controller.signal, (chunk) => {
-      const match = /child:(\d+)/.exec(chunk);
-      if (match) command = Number(match[1]);
+      output += chunk;
     });
-    // A cold macOS/Linux start spawns two node processes; the default 1s is tight.
-    await vi.waitFor(() => expect(command).toBeDefined(), { timeout: 5000 });
-    controller.abort();
-    await expect(running).rejects.toMatchObject({ name: "ExecutionCancelledError" });
-    await vi.waitFor(() => expect(() => process.kill(command!, 0)).toThrow(), { timeout: 5000 });
+    // Wait for a complete PID even when the pipe splits a line across chunks.
+    try {
+      await vi.waitFor(() => expect(output).toMatch(/^child:\d+\r?\n/), { timeout: AGENT_PROCESS_TIMEOUT_MS });
+    } finally {
+      controller.abort();
+      await expect(running).rejects.toMatchObject({ name: "ExecutionCancelledError" });
+    }
+    const command = Number(output.slice("child:".length).trim());
+    await vi.waitFor(() => expect(() => process.kill(command, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })), { timeout: 5000 });
   });
 
   it.each(["stdout", "stderr"])("counts %s output as activity even without a rendered event", async (stream) => {
@@ -1097,7 +1101,7 @@ describe("native structured output", () => {
     vi.spyOn(CodexConversationConnection.prototype, "start").mockImplementation(function (this: CodexConversationConnection, _command, _args, cwd) {
       return originalStart.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "slow" });
     });
-    const runner = new CliAgentRunner(10_000, async () => ({ stdout: "", stderr: "", code: 1 }));
+    const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
     const base = { ...conversationRequest("first", "same-conversation"), metadata: {
       agentSessionId: "same-conversation",
       requestAgentInput: async () => ({})

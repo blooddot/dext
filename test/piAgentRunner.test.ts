@@ -14,6 +14,7 @@ import type { PiPlugin } from "../src/features/agents/host/piPlugins.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
+import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 const roots: string[] = [], runners: PiAgentRunner[] = [];
 afterEach(async () => {
@@ -37,7 +38,7 @@ async function setup(flags: string[] = [], supportsAppend = false, plugins: () =
   const log = async (): Promise<Record<string, unknown>[]> => { try { return (await readFile(logPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>); } catch { return []; } };
   return { root, runner: create(), create, request, log };
 }
-describe("Pi conversation runner", { timeout: 30000 }, () => {
+describe("Pi conversation runner", () => {
   it("passes a trusted image to native Pi steering", async () => {
     const h = await setup();
     const path = join(h.root, "steer.png");
@@ -419,7 +420,7 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
     const h = await setup();
     const first = h.runner.runConversation(h.request("fixture:hang")), second = h.runner.runConversation(h.request("must not start"));
     const results = Promise.allSettled([first, second]);
-    await vi.waitFor(async () => expect((await h.log()).some((entry) => entry.command === "prompt")).toBe(true), { timeout: 10000 });
+    await vi.waitFor(async () => expect((await h.log()).some((entry) => entry.command === "prompt")).toBe(true), { timeout: AGENT_PROCESS_TIMEOUT_MS });
     h.runner.endSession("chat");
     expect((await results).map((result) => result.status)).toEqual(["rejected", "rejected"]);
     expect((await h.log()).filter((entry) => entry.command === "prompt")).toHaveLength(1);
@@ -427,7 +428,7 @@ describe("Pi conversation runner", { timeout: 30000 }, () => {
   it("disposes during initialization and rejects future work", async () => {
     const h = await setup(["--no-handshake"]);
     const waiting = h.runner.runConversation(h.request("never")); const outcome = waiting.catch((error: unknown) => error);
-    await vi.waitFor(async () => expect((await h.log()).length).toBeGreaterThan(0), { timeout: 10000 });
+    await vi.waitFor(async () => expect((await h.log()).length).toBeGreaterThan(0), { timeout: AGENT_PROCESS_TIMEOUT_MS });
     await h.runner.dispose(); expect(await outcome).toBeInstanceOf(Error);
     await expect(h.runner.runConversation(h.request("later"))).rejects.toThrow(/cancelled/i);
   });

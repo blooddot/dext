@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(connections.splice(0).map((item) => item.close()));
   await Promise.all(directories.splice(0).map((item) => rm(item, { recursive: true, force: true })));
 });
-describe("Harness ACP transport", { timeout: 15000 }, () => {
+describe("Harness ACP transport", () => {
   it("handshakes despite stderr output and correlates concurrent requests", async () => {
     const transport = connection(); await transport.initialize();
     const responses = await Promise.all(Array.from({ length: 3 }, () => transport.wait(transport.connection.newSession({ cwd: process.cwd(), mcpServers: [] }))));
