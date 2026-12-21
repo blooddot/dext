@@ -1,10 +1,9 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore } from "../contracts/history.js";
+import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type HistorySearchTurn } from "../contracts/history.js";
 import type { ConversationPreferences } from "../contracts/preferences.js";
 import { markdownImageRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
-import { turnSearchText } from "../domain/historyResponse.js";
 import {
   historyProcessCopyText, historyTokenStyles, renderHistoryProcessBody, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody
 } from "../presentation/historyRender.js";
@@ -19,17 +18,15 @@ import { Stack, Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.j
 import { Input } from "../../../shared/lib/ui/input/formComponents.js";
 import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 
-const HISTORY_SEARCH_READS = 4;
 const HISTORY_SEARCH_CACHE_ENTRIES = 256;
 const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
 
-interface SearchTurn { id: string; content: string }
 interface SearchHit { turnId: string; number: number; snippet: string }
 
 export class DextHistoryPanel implements vscode.Disposable {
   static readonly viewType = "dext.history";
   private panel: vscode.WebviewPanel | undefined;
-  private readonly searchTexts = new Map<string, { version: string; texts: SearchTurn[]; chars: number }>();
+  private readonly searchTexts = new Map<string, { version: string; texts: HistorySearchTurn[]; chars: number }>();
   private searchCacheChars = 0;
   private bodyRevision = 0;
   private bodySession: { id: string; read: ReturnType<ConversationHistoryStore["session"]> } | undefined;
@@ -261,22 +258,19 @@ export class DextHistoryPanel implements vscode.Disposable {
     const matches: Record<string, SearchHit[]> = {};
     if (needle.length < 2) return matches;
     const summaries = this.history.summaries(true).filter(({ turnCount }) => turnCount > 0);
-    let cursor = 0;
-    const scan = async (): Promise<void> => {
-      while (revision === this.searchRevision && cursor < summaries.length) {
-        const { id, updatedAt, turnCount, contentVersion } = summaries[cursor++]!;
-        const texts = await this.searchTextsFor(id, contentVersion ?? `${updatedAt}:${turnCount}`, revision);
-        const hits: SearchHit[] = [];
-        texts.forEach(({ id: turnId, content }, index) => {
-          const offset = content.toLocaleLowerCase().indexOf(needle);
-          if (offset < 0) return;
-          const snippet = content.slice(Math.max(0, offset - 42), offset + Math.min(needle.length, 100) + 68).replace(/\s+/g, " ");
-          hits.push({ turnId, number: index + 1, snippet });
-        });
-        if (hits.length) matches[id] = hits;
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(HISTORY_SEARCH_READS, summaries.length) }, scan));
+    // Older workspaces may have multi-megabyte turns to index on first use.
+    for (const { id, updatedAt, turnCount, contentVersion } of summaries) {
+      if (revision !== this.searchRevision) break;
+      const texts = await this.searchTextsFor(id, contentVersion ?? `${updatedAt}:${turnCount}`, revision);
+      const hits: SearchHit[] = [];
+      texts.forEach(({ id: turnId, content }, index) => {
+        const offset = content.toLocaleLowerCase().indexOf(needle);
+        if (offset < 0) return;
+        const snippet = content.slice(Math.max(0, offset - 42), offset + Math.min(needle.length, 100) + 68).replace(/\s+/g, " ");
+        hits.push({ turnId, number: index + 1, snippet });
+      });
+      if (hits.length) matches[id] = hits;
+    }
     return matches;
   }
 
@@ -287,7 +281,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     this.searchTexts.delete(sessionId);
   }
 
-  private async searchTextsFor(sessionId: string, version: string, revision: number): Promise<SearchTurn[]> {
+  private async searchTextsFor(sessionId: string, version: string, revision: number): Promise<HistorySearchTurn[]> {
     const cached = this.searchTexts.get(sessionId);
     if (cached?.version === version) {
       this.searchTexts.delete(sessionId);
@@ -295,9 +289,8 @@ export class DextHistoryPanel implements vscode.Disposable {
       return cached.texts;
     }
     this.removeCachedSearch(sessionId);
-    const session = await this.history.session(sessionId).catch(() => undefined);
-    if (!session || revision !== this.searchRevision) return [];
-    const texts = session.turns.map((turn) => ({ id: turn.id, content: turnSearchText(turn) }));
+    const texts = await this.history.searchTurns(sessionId).catch(() => undefined);
+    if (!texts || revision !== this.searchRevision) return [];
     const chars = texts.reduce((size, text) => size + text.content.length, 0);
     if (chars <= HISTORY_SEARCH_CACHE_CHARS) {
       while (this.searchTexts.size >= HISTORY_SEARCH_CACHE_ENTRIES || this.searchCacheChars + chars > HISTORY_SEARCH_CACHE_CHARS) {

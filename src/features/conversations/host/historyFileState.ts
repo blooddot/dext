@@ -1,15 +1,18 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type * as vscode from "vscode";
 import {
   DEFAULT_HISTORY_LIMITS, historySessionOf, historySummaryOf, legacyHistorySession,
   type DextHistoryLimits, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary, type HistoryBackend,
-  type HistorySpillPart, type SpillLines, type ResourceSessionRef
+  type HistorySearchTurn, type HistorySpillPart, type SpillLines, type ResourceSessionRef
 } from "../contracts/history.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import { compactAgentEvents } from "../domain/agentEventLog.js";
+import { turnSearchText } from "../domain/historyResponse.js";
+import { normalizeInputReferenceSource } from "../../workspace/domain/fileReference.js";
 import { DextHistoryStore } from "./historyStore.js";
 
 const HISTORY_KEY = "dext.history";
@@ -122,6 +125,68 @@ async function writeDurable(path: string, text: string): Promise<void> {
  * never rewrites the turns already on disk. */
 function bodyText(turns: readonly DextHistoryRecord[]): string {
   return turns.map((turn) => `${JSON.stringify(turn)}\n`).join("");
+}
+
+function searchTurn(turn: DextHistoryRecord): HistorySearchTurn {
+  return { id: turn.id, content: turnSearchText({ ...turn, input: normalizeInputReferenceSource(turn.input) }) };
+}
+
+function searchVersion(summary: DextHistorySummary): string {
+  return summary.contentVersion ?? `${summary.updatedAt}:${summary.turnCount}`;
+}
+
+/** A complete projection starts a chain. Appending a turn adds just its new
+ * text. A missed write or an interrupted body/index commit forces a rebuild. */
+interface SearchPage {
+  previous?: string;
+  version: string;
+  bodyStamp: string;
+  turns: HistorySearchTurn[];
+}
+
+async function bodyStamp(path: string): Promise<string> {
+  const file = await stat(path, { bigint: true });
+  return `${file.ino}:${file.size}:${file.mtimeNs}`;
+}
+
+async function readSearchFile(path: string, version: string, stamp: string, count: number): Promise<HistorySearchTurn[] | undefined> {
+  try {
+    const turns: HistorySearchTurn[] = [];
+    let last: SearchPage | undefined;
+    for (const line of (await readFile(path, "utf8")).trimEnd().split("\n")) {
+      const page = JSON.parse(line) as SearchPage;
+      if (page.previous !== last?.version || typeof page.version !== "string" || !Array.isArray(page.turns)) return undefined;
+      for (const turn of page.turns) {
+        if (typeof turn.id !== "string" || typeof turn.content !== "string") return undefined;
+        turns.push(turn);
+      }
+      last = page;
+    }
+    if (last?.version === version && last.bodyStamp === stamp && turns.length === count) return turns;
+  } catch { /* Missing or damaged derived data can always be rebuilt. */ }
+  return undefined;
+}
+
+/** Decode each JSONL record only once: one old record can contain tens of
+ * megabytes of attachment data mixed with non-ASCII text. */
+async function* historyLines(path: string): AsyncGenerator<string> {
+  const parts: Buffer[] = [];
+  for await (const chunk of createReadStream(path, { highWaterMark: 256 * 1024 })) {
+    const bytes = chunk as Buffer;
+    let start = 0;
+    for (let end = bytes.indexOf(10); end >= 0; end = bytes.indexOf(10, start)) {
+      const part = bytes.subarray(start, end);
+      if (parts.length) {
+        parts.push(part);
+        const line = Buffer.concat(parts).toString("utf8");
+        parts.length = 0;
+        yield line;
+      } else yield part.toString("utf8");
+      start = end + 1;
+    }
+    if (start < bytes.length) parts.push(bytes.subarray(start));
+  }
+  if (parts.length) yield Buffer.concat(parts).toString("utf8");
 }
 
 function compactSession(session: DextHistorySession): DextHistorySession {
@@ -237,6 +302,30 @@ export class HistoryFiles implements HistoryBackend {
     return historySessionOf(summary, turns, resource);
   }
 
+  async searchTurns(sessionId: string): Promise<HistorySearchTurn[]> {
+    const summary = this.index.sessions[sessionId];
+    if (!summary) return [];
+    const body = bodyPath(this.directory, sessionId);
+    const path = body + ".search";
+    const stamp = await bodyStamp(body);
+    const version = searchVersion(summary);
+    const cached = await readSearchFile(path, version, stamp, summary.turnCount);
+    if (cached) return cached;
+
+    // Upgrade older histories on demand. Drop each parsed turn, including
+    // tool output, as soon as its searchable fields have been extracted.
+    const turns: HistorySearchTurn[] = [];
+    for await (const line of historyLines(body)) {
+      if (!line) continue;
+      try { turns.push(searchTurn(JSON.parse(line) as DextHistoryRecord)); }
+      catch { /* Skip damaged lines just as the history reader does. */ }
+    }
+    if (turns.length === summary.turnCount && this.index.sessions[sessionId] === summary) {
+      await writeDurable(path, JSON.stringify({ version, bodyStamp: stamp, turns }) + "\n").catch(() => {});
+    }
+    return turns;
+  }
+
   async appendTurn(sessionId: string, turn: DextHistoryRecord): Promise<void> {
     await mkdir(this.directory, { recursive: true });
     const file = await open(bodyPath(this.directory, sessionId), "a");
@@ -246,18 +335,21 @@ export class HistoryFiles implements HistoryBackend {
     } finally { await file.close(); }
     // shortcut: the count is incremented, not recounted; a crash between this
     // append and the index write is repaired by read() on the next visit.
-    const summary = this.index.sessions[sessionId]
+    const prior = this.index.sessions[sessionId];
+    const summary = prior
       ?? { id: sessionId, createdAt: turn.createdAt, updatedAt: turn.createdAt, turnCount: 0 };
     const spills = turn.spillPath ? { ...summary.spills, [turn.id]: turn.spillPath } : summary.spills;
+    const version = randomUUID();
     this.put({
       ...summary,
       updatedAt: turn.createdAt,
       turnCount: summary.turnCount + 1,
-      contentVersion: randomUUID(),
+      contentVersion: version,
       ...(summary.firstInput === undefined ? { firstInput: turn.input } : {}),
       ...(spills && Object.keys(spills).length ? { spills } : {})
     });
     await this.writeIndex();
+    await this.writeSearchPage(sessionId, version, [turn], prior?.turnCount ? searchVersion(prior) : undefined);
   }
 
   async writeTurns(session: DextHistorySession): Promise<void> {
@@ -265,6 +357,20 @@ export class HistoryFiles implements HistoryBackend {
     const summary = await this.storedSummary({ ...historySummaryOf(session), contentVersion: randomUUID() }, session.resource);
     this.put(summary);
     await this.writeIndex();
+    await this.writeSearchPage(session.id, searchVersion(summary), session.turns);
+  }
+
+  private async writeSearchPage(id: string, version: string, turns: readonly DextHistoryRecord[], previous?: string): Promise<void> {
+    const body = bodyPath(this.directory, id);
+    try {
+      const page: SearchPage = { version, bodyStamp: await bodyStamp(body), turns: turns.map(searchTurn) };
+      if (previous !== undefined) {
+        page.previous = previous;
+        await appendFile(body + ".search", JSON.stringify(page) + "\n");
+      } else {
+        await writeDurable(body + ".search", JSON.stringify(page) + "\n");
+      }
+    } catch { /* Saving derived text must not turn a committed history write into a failed turn. */ }
   }
 
   async writeMeta(summary: DextHistorySummary): Promise<void> {
@@ -274,6 +380,7 @@ export class HistoryFiles implements HistoryBackend {
 
   async remove(sessionId: string): Promise<void> {
     await rm(bodyPath(this.directory, sessionId), { force: true });
+    await rm(bodyPath(this.directory, sessionId) + ".search", { force: true }).catch(() => {});
     await rm(resourcePath(this.directory, sessionId), { force: true });
     delete this.index.sessions[sessionId];
     this.index.order = this.index.order.filter((id) => id !== sessionId);

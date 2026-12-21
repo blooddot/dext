@@ -134,7 +134,7 @@ describe("file history storage", () => {
 
     await store.addSuccess("one", [], { kind: "workflow", executions: [] }, "shared");
 
-    expect(renameMock).toHaveBeenCalledTimes(3);
+    expect(renameMock.mock.calls.filter(([, target]) => target === join(path, "index.json"))).toHaveLength(3);
     expect((await (await openFileHistoryStore(path, new Memento())).sessions()).map((entry) => entry.id)).toEqual(["shared"]);
   });
 
@@ -322,6 +322,52 @@ describe("file history storage", () => {
     const after = await readFile(file, "utf8");
     expect(after.startsWith(before)).toBe(true);
     expect(after.trimEnd().split("\n")).toHaveLength(2);
+  });
+
+  it("searches saved turns after append, replacement and deletion without indexing tool output", async () => {
+    const path = await directory();
+    const files = await HistoryFiles.open(path);
+    await files.writeTurns(session("search", [{ phase: "tool", text: "private tool log".repeat(1000) }]));
+    await files.appendTurn("search", turn("second"));
+    const reopened = await HistoryFiles.open(path);
+    const search = join(path, bodyName("search") + ".search");
+    expect(await reopened.searchTurns("search")).toEqual([
+      { id: "turn", content: "\noriginal input\n" }, { id: "turn-second", content: "\nsecond\n" }
+    ]);
+    expect((await stat(search)).size).toBeLessThan(1000);
+    await reopened.writeTurns({ ...session("search"), turns: [turn("replacement")] });
+    expect(await reopened.searchTurns("search")).toEqual([{ id: "turn-replacement", content: "\nreplacement\n" }]);
+    await reopened.remove("search");
+    await expect(stat(search)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["missing", "corrupt", "stale"])("rebuilds a %s search file from the saved turns", async (condition) => {
+    const path = await directory();
+    const files = await HistoryFiles.open(path);
+    await files.appendTurn("search", turn("old"));
+    const search = join(path, bodyName("search") + ".search");
+    const old = await readFile(search, "utf8");
+    await files.writeTurns({ ...session("search"), turns: [turn("new")] });
+    if (condition === "missing") await rm(search);
+    else await writeFile(search, condition === "corrupt" ? "{torn" : old);
+    await files.appendTurn("search", turn("next"));
+    expect(await files.searchTurns("search")).toEqual([
+      { id: "turn-new", content: "\nnew\n" }, { id: "turn-next", content: "\nnext\n" }
+    ]);
+    expect(await readFile(search, "utf8")).not.toContain("turn-old");
+  });
+
+  it("indexes a legacy turn across UTF-8 chunks and searches the final line without a newline", async () => {
+    const path = await directory();
+    const files = await HistoryFiles.open(path);
+    const old = { ...turn("旧问题"), process: [{ phase: "tool" as const, text: "界".repeat(250_000) }],
+      output: JSON.stringify({ kind: "workflow", executions: [{ method: { id: "ask" }, result: { kind: "chat", text: "旧回复" } }] }) };
+    await files.writeTurns({ ...session("legacy"), turns: [old, turn("last")] });
+    const body = join(path, bodyName("legacy"));
+    await writeFile(body, JSON.stringify(old) + "\r\n{damaged\n" + JSON.stringify(turn("last")));
+    expect(await files.searchTurns("legacy")).toEqual([
+      { id: old.id, content: "\n旧问题\n\n旧回复" }, { id: "turn-last", content: "\nlast\n" }
+    ]);
   });
 
   it("keeps a resource document out of the index and reads it back", async () => {

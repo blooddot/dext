@@ -296,18 +296,18 @@ describe("History turn action routing", () => {
     });
 
     state.receive?.({ type: "searchHistory", query: "old term" });
-    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenCalledTimes(1);
     state.receive?.({ type: "cancelHistorySearch" });
     state.receive?.({ type: "searchHistory", query: "intermediate term" });
     state.receive?.({ type: "searchHistory", query: "latest text" });
-    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenCalledTimes(1);
     release();
 
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({
       type: "historySearchResults", query: "latest text"
     })));
     expect(state.post).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledTimes(4 + 9);
+    expect(read).toHaveBeenCalledTimes(1 + 9);
   });
 
   it("lists only conversations that recorded a turn", async () => {

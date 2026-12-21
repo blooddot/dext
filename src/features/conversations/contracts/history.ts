@@ -165,6 +165,8 @@ export function recordProviderSession(
   }
 }
 
+export interface HistorySearchTurn { id: string; content: string }
+
 /** The two-tier persistence the store sits on: an index of summaries that is
  * loaded whole, and one body per conversation that is read on demand. */
 export interface HistoryBackend {
@@ -172,6 +174,7 @@ export interface HistoryBackend {
    * is the only thing an activation reads. */
   summaries(): DextHistorySummary[];
   read(sessionId: string): Promise<DextHistorySession | undefined>;
+  searchTurns?(sessionId: string): Promise<HistorySearchTurn[]>;
   /** Appends one turn to a conversation, creating it when absent. */
   appendTurn(sessionId: string, turn: DextHistoryRecord): Promise<void>;
   /** Replaces a conversation's turns and its summary. */
@@ -242,6 +245,7 @@ export function legacyHistorySession(item: DextHistoryRecord | DextHistorySessio
 /** The persistence capabilities a conversation controller needs. The host store
  * implements it; tests and the coordinator depend only on this shape. */
 export interface ConversationHistoryStore {
+  searchTurns(sessionId: string): Promise<HistorySearchTurn[]>;
   summaries(includeArchived?: boolean): DextHistorySummary[];
   session(sessionId: string): Promise<DextHistorySession | undefined>;
   sessions(includeArchived?: boolean): Promise<DextHistorySession[]>;

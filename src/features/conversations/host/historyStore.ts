@@ -1,6 +1,6 @@
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import { publicInteractionState } from "../presentation/uiInteractionPresentation.js";
-import { normalizeHistoryResponse } from "../domain/historyResponse.js";
+import { normalizeHistoryResponse, turnSearchText } from "../domain/historyResponse.js";
 import { compactAgentEvents } from "../domain/agentEventLog.js";
 import type { AgentStreamEvent, AgentTodoItem, InputExecutionResponse, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "../../../shared/contracts/conversationInstructions.js";
@@ -14,6 +14,7 @@ import {
   type DextHistorySession,
   type DextHistorySummary,
   type HistoryBackend,
+  type HistorySearchTurn,
   type HistorySpillPart,
   type SpillSource,
   type PlanStatus,
@@ -133,6 +134,12 @@ export class DextHistoryStore implements ConversationHistoryStore {
   async session(sessionId: string): Promise<DextHistorySession | undefined> {
     const session = await this.backend.read(sessionId);
     return session ? normalizeSession(session) : undefined;
+  }
+
+  async searchTurns(sessionId: string): Promise<HistorySearchTurn[]> {
+    if (this.backend.searchTurns) return this.backend.searchTurns(sessionId);
+    const session = await this.session(sessionId);
+    return session?.turns.map(turn => ({ id: turn.id, content: turnSearchText(turn) })) ?? [];
   }
 
   async sessions(includeArchived = false): Promise<DextHistorySession[]> {
