@@ -196,7 +196,7 @@ describe("sidebar panel layout", () => {
     expect(html).toContain('id: "model-submenu", class: "composer-popover composer-model-popover composer-model-submenu"');
     expect(html).not.toContain('id="agent-profile"');
     expect(main).toContain('type InputMode = "agent" | "ask" | "plan" | "code"');
-    expect(main).toContain('editor.setMode(inputMode === "code" ? "code" : "chat")');
+    expect(main).toContain('editor?.setMode(inputMode === "code" ? "code" : "chat")');
     expect(main).toContain('elements.inputShell.classList.toggle("conversation-mode", !codeMode)');
     expect(main).toContain('elements.inputSection.dataset.mode = resource ? "resource" : inputMode');
     expect(main).toContain('elements.modeControlIcon.className = `codicon ${modeIcon[inputMode]}`');
@@ -318,7 +318,7 @@ describe("sidebar panel layout", () => {
     const application = await source("src/app/application.ts");
     const extension = await source("src/extension.ts");
     expect(application).toMatch(/private webviewSettings[\s\S]*?submitOnEnter: configuration\.get<boolean>\("submitOnEnter", true\) !== false/);
-    expect(main).toMatch(/if \(state\.settings\) \{[\s\S]*?editor\.setSubmitOnEnter\(state\.settings\.submitOnEnter\)/);
+    expect(main).toMatch(/if \(state\.settings\) \{[\s\S]*?editor\?\.setSubmitOnEnter\(state\.settings\.submitOnEnter\)/);
     // Changing a discovery directory changes the registered API set, so it needs a reload.
     expect(extension).toMatch(/event\.affectsConfiguration\("dext\.apiDirectories"\)[\s\S]*?await application\.reload\(\);/);
     // Configured API directories are searched, but `.dext/api` comes first.
@@ -735,7 +735,7 @@ describe("sidebar panel layout", () => {
     // The summary is its own click target, so an action click must not fold the
     // turn it belongs to.
     expect(transcript).toMatch(/private actionButton[\s\S]*?event\.preventDefault\(\);\s*event\.stopPropagation\(\);/);
-    expect(main).toMatch(/edit: \(source\) => editor\.setValue\(source\)/);
+    expect(main).toMatch(/edit: \(source\) => composer\(\)\.setValue\(source\)/);
     expect(transcript).toMatch(/this\.actionButton\(TURN_EDIT_ACTION\.icon, TURN_EDIT_ACTION\.label, \(\) => \{[\s\S]*?this\.host\.edit\(source\)/);
     expect(main).toMatch(/retryTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "retryTurn", sessionId, turnId \}\)/);
     expect(main).toMatch(/forkFromTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "forkFromTurn", sessionId, turnId \}\)/);
@@ -816,7 +816,7 @@ describe("sidebar panel layout", () => {
       main.indexOf("function clearSubmittedInput"),
       main.indexOf("elements.run.addEventListener")
     );
-    expect(clear).toContain('editor.setValue("");');
+    expect(clear).toContain('composer().setValue("");');
     // The chips stood for references that left with the turn, so they go too.
     expect(clear).toContain("attachments.clear();");
     expect(attachments).toContain('this.host.bar.classList.add("hidden");');

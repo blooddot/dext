@@ -340,7 +340,7 @@ let pendingAgentInputFocus: Extract<WebviewResponse, { type: "focusAgentInput" }
 const attachments = new ImageAttachments({
   bar: elements.attachmentBar,
   post: (message) => vscode.postMessage(message),
-  removeReference: (relativePath) => editor.removeFileReference(relativePath),
+  removeReference: (relativePath) => composer().removeFileReference(relativePath),
   onChanged: () => persistComposerDraft()
 });
 type PastedAttachment = Extract<WebviewResponse, { type: "imageAttachment" }>;
@@ -416,8 +416,8 @@ const transcript = new TranscriptView({
   activeExecutionSessionId: () => activeExecutionSessionId,
   copyInput: (source) => { void clipboard.write(source); },
   copyLive: (read) => copyButtonFrom(read),
-  edit: (source) => editor.setValue(source),
-  openInput: () => editor.focus(),
+  edit: (source) => composer().setValue(source),
+  openInput: () => composer().focus(),
   retryTurn: (sessionId, turnId) => vscode.postMessage({ type: "retryTurn", sessionId, turnId }),
   forkFromTurn: (sessionId, turnId) => vscode.postMessage({ type: "forkFromTurn", sessionId, turnId }),
   addTurnToInput: (sessionId, turnId) => vscode.postMessage({ type: "addTurnToDext", sessionId, turnId }),
@@ -549,37 +549,66 @@ function restoreCachedAgentRenders(cached: CachedConversationViewState): void {
 const markdown = dextMarkdown();
 markdown.use(markdownCodeCopy);
 
-const editor = new DextCodeEditor({
-  parent: elements.codeEditor,
-  workerUri: document.querySelector<HTMLMetaElement>('meta[name="dext-editor-worker"]')!.content,
-  dropTarget: elements.inputShell,
-  ...referenceServices,
-  onAttachment: image => attachments.add(image.relativePath, image.webviewUri, image.name),
-  files: fileSearch,
-  resolveDroppedFiles: (paths) => fileDrop.resolve(paths),
-  onRun: run,
-  onDiagnosticsChanged(counts) {
-    if (counts.errors === problemCounts.errors && counts.warnings === problemCounts.warnings) return;
-    problemCounts = counts;
-    hasErrors = counts.errors > 0;
-    updateRunState();
-  },
-  onInputKindChanged(kind) {
-    if (inputKind === kind) return;
-    inputKind = kind;
-    updateSendButton(editor.source);
-  },
-  onSourceChanged() {
-    if (!elements.inputError.hidden) clearInputError();
-    const source = editor.source;
-    persistComposerDraft(source);
-    updateSendButton(source);
-  },
-  // The host pushes the types too; asking means a Webview that missed that message
-  // still gets a working editor instead of one that silently completes nothing.
-  requestComposerTypes: () => vscode.postMessage({ type: "composerTypes" }),
-  reportComposerTypes: (counts) => vscode.postMessage({ type: "composerTypesApplied", ...counts })
-});
+let editor: DextCodeEditor | undefined;
+function composerSource(): string {
+  return editor?.source ?? (browser.activeId ? drafts.draft(browser.activeId)?.source : undefined) ?? "";
+}
+
+function composer(): DextCodeEditor {
+  if (editor) return editor;
+  editor = new DextCodeEditor({
+    initialMode: inputMode === "code" ? "code" : "chat",
+    parent: elements.codeEditor,
+    workerUri: document.querySelector<HTMLMetaElement>('meta[name="dext-editor-worker"]')!.content,
+    dropTarget: elements.inputShell,
+    ...referenceServices,
+    onAttachment: image => attachments.add(image.relativePath, image.webviewUri, image.name),
+    files: fileSearch,
+    resolveDroppedFiles: (paths) => fileDrop.resolve(paths),
+    onRun: run,
+    onDiagnosticsChanged(counts) {
+      if (counts.errors === problemCounts.errors && counts.warnings === problemCounts.warnings) return;
+      problemCounts = counts;
+      hasErrors = counts.errors > 0;
+      updateRunState();
+    },
+    onInputKindChanged(kind) {
+      if (inputKind === kind) return;
+      inputKind = kind;
+      updateSendButton(composerSource());
+    },
+    onSourceChanged() {
+      if (!elements.inputError.hidden) clearInputError();
+      const source = composerSource();
+      persistComposerDraft(source);
+      updateSendButton(source);
+    },
+    // The host pushes the types too; asking means a Webview that missed that message
+    // still gets a working editor instead of one that silently completes nothing.
+    requestComposerTypes: () => vscode.postMessage({ type: "composerTypes" }),
+    reportComposerTypes: (counts) => vscode.postMessage({ type: "composerTypesApplied", ...counts })
+  });
+  editor.setPlaceholder(composerPlaceholder(activeResource()));
+  if (sidebarState) editor.applyTheme(sidebarState.theme);
+  if (sidebarState?.settings) editor.setSubmitOnEnter(sidebarState.settings.submitOnEnter);
+  elements.codeEditor.removeAttribute("tabindex");
+  const initialDraft = browser.activeId && drafts.draft(browser.activeId)?.source;
+  if (initialDraft) {
+    restoringDraft = true;
+    try { editor.restoreDraft(initialDraft); }
+    finally { restoringDraft = false; }
+  }
+  return editor;
+}
+
+// A click or keyboard focus before the initial session paint mounts the real input immediately.
+elements.codeEditor.addEventListener("pointerdown", (event) => {
+  if (editor || event.button !== 0) return;
+  event.preventDefault();
+  if (!document.hasFocus()) window.focus();
+  composer().focus();
+}, { capture: true });
+elements.codeEditor.addEventListener("focus", () => composer().focus(), { once: true });
 
 registerSlashCommandProvider(() => ({
   commands: sidebarState?.skillCommands ?? [],
@@ -669,7 +698,7 @@ function updateRunState(): void {
   elements.inputSection.dataset.mode = resource ? "resource" : inputMode;
   if (resource) elements.inputSection.dataset.resourceType = resource.type;
   else delete elements.inputSection.dataset.resourceType;
-  updateSendButton(editor.source);
+  updateSendButton(composerSource());
   const runIcon = elements.run.querySelector<HTMLElement>("i");
   if (runIcon) runIcon.className = `codicon codicon-${executing ? "debug-stop" : codeMode ? "play" : "arrow-up"}`;
   elements.run.classList.toggle("stopping", stopping);
@@ -691,7 +720,7 @@ function updateRunState(): void {
   elements.inputShell.classList.toggle("conversation-mode", !codeMode);
   renderPlanToolbar();
   renderResourceToolbar();
-  editor.setPlaceholder(composerPlaceholder(resource));
+  editor?.setPlaceholder(composerPlaceholder(resource));
   syncTurnActions();
 }
 
@@ -760,7 +789,7 @@ function canSteer(): boolean {
 
 function steerDraft(): void {
   const sessionId = browser.activeId;
-  const source = editor.source;
+  const source = composerSource();
   if (!sessionId || !activeTurnId || !canSteer() || !source.trim()
     || sendingInstructions.has(activeTurnId) || queuedTurns.pending(sessionId)) return;
   sendingInstructions.set(activeTurnId, source);
@@ -941,14 +970,14 @@ function nextTurn(source: string): QueuedTurn {
 }
 
 function queuedTurnBlocked(): boolean {
-  return pristineNewSkill(activeResource()) && resourceSource === "import" && !looksLikeGithubUrl(editor.source.trim());
+  return pristineNewSkill(activeResource()) && resourceSource === "import" && !looksLikeGithubUrl(composerSource().trim());
 }
 
 function queueTurn(): void {
   const sessionId = browser.activeId;
-  if (!sessionId || !editor.source.trim() || sendingInstructions.get(activeTurnId ?? "") === editor.source || queuedTurnBlocked()) return;
+  if (!sessionId || !composerSource().trim() || sendingInstructions.get(activeTurnId ?? "") === composerSource() || queuedTurnBlocked()) return;
   clearInputError();
-  const turn = nextTurn(editor.source.trim());
+  const turn = nextTurn(composerSource().trim());
   const selection = sidebarState?.agentSelection;
   if (selection) turn.queuedAgent = {
     profileId: selection.profileId ?? "", model: selection.model ?? "",
@@ -978,7 +1007,7 @@ function run(): void {
     queueTurn();
     return;
   }
-  const source = editor.source.trim();
+  const source = composerSource().trim();
   if (!source || elements.run.disabled) return;
   if (queuedTurnBlocked()) return;
   clearInputError();
@@ -1141,14 +1170,14 @@ function renderResourceToolbar(): void {
 
 /** Applies the editor theme and Dext token styles to the sidebar document. */
 function applySidebarTheme(state: SidebarState): void {
-  editor.applyTheme(state.theme);
+  editor?.applyTheme(state.theme);
   let tokenStyle = document.getElementById("dext-token-theme");
   if (!tokenStyle) {
     tokenStyle = document.createElement("style");
     tokenStyle.id = "dext-token-theme";
     document.head.append(tokenStyle);
   }
-  editor.refreshLanguageState();
+  editor?.refreshLanguageState();
 }
 
 // The host-level appearance bundle writes `data-dext-theme` before dispatching
@@ -1247,9 +1276,9 @@ function renderAgentControls(state: SidebarState): void {
   // not retain the previous tab's mode in the webview-local fallback.
   inputMode = activeResource() ? "ask" : state.agentSelection.mode ?? "agent";
   if (state.settings) {
-    editor.setSubmitOnEnter(state.settings.submitOnEnter);
+    editor?.setSubmitOnEnter(state.settings.submitOnEnter);
   }
-  editor.setMode(inputMode === "code" ? "code" : "chat");
+  editor?.setMode(inputMode === "code" ? "code" : "chat");
   const selected = state.agentProfiles.find((item) => item.id === state.agentSelection.profileId)
     ?? state.agentProfiles[0];
   const effective = presentAgentSelection(selected, state.agentSelection);
@@ -1289,7 +1318,7 @@ function renderAgentControls(state: SidebarState): void {
     // The badge is local, so the editor has to follow it now: waiting for the host to
     // echo the selection leaves a Code badge above a plain-text model, which completes
     // nothing and shows no diagnostics at all.
-    editor.setMode(inputMode === "code" ? "code" : "chat");
+    editor?.setMode(inputMode === "code" ? "code" : "chat");
     submitAgentSelection({});
   }, [], {
     agent: "composer-menu-option-mode-agent",
@@ -1643,8 +1672,10 @@ const conversationTabDrag = enableConversationTabDrag(elements.conversationTabs,
 
 function renderConversations(sessions: readonly ConversationSummary[], activeId: string): void {
   if (browser.activeId !== activeId) flushDrafts();
+  const firstInput = !browser.activeId && editor?.source;
   const activeChanged = browser.setActiveId(activeId);
-  if (activeChanged) scheduleComposerDraftRestore(activeId);
+  if (firstInput) persistComposerDraft(firstInput);
+  else if (activeChanged) scheduleComposerDraftRestore(activeId);
   runningConversationIds.clear();
   for (const conversation of sessions) {
     if (conversation.running) runningConversationIds.add(conversation.id);
@@ -2382,7 +2413,7 @@ function renderOutputSessionRef(sessionId: string, signature: string, switchId?:
   scrollResultToBottom();
 }
 
-function persistComposerDraft(source = editor.source): void {
+function persistComposerDraft(source = composerSource()): void {
   if (!browser.activeId || restoringDraft) return;
   drafts.save(browser.activeId, source, attachments.all());
   pendingComposerDrafts.add(browser.activeId);
@@ -2426,7 +2457,7 @@ function restoreComposerDraft(sessionId: string): void {
   restoringDraft = true;
   try {
     attachments.clear();
-    editor.setValue(draft?.source ?? "");
+    editor?.restoreDraft(draft?.source ?? "");
     for (const attachment of draft?.attachments ?? []) {
       attachments.add(attachment.relativePath, attachment.webviewUri, attachment.name);
     }
@@ -2446,7 +2477,7 @@ function scheduleComposerDraftRestore(sessionId: string, switchId?: number): voi
 }
 
 function clearSubmittedInput(): void {
-  editor.setValue("");
+  composer().setValue("");
   // The chips stand for references that just left the composer with the turn,
   // so they go with it. The files stay on disk because the recorded turn and
   // its history entry still point at them.
@@ -2458,7 +2489,7 @@ function clearSubmittedInput(): void {
 elements.run.addEventListener("click", () => (executing ? stopExecution() : run()));
 // Leave Monaco's insert-line-before shortcut intact outside a steerable draft.
 elements.codeEditor.addEventListener("keydown", event => {
-  if (event.key !== "Enter" || !event.shiftKey || event.altKey || event.isComposing || !canSteer() || inputMode === "code" || !editor.source.trim()) return;
+  if (event.key !== "Enter" || !event.shiftKey || event.altKey || event.isComposing || !canSteer() || inputMode === "code" || !composerSource().trim()) return;
   if (steerOnMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   event.stopPropagation();
@@ -2466,7 +2497,7 @@ elements.codeEditor.addEventListener("keydown", event => {
 }, true);
 elements.dismissInputError.addEventListener("click", () => {
   clearInputError();
-  editor.focus();
+  composer().focus();
 });
 elements.planTarget.addEventListener("click", () => {
   if (activePlanPath) vscode.postMessage({ type: "openFileReference", reference: activePlanPath });
@@ -2605,7 +2636,7 @@ jumpToNextTurn.addEventListener("click", () => {
   }
   scroll.jumpToNextTurn();
 });
-elements.problems.addEventListener("click", () => editor.goToFirstDiagnostic());
+elements.problems.addEventListener("click", () => composer().goToFirstDiagnostic());
 elements.mcpAssistantClose.addEventListener("click", () => mcp.requestClose());
 elements.mcpAssistantGenerate.addEventListener("click", () => mcp.generate());
 elements.mcpAssistantSave.addEventListener("click", () => mcp.save());
@@ -2700,7 +2731,7 @@ function setComposerCollapsed(collapsed: boolean): void {
   elements.composerCollapse.setAttribute("aria-label", elements.composerCollapse.title);
   const icon = elements.composerCollapse.querySelector<HTMLElement>("i");
   if (icon) icon.className = `codicon codicon-chevron-${collapsed ? "up" : "down"}`;
-  if (!collapsed) editor.focus();
+  if (!collapsed) composer().focus();
 }
 elements.composerCollapse.addEventListener("click", () => setComposerCollapsed(!composerCollapsed));
 for (const button of [elements.resourceSourceDescribe, elements.resourceSourceImport]) {
@@ -2711,7 +2742,7 @@ for (const button of [elements.resourceSourceDescribe, elements.resourceSourceIm
     resourceSource = next;
     renderResourceControls();
     updateRunState();
-    editor.focus();
+    composer().focus();
   });
 }
 elements.composerMore.addEventListener("click", (event) => {
@@ -2747,7 +2778,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     else steerableTurns.delete(message.turnId);
     if (message.turnId === activeTurnId) {
       renderQueuedTurn();
-      editor.setPlaceholder(composerPlaceholder(activeResource()));
+      editor?.setPlaceholder(composerPlaceholder(activeResource()));
     }
     return;
   }
@@ -2763,7 +2794,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     sendingInstructions.delete(message.turnId);
     if (message.sessionId === browser.activeId) {
       if (message.error) renderInputError(message.error);
-      else if (sent === editor.source) clearSubmittedInput();
+      else if (sent === composerSource()) clearSubmittedInput();
       renderQueuedTurn();
     } else if (!message.error && sent && drafts.draft(message.sessionId)?.source === sent) {
       drafts.delete(message.sessionId);
@@ -2809,18 +2840,18 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     updateRunState();
   }
   if (message.type === "insertFileReferences") {
-    referenceFocus.target(editor).insertFileReferences(message.expressions);
+    referenceFocus.target(composer()).insertFileReferences(message.expressions);
   }
   if (message.type === "insertReview") {
-    referenceFocus.target(editor).insertReview(message.text);
+    referenceFocus.target(composer()).insertReview(message.text);
   }
   if (message.type === "insertAnnotations") {
     // The annotation tab composed this block; keep the caret in Input so the
     // next keystroke continues the message the user is writing.
-    if (message.previous) editor.replaceText(message.previous, message.text);
-    else editor.insertText(message.text);
+    if (message.previous) composer().replaceText(message.previous, message.text);
+    else composer().insertText(message.text);
     persistComposerDraft();
-    editor.focus();
+    composer().focus();
   }
   if (message.type === "attachmentFailed") {
     pendingAttachments.get(message.requestId)?.reject(new Error(message.message));
@@ -2833,13 +2864,13 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
       pendingAttachments.delete(message.requestId);
     } else {
       attachments.add(message.relativePath, message.webviewUri, message.name);
-      editor.insertFileReferences([`@${message.relativePath}`]);
+      composer().insertFileReferences([`@${message.relativePath}`]);
     }
   }
   if (message.type === "composerDrafts") {
     drafts.replace(message.drafts);
     // Anything already typed in this document wins over the stored copy.
-    if (browser.activeId && !editor.source.trim()) restoreComposerDraft(browser.activeId);
+    if (browser.activeId && !editor?.source) restoreComposerDraft(browser.activeId);
   }
   if (message.type === "outputSession") {
     if (message.switchId !== undefined && message.switchId !== browser.switchId) return;
@@ -2855,6 +2886,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     if (executing && transcript.active && activeTurnId && message.session.id === browser.activeId
       && elements.resultBody.dataset.loading !== "true") return;
     renderOutputSession(message.session);
+    if (!editor) requestAnimationFrame(() => setTimeout(composer, 0));
   }
   if (message.type === "outputSessionRef") {
     if (message.switchId !== undefined && message.switchId !== browser.switchId) return;
@@ -3060,13 +3092,13 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     mcp.fail(message.message);
   }
   if (message.type === "setInput") {
-    editor.setValue(message.source);
-    editor.focus();
+    composer().setValue(message.source);
+    composer().focus();
   }
-  if (message.type === "focusEditor") editor.focus();
-  if (message.type === "focusInput") referenceFocus.target(editor).focus();
-  if (message.type === "triggerSuggest") editor.triggerSuggest();
-  if (message.type === "triggerParameterHints") editor.triggerParameterHints();
+  if (message.type === "focusEditor") composer().focus();
+  if (message.type === "focusInput") referenceFocus.target(composer()).focus();
+  if (message.type === "triggerSuggest") composer().triggerSuggest();
+  if (message.type === "triggerParameterHints") composer().triggerParameterHints();
 });
 
 window.addEventListener("unload", () => {
@@ -3076,7 +3108,7 @@ window.addEventListener("unload", () => {
   clipboard.dispose();
   fileDrop.dispose();
   queueEditor?.disable();
-  editor.destroy();
+  editor?.destroy();
 });
 
 queuedTurns.replace(vscode.getState()?.queuedTurns ?? {}, vscode.getState()?.pausedQueues);

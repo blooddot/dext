@@ -64,7 +64,7 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
     create: (id: string) => { const turn = row(); outputTurns.set(id, turn); transcript.active = turn; return turn; }
   };
   const context = {
-    session: stored, browser, conversationViewCache,
+    session: stored, browser, conversationViewCache, editor: {},
     executing: false, activeExecutionSessionId: undefined, activeTurnId: undefined,
     transcript,
     outputTurns,

@@ -90,7 +90,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     }));
     this.bindModel();
     this.bindClipboard();
-    this.bindChips();
+    this.bindPointer();
     this.disposables.push({ dispose: bindFileDropTarget(options.dropTarget ?? options.parent, {
       dragover: event => this.fileDragOver(event), drop: event => this.fileDrop(event), leave: () => this.setFileDragActive(false)
     }) });
@@ -177,12 +177,16 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     }
   }
 
-  private bindChips(): void {
+  private bindPointer(): void {
     const listeners = new AbortController();
     const capture = { capture: true, signal: listeners.signal };
     this.disposables.push({ dispose: () => listeners.abort() });
     let pointerStart: { x: number; y: number; index: number; close: boolean } | undefined;
     const pointerDown = (event: MouseEvent) => {
+      const doc = this.element.ownerDocument;
+      // Electron can leave the textarea active inside an unfocused Webview
+      // after an IME handoff. Re-enter the frame on the user's next press.
+      if (event.button === 0 && !doc.hasFocus()) doc.defaultView?.focus();
       const chip = event.target instanceof Element ? event.target.closest('.dext-ref-chip') : null;
       const index = chip?.className.match(/ref-open-(\d+)/)?.[1]; pointerStart = undefined;
       if (index === undefined || !chip?.firstChild) return;
@@ -196,6 +200,10 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
       pointerStart = undefined;
     };
     this.element.addEventListener("mousedown", pointerDown, capture);
+    this.element.addEventListener("click", event => {
+      if (event.button !== 0 || this.view.hasTextFocus() || !(event.target instanceof Element)) return;
+      if (event.target === this.element || event.target.closest(".margin, .decorationsOverviewRuler")) this.focus();
+    }, { signal: listeners.signal });
     this.element.addEventListener("mouseup", pointer, capture);
   }
 

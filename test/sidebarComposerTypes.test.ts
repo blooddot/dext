@@ -102,8 +102,10 @@ describe("the composer's TypeScript support", () => {
     expect((posted[0] as unknown as typeof types).nodeTypes[0]!.path).toBe("fs/promises.d.ts");
   });
 
-  it("answers with the same payload the host pushes on ready", async () => {
+  it("waits for the Code input to request its declarations", async () => {
     const { sidebar, posted } = sidebarHarness();
+    await receive(sidebar, { type: "ready" });
+    expect(posted.some(message => message.type === "dextTypes")).toBe(false);
     await receive(sidebar, { type: "composerTypes" });
     const pulled = posted.at(-1);
     expect(pulled?.type).toBe("dextTypes");
@@ -156,6 +158,7 @@ describe("the composer's TypeScript support", () => {
     await receive(sidebar, { type: "composerTypesApplied", builtins: 1, modules: 1, nodeTypesVersion: replacement.nodeTypesVersion });
 
     await receive(sidebar, { type: "ready" });
+    await receive(sidebar, { type: "composerTypes" });
     expect(posted.filter((message) => message.type === "dextTypes").at(-1)).toMatchObject({ nodeTypes: changed.nodeTypes });
   });
 

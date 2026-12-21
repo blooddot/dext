@@ -89,6 +89,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly inputNotificationActions = new Map<string, (accepted: boolean) => void>();
   /** The Output channel that says whether the composer's types were sent. */
   private composerLog: vscode.OutputChannel | undefined;
+  private composerTypesRequested = false;
   private composerTypesRequest: { view: vscode.WebviewView; pending: Promise<void> } | undefined;
   private composerNodeTypes: {
     version: number; files: Awaited<ReturnType<DextApplication["composerTypes"]>>["nodeTypes"]; applied: boolean;
@@ -191,7 +192,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     // service would know about a manifest the composer still typed as the built-in
     // surface, and an API module the composer could not resolve at all.
     this.application.onApiReload = () => {
-      if (!this.view) return;
+      if (!this.view || !this.composerTypesRequested) return;
       void this.postDextTypes("reload");
     };
   }
@@ -206,7 +207,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
    * that completes nothing and no way to tell whether the input asked, the host
    * answered, or the Webview applied it.
    */
-  private postDextTypes(reason: "ready" | "requested" | "reload"): Promise<void> {
+  private postDextTypes(reason: "requested" | "reload"): Promise<void> {
     const view = this.view;
     if (!view || !this.messageQueue.isReady) return Promise.resolve();
     const current = this.composerTypesRequest;
@@ -219,7 +220,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   private async sendDextTypes(
     view: vscode.WebviewView,
-    reason: "ready" | "requested" | "reload", isCurrent: () => boolean
+    reason: "requested" | "reload", isCurrent: () => boolean
   ): Promise<void> {
     const { nodeTypes = [], ...types } = await this.application.composerTypes();
     if (!isCurrent() || view !== this.view || !this.messageQueue.isReady) return;
@@ -779,6 +780,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           this.fileSearch?.dispose();
           this.fileSearch = new FileSearchController(response => this.post(response));
           this.composerNodeTypes = undefined;
+          this.composerTypesRequested = false;
           const pendingMessages = this.messageQueue.markReady();
           await this.conversation.controller.hydrate();
           this.updateRunningContext();
@@ -787,7 +789,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           await this.postComposerDrafts();
           await this.post({ type: "outputSession", session: this.activeSession });
           await this.post({ type: "dextAppearance", theme: this.appearance?.current ?? "auto" });
-          await this.postDextTypes("ready");
           await this.postActiveExecution(this.activeSession.id);
           await this.flushPendingMessages(pendingMessages);
           break;
@@ -796,6 +797,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           await this.preferences.setComposerDraft(request.sessionId, { source: request.source, attachments: request.attachments });
           break;
         case "composerTypes": {
+          this.composerTypesRequested = true;
           await this.postDextTypes("requested");
           break;
         }
@@ -1045,6 +1047,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "openBuiltinApiDefinition":
           // Every built-in API is declared in the generated `dext.d.ts` now, so
           // that is what the API panel opens; tsserver serves F12 from it too.
+          await this.application.waitForTypeFiles();
           await vscode.window.showTextDocument(vscode.Uri.file(this.application.dextTypesPath()), { preview: true });
           break;
         case "openExternalLink":
@@ -1679,7 +1682,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           ${Inline(htmlUiAdapter, [], { attributes: {
             id: "attachment-bar", class: "attachment-bar hidden", "aria-label": "Image attachments", "data-gap": false
           } }).html}
-          <div id="code-editor" class="code-editor" aria-label="Dext input"></div>
+          <div id="code-editor" class="code-editor" tabindex="0" aria-label="Dext input"></div>
           <button id="attach-files" class="composer-attach icon-button" type="button" title="Attach workspace files, or hold Shift and drag files into the input" aria-label="Attach workspace files"><i class="codicon codicon-attach"></i></button>
         </section>
 

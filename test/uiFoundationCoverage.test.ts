@@ -298,7 +298,7 @@ describe("sidebar Webview baselines", () => {
     const setActivePlan = vi.fn();
     const session = { id: "active" };
     Object.assign(sidebar, {
-      application: { storage: { globalStorageUri: {} }, dextTypesPath: () => "dist/dext.d.ts" },
+      application: { storage: { globalStorageUri: {} }, waitForTypeFiles: async () => undefined, dextTypesPath: () => "dist/dext.d.ts" },
       conversation: { controller: { hydrate: vi.fn(), active: () => session } },
       setActivePlan
     });

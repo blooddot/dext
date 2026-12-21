@@ -7,6 +7,7 @@ import type { ContextReferenceOccurrence } from "../features/workspace/domain/fi
 
 export interface CodeEditorOptions extends ReferenceEditorOptions {
   workerUri?: string;
+  initialMode?: ComposerEditorMode;
   /** Legacy language channel. The TypeScript worker owns completion,
    * hover, signature help and diagnostics now, so the editor never calls it;
    * the host may still pass it while the removed language stack is cleaned up. */
@@ -31,6 +32,8 @@ type ComposerEditorMode = "chat" | "code";
 export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   private readonly chatEnter: monaco.editor.IContextKey<boolean>;
   private languageEnabled = true;
+  private readonly workerUri: string | undefined;
+  private typesInstalled = false;
   private submitOnEnter = true;
   private diagnosticsTimer?: ReturnType<typeof setTimeout>;
   /**
@@ -58,24 +61,14 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
     const uri = options.workerUri ?? document.querySelector<HTMLMetaElement>('meta[name="dext-editor-worker"]')?.content;
     const workers = uri ? initializeMonacoWorkers(uri) : undefined;
     super(options, {
-      language: "typescript", ariaLabel: "Dext input", lineHeight: 24, wordWrap: "off",
+      language: options.initialMode === "chat" ? "plaintext" : "typescript", ariaLabel: "Dext input", lineHeight: 24, wordWrap: "off",
       wordWrapBreakAfterCharacters: " \t", wordWrapBreakBeforeCharacters: "", wordBreak: "keepAll",
       lineNumbersMinChars: 3, padding: { top: 8, bottom: 8 },
       quickSuggestions: { other: true, strings: true, comments: false },
       parameterHints: { enabled: true }, hover: { delay: 300 }, renderValidationDecorations: "on"
     }, "", monaco.Uri.parse(`${DEXT_COMPOSER_SCHEME}:/composer-${++nextModel}.ts`));
     if (workers) this.disposables.push(workers);
-    this.disposables.push(installDextTypescript({
-      ...(uri ? { workerUri: uri } : {}),
-      ...(options.requestComposerTypes
-        ? { requestTypes: (): void => { options.requestComposerTypes?.(); } }
-        : {}),
-      onTypesApplied: (counts) => {
-        monaco.editor.setModelMarkers(this.model, "dext-types", []);
-        options.reportComposerTypes?.(counts);
-      },
-      onTypesMissing: () => { this.reportMissingTypes(); }
-    }));
+    this.workerUri = uri;
     // Starts at the composer height and grows with the draft; CSS holds the floor
     // and the cap, so a long draft scrolls instead of eating the conversation.
     this.disposables.push(this.view.onDidContentSizeChange(event => this.sizeToContent(event.contentHeight)));
@@ -104,7 +97,24 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
     const themeObserver = new MutationObserver(() => this.applyTheme());
     themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     this.disposables.push({ dispose: () => themeObserver.disconnect() });
+    this.setMode(options.initialMode ?? "code");
     this.scheduleDiagnostics();
+  }
+
+  private installTypes(): void {
+    if (this.typesInstalled) return;
+    this.typesInstalled = true;
+    this.disposables.push(installDextTypescript({
+      ...(this.workerUri ? { workerUri: this.workerUri } : {}),
+      ...(this.options.requestComposerTypes
+        ? { requestTypes: (): void => { this.options.requestComposerTypes?.(); } }
+        : {}),
+      onTypesApplied: (counts) => {
+        monaco.editor.setModelMarkers(this.model, "dext-types", []);
+        this.options.reportComposerTypes?.(counts);
+      },
+      onTypesMissing: () => { this.reportMissingTypes(); }
+    }));
   }
 
   protected referenceEdit(from: number, to: number, expressions: readonly string[]) {
@@ -126,9 +136,12 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   }
   setValue(value: string, cursor = value.length): void {
     this.dismissAssistance();
+    this.restoreDraft(value, cursor);
+    this.focus();
+  }
+  restoreDraft(value: string, cursor = value.length): void {
     this.resetSource(value, cursor);
     this.scheduleDiagnostics();
-    this.focus();
   }
   /** Appends a block of text at the caret. `executeEdits` keeps the undo stack, so
    * a user who does not want the annotations can press Ctrl+Z. */
@@ -150,6 +163,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   private dismissAssistance(): void { for (const action of ["hideSuggestWidget", "closeParameterHints", "editor.action.hideHover"]) this.view.trigger("dext", action, {}); }
   setMode(mode: ComposerEditorMode): void {
     const enabled = mode === "code";
+    if (enabled) this.installTypes();
     const language = enabled ? "typescript" : "plaintext";
     // The mode is also what gives the model its language, and a mode that has not
     // switched yet must not be remembered as switched: the badge is local, so the

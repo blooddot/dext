@@ -91,14 +91,14 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   // Composer drafts follow their tab. Switching, a host-initiated switch and a
   // brand-new conversation must each show that tab's own text.
   const input = () => evaluate(`document.querySelector('#code-editor .view-lines').textContent`);
-  await evaluate(`document.querySelector('#code-editor textarea').focus()`);
+  await click('#code-editor');
   await send('Input.insertText', { text: 'draftA' });await settle();
   assert.equal(await input(), 'draftA', 'typing updates the active tab draft');
   await evaluate(`document.querySelector('.conversation-tab[data-session-id="pinned"] .conversation-tab-label').focus()`);
   await key('Enter', 13);
   assert.deepEqual(await selectionState(), [['active','false',false], ['pinned','true',true]]);
   await assertPanel('pinned');
-  assert.equal(await evaluate(`document.activeElement.matches('#code-editor textarea')`), true, 'restoring the selected draft focuses the composer');
+  assert.equal(await evaluate(`document.activeElement.matches('.conversation-tab[data-session-id="pinned"] [role="tab"]')`), true, 'keyboard tab selection keeps focus while the draft is restored');
   assert.equal(await input(), '', 'a tab without a draft opens empty');
   await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1000, deviceScaleFactor: 1, mobile: false });
   await settle();

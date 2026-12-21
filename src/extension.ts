@@ -47,7 +47,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (folder) application.runtime.setWorkspaceRoot(folder.uri.fsPath);
   application.runtime.setWorkspaceTrusted(vscode.workspace.isTrusted && folder?.uri.scheme === "file");
-  await application.reload();
+  await application.reload({ backgroundTypeFiles: true });
   // Memento updates serialize the extension's entire state across renderer IPC.
   // Keep history in workspace storage files, and retire old keys only after a
   // backed-up, resumable import has committed to disk.

@@ -122,5 +122,10 @@ await runLabChecks(async ({ evaluate, key, send, settle, artifacts }) => {
   await key('Enter', 13, 8);
   await send('Input.insertText', { text: 'next' });
   assert.equal(await evaluate('lab.source()'), 'a\nnext\nb\nnext', 'newline advances all cursors');
+  await evaluate("document.querySelector('#paste-target').focus();lab.production.restoreDraft('restored')");
+  assert.equal(await evaluate("document.activeElement.id"), 'paste-target', 'background draft restoration preserves focus');
+  await evaluate("document.querySelector('#editor .margin').dispatchEvent(new MouseEvent('click',{bubbles:true,button:0}))");
+  await send('Input.insertText', { text: '回来' });
+  assert.equal(await evaluate('lab.source()'), 'restored回来', 'the input margin returns typing to the composer');
   console.log('PASS active/cancelled IME rendering, deferred references, newline cursor, selection, multiple cursors and undo/redo');
 }, false);

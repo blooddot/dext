@@ -5,17 +5,16 @@ export function initializeMonacoWorkers(uri: string): { dispose(): void } {
   const abort = new AbortController();
   let disposed = false;
   let blobUrl: string | undefined;
-  const workerUrl = fetch(uri, { signal: abort.signal }).then(async response => {
+  let workerUrl: Promise<string> | undefined;
+  const loadWorker = (): Promise<string> => workerUrl ??= fetch(uri, { signal: abort.signal }).then(async response => {
     if (!response.ok) throw new Error(`Editor worker: HTTP ${response.status}`);
     const code = await response.text();
     if (disposed) throw new Error("Editor disposed");
     blobUrl = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     return blobUrl;
   });
-  // Keep a rejected fetch handled until Monaco requests its worker.
-  void workerUrl.catch(() => undefined);
   Object.assign(globalThis, { MonacoEnvironment: { getWorker: async () => {
-    const url = await workerUrl;
+    const url = await loadWorker();
     if (disposed) throw new Error("Editor disposed");
     const worker = new Worker(url); workers.add(worker); return worker;
   } } });

@@ -641,7 +641,11 @@ export class DextApplication {
     };
   }
 
-  async reload(): Promise<void> {
+  private typeFilesReady: Promise<void> = Promise.resolve();
+
+  waitForTypeFiles(): Promise<void> { return this.typeFilesReady; }
+
+  async reload(options: { backgroundTypeFiles?: boolean } = {}): Promise<void> {
     this.registry.clearExternal();
     const diagnostics: string[] = [];
     const folder = vscode.workspace.workspaceFolders?.[0];
@@ -703,7 +707,8 @@ export class DextApplication {
       ...mcpManifests.globalDiagnostics,
       ...mcpRegistryDiagnostics
     ];
-    await this.writeDextTypes(mcpManifests.projectMethods);
+    this.typeFilesReady = this.typeFilesReady.then(() => this.writeDextTypes(mcpManifests.projectMethods));
+    if (!options.backgroundTypeFiles) await this.typeFilesReady;
   }
 
   /**
@@ -1929,6 +1934,7 @@ export class DextApplication {
     this.frames?.dispose();
     await this.mcp.dispose();
     await this.agentRunner.dispose();
+    await this.typeFilesReady;
   }
 
   async discoverHarnessPresets(): Promise<void> {
@@ -2021,6 +2027,7 @@ export class DextApplication {
     metadata: Readonly<ExecutionMetadata> = {},
     run: { resourceSource?: "describe" | "import" } = {}
   ): Promise<InputExecutionResponse> {
+    await this.typeFilesReady;
     const kernel = this.kernelHost();
     try {
       metadata.onTurnPhase?.("context");
