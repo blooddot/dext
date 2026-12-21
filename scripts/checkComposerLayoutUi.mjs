@@ -8,7 +8,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
-    window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>({}),setState:()=>{}});
+    window.sent=[];window.webviewState={};
+    window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>webviewState,setState:state=>{window.webviewState=structuredClone(state);}});
     window.host=m=>window.dispatchEvent(new MessageEvent('message',{data:m}));`);
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(await readFile('dist/webview/main.css', 'utf8'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
@@ -175,17 +176,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await evaluate(`host({type:'insertAnnotations',text:${JSON.stringify(block('first'))}})`);
   await settle();
   await evaluate(`host({type:'insertAnnotations',text:${JSON.stringify(block('second'))},previous:${JSON.stringify(block('first'))}})`);
-  await settle();
-  const copyInput = async () => {
-    await evaluate(`document.querySelector('#code-editor .monaco-editor textarea')?.focus()`);
-    for (const [key, code] of [['a', 65], ['c', 67]]) {
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode: code, modifiers: 2 });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code, modifiers: 2 });
-    }
-    await settle();
-    return evaluate(`navigator.clipboard.readText()`);
-  };
-  const annotated = await copyInput();
+  const annotated = await evaluate(`window.dispatchEvent(new Event('pagehide'));
+    sent.findLast(m=>m.type==='composerDraft')?.source`);
   assert.equal(annotated.split("Image annotations for @").length - 1, 1, `re-inserting edits the block in place: ${annotated}`);
   assert.match(annotated, /: second$/m);
   console.log('PASS re-annotating replaces the block in Input');
@@ -501,6 +493,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     host({type:'executionFailed',sessionId:'active',turnId:'next',message:'failed'});
     host({...running,turnId:'next',value:false})`);
   assert.equal(await evaluate(`document.querySelector('.queued-turn-label').textContent`), 'Queue paused · 1');
+  await evaluate(`document.querySelector('[title="Edit queued message"]').click();
+    document.querySelector('#queued-turn [title=Save]').click()`);
+  assert.deepEqual(await labels(), ['Queue paused · 1', 'first'], 'saving preserves an execution failure pause');
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='executeInput')?.source`), 'second');
   await evaluate(`document.querySelector('[title="Resume queue"]').click()`);
   assert.equal(await evaluate(`sent.findLast(m=>m.type==='executeInput')?.source`), 'first');
   console.log('PASS queued messages, literal draft text, steering acknowledgement and failure pause');
@@ -551,8 +547,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   await settle();
   assert.equal(await evaluate(`queueField.querySelectorAll('.dext-ref-chip').length>=4`),true);
   assert.equal(await evaluate(`document.querySelector('#code-editor .view-lines').textContent.trim()`),'main');
-  await evaluate(`document.querySelector('#queued-turn [title=Save]').click();
-    document.querySelector('#queued-turn .queued-steer').click()`);
+  assert.deepEqual(await evaluate('webviewState.pausedQueues'), ['active'], 'reloading during an edit leaves the message paused for review');
+  await evaluate(`document.querySelector('#queued-turn [title=Save]').click()`);
+  assert.equal((await labels())[0], 'Queued · 1', 'saving returns an active queue to normal');
+  assert.deepEqual(await evaluate('webviewState.pausedQueues'), [], 'saving clears the edit pause from stored state');
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='executeInput')?.source`), 'first', 'the queue waits for the running turn');
+  await evaluate(`document.querySelector('#queued-turn .queued-steer').click()`);
   const edited = await evaluate(`sent.findLast(m=>m.type==='steer').source`);
   assert.ok(edited.includes(review), edited);
   for (const text of ['edit me','@src/queue.ts#L2,1-L3,2','@src/paste.ts#L1,1-L2,3','@src/drop.ts','@.dext-global/attachments/0123456789abcdef01234567.png']) {
@@ -598,6 +598,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     imageReply(${cancelledImage})`);
   await settle();
   assert.equal(await evaluate(`document.querySelector('.queued-message .queued-turn-label').textContent`),'keep queued');
+  assert.deepEqual(await labels(), ['Queued · 1', 'keep queued'], 'cancelling restores the queue and original text');
   assert.equal(await evaluate(`document.querySelector('#code-editor .dext-ref-chip').textContent.includes('back.ts')`),true);
   assert.equal(await evaluate(`document.querySelector('#attachment-bar .image-attachment')===null`),true);
   console.log('PASS queued edits, plain and custom answers receive their own references and attachments');
@@ -661,9 +662,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   assert.equal(await evaluate(`document.querySelector('.turn-metrics summary').textContent.includes('8.1s')`),true);
   assert.equal(await evaluate(`document.querySelector('[data-metric="agent"][open]').textContent.includes('Agent calls')`),true);
   assert.equal(await evaluate(`document.activeElement.matches('[data-metric="tool"][open] summary')`),true);
-  await evaluate(`host({type:'executing',sessionId:'active',value:false,turnId:'edit',timing})`);
+  await evaluate(`window.beforeEditDispatches=sent.filter(m=>m.type==='executeInput').length;
+    host({type:'executing',sessionId:'active',value:false,turnId:'edit',timing})`);
   assert.equal(await evaluate(`document.activeElement.matches('.turn-footer .turn-metrics[open] [data-metric="tool"] summary')`),true);
   assert.equal(await evaluate(`document.querySelectorAll('.metric-category[open]').length`),4);
+  assert.equal(await evaluate(`sent.filter(m=>m.type==='executeInput').length-beforeEditDispatches`), 0, 'idle queue waits for the editor');
+  await evaluate(`otherField.querySelector('textarea').focus();addToDext('@src/saved.ts');
+    document.querySelector('#queued-turn [title=Save]').click()`);
+  assert.deepEqual(await evaluate(`sent.filter(m=>m.type==='executeInput').slice(beforeEditDispatches).map(m=>[m.sessionId,m.source])`),
+    [['active', '@src/saved.ts keep queued']], 'saving an idle queue dispatches the edited message once');
   for (const width of [320, 800]) {
     await send('Emulation.setDeviceMetricsOverride',{ width, height: 820, deviceScaleFactor: 1, mobile: false });
     await settle();
@@ -680,4 +687,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
     }`),true,'Turn details fit at '+width);
   }
   console.log('PASS measured time and token details share the footer at sidebar and editor widths');
+
+  await evaluate(`host({...running,turnId:'saved',queued:true});
+    document.querySelector('#queued-turn [title="Clear queue"]').click(); draft('keep original')`);
+  await key('Enter', 13);
+  await evaluate(`document.querySelector('[title="Edit queued message"]').click();
+    addToDext('@src/unsaved.ts');
+    const sessions=['active','other'].map(id=>({id,title:id,updatedAt:1,turnCount:0,pinned:false,running:false}));
+    for(const activeId of ['other','active'])host({type:'conversations',sessions,activeId,selection,hostInitiated:true});`);
+  assert.deepEqual(await labels(), ['Queue paused · 1', 'keep original'], 'switching tabs mid-edit leaves the original message paused');
+  assert.equal(await evaluate(`sent.filter(m=>m.type==='executeInput').length-beforeEditDispatches`), 1, 'abandoning an edit does not dispatch it');
+  console.log('PASS saving resumes the queue; leaving during an edit keeps the original message paused');
 });

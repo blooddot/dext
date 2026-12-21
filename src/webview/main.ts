@@ -375,7 +375,7 @@ async function storePastedAttachment(file: File): Promise<PastedAttachment> {
 }
 
 const referenceFocus = new ReferenceEditorFocus();
-let queueEditor: ReferenceField | undefined;
+let queueEditor: { sessionId: string; field: ReferenceField } | undefined;
 const referenceServices = {
   clipboard,
   focusTracker: referenceFocus,
@@ -838,16 +838,17 @@ function renderQueuedTurn(): void {
   const list = queuedTurns.list(id);
   const panel = elements.queuedTurn;
   if (queueEditor) {
-    if (panel.dataset.session === id && list.length && queueEditor.element.isConnected) return;
-    queueEditor.disable();
+    if (queueEditor.sessionId === id && list.length && queueEditor.field.element.isConnected) return;
+    queuedTurns.pause(queueEditor.sessionId);
+    queueEditor.field.disable();
     queueEditor = undefined;
+    persistQueuedTurns();
   }
   panel.hidden = !list.length;
   if (!list.length) {
     panel.replaceChildren();
     return;
   }
-  panel.dataset.session = id;
   const refresh = () => {
     panel.replaceChildren();
     persistQueuedTurns();
@@ -923,23 +924,28 @@ function renderQueuedTurn(): void {
     tools.className = "queued-tools";
     if (canSteer() && turn.mode !== "code" && !turn.resourceSource) tools.append(queuedSteerButton(id, index));
     tools.append(action("Edit queued message", "edit", () => {
-      queuedTurns.pause(id);
-      persistQueuedTurns();
       title.textContent = "Editing queued message";
       for (const button of panel.querySelectorAll("button")) button.disabled = true;
+      const finishEdit = () => {
+        queueEditor = undefined;
+        input.disable();
+        refresh();
+        flushQueuedTurn();
+      };
       const saveButton = action("Save", "check", () => {
         const source = input.value().trim();
         if (!source) return;
         turn.source = source;
-        refresh();
+        finishEdit();
       });
       const input = createReferenceField({
         ariaLabel: "Edit queued message", value: turn.source, required: true, multiline: true,
         onChange: () => { saveButton.disabled = !input.value().trim(); }
       });
-      queueEditor = input;
+      queueEditor = { sessionId: id, field: input };
+      persistQueuedTurns();
       for (const item of panel.querySelectorAll<HTMLElement>(".queued-row")) item.draggable = false;
-      row.replaceChildren(input.element, saveButton, action("Cancel", "close", refresh));
+      row.replaceChildren(input.element, saveButton, action("Cancel", "close", finishEdit));
       row.scrollIntoView({ block: "nearest" });
       input.focus();
     }), action("Withdraw queued message", "trash", () => {
@@ -966,7 +972,10 @@ function queuedTurnPreview(part: InputReferenceDisplayPart): Node {
 }
 
 function persistQueuedTurns(): void {
-  vscode.setState({ ...vscode.getState(), queuedTurns: queuedTurns.toRecord(), pausedQueues: queuedTurns.pausedIds() });
+  const pausedQueues = queuedTurns.pausedIds();
+  // A reload abandons the edit; leave the original message queued for review.
+  if (queueEditor && !pausedQueues.includes(queueEditor.sessionId)) pausedQueues.push(queueEditor.sessionId);
+  vscode.setState({ ...vscode.getState(), queuedTurns: queuedTurns.toRecord(), pausedQueues });
 }
 
 /** One payload builder for Send and Queue, so a queued message carries the same
@@ -1003,6 +1012,7 @@ function queueTurn(): void {
  * that conversation, so a background tab sends without being on screen. */
 function flushQueuedTurn(): void {
   for (const sessionId of queuedTurns.sessions()) {
+    if (queueEditor?.sessionId === sessionId) continue;
     if (runningConversationIds.has(sessionId) || (executing && activeExecutionSessionId === sessionId)) continue;
     const turn = queuedTurns.dispatch(sessionId);
     if (!turn) continue;
@@ -3175,7 +3185,7 @@ window.addEventListener("unload", () => {
   scroll.dispose();
   clipboard.dispose();
   fileDrop.dispose();
-  queueEditor?.disable();
+  queueEditor?.field.disable();
   editor?.destroy();
 });
 
