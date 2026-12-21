@@ -15,7 +15,12 @@ describe("Pi JSONL transport", () => {
     const root = await mkdtemp(join(tmpdir(), "dext pi launch "));
     try {
       const command = join(root, "pi local.cmd");
-      await writeFile(command, `@echo off\r\n"${process.execPath}" "${resolve("test/fixtures/piAgent.mjs")}" %*\r\n`);
+      await writeFile(command, [
+        "@echo off",
+        'if "%~1"=="--version" (echo 1.4.0 & exit /b 0)',
+        `"${process.execPath}" "${resolve("test/fixtures/piAgent.mjs")}" %*`,
+        ""
+      ].join("\r\n"));
       await expect(checkPiVersion(command, root)).resolves.toBe("1.4.0");
       const log = join(root, "arguments.jsonl");
       const args = ["--append-system-prompt", "literal with spaces & symbols", "--append-system-prompt", "Dext conversation rules."];
