@@ -23,6 +23,10 @@
 
 ## 模块、错误与注释
 
+- 宿主的本地文件路径统一从 `src/platform/node/localPath.ts` 导入工具。比较路径用 `sameLocalPath`，建索引用 `localPathKey`，去重用 `uniqueLocalPaths`。CLI 可能返回符号链接的真实路径时，用 `lookupLocalPath` 查询索引。读取文件和调用 CLI 时传原始路径或对方返回的路径。
+- 判断目录归属用 `insideRoot`，需要解析符号链接时用 `insideRealRoot`。URI、Git 路径和资源 ID 各自遵循所属协议。
+- 启动可能指向 Windows 批处理的 Agent CLI 时复用 `src/platform/node/cliInvocation.ts`。回归用例覆盖真实入口两侧可能出现的不同拼写，例如 VS Code 传入小写盘符、CLI 返回大写盘符，或启动器路径包含空格。
+
 - 共享 API 优先用命名导出，只导出调用方需要的符号。纯类型导入用 `import type`，同一条导入同时包含值和类型时给类型项加 `type`。相对导入其他 TypeScript 模块时，沿用仓库的 `.js` 扩展名。
 - 预期分支沿用已有契约的返回值或状态。异常失败抛出 `Error` 或其子类。`try` 只包住需要处理的操作，读取捕获值的属性前先缩窄类型。按已有错误码处理可恢复的失败，其余错误继续抛出。需要补充上下文时，用 `cause` 保留原始错误。
 - 用 JSDoc 记录公开 API 的行为和约束，在实现旁记录难以从代码看出的取舍。错误用例按 `AGENTS.md` 断言具体错误码、状态或结果。
