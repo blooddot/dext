@@ -38,7 +38,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       return { band: edges('.dext-topbar'), tabs: edges('#conversation-tabs'), content: edges('.app-shell') };
     })()`);
     const gutter = Math.max(0, (width - 1200) / 2);
-    assert.deepEqual(bounds, { band: [0, width], tabs: [gutter, width - gutter], content: [gutter, width - gutter] });
+    // Narrow sidebars keep the 20px Webview inset inside the full-width band.
+    const inset = width < 1200 ? 20 : 0;
+    assert.deepEqual(bounds, { band: [0, width], tabs: [gutter, width - gutter - inset], content: [gutter, width - gutter] });
     const rail = await evaluate(`(() => {
       const tabs = document.querySelector('#conversation-tabs');
       const row = tabs.querySelector('.conversation-tab-row');
