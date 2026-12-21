@@ -49,7 +49,7 @@ export interface ConversationSetupDependencies {
   changedFiles?: (since: number, sessionId: string, turnId: string, written: readonly string[]) => Promise<string[] | undefined>;
   /** Records what the workspace looked like before the turn's first write. */
   turnStarted?: (turnId: string) => void | Promise<void>;
-  notifyInput: () => PromiseLike<boolean>;
+  notifyInput: (signal: AbortSignal) => PromiseLike<boolean>;
   openInputTarget: (target: InputNotificationTarget) => Promise<void>;
   postActiveExecution: (sessionId: string, switchId?: number, hostInitiated?: boolean) => Promise<void>;
   flushAttachmentDeletes: () => Promise<void>;

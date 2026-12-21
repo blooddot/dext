@@ -7,7 +7,7 @@ import { publicInteractionState } from "../presentation/uiInteractionPresentatio
 
 export interface InteractionControllerOptions {
   /** A toast must never block execution or propagate notification errors. */
-  notify: () => PromiseLike<boolean>;
+  notify: (signal: AbortSignal) => PromiseLike<boolean>;
   /** Called after the user accepts the toast. The sidebar decides whether the
    * view can be revealed and which conversation to open. */
   open: (target: InputNotificationTarget) => Promise<void>;
