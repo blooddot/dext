@@ -56,11 +56,15 @@ await runLabChecks(async ({ evaluate, key, send, settle, artifacts }) => {
   const source = '@.dext-global/attachments/example.png 重新加载插件';
   for (const width of [320, 760]) {
     for (const offset of [0, source.indexOf(' '), source.length]) {
+      const savedSource = text => source.slice(0, offset) + (offset === source.indexOf(' ') ? ' ' : '') + text + source.slice(offset);
       await evaluate(`lab.production.setMode("chat");document.documentElement.style.setProperty('--editor-width','${width}px');lab.editor.layout();lab.reset(${JSON.stringify(source)});lab.position(${offset});lab.assistance.runs=0`);
       for (const text of ['hou', '后']) {
         await send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
         await settle();
-        assert.equal(await evaluate('lab.source()'), source.slice(0, offset) + text + source.slice(offset));
+        // Editing offsets refer to the displayed text. Exporting the draft
+        // may add a separator to keep the adjacent file reference intact.
+        assert.equal(await evaluate('lab.projection.decode(lab.model.getValue())'), source.slice(0, offset) + text + source.slice(offset));
+        assert.equal(await evaluate('lab.source()'), savedSource(text));
         const rendering = await evaluate(`{const ta=document.querySelector('#editor textarea.ime-input'),chip=document.querySelector('#editor .dext-ref-chip'),cursor=document.querySelector('#editor .cursors-layer > .cursor');({focused:document.activeElement===ta,opacity:getComputedStyle(ta).opacity,chipWidth:chip.getBoundingClientRect().width,markerDisplay:getComputedStyle(document.querySelector('#editor .dext-ref-source')).display,cursorVisibility:getComputedStyle(cursor).visibility})}`);
         assert.equal(rendering.focused, true, 'native IME retains focus');
         assert.equal(rendering.opacity, '0', 'native raw tokens do not cover the projected line');
@@ -77,7 +81,8 @@ await runLabChecks(async ({ evaluate, key, send, settle, artifacts }) => {
       assert.equal(await evaluate('lab.assistance.runs'), 0, 'IME Enter never sends');
       await send('Input.insertText', { text: '后' });
       await settle();
-      assert.equal(await evaluate('lab.source()'), source.slice(0, offset) + '后' + source.slice(offset));
+      assert.equal(await evaluate('lab.projection.decode(lab.model.getValue())'), source.slice(0, offset) + '后' + source.slice(offset));
+      assert.equal(await evaluate('lab.source()'), savedSource('后'));
       assert.equal(await evaluate("document.getElementById('editor').classList.contains('dext-projected-composition')"), false);
       await key('z', 90, 2);
       assert.equal(await evaluate('lab.source()'), source, 'composition undo preserves the reference');
