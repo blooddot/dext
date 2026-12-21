@@ -259,6 +259,19 @@ describe("Codex interactive conversations over stdio", () => {
       expect(configReply(reply).input).toContainEqual({ type: "skill", name: "native-0", path: await realpath(skill.path) });
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+  it.skipIf(process.platform !== "win32")("starts a Codex batch launcher with spaces and reads its fork schema", async () => {
+    const directory = await mkdtemp(resolve(tmpdir(), "dext codex launcher "));
+    const command = resolve(directory, "codex local.cmd");
+    const connection = new CodexConversationConnection(() => {}, () => {});
+    try {
+      await writeFile(command, `@echo off\r\n"${process.execPath}" "${resolve("test/fixtures/codexConversationServer.mjs")}" %*\r\n`);
+      await connection.start(command, ["app-server"], directory);
+      expect(await connection.supportsField("lastTurnId", command, directory, undefined, AbortSignal.timeout(10000))).toBe(true);
+    } finally {
+      connection.close();
+      await rm(directory, { recursive: true, force: true, maxRetries: 10 });
+    }
+  });
   it("fails before dispatch if Codex disables a selected Skill", async () => {
     const { run, onThread } = setup("disabled-skill", { skills: [
       { id: "review", name: "review", path: resolve("review", "SKILL.md"), revision: "1", explicit: true }

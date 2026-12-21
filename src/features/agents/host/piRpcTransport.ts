@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { PiRecord } from "../contracts/pi.js";
 import { piObject } from "../contracts/pi.js";
-import { piInvocation } from "./piCommand.js";
+import { cliInvocation } from "../../../platform/node/cliInvocation.js";
 
 interface Pending { command: string; resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout>; cleanup(): void }
 export class PiRpcTransport {
@@ -21,7 +21,7 @@ export class PiRpcTransport {
   onActivity?: (() => void) | undefined;
 
   constructor(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
-    const invocation = piInvocation(command, args);
+    const invocation = cliInvocation(command, args);
     this.child = spawn(invocation.command, invocation.args, { cwd, env, windowsHide: true,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });

@@ -1,5 +1,6 @@
 import { imageInput, providerAnswers } from "./imageInput.js";
 import { spawn } from "node:child_process";
+import { cliInvocation } from "../../../platform/node/cliInvocation.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
@@ -892,9 +893,9 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
   const timeout = agentTimeout(controller, options.timeoutMs, options.idleTimeoutMs);
   const cancel = (): void => controller.abort(new ExecutionCancelledError());
   request.signal?.addEventListener("abort", cancel, { once: true });
-  const shell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(options.command);
-  const child = spawn(options.command, [...options.args], {
-    cwd: request.cwd, windowsHide: true, shell, detached: process.platform !== "win32",
+  const invocation = cliInvocation(options.command, options.args);
+  const child = spawn(invocation.command, invocation.args, {
+    cwd: request.cwd, windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments, detached: process.platform !== "win32",
     stdio: ["pipe", "pipe", "pipe"], ...(options.env ? { env: options.env } : {})
   });
   child.stdout.setEncoding("utf8");
@@ -1261,9 +1262,9 @@ export function runProcess(
   onActivity?: () => void
 ): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
-    const shell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
-    const child = spawn(command, [...args], {
-      cwd, windowsHide: true, shell, detached: process.platform !== "win32", ...(env ? { env } : {})
+    const invocation = cliInvocation(command, args);
+    const child = spawn(invocation.command, invocation.args, {
+      cwd, windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments, detached: process.platform !== "win32", ...(env ? { env } : {})
     });
     let stdout = "";
     let stderr = "";

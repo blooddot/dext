@@ -10,6 +10,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { displayName, name as packageName, version as packageVersion } from "../../../../package.json";
 import { object } from "../domain/codexConversationEvents.js";
 import { codexErrorMessage } from "../domain/codexError.js";
+import { cliInvocation } from "../../../platform/node/cliInvocation.js";
 
 const contextSupport = new Map<string, boolean>();
 
@@ -31,8 +32,9 @@ export class CodexConversationConnection {
   constructor(private readonly onMessage: (message: CodexRpcMessage) => void, private readonly onError: (error: Error) => void) {}
 
   async start(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<void> {
-    const child = spawn(command, args, {
-      cwd, env, windowsHide: true, shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
+    const invocation = cliInvocation(command, args);
+    const child = spawn(invocation.command, invocation.args, {
+      cwd, env, windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"]
     });
@@ -59,15 +61,16 @@ export class CodexConversationConnection {
   }
 
   async supportsField(field: "lastTurnId" | "additionalContext", command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, signal: AbortSignal): Promise<boolean> {
-    if (!this.serverIdentity || /\.(cmd|bat)$/i.test(command)) return false;
+    if (!this.serverIdentity) return false;
     const key = JSON.stringify([command, this.serverIdentity, field]);
     const cached = contextSupport.get(key);
     if (cached !== undefined) return cached;
     let directory: string | undefined;
     try {
       directory = await mkdtemp(join(tmpdir(), "dext-codex-schema-"));
-      await promisify(execFile)(command, ["app-server", "generate-json-schema", "--experimental", "--out", directory],
-        { cwd, env, signal, windowsHide: true, timeout: 10000 });
+      const invocation = cliInvocation(command, ["app-server", "generate-json-schema", "--experimental", "--out", directory]);
+      await promisify(execFile)(invocation.command, invocation.args,
+        { cwd, env, signal, windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments, timeout: 10000 });
       const schema: unknown = JSON.parse(await readFile(join(directory, "v2", field === "lastTurnId" ? "ThreadForkParams.json" : "TurnStartParams.json"), "utf8"));
       const kinds = object(object(object(schema).definitions).AdditionalContextKind).enum;
       const supported = Boolean(object(object(schema).properties)[field])

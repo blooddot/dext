@@ -1,6 +1,12 @@
 import { join } from "node:path";
-import { realpath } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+if (process.argv[3] === "generate-json-schema") {
+  const directory = join(process.argv.at(-1), "v2");
+  await mkdir(directory);
+  await writeFile(join(directory, "ThreadForkParams.json"), JSON.stringify({ properties: { lastTurnId: {} } }));
+  process.exit(0);
+}
 const scenario = process.env.DEXT_QUESTION_TEST ?? "blocking";
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 const notify = (method, params) => send({ method, params: { threadId: "thread-1", turnId: "turn-1", ...params } });

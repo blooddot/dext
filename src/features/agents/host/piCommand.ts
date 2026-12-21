@@ -5,24 +5,11 @@ import { promisify } from "node:util";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize } from "node:path";
-
-/** Quote Windows batch arguments for cmd.exe, including its second parsing
- * pass through npm-style launchers. Never inspect or rewrite a launcher. */
-export function piInvocation(command: string, args: readonly string[]): { command: string; args: string[]; windowsVerbatimArguments: boolean } {
-  if (process.platform !== "win32" || !/\.(cmd|bat)$/i.test(command)) return { command, args: [...args], windowsVerbatimArguments: false };
-  const meta = /([()\][%!^"`<>&|;, *?])/g;
-  const double = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(command);
-  const quote = (arg: string): string => {
-    let value = `"${arg.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, '$1$1')}"`.replace(meta, "^$1");
-    if (double) value = value.replace(meta, "^$1");
-    return value;
-  };
-  return { command: process.env.ComSpec || process.env.comspec || "cmd.exe", args: ["/d", "/s", "/c", `"${normalize(command).replace(meta, "^$1")} ${args.map(quote).join(" ")}"`], windowsVerbatimArguments: true };
-}
+import { isAbsolute, join } from "node:path";
+import { cliInvocation } from "../../../platform/node/cliInvocation.js";
 
 async function piInfo(command: string, flag: "--version" | "--help", cwd: string, signal?: AbortSignal): Promise<string> {
-  const invocation = piInvocation(command, [flag, "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve", "--offline"]);
+  const invocation = cliInvocation(command, [flag, "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve", "--offline"]);
   const { stdout } = await promisify(execFile)(invocation.command, invocation.args, {
     cwd, windowsHide: true, timeout: 10000, maxBuffer: 65536, ...(signal ? { signal } : {}), windowsVerbatimArguments: invocation.windowsVerbatimArguments
   });
