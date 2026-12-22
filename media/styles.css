@@ -5001,7 +5001,8 @@ button.method-row:hover {
 .interaction-form button:disabled:hover { background: var(--vscode-button-secondaryBackground, var(--vscode-input-background)); }
 .interaction-actions .interaction-primary:disabled:hover { background: var(--vscode-button-background); }
 .interaction-error { padding: 7px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 6px; background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--vscode-errorForeground); font-size: 12px; }
-.interaction-error:empty { display: none; }
+.interaction-error:empty, .interaction-field-error:empty { display: none; }
+.interaction-field > .interaction-field-error { color: var(--vscode-errorForeground); margin: 6px 0 0; }
 .interaction-dialog { position: fixed; box-sizing: border-box; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--vscode-widget-border); border-radius: 6px; background: var(--vscode-editor-background); color: var(--vscode-foreground); box-shadow: 0 16px 40px rgb(0 0 0 / 36%); overflow: hidden; }
 /* The form scrolls, not the dialog, so the close button stays pinned to the corner. */
 .interaction-dialog .interaction-form { box-sizing: border-box; max-height: calc(100vh - 32px); padding: 18px 20px 16px; overflow: auto; }

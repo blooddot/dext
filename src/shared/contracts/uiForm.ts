@@ -141,7 +141,8 @@ export function isMultiField(field: UiSelectionField): boolean {
 }
 export function validateUiAnswers(form: UiFormDefinition, value: unknown, actionId?: string): UiFormAnswers {
   checkSize(value);
-  const answers = uiFormAnswersSchema.parse(value);
+  // The first parse can run inside a Webview input event under a strict script CSP.
+  const answers = uiFormAnswersSchema.parse(value, { jitless: true });
   const action = actionId === undefined ? undefined : form.actions.find((candidate) => candidate.id === actionId);
   if (actionId !== undefined && !action) throw new Error(`Unknown form action: ${actionId}`);
   const ids = new Set(form.fields.map((field) => field.id));

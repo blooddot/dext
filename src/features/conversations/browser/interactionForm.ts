@@ -1,4 +1,4 @@
-import { validateUiAnswers, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
+import { UI_LIMITS, validateUiAnswers, type UiFieldAnswer, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
 import { selectionGroupField, type FieldControl } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
@@ -26,6 +26,17 @@ export interface InteractionReferenceField {
   disable(): void;
 }
 
+let fieldErrorId = 0;
+
+function fieldIssue(answer: UiFieldAnswer, required: boolean): { message: string; missing: boolean } | undefined {
+  const text = answer.type === "input" ? answer.value : "custom" in answer ? answer.custom : undefined;
+  if (text && text.length > UI_LIMITS.text) {
+    return { message: `Use at most ${UI_LIMITS.text} characters (${text.length} entered).`, missing: false };
+  }
+  if (!required || text?.trim() || (answer.type !== "input" && answer.selected.length)) return;
+  return { message: answer.type === "input" ? "Enter a value." : "Select an option.", missing: true };
+}
+
 export class InteractionForm {
   readonly element: HTMLFormElement;
   private sent = false;
@@ -43,11 +54,34 @@ export class InteractionForm {
     ]);
     this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true }) as HTMLFormElement;
     const error = Alert(adapter, "", { class: "interaction-error" });
-    // The error only reports on the action the user actually pressed: showing every
-    // unmet requirement up front made an untouched form look broken.
+    // Keep untouched required fields quiet. Invalid text needs feedback even
+    // when it disables every submit button.
     let attempted: string | undefined;
+    const fieldErrors = new Map<string, HTMLElement>();
+    const touched = new Set<string>();
     const actionButtons = new Map<string, HTMLButtonElement>();
     const reason = (cause: unknown): string => cause instanceof Error ? cause.message : "Check your answers.";
+    const showFieldErrors = (answers: UiFormAnswers): boolean => {
+      let invalid = false;
+      for (const field of definition.fields) {
+        const issue = fieldIssue(answers[field.id]!, field.required);
+        if (issue) invalid = true;
+        const message = issue && (!issue.missing || attempted || touched.has(field.id)) ? issue.message : "";
+        const feedback = fieldErrors.get(field.id)!;
+        if (feedback.textContent === message) continue;
+        feedback.textContent = message;
+        const control = this.controls.get(field.id)!.element;
+        const target = control.querySelector("[aria-haspopup=listbox], textarea, input[type=password]") ?? control;
+        if (message) {
+          target.setAttribute("aria-invalid", "true");
+          target.setAttribute("aria-errormessage", feedback.id);
+        } else {
+          target.removeAttribute("aria-invalid");
+          target.removeAttribute("aria-errormessage");
+        }
+      }
+      return invalid;
+    };
     let answers: UiFormAnswers = {};
     const refresh = (fieldId?: string): void => {
       if (this.sent || this.inactive) {
@@ -56,24 +90,28 @@ export class InteractionForm {
       }
       if (fieldId === undefined) answers = this.read();
       else {
+        touched.add(fieldId);
         const control = this.controls.get(fieldId);
         if (!control) return;
         answers[fieldId] = control.read();
       }
       this.saveDraft(this.publicDraft(answers));
+      error.textContent = "";
+      if (showFieldErrors(answers)) {
+        for (const button of actionButtons.values()) button.disabled = true;
+        return;
+      }
       let normalized: UiFormAnswers;
       try { normalized = validateUiAnswers(definition, answers); }
       catch (cause) {
         for (const button of actionButtons.values()) button.disabled = true;
-        if (attempted !== undefined) error.textContent = reason(cause);
+        error.textContent = reason(cause);
         return;
       }
       for (const action of definition.actions) {
         const button = actionButtons.get(action.id)!;
         button.disabled = action.requires.some(id => !Object.hasOwn(normalized, id));
-        if (attempted !== action.id) continue;
-        if (!button.disabled) error.textContent = "";
-        else {
+        if (attempted === action.id && button.disabled) {
           // Submission owns the detailed field error for an action-specific requirement.
           try { validateUiAnswers(definition, answers, action.id); }
           catch (cause) { error.textContent = reason(cause); }
@@ -83,7 +121,9 @@ export class InteractionForm {
     const submit = (action: string): void => {
       if (this.sent || this.inactive) return;
       attempted = action;
-      try { this.send({ kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, this.read(), action) }); }
+      const current = this.read();
+      if (showFieldErrors(current)) return;
+      try { this.send({ kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, current, action) }); }
       catch (cause) { error.textContent = reason(cause); }
     };
     for (const field of definition.fields) {
@@ -110,7 +150,9 @@ export class InteractionForm {
           control = { element: input, read: () => ({ type: "input", value: input.value }), clearSecret: () => { if (field.secret) input.value = ""; } };
         }
       } else control = field.type === "select" ? selectField(field, draft[field.id], changed) : selectionGroupField(field, draft[field.id], changed, createReferenceField);
-      this.controls.set(field.id, control); fieldset.append(control.element); this.element.append(fieldset);
+      const feedback = Alert(adapter, "", { class: "interaction-field-error", id: `interaction-error-${++fieldErrorId}` });
+      fieldErrors.set(field.id, feedback);
+      this.controls.set(field.id, control); fieldset.append(control.element, feedback); this.element.append(fieldset);
     }
     const actions = element("div", { class: "interaction-actions" }, []);
     if (definition.show_cancel) {

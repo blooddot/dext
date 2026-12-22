@@ -33,7 +33,7 @@ export function selectionGroupField(field: UiSelectionField, draft: UiFieldAnswe
   const selected = draft && draft.type !== "input" ? draft.selected : field.default ?? [];
   const inputs: HTMLInputElement[] = [];
   const custom = field.allow_custom ? customAnswer(field, draft, () => {
-    if (field.type === "radio" && custom?.value()) for (const input of inputs) input.checked = false;
+    if (field.type === "radio" && custom?.value().trim()) for (const input of inputs) input.checked = false;
     change();
   }, createReferenceField) : undefined;
   for (const option of field.options) {
