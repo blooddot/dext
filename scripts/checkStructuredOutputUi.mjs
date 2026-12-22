@@ -141,6 +141,16 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     return header;
   };
   assert.equal(await checkUsage('live usage'), 'Thinking');
+  const progressLabel = `document.querySelector('${processSummary} .turn-section-meta')`;
+  const progressAnimation = () => evaluate(`getComputedStyle(${progressLabel}).animationName`);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await progressAnimation(), 'none', 'System reduced motion keeps Thinking static');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await evaluate("document.body.classList.add('vscode-reduce-motion')");
+  assert.equal(await progressAnimation(), 'none', 'VS Code reduced motion keeps Thinking static');
+  await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  assert.equal(await progressAnimation(), 'dext-progress-shimmer');
+  await evaluate(`window.progressShimmer = ${progressLabel}.getAnimations()[0]`);
   const hover = async (selector, offsetX) => {
     const rect = await evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`);
     await send('Input.dispatchMouseEvent', {type:'mouseMoved', x:rect.left+(offsetX ?? rect.width/2), y:rect.top+rect.height/2});
@@ -237,6 +247,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   })()`);
   assert.deepEqual(commandState, { title: 'Tools', grouped: 2, standalone: 1 });
   assert.equal(await checkUsage('live commands'), 'Thinking · Ran 3 commands');
+  assert.ok(await evaluate(`progressShimmer && progressShimmer === ${progressLabel}.getAnimations()[0]`),
+    'Updating counts preserves the current progress shimmer');
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'compaction',id:'one',text:'Compacting context…',replace:true,done:false}})`);
   assert.equal(await evaluate(`document.querySelector('${processSummary}').textContent`), 'Compacting context… · Ran 3 commands');
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'compaction',id:'one',text:'Context compacted · 94.7% → 11.2%',replace:true,done:true}})`);
@@ -272,8 +284,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts','two.ts'],text:'Done',done:true}});
     host({type:'agentEvent',sessionId:'active',event:{phase:'status',text:'Checking'}})`);
   assert.equal(await checkUsage('status retains counts'), 'Checking · Edited 2 files · Ran 3 commands');
+  assert.ok(await evaluate(`progressShimmer === ${progressLabel}.getAnimations()[0]`),
+    'Changing status with edit and command counts keeps the same shimmer');
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'reasoning',text:'Reviewing results'}})`);
   assert.equal(await checkUsage('thinking resumes'), 'Thinking · Edited 2 files · Ran 3 commands');
+  assert.equal(await progressAnimation(), 'dext-progress-shimmer');
   for (const width of [760, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     assert.ok(await evaluate(`{
@@ -292,6 +307,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await settle();
   await checkTimestamps(true);
   assert.equal(await checkUsage('completed usage'), 'Worked · Edited 2 files · Ran 3 commands');
+  assert.equal(await progressAnimation(), 'none');
   await checkCompactions('completed');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section="input"]')`), null, 'no Input section');
   const checkTurnActions = async () => {

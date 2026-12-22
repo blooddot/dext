@@ -3107,9 +3107,7 @@ button.primary:disabled {
   opacity: 0.55;
 }
 
-/* A running turn lights up Stop with a subtle light sweep; the Process line
-   paints its sweep on the label's own glyphs instead (see below).
-   Only the highlight moves; both controls keep their existing dimensions. */
+/* A running turn lights up Stop with a subtle light sweep. */
 button.primary.executing {
   --running-accent: var(--composer-accent-fill, var(--vscode-button-background));
 }
@@ -3860,15 +3858,30 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent);
 }
 .turn-activity .turn-section[open] > summary > .turn-section-meta {
-  box-shadow: inset 0 -1px currentColor;
+  box-shadow: inset 0 -1px var(--vscode-descriptionForeground);
 }
 .turn-activity .turn-section > summary > .turn-section-meta {
+  color: var(--vscode-foreground, CanvasText);
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 20px;
   padding-block: 3px;
 }
 .turn-activity .turn-section-meta > span { display: inline-block; white-space: pre; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not(.vscode-reduce-motion) .turn-activity > .turn-section > summary > .turn-section-meta {
+    --progress-base: color-mix(in srgb, currentColor 65%, var(--vscode-editor-background, Canvas));
+    background-image: linear-gradient(100deg, var(--progress-base) 34%, currentColor 50%, var(--progress-base) 66%);
+    background-size: 300% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: dext-progress-shimmer 2.2s linear infinite;
+  }
+}
+@keyframes dext-progress-shimmer {
+  from { background-position: 100% center; }
+  80%, to { background-position: 0% center; }
+}
 .turn-activity .metric-panels { margin-bottom: 6px; }
 .turn-activity + .turn-output:has(> .turn-output-body:empty) { display: none; }
 

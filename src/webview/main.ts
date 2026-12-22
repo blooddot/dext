@@ -2035,8 +2035,8 @@ function agentStreamPanel(): HTMLElement {
 
 function updateAgentProgress(label?: string): void {
   if (!agentProgress || label === agentProgress.label) return;
-  if (label) agentProgress.label = label;
   const { element } = agentProgress;
+  if (label) agentProgress.label = label;
   const files = trace.editedFileCount();
   const commands = trace.commandCount();
   element.replaceChildren(agentProgress.label);
