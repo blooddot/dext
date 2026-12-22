@@ -88,7 +88,7 @@ export interface SkillPackDraft {
 
 export interface ImportSkillPackOptions {
   analyzer?: SkillImportAnalyzer;
-  chooseSkills?: (choices: SkillImportChoice[]) => Promise<readonly string[] | undefined>;
+  chooseSkills?: (choices: SkillImportChoice[], skipped: SkillPackAnalysis["skipped"]) => Promise<readonly string[] | undefined>;
   overrides?: SkillPackAnalysis["overrides"];
   signal?: AbortSignal;
   fetch?: typeof globalThis.fetch;
@@ -338,7 +338,7 @@ async function selectSkills(
   let overrides = options.overrides;
   if (choices.size > 1 && options.chooseSkills) {
     if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
-    const picked = await options.chooseSkills([...choices.values()]);
+    const picked = await options.chooseSkills([...choices.values()], analysis.skipped);
     if (!picked || options.signal?.aborted) throw new Error("Skill import stopped by user.");
     if (picked.some((id) => !choices.has(id))) throw new Error("Unknown Skill selection.");
     const ids = new Set(picked);

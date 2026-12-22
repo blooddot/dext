@@ -3,7 +3,13 @@ import type { UiResult } from "./types.js";
 
 export const UI_LIMITS = { fields: 32, actions: 8, options: 200, text: 20000, label: 2000, bytes: 200000 } as const;
 export type UiPresentation = "inline" | "dialog";
-export interface UiOption { value: string; label: string; description?: string | undefined }
+export interface UiOption {
+  value: string;
+  label: string;
+  description?: string | undefined;
+  /** Additional plain text for a host-generated review, kept visible below the description. */
+  detail?: string;
+}
 /** One submit button. The pressed button's id comes back as the result's `action`. */
 export interface UiFormAction { id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
 interface UiFieldBase { id: string; label: string; description?: string | undefined; required: boolean }
@@ -30,6 +36,8 @@ export interface UiFormDefinition {
   cancel_label: string; show_cancel: boolean; presentation: UiPresentation;
   /** Always nonempty: a form without declared actions gets one built from submit_label. */
   actions: UiFormAction[];
+  /** Host-only checkbox review. All groups form one selection, with skipped sources shown separately. */
+  selectionReview?: { skipped: string[] };
 }
 export type UiFieldAnswer =
   | { type: "select"; selected: string[] }
@@ -176,6 +184,7 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
       ? { type: "select", selected: answer.selected }
       : { type: field.type, selected: answer.selected, ...(customValue ? { custom: customValue } : {}) };
   }
+  if (form.selectionReview && !Object.keys(normalized).length) throw new Error("Select at least one option.");
   return normalized;
 }
 

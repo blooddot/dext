@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import { DextApplication } from "../src/app/application.js";
+import { UI_LIMITS, validateUiFormResult } from "../src/shared/contracts/uiForm.js";
+import type { UiInteraction } from "../src/shared/contracts/types.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
 import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
@@ -22,12 +24,6 @@ vi.mock("vscode", () => {
     throw error;
   };
   return {
-    window: { showQuickPick: async (items: vscode.QuickPickItem[]) => items.slice(0, 1) },
-    CancellationTokenSource: class {
-      token = { isCancellationRequested: false };
-      cancel() { this.token.isCancellationRequested = true; }
-      dispose() {}
-    },
     FileSystemError, FileType: { File: 1, Directory: 2 },
     RelativePattern: class RelativePattern {},
     Uri: { file: uri, joinPath: (root: { fsPath: string }, ...parts: string[]) => uri(join(root.fsPath, ...parts)) },
@@ -653,25 +649,39 @@ describe("resource documents", () => {
       .resolves.toMatchObject({ draft: imported.draft });
   });
 
-  it("previews public Skills once and preserves deselections when a same-commit upgrade finds a companion", async () => {
+  function useSkillArchive(files: Map<string, Uint8Array>): string {
     const url = "https://github.com/acme/demo";
     const source = { kind: "repo" as const, owner: "acme", repo: "demo", path: "", repositoryUrl: url };
-    const files = new Map([
-      ["demo/SKILL.md", new TextEncoder().encode("# Demo\n\nDraw charts.")],
-      ["extra/SKILL.md", new TextEncoder().encode("# Extra\n\nExtra charts.")]
-    ]);
     Object.assign(application, {
       importSkillPack: (input: string, options: ImportSkillPackOptions) =>
         importSkillPack(input, { ...options, archive: { source, ref: "main", commit: "abc1234", files } })
     });
-    const picker = vi.spyOn(vscode.window, "showQuickPick");
+    return url;
+  }
+
+  it("previews public Skills inline and preserves deselections when a same-commit upgrade finds a companion", async () => {
+    const files = new Map([
+      ["demo/SKILL.md", new TextEncoder().encode("# Demo\n\nDraw charts.")],
+      ["extra/SKILL.md", new TextEncoder().encode("# Extra\n\nExtra charts.")],
+      ["private/SKILL.md", new TextEncoder().encode("---\nmetadata: {internal: true}\n---\nMaintenance.")]
+    ]);
+    const url = useSkillArchive(files);
+    const signal = new AbortController().signal;
+    const form = vi.fn<UiInteraction["form"]>(async (definition) => validateUiFormResult(definition, {
+      kind: "ui", type: "form", status: "submitted", answers: { skills0: { type: "checkbox", selected: ["demo"] } }
+    }));
     const resource: ResourceSession = { type: "skill", scope: "global" };
 
-    const { draft } = await application.draftResource(resource, url, { resourceSource: "import" });
-    expect(picker).toHaveBeenCalledWith([
-      expect.objectContaining({ label: "demo", description: "demo/SKILL.md", picked: true, detail: expect.stringMatching(/repository name.*Draw charts/) }),
-      expect.objectContaining({ label: "extra", description: "extra/SKILL.md", picked: true, detail: expect.stringContaining("Extra charts.") })
-    ], expect.objectContaining({ canPickMany: true }), expect.anything());
+    const { draft } = await application.draftResource(resource, url, { resourceSource: "import", ui: { form }, signal });
+    expect(form.mock.calls[0]?.[1]).toBe(signal);
+    expect(form.mock.calls[0]?.[0]).toMatchObject({
+      presentation: "inline", submit_label: "Continue import",
+      selectionReview: { skipped: [expect.stringContaining("private · Internal Skill")] },
+      fields: [{ type: "checkbox", default: ["demo", "extra"], options: [
+        { label: "demo", value: "demo", description: "Draw charts.", detail: expect.stringMatching(/repository name[\s\S]*demo\/SKILL.md/) },
+        { label: "extra", value: "extra", description: "Extra charts.", detail: expect.stringContaining("extra/SKILL.md") }
+      ] }]
+    });
     await application.saveResource({ ...resource, draft });
     expect(await readdir(join(root, "skills"))).toEqual(["demo"]);
 
@@ -682,9 +692,34 @@ describe("resource documents", () => {
     });
     expect(result.updated).toBe(true);
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.stringContaining("Added Skills: new.") }));
-    expect(picker).toHaveBeenCalledOnce();
+    expect(form).toHaveBeenCalledOnce();
     expect((await readdir(join(root, "skills"))).sort()).toEqual(["demo", "new"]);
     expect(await readFile(join(root, "skill-packs/demo/SOURCE.md"), "utf8")).toContain("extra: Not selected by the user.");
+  });
+
+  it("cancels the inline Skill review without creating a draft or writing files", async () => {
+    const url = useSkillArchive(new Map([["a/SKILL.md", Buffer.from("# A")], ["b/SKILL.md", Buffer.from("# B")]]));
+    const resource: ResourceSession = { type: "skill", scope: "global" };
+    await expect(application.draftResource(resource, url, { resourceSource: "import", ui: {
+      form: async () => ({ kind: "ui", type: "form", status: "cancelled", answers: {} })
+    } })).rejects.toThrow("Skill import stopped by user");
+    expect(resource.origin).toBeUndefined();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("lets the user choose only the last Skill across multiple checkbox groups", async () => {
+    const url = useSkillArchive(new Map(Array.from({ length: UI_LIMITS.options + 1 }, (_, index) =>
+      [`tool-${index.toString().padStart(3, "0")}/SKILL.md`, Buffer.from("# Tool")])));
+    const last = `tool-${UI_LIMITS.options}`;
+    const form = vi.fn<UiInteraction["form"]>(async (definition) => {
+      const submit = { kind: "ui", type: "form", status: "submitted" };
+      expect(() => validateUiFormResult(definition, { ...submit, answers: {} })).toThrow("Select at least one option");
+      return validateUiFormResult(definition, { ...submit, answers: { skills1: { type: "checkbox", selected: [last] } } });
+    });
+    const { draft } = await application.draftResource({ type: "skill", scope: "global" }, url, { resourceSource: "import", ui: { form } });
+    expect(form).toHaveBeenCalledOnce();
+    expect(draft.name).toBe(last);
+    expect(draft.files?.some(({ path }) => path.startsWith("skills/"))).toBe(false);
   });
 
   it("routes the ambiguity analyzer through structured output or an Ask fallback and emits one status", async () => {

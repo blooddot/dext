@@ -41,6 +41,10 @@ export function selectionGroupField(field: UiSelectionField, draft: UiFieldAnswe
     const input = (field.type === "checkbox" ? Checkbox(adapter, attributes) : Radio(adapter, attributes)) as HTMLInputElement;
     input.checked = selected.includes(option.value);
     const copy = adapter.element("span", {}, [option.label, ...interactionOptionDescription(option.description)]);
+    if (option.detail) {
+      if (option.description) copy.title = option.description;
+      copy.append(adapter.element("small", { class: "interaction-option-detail" }, [option.detail]));
+    }
     input.addEventListener("change", () => { if (field.type === "radio") custom?.clear(); change(); });
     inputs.push(input); element.append(Label(adapter, { class: "interaction-option" }, [input, copy]));
   }

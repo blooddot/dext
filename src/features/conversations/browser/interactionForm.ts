@@ -3,6 +3,7 @@ import { selectionGroupField, type FieldControl } from "./selectionGroupField.js
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
 import { interactionField, interactionTextInput } from "./interactionControls.js";
+import { renderInteractionSummary } from "../presentation/uiInteractionPresentation.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { Form } from "../../../shared/lib/ui/input/formComponents.js";
@@ -53,6 +54,11 @@ export class InteractionForm {
       title, ...(definition.description ? [interactionMarkdown(definition.description)] : [])
     ]);
     this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true }) as HTMLFormElement;
+    const review = definition.selectionReview;
+    const list = review ? element("div", { class: "interaction-review" }, []) : this.element;
+    const count = review ? element("span", { class: "interaction-review-count", role: "status" }, []) : undefined;
+    const total = review ? definition.fields.reduce((sum, field) => sum + (field.type === "input" ? 0 : field.options.length), 0) : 0;
+    if (count) title.append(count);
     const error = Alert(adapter, "", { class: "interaction-error" });
     // Keep untouched required fields quiet. Invalid text needs feedback even
     // when it disables every submit button.
@@ -96,6 +102,10 @@ export class InteractionForm {
         answers[fieldId] = control.read();
       }
       this.saveDraft(this.publicDraft(answers));
+      if (count) {
+        const selected = Object.values(answers).reduce((sum, answer) => sum + (answer.type === "checkbox" ? answer.selected.length : 0), 0);
+        count.textContent = `${selected}/${total} selected`;
+      }
       error.textContent = "";
       if (showFieldErrors(answers)) {
         for (const button of actionButtons.values()) button.disabled = true;
@@ -152,7 +162,28 @@ export class InteractionForm {
       } else control = field.type === "select" ? selectField(field, draft[field.id], changed) : selectionGroupField(field, draft[field.id], changed, createReferenceField);
       const feedback = Alert(adapter, "", { class: "interaction-field-error", id: `interaction-error-${++fieldErrorId}` });
       fieldErrors.set(field.id, feedback);
-      this.controls.set(field.id, control); fieldset.append(control.element, feedback); this.element.append(fieldset);
+      this.controls.set(field.id, control); fieldset.append(control.element, feedback); list.append(fieldset);
+    }
+    if (review) {
+      if (total > 10) {
+        const search = interactionTextInput("Filter options", "", "Filter by name, description or path", { type: "search" });
+        const empty = element("p", { role: "status", hidden: true }, ["No matching options"]);
+        const rows = [...list.querySelectorAll<HTMLElement>(".interaction-option")];
+        search.addEventListener("input", () => {
+          const query = search.value.trim().toLowerCase();
+          for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query);
+          for (const group of list.querySelectorAll("fieldset")) group.hidden = !group.querySelector(".interaction-option:not([hidden])");
+          empty.hidden = rows.some((row) => !row.hidden);
+          list.scrollTop = 0;
+        });
+        search.onkeydown = (event) => { if (event.key === "Enter") event.preventDefault(); };
+        this.element.append(search, empty);
+      }
+      this.element.append(list);
+      if (review.skipped.length) {
+        this.element.append(renderInteractionSummary(adapter, `Skipped candidates (${review.skipped.length})`,
+          review.skipped.map((line) => element("p", { class: "agent-input-answer" }, [line]))));
+      }
     }
     const actions = element("div", { class: "interaction-actions" }, []);
     if (definition.show_cancel) {

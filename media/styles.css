@@ -4969,6 +4969,17 @@ button.method-row:hover {
 .interaction-field p, .interaction-option small, .interaction-select-popup small { display: block; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .interaction-field > p { margin-bottom: 8px; }
 .interaction-options { display: flex; flex-direction: column; gap: 4px; }
+.interaction-review-count { margin-left: 10px; color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.interaction-review { min-width: 0; max-height: 45vh; overflow: auto; }
+.interaction-review .interaction-option[hidden] { display: none; }
+.interaction-review .interaction-field:only-child legend { position: absolute; clip-path: inset(50%); }
+.interaction-review .interaction-option span { font-weight: 600; }
+.interaction-review .interaction-option small { font-weight: 400; }
+.interaction-review .interaction-option-detail { white-space: pre-line; }
+.interaction-review .interaction-option small:not(.interaction-option-detail) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.interaction-fullscreen .interaction-review .interaction-option small:not(.interaction-option-detail) { display: block; }
+.interaction-fullscreen .interaction-form:has(.interaction-review) .interaction-head { flex: none; min-height: auto; }
+.interaction-fullscreen .interaction-review { flex: 1 1 auto; max-height: none; }
 .interaction-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
 .interaction-option:hover { background: var(--vscode-list-hoverBackground); }
 .interaction-option:has(input:checked) { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }

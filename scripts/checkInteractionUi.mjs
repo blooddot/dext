@@ -74,6 +74,31 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   const theme = async (background, foreground, accent) => evaluate(`document.getElementById('theme').textContent=${JSON.stringify(`:root{--vscode-font-family:Segoe UI,sans-serif;--vscode-font-size:13px;--vscode-editor-background:${background};--vscode-sideBar-background:${background};--vscode-foreground:${foreground};--vscode-input-background:${background};--vscode-input-foreground:${foreground};--vscode-descriptionForeground:${foreground};--vscode-widget-border:${foreground};--vscode-focusBorder:${accent};--vscode-button-background:${accent};--vscode-button-foreground:${background};--vscode-list-inactiveSelectionBackground:${background};--vscode-errorForeground:${foreground}} body{background:${background};color:${foreground};padding:8px} main{min-width:0}`)}`);
   await theme("#181818", "#dddddd", "#66aaff");
+  // A collection can span multiple groups. Filtering changes visibility only.
+  await evaluate(`window.reviewView=createView();
+    reviewView.updateUi(state('import', {
+      ...InteractionUI.parseUiForm({title:'Choose Skills to import',submit_label:'Continue import',fields:[
+        {id:'skills0',label:'Skills 1–10',type:'checkbox',required:false,default:['tool0'],
+          options:Array.from({length:10},(_,i)=>({value:'tool'+i,label:'Tool '+i,description:'Public Skill.\\nDraw charts.\\ntool'+i+'/SKILL.md'}))},
+        {id:'skills1',label:'Skills 11–11',type:'checkbox',required:false,default:['extra'],options:['extra']}
+      ]}),selectionReview:{skipped:['private · Internal Skill (metadata.internal: true).']}
+    }));
+    window.reviewCard=reviewView.element.querySelector('form');
+    window.reviewFilter=reviewCard.querySelector('input[type=search]');`);
+  assert.equal(await evaluate(`reviewCard.closest('dialog')===null && reviewCard.querySelector('details').open===false`), true);
+  assert.equal(await evaluate(`reviewCard.querySelector('.interaction-review-count').textContent`), "2/11 selected");
+  await evaluate(`reviewCard.querySelector('summary').click();reviewCard.querySelector('[value=extra]').click();reviewFilter.focus()`);
+  assert.equal(await evaluate(`reviewCard.querySelector('details[open]').textContent.includes('private')`), true);
+  await send("Input.insertText", { text: "tool0/" });
+  await key("Enter", 13);
+  assert.equal(await evaluate(`reviewCard.querySelectorAll('.interaction-option:not([hidden])').length`), 1);
+  assert.equal(await evaluate(`reviewCard.querySelector('.interaction-review-count').textContent`), "1/11 selected");
+  await evaluate(`reviewCard.querySelector('[value=tool0]').click()`);
+  assert.equal(await evaluate(`reviewCard.querySelector('button[type=submit]').disabled`), true);
+  await evaluate(`reviewCard.querySelector('[value=tool0]').click();reviewCard.requestSubmit()`);
+  assert.deepEqual(await evaluate(`replies.pop().result.answers`), { skills0: { type: "checkbox", selected: ["tool0"] } });
+  await evaluate(`reviewView.element.remove()`);
+  console.log("PASS: inline Skill review, defaults, skipped sources, filter, selection count and submitted ids");
   await evaluate(`window.mixed=InteractionUI.parseUiForm({title:'Settings',fields:[{id:'env',type:'select',label:'Environment',options:[{value:'dev',label:'Development',description:'Local environment'},'Production']},{id:'run',type:'radio',label:'Run checks?',options:['yes','no']},{id:'checks',type:'checkbox',label:'Checks',options:['types','tests'],allow_custom:true,required:false},{id:'text',type:'input',label:'Details',multiline:true,required:false}]}); view.updateUi(state('mixed',mixed));`);
   await evaluate(`window.mixedSubmit=view.element.querySelector('button[type=submit]');`);
   assert.equal(await evaluate(`view.element.querySelector('button[type=submit]').disabled`), true);

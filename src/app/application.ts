@@ -39,6 +39,7 @@ import { applyPatchHandler } from "../platform/vscode/patchHost.js";
 import { execute, terminalRunHandler } from "../platform/vscode/terminalHost.js";
 import { loadEditorTokenTheme } from "../platform/vscode/theme.js";
 import type { SidebarState } from "../platform/webviewProtocol.js";
+import { UI_LIMITS, type UiSelectionField } from "../shared/contracts/uiForm.js";
 
 import { parseMcpManifest } from "../features/mcp/domain/mcpManifest.js";
 import { McpToolRegistry, authDiagnostic, mcpCredentialKind, redactedMcpUrl } from "../features/mcp/host/mcpRegistry.js";
@@ -1726,24 +1727,32 @@ export class DextApplication {
     };
   }
 
-  private async chooseImportSkills(choices: SkillImportChoice[], signal?: AbortSignal): Promise<string[] | undefined> {
-    const cancellation = new vscode.CancellationTokenSource();
-    const cancel = () => cancellation.cancel();
-    signal?.addEventListener("abort", cancel);
-    try {
-      const items = choices.map(({ id, name, paths, description, picked, reason }) => ({
-        id, label: name === id ? id : `${name} (${id})`, picked,
-        description: paths.join(", "), detail: `${reason}  ${description}`
-      }));
-      const selected = await vscode.window.showQuickPick(items, {
-        title: "Choose Skills to import", canPickMany: true, matchOnDescription: true, matchOnDetail: true,
-        placeHolder: "Select Skills to include with all their available Agent versions"
-      }, cancellation.token);
-      return selected?.map((item) => item.id);
-    } finally {
-      signal?.removeEventListener("abort", cancel);
-      cancellation.dispose();
+  private async chooseImportSkills(
+    choices: SkillImportChoice[], skipped: SkillPackManifest["analysis"]["skipped"], { ui, signal }: Readonly<ExecutionMetadata>
+  ): Promise<string[] | undefined> {
+    if (!ui) throw new Error("Open the Skill import in a Dext conversation to choose Skills.");
+    // Keep a large collection on one card within the per-answer option limit.
+    const fields: UiSelectionField[] = [];
+    for (let start = 0; start < choices.length; start += UI_LIMITS.options) {
+      const group = choices.slice(start, start + UI_LIMITS.options);
+      fields.push({
+        id: `skills${fields.length}`, type: "checkbox", required: false,
+        label: choices.length > group.length ? `Skills ${start + 1}–${start + group.length}` : "Skills",
+        default: group.filter((item) => item.picked).map((item) => item.id),
+        options: group.map(({ id, name, paths, description, reason }) => ({
+          value: id, label: name === id ? id : `${name.slice(0, 120)} (${id})`,
+          description: description.slice(0, UI_LIMITS.label), detail: [reason, ...paths].join("\n")
+        }))
+      });
     }
+    const result = await ui.form({
+      title: "Choose Skills to import", description: "", presentation: "inline", fields,
+      selectionReview: { skipped: skipped.map(({ path, reason }) => `${path} · ${reason}`) },
+      submit_label: "Continue import", cancel_label: "Cancel", show_cancel: true,
+      actions: [{ id: "submit", label: "Continue import", primary: true, requires: [] }]
+    }, signal);
+    if (result.status === "cancelled") return undefined;
+    return Object.values(result.answers).flatMap((answer) => answer.type === "checkbox" ? answer.selected : []);
   }
 
   /** Seam for host tests: an import never needs a real network call to prove
@@ -1770,7 +1779,7 @@ export class DextApplication {
       const started = Date.now();
       const imported = await this.importSkillPack(input.trim(), {
         analyzer: this.skillImportAnalyzer(metadata),
-        chooseSkills: (choices) => this.chooseImportSkills(choices, metadata.signal),
+        chooseSkills: (choices, skipped) => this.chooseImportSkills(choices, skipped, metadata),
         ...(metadata.signal ? { signal: metadata.signal } : {})
       });
       resource.origin = "import";
