@@ -4149,9 +4149,7 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.output-turn, .
 }
 body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.turn-output, [data-turn-section="process"]) {
   --turn-markdown-accent: var(--vscode-charts-blue, #3794ff);
-}
-body:not(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output {
-  --turn-code-color: color-mix(in srgb, var(--turn-markdown-accent) 63%, var(--vscode-descriptionForeground));
+  --turn-code-color: color-mix(in srgb, var(--vscode-textLink-foreground) 25%, var(--vscode-foreground));
 }
 
 .turn-output .markdown-body :is(h2, h3, h4) { position: relative; }
@@ -4168,11 +4166,11 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output {
   background: var(--turn-markdown-accent, currentColor);
 }
 :is(.turn-output, [data-turn-section="process"]) .markdown-body li::marker { color: var(--turn-markdown-accent, currentColor); }
-.turn-output .markdown-body code:not(pre code, a code) {
+:is(.turn-output, [data-turn-section="process"]) .markdown-body code:not(pre code, a code) {
   color: var(--turn-code-color, inherit);
   background-color: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
 }
-.turn-output .markdown-body a code { --turn-code-color: var(--vscode-textLink-foreground); color: var(--turn-code-color); }
+:is(.turn-output, [data-turn-section="process"]) .markdown-body a code { --turn-code-color: var(--vscode-textLink-foreground); color: var(--turn-code-color); }
 
 /* Process and Output share the conversation's own width. The canvas is
    already capped on .app-shell, so letting the prose fill it keeps the
