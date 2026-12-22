@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { runWebviewChecks } from './monaco-ref-lab/check.mjs';
 import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 
-await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
+await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts }) => {
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
@@ -38,6 +38,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, artifacts }) => {
   };
   await send('Emulation.setDeviceMetricsOverride', { width: 940, height: 1000, deviceScaleFactor: 1, mobile: false });
   await settle();
+  await click('#mode-control');
+  assert.equal(await evaluate("document.activeElement.closest('#mode-menu') !== null"), true);
+  await key('Tab', 9);
+  assert.deepEqual(await evaluate(`[document.activeElement.id, document.querySelector('#mode-menu').hidden,
+    document.querySelector('#mode-control').getAttribute('aria-expanded')]`), ['skills-control', true, 'false']);
   await evaluate(`document.getElementById('mode-control').click()`);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#mode-menu [role=menuitemradio]')].map(item=>[
     item.textContent.trim(),item.getAttribute('aria-checked')

@@ -2821,6 +2821,12 @@ elements.composerMore.addEventListener("click", (event) => {
 for (const item of composerMenus) {
   item.control.addEventListener("click", () => toggleComposerMenu(item.menu));
 }
+  const shell = item.control.closest<HTMLElement>(".composer-menu");
+  shell?.addEventListener("focusout", (event) => {
+    if (!item.menu.hidden && event.relatedTarget instanceof Node && !shell.contains(event.relatedTarget)) {
+      closeComposerMenus();
+    }
+  });
 document.addEventListener("click", (event) => {
   if (event.target instanceof Element && event.target.closest(".composer-menu")) return;
   closeComposerExtras();
