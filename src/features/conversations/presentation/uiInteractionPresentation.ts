@@ -12,6 +12,16 @@ export function interactionCardClass(form: UiFormDefinition): string {
     ? "agent-input-card command-approval" : "agent-input-card";
 }
 
+export function renderInteractionHistory<E>(adapter: UiRenderAdapter<E>, cards: readonly E[]): { disclosure: E; body: E; count: E } {
+  const count = adapter.element("span", {}, [String(cards.length)]);
+  const summary = DisclosureTrigger(adapter, [
+    TraceChevron(adapter), adapter.element("span", { class: "turn-section-meta" }, ["Interactions · ", count])
+  ]);
+  const body = adapter.element("div", { class: "turn-section-body" }, cards);
+  const disclosure = Disclosure(adapter, summary, [body], { class: "turn-section agent-input-history" });
+  return { disclosure, body, count };
+}
+
 export function renderInteractionSummary<E>(adapter: UiRenderAdapter<E>, title: string, fields: Children<E>): E {
   const summary = DisclosureTrigger(adapter, [TraceChevron(adapter), adapter.element("strong", {}, [title])]);
   const body = adapter.element("div", { class: "agent-input-disclosure-body" }, fields);

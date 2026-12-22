@@ -3676,6 +3676,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .output-turn-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-mode,
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section.agent-input-history > summary,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="process"] > summary {
   color: var(--vscode-foreground);
 }
@@ -3883,10 +3884,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   box-sizing: border-box;
 }
 
+.turn-section.agent-input-history,
 .turn-section[data-turn-section="process"] {
   margin: 2px 0 0;
 }
 
+.turn-section.agent-input-history > summary,
 .turn-section[data-turn-section="process"] > summary {
   min-height: 26px;
   padding: 0;
@@ -3897,6 +3900,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   font-size: 12px;
 }
 
+.turn-section.agent-input-history > summary > .disclosure-chevron,
+.agent-input-disclosure > summary > .disclosure-chevron,
 .turn-section[data-turn-section="process"] > summary > .disclosure-chevron {
   flex: 0 0 12px;
   width: 12px;
@@ -3904,11 +3909,13 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   transition: opacity 120ms ease-out, transform 120ms ease-out;
 }
 
+.turn-section.agent-input-history[open] > summary,
 .turn-section[data-turn-section="process"][open] > summary {
   color: color-mix(in srgb, var(--vscode-foreground) 70%, transparent);
 }
 
 /* An indented timeline, not a card: the divider is the only frame. */
+.turn-section.agent-input-history > .turn-section-body,
 .turn-section[data-turn-section="process"] > .turn-section-body {
   width: auto;
   margin-left: 18px;
@@ -4890,12 +4897,17 @@ button.method-row:hover {
 .json-output-text { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .agent-inputs[hidden] { display: none; }
 /* Reports and code blocks must not set the grid's intrinsic column width. */
-.agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; margin: 10px 0; }
-.agent-input-card { position: relative; min-width: 0; padding: 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; background: var(--vscode-editor-background); }
-.agent-input-disclosure > summary { display: flex; align-items: baseline; gap: 6px; min-width: 0; cursor: pointer; list-style: none; }
+.agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
+.agent-inputs:has(> .agent-input-card) { margin: 10px 0; }
+:where(.agent-inputs) > .agent-input-card { position: relative; min-width: 0; padding: 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; background: var(--vscode-editor-background); }
+.agent-input-disclosure > summary { display: flex; align-items: center; gap: 6px; min-height: 26px; cursor: pointer; list-style: none; }
 .agent-input-disclosure > summary::-webkit-details-marker { display: none; }
-.agent-input-disclosure > summary:hover { color: var(--vscode-textLink-foreground); }
-.agent-input-disclosure-body { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; min-width: 0; }
+.agent-input-disclosure > summary:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+.agent-input-disclosure > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.agent-input-disclosure > summary > strong { font-weight: 400; overflow-wrap: anywhere; }
+.agent-input-disclosure:not([open]) > summary > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.agent-input-disclosure[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
+.agent-input-disclosure-body { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px 18px; min-width: 0; color: var(--vscode-foreground); }
 .agent-input-field { min-width: 0; padding-top: 8px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
 .agent-input-field > strong { display: block; overflow-wrap: anywhere; }
 .agent-input-field p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -4909,10 +4921,6 @@ button.method-row:hover {
 .agent-input-choice small { display: block; margin-top: 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .agent-input-choice small.agent-input-choice-source { margin: 0 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .agent-input-disclosure-body .interaction-description { margin: 0; }
-.agent-input-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; }
-.agent-input-status { font-size: 12px; color: var(--vscode-descriptionForeground); }
-.agent-input-question { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; }
-.agent-input-question legend { padding: 0; margin-bottom: 8px; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-input-option { display: flex; gap: 8px; align-items: flex-start; padding: 8px; margin: 4px 0; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
 .agent-input-option:hover { background: var(--vscode-list-hoverBackground); }
 .agent-input-option:has(input:checked) { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }
@@ -4934,7 +4942,7 @@ button.method-row:hover {
 /* Descriptions carry whole agent reports, so they wrap and scroll instead of stretching the dialog. */
 .interaction-description.markdown-body { max-height: 50vh; overflow: auto; margin: 0; color: var(--vscode-foreground); font-size: 12px; line-height: 1.6; white-space: normal; }
 .interaction-description img { display: block; margin: 8px 0; border-radius: 4px; }
-.agent-input-card.command-approval { padding: 8px 10px; }
+.agent-inputs > .agent-input-card.command-approval { padding: 8px 10px; }
 .command-approval .interaction-head > h3 { font-size: 13px; line-height: 22px; }
 .command-approval .interaction-close { top: 7px; }
 .command-approval .interaction-form { margin: 0; gap: 8px; }

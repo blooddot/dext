@@ -71,6 +71,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
   let current = await evaluate('box()');
   assert.equal(current.cards, 1, `the published question renders a card, got ${JSON.stringify(current)}`);
   assert.equal(current.forms, 1, `the card is answerable, got ${JSON.stringify(current)}`);
+  assert.equal(await evaluate(`document.querySelector('.agent-input-history')`), null, 'a waiting question has no empty history');
   assert.equal(current.visible, true, `the question is brought into view, got ${JSON.stringify(current)}`);
   assert.equal(current.fullyVisible, true, `the whole form fits the conversation viewport, got ${JSON.stringify(current)}`);
   assert.ok(current.gap > 24, `revealing the question releases the follow, got ${JSON.stringify(current)}`);
@@ -135,7 +136,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
   // A settled card has to keep the choices the question offered, not just the
   // answer: reopening a conversation is the only way to see what was on the
   // table, and the picked row has to be the marked one.
-  const choices = () => evaluate(`(function(){const card=[...document.querySelectorAll('.agent-input-card')].at(-1);
+  const choices = () => evaluate(`(function(){const card=[...document.querySelectorAll('.agent-input-history .agent-input-card')].at(-1);
     return [...card.querySelectorAll('.agent-input-choice')].map(row=>({selected:row.classList.contains('selected'),
       custom:row.classList.contains('custom'),label:row.querySelector('span').textContent.trim()}));})()`);
   await evaluate(`ask(${JSON.stringify({ ...question, id: 'dext-question-4', status: 'answered',
@@ -167,6 +168,26 @@ await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
   assert.deepEqual(rows.map(row => [row.selected, row.custom]), [[false, false], [true, false]],
     `a settled API form keeps its options, got ${JSON.stringify(rows)}`);
   console.log('PASS a settled API form keeps its options');
+
+  const group = '.agent-input-history';
+  assert.deepEqual(await evaluate(`(() => {
+    const history = document.querySelector('${group}');
+    return [history.open, history.querySelector('summary').textContent, history.offsetHeight,
+      history.querySelectorAll('form').length, history.querySelector('.agent-input-card').offsetHeight,
+      document.querySelectorAll('.agent-inputs > .agent-input-card form').length];
+  })()`), [false, 'Interactions · 5', 26, 0, 0, 2]);
+  await click(group + ' > summary');
+  await click(group + ' .agent-input-card:last-child summary');
+  assert.equal(await evaluate(`document.querySelector('${group} .agent-input-disclosure[open] .agent-input-choice.selected').innerText`), 'Files');
+  await evaluate(`ask(${JSON.stringify({ ...question, status: 'dismissed' })})`);
+  await settle();
+  assert.deepEqual(await evaluate(`(() => {
+    const history = document.querySelector('${group}');
+    return [history.open, history.querySelector('summary').textContent, history.querySelector('.agent-input-disclosure[open] summary').textContent,
+      history.querySelector('.agent-input-card summary').textContent, document.querySelectorAll('.agent-inputs > .agent-input-card form').length];
+  })()`), [true, 'Interactions · 6', 'Where? — Submitted (Continue)', 'Question — Closed', 1]);
+  await click(group + ' > summary');
+  console.log('PASS one compact history preserves expanded answers while parallel questions remain actionable');
 
   for (const presentation of ['inline', 'dialog']) {
     await checkSelectForm({ evaluate, click, key, settle, send }, presentation);
@@ -328,7 +349,7 @@ async function checkSelectForm({ evaluate, click, key, settle, send }, presentat
       answers: { pick: { type: 'select', selected: ['v51'] }, extra: { type: 'select', selected: ['v26'] } } }
   }]);
   assert.deepEqual(await evaluate(`{
-    const field=[...document.querySelectorAll('.agent-input-card')].at(-1).querySelector('.agent-input-field');
+    const field=[...document.querySelectorAll('.agent-input-history .agent-input-card')].at(-1).querySelector('.agent-input-field');
     [...field.querySelectorAll('.agent-input-choice.selected')].map(row=>row.textContent)
   }`), ['Item 51']);
   console.log(`PASS ${presentation} select focus, scroll, search, keyboard, summary and submission`);

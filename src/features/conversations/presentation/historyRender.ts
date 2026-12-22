@@ -1,4 +1,4 @@
-import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
+import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
@@ -340,27 +340,32 @@ function answerField(field: AnswerFieldPresentation): string {
 }
 
 function inputHistory(events: readonly AgentStreamEvent[]): string {
-  const interactions = new Map(events.flatMap((event) => event.uiInteraction ? [[event.uiInteraction.requestId, event.uiInteraction] as const] : []));
-  const forms = [...interactions.values()].map((state) => {
+  const requests = new Map<string, NonNullable<AgentStreamEvent["uiInteraction" | "userInput"]>>();
+  for (const event of events) {
+    if (event.userInput) requests.set(`agent:${event.userInput.id}`, event.userInput);
+    if (event.uiInteraction) requests.set(`ui:${event.uiInteraction.requestId}`, event.uiInteraction);
+  }
+  if (!requests.size) return "";
+  const cards = [...requests.values()].map((state) => {
+    if (!("form" in state)) {
+      const questions = state.questions.map((question) => {
+        const answers = state.status === "answered" ? state.answers?.[question.id]?.answers ?? [] : [];
+        const answer = question.isSecret ? "Answer submitted" : answers.join(", ") || (state.status === "answered" ? "Answer submitted" : "No answer submitted");
+        const choices = question.isSecret ? [] : answerChoices(question.options, answers);
+        return `<div class="agent-input-field">${answerField({ label: question.question, answer, choices })}</div>`;
+      }).join("");
+      const summary = renderInteractionSummary(htmlUiAdapter, answeredCardTitle("Question", state.status === "answered"), [{ html: questions }]);
+      return htmlUiAdapter.element("section", { class: "agent-input-card" }, [summary]);
+    }
     const action = state.form.actions?.find((action) => action.id === state.action);
     const fields = state.form.fields.map((field) =>
       `<div class="agent-input-field">${answerField(presentAnswerField(field, state.answers?.[field.id]))}</div>`).join("");
     const description = state.form.description ? historyMarkdown(state.form.description, "interaction-description markdown-body").html : "";
     const title = answeredCardTitle(state.form.title, state.status === "submitted", action?.label);
     const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description + fields }]);
-    return `<section class="${interactionCardClass(state.form)}">${summary.html}</section>`;
-  }).join("");
-  const requests = new Map(events.flatMap((event) => event.userInput ? [[event.userInput.id, event.userInput] as const] : []));
-  return forms + [...requests.values()].map((request) => {
-    const status = request.status === "answered" ? "Answered" : "Closed";
-    const questions = request.questions.map((question) => {
-      const answers = request.status === "answered" ? request.answers?.[question.id]?.answers ?? [] : [];
-      const answer = question.isSecret ? "Answer submitted" : answers.join(", ") || (request.status === "answered" ? "Answer submitted" : "No answer submitted");
-      const choices = question.isSecret ? [] : answerChoices(question.options, answers);
-      return `<div class="agent-input-question">${answerField({ label: question.question, answer, choices })}</div>`;
-    }).join("");
-    return `<section class="agent-input-card"><div class="agent-input-header"><strong>Question</strong><span class="agent-input-status">${status}</span></div>${questions}</section>`;
-  }).join("");
+    return htmlUiAdapter.element("section", { class: interactionCardClass(state.form) }, [summary]);
+  });
+  return renderInteractionHistory(htmlUiAdapter, cards).disclosure.html;
 }
 
 function outlineResponse(record: DextHistoryRecord): InputExecutionResponse | undefined {

@@ -1,6 +1,6 @@
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
 import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
+import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { InteractionForm, type CreateReferenceField } from "./interactionForm.js";
@@ -21,6 +21,7 @@ export class AgentInputView {
   readonly element = document.createElement("section");
   private running = false;
   private readonly cards = new Map<string, Card>();
+  private history?: ReturnType<typeof renderInteractionHistory<HTMLElement>>;
   private readonly drafts = new Map<string, UiFormAnswers>();
   constructor(private readonly respond: (requestId: string, answers: AgentInputAnswers | null) => void,
     private readonly respondUi: (state: UiInteractionState, result: UiFormResult) => void = () => {},
@@ -61,7 +62,7 @@ export class AgentInputView {
     if (previous && previous.status !== "waiting") return false;
     if (previous?.status === card.status) { previous.dialog?.open(); return false; }
     previous?.dialog?.close(); previous?.control?.disable();
-    if (previous) previous.element.replaceWith(card.element); else this.element.append(card.element);
+    previous?.element.remove();
     this.cards.set(card.id, card); this.element.hidden = false; this.render(card);
     return card.status === "waiting";
   }
@@ -87,6 +88,8 @@ export class AgentInputView {
     const adapter = domUiAdapter(card.element.ownerDocument);
     const key = `${this.scope}:${card.id}`;
     if (this.running && card.status === "waiting") {
+      this.element.append(card.element);
+      if (this.history) this.updateHistoryCount();
       const save = (draft: UiFormAnswers): void => { this.drafts.set(key, draft); this.store?.set(key, draft); };
       const form = new InteractionForm(card.form, (result) => {
         card.send(result);
@@ -121,7 +124,22 @@ export class AgentInputView {
     const fields = card.form.fields.map((field) => this.field(card, field));
     if (card.form.description) fields.unshift(interactionMarkdown(card.form.description));
     card.element.append(renderInteractionSummary(adapter, title, fields));
+    // Keep the same disclosures open as more replies arrive. Parallel requests
+    // can finish out of order, so insert each reply in its original position.
+    this.history ??= renderInteractionHistory(adapter, []);
+    const { body } = this.history;
+    const cards = [...this.cards.values()];
+    const next = cards.slice(cards.indexOf(card) + 1).find(item => item.element.parentElement === body);
+    body.insertBefore(card.element, next?.element ?? null);
+    this.updateHistoryCount();
     if (card.status !== "waiting") { this.drafts.delete(key); this.store?.set(key, {}); }
+  }
+  private updateHistoryCount(): void {
+    if (!this.history) return;
+    const { disclosure, body, count } = this.history;
+    count.textContent = String(body.childElementCount);
+    if (!body.childElementCount) disclosure.remove();
+    else if (!disclosure.parentElement) this.element.prepend(disclosure);
   }
   /** A settled card keeps every choice the question offered and marks the picked
    * ones, so the answer still reads against its alternatives once the form is

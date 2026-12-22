@@ -157,6 +157,23 @@ describe("Dext history rendering", () => {
       expect(renderHistoryRecord(JSON.parse(saved) as DextHistoryRecord)).toBe(html);
     }
   });
+  it("omits the interaction group when a turn has no requests", () => {
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Run", output: "Done", process: [] });
+    expect(html).not.toContain("agent-input-history");
+  });
+  it("groups distinct questions and forms by request order in one collapsed history", () => {
+    const question = { id: "r", blocking: true, questions: [{ id: "q", header: "", question: "Which?", options: [] }] };
+    const form = parseUiForm({ title: "Review", presentation: "dialog", fields: [] });
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
+      { phase: "input", text: "", userInput: { ...question, status: "waiting" } },
+      { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "cancelled" } },
+      { phase: "input", text: "", userInput: { ...question, status: "answered", answers: { q: { answers: ["First"] } } } }
+    ] });
+    expect(html.match(/<details class="turn-section agent-input-history">/g)).toHaveLength(1);
+    expect(html).toContain("Interactions · <span>2</span>");
+    expect(html.match(/<details class="agent-input-disclosure">/g)).toHaveLength(2);
+    expect(html).toMatch(/Question — Submitted.*First.*Review — Closed/s);
+  });
   it("shows the selected form action in restored history", () => {
     const form = parseUiForm({ title: "Review", fields: [], actions: [{ id: "revise", label: "Revise <analysis>" }, { id: "approve", label: "Approve" }] });
     const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
