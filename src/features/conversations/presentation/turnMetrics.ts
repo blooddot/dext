@@ -43,6 +43,10 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
   if (compactions && valid(compactionMs)) agent.push(line(`Context compaction (${compactions.timed})`, shortDuration(compactionMs)));
   if (valid(timing.agentCalls)) agent.push(line("Agent calls", String(timing.agentCalls)));
   if (valid(timing.rounds)) agent.push(line("Agent rounds", String(timing.rounds)));
+  const milestones = times({ "First response": timing.firstResponseMs, "First text": timing.firstTextMs });
+  if (milestones.length) {
+    agent.push(el("div", { class: "metric-caption" }, ["Elapsed from turn start"]), ...milestones);
+  }
   const tools: E[] = [];
   if (timing.tools) {
     const { groups, peak, slowest } = timing.tools;
@@ -91,19 +95,14 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
       el("div", { class: "metric-details" }, rows)
     ]);
   });
-  const response = times({
-    "First response": timing.firstResponseMs,
-    "First text": timing.firstTextMs,
-    "Final answer stream": timing.finalAnswerMs
-  });
   return el("section", { class: "metric-panel" }, [
     el("h4", {}, ["Time breakdown", el("span", {}, [shortDuration(duration)])]),
     el("div", { class: "metric-insight" }, [insight]),
     el("div", { class: "metric-bar", "aria-hidden": "true" }, slices.map(slice =>
       el("span", { class: slice.kind, style: "flex-grow:" + slice.ms }, []))),
     ...sections,
-    ...(response.length ? [el("div", { class: "metric-response" }, [
-      el("div", { class: "metric-caption" }, ["Response"]), ...response
+    ...(valid(timing.finalAnswerMs) ? [el("div", { class: "metric-response" }, [
+      line("Final answer stream", shortDuration(timing.finalAnswerMs))
     ])] : [])
   ]);
 }

@@ -511,6 +511,8 @@ describe("Dext history rendering", () => {
     };
     const html = renderHistoryRecord(record);
     expect(html).toContain("600ms · 60%");
+    expect(html).toContain("First text</span><strong>50ms</strong>");
+    expect(html).not.toContain("First response");
     expect(html).toContain("1,400");
     expect(html).toContain("Cache write");
     expect(html).toContain("20% context");
@@ -557,6 +559,7 @@ describe("Dext history rendering", () => {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Agent rounds");
+    expect(html).not.toContain("Elapsed from turn start");
   });
 
   it("renders timing groups and escaped tool labels only in turn details", () => {
@@ -571,6 +574,10 @@ describe("Dext history rendering", () => {
     };
     const html = renderHistoryRecord(record);
     expect(html).toContain("Tool execution accounts for 65%");
+    const agentDetails = html.split('data-metric="agent"')[1]?.split("</details>")[0];
+    expect(agentDetails).toContain("Elapsed from turn start");
+    expect(agentDetails).toContain("First response</span><strong>70ms</strong>");
+    expect(agentDetails).toContain("First text</span><strong>90ms</strong>");
     expect(html).toContain("Agent startup");
     expect(html).toContain("Commands (2)");
     expect(html).toContain("Parallel calls overlap");
