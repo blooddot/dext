@@ -270,6 +270,7 @@ export class AgentTraceView {
       if (state?.kind === "message") {
         state.raw = streamText(state.raw, event);
         state.final ||= Boolean(event.done);
+        item.hidden = !/\S/.test(state.raw) && !item.querySelector(".turn-spill");
         this.copyEvents.set(copyKey, { phase: event.phase, text: state.raw });
         this.markPending(body);
       }
@@ -295,18 +296,12 @@ export class AgentTraceView {
     if (this.editedUris.size) this.host.updateProgress();
   }
 
-  private eventKind(event: AgentStreamEvent): "reasoning" | "work" | "tool" {
-    if (event.phase === "tool") return "tool";
-    return event.group === "work-log" ? "work" : "reasoning";
-  }
-
   private createEventItem(event: AgentStreamEvent): HTMLElement {
-    const kind = this.eventKind(event);
     const adapter = domUiAdapter(this.host.document);
     const body = adapter.element("div", { class: "agent-stream-text" }, []);
     this.bodies.set(body, { kind: "message", raw: "", final: false });
     return TraceLine(adapter, [body], {
-      class: `agent-stream-item agent-trace-message agent-trace-${kind}`, role: false
+      class: "agent-stream-item agent-trace-message", "data-phase": event.phase, role: false
     }, "section");
   }
 

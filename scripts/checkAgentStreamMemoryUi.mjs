@@ -26,13 +26,38 @@ const wireCharacters = messages.reduce((sum, message) => sum + message.event.tex
 assert.equal(log.length, 3);
 assert.equal(wireCharacters, prose.length + tool.length);
 
-await runWebviewChecks(async ({ evaluate, settle, click }) => {
+await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
+  const checkFirstLineIcon = async selector => {
+    const { root } = await send('DOM.getDocument');
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    const { node } = await send('DOM.describeNode', { nodeId });
+    const icon = node.pseudoElements?.find(element => element.pseudoType === 'before');
+    assert.ok(icon, 'rendered prose has a timeline icon');
+    const { model } = await send('DOM.getBoxModel', { backendNodeId: icon.backendNodeId });
+    const iconY = (model.border[1] + model.border[5]) / 2;
+    const line = await evaluate(`(() => {
+      const body = document.querySelector(${JSON.stringify(selector)});
+      const range = document.createRange();
+      range.selectNodeContents(body.querySelector('p,h2'));
+      const {left, top, height} = range.getClientRects()[0];
+      const section = body.closest('.turn-section-body');
+      const dividerEnd = section.getBoundingClientRect().left + section.clientLeft;
+      const arrow = section.parentElement.querySelector(':scope > summary > .disclosure-chevron').getBoundingClientRect();
+      return {left, middle: top + height / 2, dividerEnd,
+        dividerCenter: dividerEnd - section.clientLeft / 2, arrowCenter: arrow.left + arrow.width / 2};
+    })()`);
+    assert.ok(Math.abs(iconY - line.middle) <= 3, `icon at ${iconY} aligns with first line at ${line.middle}`);
+    assert.ok(Math.abs(line.dividerCenter - line.arrowCenter) <= 1, 'divider follows the disclosure chevron');
+    assert.ok(model.border[0] - line.dividerEnd >= 8, 'divider stays clear of the icon');
+    assert.ok(line.left - model.border[2] >= 7.5, 'prose stays clear of the icon');
+  };
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
     window.messages=[]; window.host=m=>window.dispatchEvent(new MessageEvent('message',{data:m}));
     window.acquireVsCodeApi=()=>({postMessage:m=>{messages.push(m);if(m.type==='clipboardWrite')queueMicrotask(()=>host({type:'clipboardWriteResult',requestId:m.requestId,success:true}));},getState:()=>({}),setState:()=>{}});`);
-  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(await readFile('dist/webview/main.css', 'utf8'))};document.head.append(style);}`);
+  const styles = await Promise.all(['dist/markdown/github-markdown.css', 'dist/webview/main.css'].map(path => readFile(path, 'utf8')));
+  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(styles.join('\n'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
   await evaluate(`window.selection={profileId:'pi',mode:'agent',permission:'full-access',model:'test',reasoningEffort:'',speed:'',serviceTier:''};
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'pi',provider:'pi',label:'Pi',command:'pi',models:['test']}],agentSelection:selection}});
@@ -70,10 +95,29 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     window.terminalEvent=(text,replace=false)=>host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'terminal',solo:true,title:'Shell',text,replace}});
     terminalEvent('passed\\n10%\\r');
     window.terminalTurn=document.querySelector('[data-turn-id="terminal"]');
+    window.traceText=(text,replace=false)=>host({type:'agentEvent',sessionId:'active',event:{phase:'reasoning',id:'progress',text,replace}});
+    traceText('  ');
     window.terminalCode=terminalTurn.querySelector('.agent-trace-command-body code');
     terminalTurn.querySelector('[data-turn-section=process]').open=true`);
   await settle();
   assert.equal(await evaluate('terminalCode.textContent'), '', 'folded command defers its body inside an open Process');
+  assert.equal(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`), 0);
+  const traceBody = '[data-turn-id="terminal"] [data-phase="reasoning"] > .agent-stream-text';
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${traceBody}'),'::before').content`), 'none');
+  await evaluate("traceText('[ref]: https://example.com', true)");
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${traceBody}'),'::before').content`), 'none',
+    'Markdown without visible content has no timeline icon');
+  await evaluate(`traceText(${JSON.stringify('正在核对记录。\n\n- 第一项\n- 第二项')}, true)`);
+  await settle();
+  assert.equal(await evaluate(`terminalTurn.querySelector('.agent-trace-message p').textContent`), '正在核对记录。');
+  assert.ok(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`) > 0);
+  await checkFirstLineIcon(traceBody);
+  await evaluate(`traceText('## ' + 'Progress '.repeat(30), true)`);
+  await settle();
+  await checkFirstLineIcon(traceBody);
+  await evaluate("traceText('',true)");
+  assert.equal(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`), 0);
   await evaluate("terminalTurn.querySelector('.agent-trace-command').open=true");
   await settle();
   assert.equal(await evaluate('terminalCode.textContent'), 'passed\n');
@@ -96,7 +140,7 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
   const linked = await evaluate(`(async () => {
     const emit=text=>host({type:'agentEvent',sessionId:'active',event:{phase:'message',id:'long',text}});
     emit('[guide][ref]\\n\\n' + 'ordinary prose '.repeat(400));
-    const message=terminalTurn.querySelector('.agent-stream-text');
+    const message=terminalTurn.querySelector('[data-phase="message"] .agent-stream-text');
     const until=predicate=>new Promise(resolve=>{
       const deadline=performance.now()+3000;
       const poll=()=>predicate()?resolve(true):performance.now()>=deadline?resolve(false):requestAnimationFrame(poll);

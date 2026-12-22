@@ -204,7 +204,7 @@ export function processCopyText(events: Iterable<AgentStreamEvent>): string {
       rows.push(agentMessageCopyText(presentAgentMessage(text)));
     }
   }
-  return rows.filter(Boolean).join("\n\n");
+  return rows.filter(row => /\S/.test(row)).join("\n\n");
 }
 
 function agentMessageCopyText(presentation: AgentMessagePresentation): string {

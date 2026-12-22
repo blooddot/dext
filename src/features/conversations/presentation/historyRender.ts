@@ -314,8 +314,10 @@ function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHis
       rows.push(renderCompaction(htmlUiAdapter, event.text));
       continue;
     }
+    const messageActions = actions(event);
+    if (!/\S/.test(event.text) && !messageActions.some(action => action.html)) continue;
     const content = htmlUiAdapter.markup("div", { class: "agent-stream-text" }, processMessage(event.text), []);
-    rows.push(TraceLine(htmlUiAdapter, [content, ...actions(event)], { class: "process-message agent-stream-item agent-trace-message", role: false }, "section"));
+    rows.push(TraceLine(htmlUiAdapter, [content, ...messageActions], { class: "process-message agent-stream-item agent-trace-message", "data-phase": event.phase, role: false }, "section"));
   }
   flushTools();
   return rows.length ? Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html : "";

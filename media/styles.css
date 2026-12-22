@@ -3901,17 +3901,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   flex: 0 0 12px;
   width: 12px;
   font-size: 12px;
-  opacity: 0;
   transition: opacity 120ms ease-out, transform 120ms ease-out;
-}
-
-.turn-activity > .turn-section[data-turn-section="process"] > summary > .disclosure-chevron,
-.turn-section[data-turn-section="process"] > summary:hover > .disclosure-chevron,
-.turn-section[data-turn-section="process"] > summary:focus-visible > .disclosure-chevron,
-.turn-section[data-turn-section="process"] > summary:has(:focus-visible) > .disclosure-chevron,
-.turn-section[data-turn-section="process"][open] > summary > .disclosure-chevron,
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="process"] > summary > .disclosure-chevron {
-  opacity: 1;
 }
 
 .turn-section[data-turn-section="process"][open] > summary {
@@ -3920,14 +3910,18 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 
 /* An indented timeline, not a card: the divider is the only frame. */
 .turn-section[data-turn-section="process"] > .turn-section-body {
-  /* width: 100% plus this indent would make the open timeline 18px wider than
-     the transcript and add a horizontal scrollbar to the whole conversation. */
-  width: calc(100% - 18px);
+  width: auto;
   margin-left: 18px;
   padding: 2px 4px 6px 14px;
   border-left: 1px solid var(--dext-quiet-divider);
   color: var(--vscode-descriptionForeground);
   font-size: 12px;
+}
+
+.turn-section[data-turn-section="process"] > .turn-section-body {
+  /* Start the rail under the center of the 12px disclosure chevron. */
+  margin-left: 6px;
+  padding-left: 8px;
 }
 
 /* The answer is never a fold target. */
@@ -4372,17 +4366,46 @@ pre {
 }
 
 .agent-trace-message {
-  position: relative;
   /* No side gutter: these rows are width: 100% at every nesting level, so a
      horizontal margin would overflow the transcript by twice its width. */
   margin: 8px 0;
+}
+
+.agent-trace-message[hidden] { display: none; }
+
+/* GitHub Markdown's empty leading clearfix otherwise supplies a grid
+   baseline above the first line of text. Its trailing clearfix still clears floats. */
+.agent-trace-message .agent-stream-text > .markdown-body::before { display: none; }
+.agent-trace-message:not([hidden]) > .agent-stream-text:has(> .markdown-body > *, > .agent-result) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: first baseline;
+  &::before {
+    content: var(--trace-icon, "\ea6b") / ""; /* Codicon comment */
+    font: normal 13px/1 codicon;
+    color: var(--trace-icon-color, var(--vscode-descriptionForeground));
+    pointer-events: none;
+  }
+  &:has(> .markdown-body > :is(h1, h2):first-child)::before {
+    transform: translateY(-.25em);
+  }
+}
+.agent-trace-message[data-phase="reasoning"] {
+  --trace-icon: "\ea61"; /* Codicon lightbulb */
+  --trace-icon-color: var(--vscode-charts-yellow, #cca700);
+}
+
+[data-turn-section="process"] .agent-trace-glyph,
+.history-view .process-command-group > summary > .disclosure-chevron {
+  color: var(--vscode-charts-green, #52a879);
 }
 
 /* The body holds rendered Markdown, so it follows the UI font and lets the
  * block margins space paragraphs; pre-wrap would double every blank line. */
 .agent-trace-message > .agent-stream-text {
   margin: 0;
-  padding: 0 30px 0 0;
+  padding: 0;
   color: var(--vscode-foreground);
   font-family: var(--vscode-font-family);
   font-size: 14px;

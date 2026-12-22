@@ -916,7 +916,7 @@ describe("sidebar panel layout", () => {
     const css = await source("media/styles.css");
     // Full-width rows plus a horizontal margin or indent are wider than
     // #result-body, which turns into a scrollbar under every open timeline.
-    expect(css).toMatch(/\.turn-section\[data-turn-section="process"\] > \.turn-section-body \{[^}]*width: calc\(100% - 18px\);/);
+    expect(css).toMatch(/\.turn-section\[data-turn-section="process"\] > \.turn-section-body \{[^}]*width: auto;/);
     expect(css).toMatch(/\.agent-trace-message \{[^}]*margin: 8px 0;/);
   });
 

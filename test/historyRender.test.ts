@@ -735,6 +735,7 @@ describe("Dext history rendering", () => {
       input: 'agent(input="Inspect this")',
       process: [
         { phase: "message", group: "work-log", text: "Inspecting the workspace" },
+        { phase: "reasoning", text: "   " },
         { phase: "tool", group: "work-log", title: "git status", text: "git status" }
       ],
       output: ""
@@ -742,6 +743,7 @@ describe("Dext history rendering", () => {
 
     const html = renderHistoryRecord(record);
     expect(html).toContain("Inspecting the workspace");
+    expect(html).not.toContain('data-phase="reasoning"');
     expect(html).toContain("git status");
     expect(html).not.toContain("Ran 1 command");
     expect(historyTurnMarkdown(record).match(/git status/g)).toHaveLength(1);
