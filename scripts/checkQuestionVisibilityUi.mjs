@@ -11,7 +11,7 @@ import { readSidebarBody } from './monaco-ref-lab/serve.mjs';
 // question must be revealed, the follow must be released so the next batch cannot
 // push it back out, and a question the agent answers in parallel must not move the
 // reader at all.
-await runWebviewChecks(async ({ evaluate, settle, click }) => {
+await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
   const body = await readSidebarBody();
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
@@ -168,6 +168,11 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     `a settled API form keeps its options, got ${JSON.stringify(rows)}`);
   console.log('PASS a settled API form keeps its options');
 
+  for (const presentation of ['inline', 'dialog']) {
+    await checkSelectForm({ evaluate, click, key, settle, send }, presentation);
+  }
+  await checkFormLayoutAndValidation({ evaluate, click, key, settle, send });
+
   await evaluate(`host({type:'inputNotifications',ids:['first','second']})`);
   await click('.input-notification button[aria-label="Dismiss notification"]');
   assert.equal(await evaluate("document.querySelectorAll('.input-notification').length"), 1);
@@ -196,3 +201,200 @@ await runWebviewChecks(async ({ evaluate, settle, click }) => {
     'opening a background question leaves focus on its card after the composer draft is restored');
   console.log('PASS a notification keeps focus on the background question after a tab switch');
 });
+
+async function checkSelectForm({ evaluate, click, key, settle, send }, presentation) {
+  const requestId = `select-${presentation}`;
+  const options = Array.from({ length: 51 }, (_, i) => ({ value: `v${i + 1}`, label: `Item ${i + 1}` }));
+  options[9].label = 'v51'; // Another option's label is the submitted value.
+  const request = {
+    sessionId: 'active', turnId: 't1', requestId, status: 'waiting',
+    form: {
+      title: requestId, presentation, show_cancel: true, cancel_label: 'Cancel',
+      actions: [{ id: 'submit', label: 'Confirm', primary: true, requires: [] }],
+      fields: [
+        { id: 'pick', type: 'select', label: 'Pick', required: true, options },
+        { id: 'extra', type: 'select', label: 'Extra', required: false, multiple: true, options }
+      ]
+    }
+  };
+  await evaluate(`form(${JSON.stringify(request)})`);
+  await settle();
+  const root = `form[aria-label="${requestId}"]`;
+  const trigger = `${root} [aria-haspopup=listbox][aria-label=Pick]`;
+  const submit = `${root} button[type=submit]`;
+  const popup = `${root} .interaction-select-popup:popover-open`;
+  const pick = n => click(`${popup} [value=v${n}]`);
+  const state = () => evaluate(`({
+    label: document.querySelector('${trigger}').textContent,
+    open: Boolean(document.querySelector('${popup}')),
+    disabled: document.querySelector('${submit}').disabled
+  })`);
+  const empty = { label: 'Select…', open: false, disabled: true };
+  assert.equal(await evaluate(`Boolean(document.querySelector('${root}').closest('dialog[open]'))`), presentation === 'dialog');
+  assert.deepEqual(await state(), empty);
+
+  await click(trigger);
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await settle();
+  assert.equal(await evaluate(`{
+    const anchor=document.querySelector('${trigger}').getBoundingClientRect();
+    const list=document.querySelector('${popup}').getBoundingClientRect();
+    list.left>=0 && list.right<=innerWidth && list.top>=0 && list.bottom<=innerHeight &&
+      (Math.abs(list.bottom-anchor.top)<1 || Math.abs(list.top-anchor.bottom)<1)
+  }`), true, 'the open popup stays aligned inside the resized viewport');
+  await click(trigger);
+  assert.deepEqual(await state(), empty, 'a second mouse click closes the popup');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await settle();
+
+  // CDP presses and releases at the same coordinates. A premature close sends
+  // mouseup and click outside the option, even though mousedown reached it.
+  await click(trigger);
+  await evaluate(`{
+    const list = document.querySelector('${popup}');
+    window.optionEvents = [];
+    for (const type of ['mousedown', 'focusout', 'focusin', 'mouseup', 'click']) {
+      list.addEventListener(type, event => {
+        if (event.isTrusted) optionEvents.push([type, event.target.value, event.relatedTarget?.value ?? null]);
+      }, { capture: true, once: true });
+    }
+  }`);
+  await pick(3);
+  assert.deepEqual(await evaluate('optionEvents'), [
+    ['mousedown', 'v3', null], ['focusout', 'v1', 'v3'], ['focusin', 'v3', 'v1'],
+    ['mouseup', 'v3', null], ['click', 'v3', null]
+  ]);
+  assert.deepEqual(await state(), { label: 'Item 3', open: false, disabled: false });
+  assert.equal(await evaluate(`document.activeElement.matches('${trigger}')`), true);
+
+  await click(trigger);
+  await click(`${root} [aria-label="Clear Pick"]`);
+  assert.deepEqual(await state(), empty, 'clicking Clear outside the popup closes it and resets validation');
+  for (const [name, code] of [['Escape', 27], ['Tab', 9]]) {
+    await click(trigger);
+    await key(name, code);
+    assert.deepEqual(await state(), empty, name);
+  }
+  await click(trigger);
+  await key('ArrowDown', 40);
+  await key('Enter', 13);
+  assert.deepEqual(await state(), { label: 'Item 2', open: false, disabled: false });
+  await click(`${root} [aria-label="Clear Pick"]`);
+  for (const n of [1, 26, 51]) {
+    await click(trigger);
+    await pick(n);
+    assert.deepEqual(await state(), { label: `Item ${n}`, open: false, disabled: false });
+  }
+
+  const search = `${popup} input[type=search]`;
+  await click(trigger);
+  await click(search);
+  await send('Input.insertText', { text: 'missing' });
+  await key('Enter', 13);
+  assert.equal(await evaluate(`document.querySelector('${popup} [role=status]').innerText`), 'No matching options');
+  assert.deepEqual(await state(), { label: 'Item 51', open: true, disabled: false });
+  await key('a', 65, 2);
+  await send('Input.insertText', { text: 'ITEM 5' });
+  await key('ArrowDown', 40);
+  await key('ArrowDown', 40);
+  assert.equal(await evaluate('document.activeElement.value'), 'v50', 'navigation skips hidden options');
+  await key('Enter', 13);
+  assert.deepEqual(await state(), { label: 'Item 50', open: false, disabled: false });
+  await click(trigger);
+  assert.equal(await evaluate(`document.querySelector('${search}').value`), '');
+  await click(search);
+  await send('Input.insertText', { text: '51' });
+  await pick(51);
+
+  const extra = `${root} [aria-haspopup=listbox][aria-label=Extra]`;
+  await click(extra);
+  const height = await evaluate(`document.querySelector('${extra}').offsetHeight`);
+  for (const [n, selected] of [[3, ['v3']], [26, ['v3', 'v26']], [3, ['v26']]]) {
+    await pick(n);
+    if (n === 26) assert.ok(await evaluate(`document.querySelector('${popup} [role=listbox]').scrollTop > 0`), 'the list scrolled to the middle option');
+    if (selected.length === 2) {
+      assert.deepEqual(await evaluate(`{const trigger=document.querySelector('${extra}');[trigger.textContent,trigger.title,trigger.offsetHeight]}`),
+        ['2 selected', 'Item 3, Item 26', height]);
+      await click(search);
+      await send('Input.insertText', { text: 'Item 3' });
+    }
+    assert.deepEqual(await evaluate(`[...document.querySelector('${popup}').querySelectorAll('[aria-selected=true]')].map(el => el.value)`), selected);
+  }
+  await key('Escape', 27);
+  await click(submit);
+  assert.deepEqual(await evaluate(`sent.filter(m => m.type === 'uiResponse' && m.requestId === '${requestId}')`), [{
+    type: 'uiResponse', sessionId: 'active', turnId: 't1', requestId,
+    response: { kind: 'ui', type: 'form', status: 'submitted', action: 'submit',
+      answers: { pick: { type: 'select', selected: ['v51'] }, extra: { type: 'select', selected: ['v26'] } } }
+  }]);
+  assert.deepEqual(await evaluate(`{
+    const field=[...document.querySelectorAll('.agent-input-card')].at(-1).querySelector('.agent-input-field');
+    [...field.querySelectorAll('.agent-input-choice.selected')].map(row=>row.textContent)
+  }`), ['Item 51']);
+  console.log(`PASS ${presentation} select focus, scroll, search, keyboard, summary and submission`);
+}
+
+async function checkFormLayoutAndValidation({ evaluate, click, key, settle, send }) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 620, deviceScaleFactor: 1, mobile: false });
+  const request = (requestId, presentation, fields) => evaluate(`form(${JSON.stringify({
+    sessionId: 'active', turnId: 't1', requestId, status: 'waiting',
+    form: { title: '确认是否继续处理当前项目中所有未提交的代码变更并生成报告', presentation, fields,
+      show_cancel: true, cancel_label: 'Cancel', actions: [{ id: 'submit', label: 'Submit', primary: true, requires: [] }] }
+  })})`);
+  const options = Array.from({ length: 20 }, (_, i) => ({ value: String(i), label: 'Item ' + i }));
+  await request('tall', 'inline', [{ type: 'checkbox', label: 'Items', id: 'items', required: true, options, default: ['0'] }]);
+  await settle();
+  const card = '.agent-input-card:has(.interaction-form input[type=checkbox])';
+  await click(`${card} .interaction-fullscreen-toggle`);
+  assert.equal(await evaluate(`{
+    const card=document.querySelector('${card}');
+    const toggle=card.querySelector('.interaction-fullscreen-toggle').getBoundingClientRect();
+    const text=document.createRange();
+    text.selectNodeContents(card.querySelector('h3'));
+    [...text.getClientRects()].every(r=>r.top>=toggle.bottom || r.right<=toggle.left)
+  }`), true, 'the corner buttons leave the title readable');
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 150, y: 400, deltaX: 0, deltaY: 1800 });
+  assert.equal(await evaluate(`new Promise(resolve=>{
+    const form=document.querySelector('${card} form'), end=performance.now()+3000;
+    function check(){
+      if(form.scrollTop>0 && form.querySelector('[type=submit]').getBoundingClientRect().bottom<=innerHeight) resolve(true);
+      else if(performance.now()>end) resolve(false);
+      else requestAnimationFrame(check);
+    }
+    check();
+  })`), true, 'mouse wheel reaches submit in a tall inline fullscreen form');
+  await click(`${card} [type=submit]`);
+  assert.equal(await evaluate("sent.find(m=>m.type==='uiResponse' && m.requestId==='tall')?.response.status"), 'submitted');
+
+  await request('validation', 'dialog', [
+    { type: 'radio', id: 'choice', label: 'Choice', allow_custom: true, required: true, options: options.slice(0, 2) },
+    { type: 'input', id: 'notes', label: 'Notes', required: true, multiline: true }
+  ]);
+  await settle();
+  const dialog = 'dialog[open] .interaction-form';
+  await click(`${dialog} .interaction-option`);
+  await click(`${dialog} .interaction-reference-line`);
+  await send('Input.insertText', { text: ' ' });
+  assert.equal(await evaluate(`document.querySelector('${dialog} input[type=radio]').checked`), true);
+  await click(`${dialog} .interaction-reference-field:not(.interaction-reference-line)`);
+  const status = () => evaluate(`{
+    const form=document.querySelector('${dialog}');
+    [form.querySelector('[type=submit]').disabled, form.querySelector('.interaction-field:last-of-type .interaction-field-error').textContent]
+  }`);
+  assert.deepEqual(await status(), [true, '']);
+  await send('Input.insertText', { text: 'a'.repeat(20000) });
+  assert.deepEqual(await status(), [false, '']);
+  await send('Input.insertText', { text: 'b' });
+  assert.deepEqual(await status(), [true, 'Use at most 20000 characters (20001 entered).']);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-invalid')`), 'true');
+  await key('Backspace', 8);
+  assert.deepEqual(await status(), [false, '']);
+  assert.equal(await evaluate(`document.activeElement.hasAttribute('aria-invalid')`), false);
+  await key('a', 65, 2);
+  await key('Backspace', 8);
+  assert.deepEqual(await status(), [true, 'Enter a value.']);
+  await click(`${dialog} .interaction-cancel`);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await settle();
+  console.log('PASS narrow title, fullscreen wheel, custom radio whitespace and recoverable validation');
+}
