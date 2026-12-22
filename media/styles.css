@@ -4907,13 +4907,12 @@ button.method-row:hover {
 .interaction-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .interaction-form > p, .interaction-head > h3, .interaction-field p { margin: 0; overflow-wrap: anywhere; }
 .interaction-head { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.interaction-head > h3 { font-size: 14px; font-weight: 600; }
-.interaction-dialog .interaction-head > h3 { padding-right: 56px; }
+.interaction-head > h3 { font-size: 14px; font-weight: 600; padding-right: 56px; }
 /* Descriptions carry whole agent reports, so they wrap and scroll instead of stretching the dialog. */
 .interaction-description.markdown-body { max-height: 50vh; overflow: auto; margin: 0; color: var(--vscode-foreground); font-size: 12px; line-height: 1.6; white-space: normal; }
 .interaction-description img { display: block; margin: 8px 0; border-radius: 4px; }
 .agent-input-card.command-approval { padding: 8px 10px; }
-.command-approval .interaction-head > h3 { padding-right: 56px; font-size: 13px; line-height: 22px; }
+.command-approval .interaction-head > h3 { font-size: 13px; line-height: 22px; }
 .command-approval .interaction-close { top: 7px; }
 .command-approval .interaction-form { margin: 0; gap: 8px; }
 .command-approval .interaction-actions { padding-top: 0; border: 0; }
@@ -5019,7 +5018,7 @@ button.method-row:hover {
 /* Fullscreen keeps the answers and their buttons on the bottom edge, the way the
    Input does, so the request's text gets every pixel above them. The form fills the
    surface's inner edge, which is its border for a dialog and its padding for a card. */
-.interaction-fullscreen .interaction-form { height: 100%; max-height: none; }
+.interaction-fullscreen .interaction-form { height: 100%; max-height: none; overflow: auto; }
 .interaction-fullscreen .interaction-head { flex: 1 1 auto; min-height: 25vh; overflow: auto; }
 .interaction-fullscreen .interaction-description.markdown-body { max-height: none; }
 .interaction-fullscreen .interaction-field,
