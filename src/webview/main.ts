@@ -2666,6 +2666,7 @@ for (const type of ["touchend", "touchcancel"]) {
 // #result-body is focusable so the jump control can hand the reader a keyboard
 // scroller; these are the keys that move it.
 elements.resultBody.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || (event.target instanceof Element && event.target.closest(".interaction-form"))) return;
   scroll.onKeydown(event);
 });
 jumpToLatest.addEventListener("click", () => {

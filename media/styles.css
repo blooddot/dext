@@ -5026,9 +5026,17 @@ button.method-row:hover {
 .interaction-fullscreen .interaction-actions { flex: 0 0 auto; }
 .interaction-close.interaction-fullscreen-toggle { right: 40px; }
 .interaction-select { display: flex; gap: 6px; }
-.interaction-select > button:first-child { min-width: 0; flex: 1; text-align: left; }
-.interaction-select-popup { box-sizing: border-box; position: fixed; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--vscode-widget-border); border-radius: 4px; background: var(--vscode-editor-background); color: var(--vscode-foreground); }
+.interaction-select > button:first-child { position: relative; min-width: 0; flex: 1; padding-right: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.interaction-select > button:first-child::after { content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-70%) rotate(45deg); }
+.interaction-select > button[aria-expanded=true]::after { transform: translateY(-25%) rotate(225deg); }
+.interaction-select-popup { box-sizing: border-box; position: fixed; margin: 0; padding: 4px; overflow: hidden; border: 1px solid var(--vscode-widget-border); border-radius: 4px; background: var(--vscode-editor-background); color: var(--vscode-foreground); }
+.interaction-select-popup:popover-open { display: flex; flex-direction: column; gap: 4px; }
+.interaction-select-popup [role=listbox] { overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.interaction-select-popup [role=status] { padding: 6px; color: var(--vscode-descriptionForeground); }
+.interaction-select-popup input { flex: none; }
 .interaction-select-popup button { display: block; width: 100%; border: 0; padding: 7px; color: inherit; background: transparent; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.interaction-select-popup button[hidden] { display: none; }
+.interaction-select-popup button:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground, inherit); }
 .interaction-select-popup [aria-selected=true] { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 3px 0 var(--vscode-focusBorder); }
 @media (forced-colors: active) { .interaction-select-popup [aria-selected=true] { border: 2px solid Highlight; } }
 
