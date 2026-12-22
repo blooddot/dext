@@ -158,7 +158,7 @@ export function collectSkillVariants<T extends SkillVariantCandidate>(
     }
     selected.push(first);
     for (const duplicate of group.slice(1)) skipped.push({ path: duplicate.directory,
-      reason: `Identical skill tree for the same Agent; using '${first.directory}'.` });
+      reason: `Duplicate of '${first.directory}'. Identical skill tree for the same Agent.` });
   }
   return { candidates: selected, skipped };
 }

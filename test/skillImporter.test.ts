@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GithubSource } from "../src/features/resources/domain/skillSource.js";
 import type { FetchedArchive } from "../src/features/resources/host/githubArchive.js";
 import { importSkillPack, preflightSkillPack, SKILL_FILE_MAX_BYTES, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES } from "../src/features/resources/host/skillImporter.js";
+import { normalizeSkillPackManifest } from "../src/features/resources/domain/skillPack.js";
 import type { SkillImportAnalysisRequest } from "../src/features/resources/domain/skillImportAnalysis.js";
 
 const encoder = new TextEncoder();
@@ -23,6 +24,10 @@ function archive(files: Record<string, string>): FetchedArchive {
 
 function skill(name: string, body = `# ${name}\n\nUse ${name}.`): string {
   return `---\nname: ${name}\ndescription: '${name} does one thing.'\n---\n\n${body}\n`;
+}
+
+function internalSkill(id: string): string {
+  return skill(id).replace("\n---\n", "\nmetadata:\n  internal: true\n---\n");
 }
 
 function ponytailFiles(): Record<string, string> {
@@ -109,24 +114,131 @@ describe("skill pack import", () => {
     expect(result.manifest.name).toBe("skills");
     expect(result.manifest.skills.map((item) => item.id)).toEqual(["review"]);
     expect(result.manifest.analysis.skipped).toEqual([
-      { path: "packages/b/skills/deploy", reason: "separate deployment pack" }
+      { path: "packages/b/skills/deploy", reason: "AI excluded: separate deployment pack" }
     ]);
     expect((result.draft.files ?? []).some((file) => file.path.startsWith("skills/deploy"))).toBe(false);
   });
 
-  it("selects the repository-named Skill without invoking the analyzer", async () => {
+  it("imports both public Archify Skills and reports every internal candidate without AI", async () => {
     const analyzer = vi.fn();
+    const internal = ["archify-review", "archify-tuning", "simplify-codebase", "test-value"];
     const result = await importSkillPack("https://github.com/acme/archify", { archive: archive({
       "archify/SKILL.md": skill("archify"),
       "archify-pr/SKILL.md": skill("archify-pr"),
-      ".agents/skills/archify-review/SKILL.md": skill("archify-review")
+      "archify-pr/bin/run.js": "run()",
+      ...Object.fromEntries(internal.map((id) => [`.agents/skills/${id}/SKILL.md`, internalSkill(id)]))
     }), analyzer });
     expect(analyzer).not.toHaveBeenCalled();
-    expect(result.manifest.name).toBe("archify");
-    expect(result.manifest.skills.map((item) => item.id)).toEqual(["archify"]);
-    expect(result.manifest.analysis.skipped).toEqual([
-      { path: ".agents/skills/archify-review", reason: "repository-named Skill selected deterministically" },
-      { path: "archify-pr", reason: "repository-named Skill selected deterministically" }
+    expect(result.primarySkillId).toBe("archify");
+    expect(result.manifest.skills.map((item) => item.id)).toEqual(["archify", "archify-pr"]);
+    expect(result.draft.files).toContainEqual({ path: "skills/archify-pr/bin/run.js", content: "run()" });
+    expect(result.manifest.analysis.skipped).toEqual(internal.map((id) => ({
+      path: `.agents/skills/${id}`, reason: "Internal Skill (metadata.internal: true)."
+    })));
+    const saved = result.draft.files!.find((file) => file.path.endsWith("/pack.json"))!;
+    expect(normalizeSkillPackManifest(JSON.parse(saved.content), "archify")).toEqual(result.manifest);
+    for (const entry of result.manifest.analysis.skipped) expect(result.report).toContain(`${entry.path}: ${entry.reason}`);
+    for (const item of result.manifest.skills) expect(result.report).toContain(item.selectionReason!);
+  });
+
+  it("keeps public Agent Skills and discards internal or invalid copies before detecting conflicts", async () => {
+    const chooseSkills = vi.fn();
+    const result = await importSkillPack("https://github.com/acme/pack", { archive: archive({
+      "skills/tool/SKILL.md": internalSkill("tool"),
+      "packages/a/skills/tool/SKILL.md": "---\nname: []\n---\n# Invalid",
+      ".agents/skills/tool/SKILL.md": skill("tool").replace("\n---\n", "\nmetadata: {internal: false}\n---\n"),
+      ".claude/skills/tool/SKILL.md": skill("tool", "metadata:\n  internal: true"),
+      ".codex/skills/tool/SKILL.md": internalSkill("tool")
+    }), chooseSkills });
+    expect(chooseSkills).not.toHaveBeenCalled();
+    expect(result.manifest.skills.map((item) => item.agent)).toEqual(["shared", "claude"]);
+    expect(result.manifest.analysis.skipped).toHaveLength(3);
+    expect(result.report).toContain("Invalid Skill:");
+  });
+
+  it("analyzes public candidates alongside the repository entry and applies user changes per Skill", async () => {
+    const files = archive({
+      "demo/SKILL.md": skill("demo"),
+      ".agents/skills/other/SKILL.md": skill("other"),
+      ".claude/skills/other/SKILL.md": skill("other"),
+      "docs/sample/SKILL.md": skill("sample"),
+      "tools/private/SKILL.md": internalSkill("private"),
+      "commands/demo.md": "Demo.",
+      "commands/other.md": "Other."
+    });
+    const analyzer = async (request: SkillImportAnalysisRequest) => {
+      expect(request.candidates.map(({ id }) => id).sort()).toEqual(["demo", "other", "other", "sample"]);
+      return { packName: "demo", skillDirectories: ["demo"], confidence: "high",
+        excluded: [{ path: "docs/sample", reason: "Example" }] };
+    };
+    const url = "https://github.com/acme/demo";
+    const result = await importSkillPack(url, { archive: files, analyzer, chooseSkills: async (items) => {
+      expect(items).toHaveLength(3);
+      expect(items.find(({ id }) => id === "demo")?.picked).toBe(true);
+      expect(items.find(({ id }) => id === "other")).toMatchObject({
+        picked: false, paths: [".agents/skills/other/SKILL.md", ".claude/skills/other/SKILL.md"]
+      });
+      return ["other"];
+    } });
+    expect(result.manifest.skills.map(({ agent }) => agent)).toEqual(["shared", "claude"]);
+    expect(result.primarySkillId).toBe("other");
+    expect(result.report).toContain("demo: Not selected by the user.");
+    expect(result.report).toContain("docs/sample: AI excluded: Example");
+    expect(result.report).toContain("Selected by the user.");
+    expect(result.manifest.commands.map(({ status }) => status)).toEqual(["unavailable", "available"]);
+    const overrides = normalizeSkillPackManifest(result.manifest, "demo")?.analysis.overrides;
+    expect(overrides).toEqual({ included: ["other"], excluded: ["demo"] });
+    const update = await importSkillPack(url, { archive: files, analyzer, overrides });
+    expect(update.manifest.skills).toEqual(result.manifest.skills);
+  });
+
+  it.each([
+    [undefined, "stopped by user"], [[], "Select at least one"], [["missing"], "Unknown Skill selection"]
+  ] as const)("refuses an incomplete picker result %j", async (picked, message) => {
+    await expect(importSkillPack("https://github.com/acme/pack", {
+      archive: archive(ponytailFiles()), chooseSkills: async () => picked
+    })).rejects.toThrow(message);
+  });
+
+  it("rejects an all-internal repository but honors a direct link to the internal Skill", async () => {
+    const files = archive({ "skills/tool/SKILL.md": internalSkill("tool") });
+    const url = "https://github.com/acme/pack";
+    await expect(importSkillPack(url, { archive: files })).rejects.toThrow("metadata.internal: true");
+    const result = await importSkillPack(`${url}/blob/main/skills/tool/SKILL.md`, { archive: files });
+    expect(result.manifest.skills).toMatchObject([{ id: "tool", selectionReason: "Explicitly linked Skill." }]);
+  });
+
+  it("separates a root Skill from companions and excludes their trees on an explicit root file link", async () => {
+    const url = "https://github.com/acme/demo";
+    const files = archive({
+      "SKILL.md": skill("demo"), "guide.txt": "guide", "addon/SKILL.md": skill("addon"),
+      ".agents/skills/private/SKILL.md": internalSkill("private"), ".agents/skills/private/data.txt": "hidden"
+    });
+    const pack = await importSkillPack(url, { archive: files });
+    expect(pack.primarySkillId).toBe("demo");
+    expect(pack.manifest.skills.map(({ id }) => id)).toEqual(["demo", "addon"]);
+    expect(pack.draft.files?.map(({ path }) => path).filter((path) => path.startsWith("skills/"))).toEqual([
+      "skills/demo/guide.txt", "skills/addon/SKILL.md"
+    ]);
+    const linked = await importSkillPack(`${url}/blob/main/SKILL.md`, { archive: files });
+    expect(linked.manifest.skills.map(({ id }) => id)).toEqual(["demo"]);
+    expect(linked.draft.files?.map(({ path }) => path).filter((path) => path.startsWith("skills/"))).toEqual(["skills/demo/guide.txt"]);
+  });
+
+  it("does not copy internal subtrees or unmapped command templates as root attachments", async () => {
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: archive({
+      "SKILL.md": skill("demo"),
+      "references/inner/SKILL.md": internalSkill("inner"),
+      "references/inner/run.js": "hidden",
+      "commands/demo.md": "Use demo.",
+      "commands/inner.md": "Use inner."
+    }) });
+    expect(result.manifest.commands).toMatchObject([
+      { id: "inner", status: "unavailable" }, { id: "demo", status: "available" }
+    ]);
+    expect(result.report).toContain("references/inner: Internal Skill");
+    expect(result.draft.files?.map(({ path }) => path)).toEqual([
+      "skill-packs/demo/commands/shared/demo.md", "skill-packs/demo/pack.json", "skill-packs/demo/SOURCE.md"
     ]);
   });
 
@@ -264,7 +376,7 @@ describe("skill pack import", () => {
       .rejects.toThrow("same id");
   });
 
-  it("treats a root SKILL.md as the whole repository and nested skills as support", async () => {
+  it("keeps nested references as supporting files of a root Skill", async () => {
     const files = archive({
       "SKILL.md": skill("ponytail"),
       "references/inner/SKILL.md": skill("inner"),

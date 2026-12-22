@@ -44,7 +44,10 @@ export function skillCandidateDirectory(directory: string): string {
 function truncate(value: string | undefined, length: number): string | undefined {
   if (!value) return undefined;
   const single = value.replace(/\s+/g, " ").trim();
-  return single.length > length ? `${single.slice(0, length - 1)}…` : single;
+  // Prerequisites often appear at the end of a long description.
+  if (single.length <= length) return single;
+  const tail = Math.floor(length / 3);
+  return `${single.slice(0, length - tail - 1)}…${single.slice(-tail)}`;
 }
 
 /** The complete prompt. Only names, bounded descriptions, counts and the
@@ -68,7 +71,9 @@ export function skillImportPrompt(request: SkillImportAnalysisRequest): string {
     "- Choose only directories from the candidates list; never invent a path.",
     "- Copy directory strings exactly as written in the candidates list; do not prepend a conventional Skill root or normalize them.",
     "- Do not return duplicate directories.",
-    "- The selected directories must all be independent skills, not a parent and its child.",
+    "- Include the main Skill and its public companions, including Skills that depend on the main Skill.",
+    "- A repository name match alone cannot determine membership. Consider descriptions and package layout, including Agent variants.",
+    "- Give a reason for each excluded directory.",
     "- Exclude unrelated examples, tests, fixtures and documentation copies.",
     "- Use low confidence when the candidates do not clearly describe one pack.",
     "",

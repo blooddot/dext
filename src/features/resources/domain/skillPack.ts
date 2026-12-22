@@ -25,6 +25,7 @@ export interface SkillPackSkillRecord {
   name: string;
   description: string;
   directory: string;
+  selectionReason?: string;
   agent?: string;
   /** Installed SKILL.md path relative to the Dext resource root (v2 packs). */
   file?: string;
@@ -54,6 +55,8 @@ export interface SkillPackAnalysis {
   mode: SkillPackAnalysisMode;
   summary?: string;
   confidence?: "high" | "medium";
+  /** Explicit changes to the proposed Skill ids survive pack updates. */
+  overrides?: { included: string[]; excluded: string[] };
   /** Directories the import installed. */
   selected: string[];
   /** Candidates that could not be used, with a specific reason. */
@@ -139,6 +142,7 @@ export function normalizeSkillPackManifest(value: unknown, fallbackId: string): 
       name: text(skill.name) ?? id,
       description: text(skill.description) ?? "",
       directory: text(skill.directory) ?? "",
+      ...(text(skill.selectionReason) ? { selectionReason: text(skill.selectionReason)! } : {}),
       ...(text(skill.agent) ? { agent: text(skill.agent)! } : {}),
       ...(text(skill.file) ? { file: text(skill.file)! } : {}),
       commands: strings(skill.commands),
@@ -191,6 +195,7 @@ export function normalizeSkillPackManifest(value: unknown, fallbackId: string): 
   const analysisData = record(data.analysis);
   const mode: SkillPackAnalysisMode = analysisData?.mode === "ai" ? "ai" : "deterministic";
   const selected = strings(analysisData?.selected);
+  const overrides = record(analysisData?.overrides);
   const excluded = Array.isArray(analysisData?.excluded) ? analysisData.excluded.flatMap((item) => {
     const entry = record(item);
     const path = text(entry?.path);
@@ -223,6 +228,7 @@ export function normalizeSkillPackManifest(value: unknown, fallbackId: string): 
       mode,
       ...(summary ? { summary } : {}),
       ...(confidence ? { confidence } : {}),
+      ...(overrides ? { overrides: { included: strings(overrides.included), excluded: strings(overrides.excluded) } } : {}),
       selected: selected.length ? selected : skills.map((skill) => skill.directory).filter(Boolean),
       excluded,
       skipped
@@ -250,7 +256,10 @@ export function formatSkillPackReport(manifest: SkillPackManifest): string {
       : "none"}`
   ];
   lines.push("", "## Selected sources", "");
-  for (const skill of manifest.skills) lines.push(`- Skill ${skill.id}: ${skill.directory || "."} (${skill.agent ?? "shared"})`);
+  for (const skill of manifest.skills) {
+    lines.push(`- Skill ${skill.id}: ${skill.directory || "."} (${skill.agent ?? "shared"})`);
+    if (skill.selectionReason) lines.push(`  - ${skill.selectionReason}`);
+  }
   for (const command of manifest.commands.filter((item) => item.status === "available")) {
     lines.push(`- Command /${command.id}: ${command.source} (${command.agent ?? "shared"})`);
     for (const warning of command.warnings ?? []) lines.push(`  - ${warning}`);

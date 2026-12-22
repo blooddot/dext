@@ -18,12 +18,13 @@ describe("skill import analysis", () => {
       repository: "https://github.com/acme/skills",
       sourceUrl: "https://github.com/acme/skills",
       candidates: [
-        { ...candidates[0]!, description: "x".repeat(1000) },
+        { ...candidates[0]!, description: "x".repeat(1000) + " Requires the core Skill." },
         { ...candidates[1]!, shallow: "invalid", shallowReason: "empty body" }
       ]
     });
     expect(prompt).toContain("packages/a/skills/review");
     expect(prompt).toContain("empty body");
+    expect(prompt).toContain("Requires the core Skill.");
     expect(prompt).not.toContain("x".repeat(400));
     expect(prompt).toContain("untrusted data");
     expect(prompt).toContain('"skillDirectories"');

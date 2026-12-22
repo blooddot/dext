@@ -86,6 +86,30 @@ describe("selective GitHub skill downloads", () => {
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/releases/latest"))).toBe(false);
   });
 
+  it("does not fetch deselected or internal support even when hooks mirror the Skill root", async () => {
+    const { fetch } = backend({
+      "skills/keep/SKILL.md": skill("keep"),
+      "skills/keep/run.js": "run()",
+      "skills/omit/SKILL.md": skill("omit"),
+      "skills/omit/run.js": "omit()",
+      "skills/private/SKILL.md": "---\nmetadata: {internal: 'true'}\n---\nInternal.",
+      "skills/private/run.js": "hidden()",
+      ".claude-plugin/plugin.json": JSON.stringify({ skills: "./skills", hooks: "./hooks/hooks.json" }),
+      "hooks/hooks.json": "{}"
+    });
+    const result = await importSkillPack(ROOT, { fetch: fetch as never, chooseSkills: async (choices) => {
+      expect(choices.map(({ id }) => id)).toEqual(["keep", "omit"]);
+      expect(fetch.mock.calls.some(([url]) => url.endsWith("run.js"))).toBe(false);
+      return ["keep"];
+    } });
+    expect(fetch.mock.calls.map(([url]) => url).filter((url) => url.endsWith("run.js"))).toEqual([
+      `https://raw.githubusercontent.com/acme/skills/${COMMIT}/skills/keep/run.js`
+    ]);
+    expect(result.draft.files?.some(({ path }) => /\/(omit|private)\//.test(path))).toBe(false);
+    expect(result.report).toContain("Not selected by the user");
+    expect(result.report).toContain("metadata.internal: true");
+  });
+
   it("selects before downloading support and ignores unrelated oversized assets", async () => {
     const { fetch } = backend({
       "packages/a/review/SKILL.md": skill("review"),

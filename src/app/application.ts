@@ -50,7 +50,7 @@ import { splitPlanResponse } from "../features/conversations/domain/planResponse
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
 import { RESOURCE_DIRECTORIES, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
-import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
+import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
 import { isSkillPackId, normalizeSkillPackManifest, skillPackId, SKILL_PACK_MANIFEST_FILE, SKILL_PACK_SOURCE_FILE, SKILL_PACKS_DIRECTORY, SKILLS_DIRECTORY, type SkillPackManifest } from "../features/resources/domain/skillPack.js";
 import { buildSkillPackUpgradePlan, compareSkillPackContent, type InstalledSkillPack } from "../features/resources/domain/skillPackUpgrade.js";
 import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js";
@@ -1378,17 +1378,22 @@ export class DextApplication {
       throw new Error(`Skill pack '${installed.manifest.name}' has no GitHub source to update from.`);
     }
     const from = skillPackRelease(installed.manifest);
-    const imported = await this.importSkillPack(installed.manifest.source, { analyzer: this.skillImportAnalyzer({}) });
+    const imported = await this.importSkillPack(installed.manifest.source, {
+      analyzer: this.skillImportAnalyzer({}),
+      overrides: installed.manifest.analysis.overrides
+    });
     if (skillPackId(imported.manifest.name) !== packId) {
       throw new Error(`The source now names its pack '${imported.manifest.name}', but '${installed.manifest.name}' is installed. Remove the old pack to switch sources.`);
     }
     const to = skillPackRelease(imported.manifest);
     const commitFrom = shortCommit(installed.manifest.commit);
     const commitTo = shortCommit(imported.manifest.commit);
-    // A pack installed before Dext recorded hooks lacks the files those hooks
-    // read even at the same commit, so it has to reach the content comparison.
+    // The same commit can now supply a previously missed companion or hook.
+    const sources = (manifest: SkillPackManifest) => manifest.skills.map(({ id, agent, directory }) =>
+      JSON.stringify([id, agent, directory])).sort().join("\n");
     const recordedHooks = (manifest: SkillPackManifest): number => manifest.hooks?.length ?? 0;
     if (installed.manifest.commit && imported.manifest.commit === installed.manifest.commit
+      && sources(installed.manifest) === sources(imported.manifest)
       && recordedHooks(installed.manifest) >= recordedHooks(imported.manifest)) {
       return { updated: false, name: installed.manifest.name, from, to };
     }
@@ -1721,6 +1726,26 @@ export class DextApplication {
     };
   }
 
+  private async chooseImportSkills(choices: SkillImportChoice[], signal?: AbortSignal): Promise<string[] | undefined> {
+    const cancellation = new vscode.CancellationTokenSource();
+    const cancel = () => cancellation.cancel();
+    signal?.addEventListener("abort", cancel);
+    try {
+      const items = choices.map(({ id, name, paths, description, picked, reason }) => ({
+        id, label: name === id ? id : `${name} (${id})`, picked,
+        description: paths.join(", "), detail: `${reason}  ${description}`
+      }));
+      const selected = await vscode.window.showQuickPick(items, {
+        title: "Choose Skills to import", canPickMany: true, matchOnDescription: true, matchOnDetail: true,
+        placeHolder: "Select Skills to include with all their available Agent versions"
+      }, cancellation.token);
+      return selected?.map((item) => item.id);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      cancellation.dispose();
+    }
+  }
+
   /** Seam for host tests: an import never needs a real network call to prove
    * the draft, response and preflight wiring. */
   protected importSkillPack(input: string, options: ImportSkillPackOptions): Promise<SkillPackDraft> {
@@ -1745,6 +1770,7 @@ export class DextApplication {
       const started = Date.now();
       const imported = await this.importSkillPack(input.trim(), {
         analyzer: this.skillImportAnalyzer(metadata),
+        chooseSkills: (choices) => this.chooseImportSkills(choices, metadata.signal),
         ...(metadata.signal ? { signal: metadata.signal } : {})
       });
       resource.origin = "import";

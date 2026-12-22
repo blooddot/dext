@@ -12,7 +12,7 @@ import { createFileResourceDataSource } from "../src/features/resources/host/res
 import { describeApiFlow } from "../src/features/workflow/host/apiFlow.js";
 import { SkillCatalog } from "../src/features/workflow/host/skillCatalog.js";
 import { skillEntryId, type ResourceEntry } from "../src/features/resources/contracts/resourceDocuments.js";
-import { importSkillPack, SKILL_FILE_MAX_BYTES, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES } from "../src/features/resources/host/skillImporter.js";
+import { importSkillPack, type ImportSkillPackOptions, SKILL_FILE_MAX_BYTES, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES } from "../src/features/resources/host/skillImporter.js";
 
 vi.mock("vscode", () => {
   class FileSystemError extends Error { code = "FileNotFound"; }
@@ -22,6 +22,12 @@ vi.mock("vscode", () => {
     throw error;
   };
   return {
+    window: { showQuickPick: async (items: vscode.QuickPickItem[]) => items.slice(0, 1) },
+    CancellationTokenSource: class {
+      token = { isCancellationRequested: false };
+      cancel() { this.token.isCancellationRequested = true; }
+      dispose() {}
+    },
     FileSystemError, FileType: { File: 1, Directory: 2 },
     RelativePattern: class RelativePattern {},
     Uri: { file: uri, joinPath: (root: { fsPath: string }, ...parts: string[]) => uri(join(root.fsPath, ...parts)) },
@@ -645,6 +651,40 @@ describe("resource documents", () => {
     resource.draft = result.draft;
     await expect(application.draftResource(resource, "https://github.com/acme/ponytail", { resourceSource: "import" }))
       .resolves.toMatchObject({ draft: imported.draft });
+  });
+
+  it("previews public Skills once and preserves deselections when a same-commit upgrade finds a companion", async () => {
+    const url = "https://github.com/acme/demo";
+    const source = { kind: "repo" as const, owner: "acme", repo: "demo", path: "", repositoryUrl: url };
+    const files = new Map([
+      ["demo/SKILL.md", new TextEncoder().encode("# Demo\n\nDraw charts.")],
+      ["extra/SKILL.md", new TextEncoder().encode("# Extra\n\nExtra charts.")]
+    ]);
+    Object.assign(application, {
+      importSkillPack: (input: string, options: ImportSkillPackOptions) =>
+        importSkillPack(input, { ...options, archive: { source, ref: "main", commit: "abc1234", files } })
+    });
+    const picker = vi.spyOn(vscode.window, "showQuickPick");
+    const resource: ResourceSession = { type: "skill", scope: "global" };
+
+    const { draft } = await application.draftResource(resource, url, { resourceSource: "import" });
+    expect(picker).toHaveBeenCalledWith([
+      expect.objectContaining({ label: "demo", description: "demo/SKILL.md", picked: true, detail: expect.stringMatching(/repository name.*Draw charts/) }),
+      expect.objectContaining({ label: "extra", description: "extra/SKILL.md", picked: true, detail: expect.stringContaining("Extra charts.") })
+    ], expect.objectContaining({ canPickMany: true }), expect.anything());
+    await application.saveResource({ ...resource, draft });
+    expect(await readdir(join(root, "skills"))).toEqual(["demo"]);
+
+    files.set("new/SKILL.md", new TextEncoder().encode("# New\n\nNew charts."));
+    const confirm = vi.fn(async () => true);
+    const result = await application.upgradeSkillPack("demo", "global", {
+      confirm, dirtyPaths: () => [], trash: async (path) => rm(path, { recursive: true })
+    });
+    expect(result.updated).toBe(true);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.stringContaining("Added Skills: new.") }));
+    expect(picker).toHaveBeenCalledOnce();
+    expect((await readdir(join(root, "skills"))).sort()).toEqual(["demo", "new"]);
+    expect(await readFile(join(root, "skill-packs/demo/SOURCE.md"), "utf8")).toContain("extra: Not selected by the user.");
   });
 
   it("routes the ambiguity analyzer through structured output or an Ask fallback and emits one status", async () => {

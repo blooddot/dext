@@ -26,7 +26,7 @@ import {
 } from "../domain/skillImportAnalysis.js";
 import type { FetchedArchive } from "./githubArchive.js";
 import { fetchGithubSkillSnapshot } from "./githubSkillSnapshot.js";
-import { PLUGIN_MANIFEST, collectSkillVariants, fileHash, logicalSkillDirectory, skillSourceDeclarations, sourceAgent } from "./skillVariants.js";
+import { PLUGIN_MANIFEST, collectSkillVariants, fileHash, logicalSkillDirectory, skillSourceDeclarations, sourceAgent, type SkillSourceDeclarations } from "./skillVariants.js";
 import { hookUpstreamPaths, readSkillPackHooks } from "./skillHooks.js";
 
 /** Published Skills may ship a substantial runtime alongside SKILL.md. Keep a
@@ -70,15 +70,13 @@ export interface SkillCandidate {
   shallow: { ok: boolean; reason?: string };
 }
 
-export interface SkillDiscovery {
-  candidates: SkillCandidate[];
-  valid: SkillCandidate[];
-  deterministic: boolean;
-  /** Why the set is ambiguous, for the report and the failure message. */
-  ambiguity?: string;
-  /** Adapter copies with the same id as a canonical skill. */
-  ignoredDuplicates: Array<{ path: string; reason: string }>;
-  commandFiles: string[];
+export interface SkillImportChoice {
+  id: string;
+  name: string;
+  description: string;
+  paths: string[];
+  picked: boolean;
+  reason: string;
 }
 
 export interface SkillPackDraft {
@@ -90,6 +88,8 @@ export interface SkillPackDraft {
 
 export interface ImportSkillPackOptions {
   analyzer?: SkillImportAnalyzer;
+  chooseSkills?: (choices: SkillImportChoice[]) => Promise<readonly string[] | undefined>;
+  overrides?: SkillPackAnalysis["overrides"];
   signal?: AbortSignal;
   fetch?: typeof globalThis.fetch;
   /** Pre-fetched archive, used by tests and by a retry that already downloaded it. */
@@ -136,36 +136,17 @@ function repositoryName(source: GithubSource): string {
   return source.path && !generic.has(basename(source.path)) ? basename(source.path) : source.repo;
 }
 
-/** Finds every SKILL.md in the archive and classifies the candidate set. The
- * directory layout is irrelevant: a nested SKILL.md is a supporting file of the
- * outer skill, and a root SKILL.md owns the whole repository. */
-export function discoverSkillCandidates(
+/** Keep nested references with their owner. A repository-level SKILL.md
+ * can also ship standalone directories and conventional/plugin Skill roots. */
+function discoverSkillCandidates(
   files: ReadonlyMap<string, Uint8Array>,
   repository: string,
-  indexedPaths: readonly string[] = [...files.keys()]
-): SkillDiscovery {
-  const commandFiles = indexedPaths.filter((path) => /\.md$/i.test(path) && COMMAND_ROOTS.some((root) => path.startsWith(`${root}/`)));
-  // Only repository metadata is skipped outright. Test, example and documentation
-  // copies stay candidates so the ambiguity check can send them to the analyzer
-  // instead of importing or silently dropping one.
-  const paths = indexedPaths.filter((path) => /(?:^|\/)SKILL\.md$/i.test(path)
-    && !path.split("/").some((segment) => segment === ".git" || segment === "node_modules"));
-  if (!paths.length) return { candidates: [], valid: [], deterministic: false, ignoredDuplicates: [], commandFiles };
-  let skillPaths: string[];
-  const rootSkill = paths.find((path) => path.toLowerCase() === "skill.md");
-  if (rootSkill) skillPaths = [rootSkill];
-  else {
-    skillPaths = [];
-    for (const path of paths.sort((left, right) => left.split("/").length - right.split("/").length || left.localeCompare(right))) {
-      const directory = dirname(path) === "." ? "" : dirname(path);
-      if (skillPaths.some((existing) => {
-        const existingDirectory = dirname(existing) === "." ? "" : dirname(existing);
-        return existingDirectory !== "" && (directory === existingDirectory || directory.startsWith(`${existingDirectory}/`));
-      })) continue;
-      skillPaths.push(path);
-    }
-  }
-
+  indexedPaths: readonly string[],
+  declarations: SkillSourceDeclarations
+) {
+  const skillPaths = [...files.keys()].filter((path) => /(?:^|\/)SKILL\.md$/i.test(path))
+    .sort((left, right) => left.split("/").length - right.split("/").length || left.localeCompare(right));
+  const owners = new Map<string, SkillCandidate>();
   const candidates: SkillCandidate[] = [];
   for (const skillPath of skillPaths) {
     const directory = dirname(skillPath) === "." ? "" : dirname(skillPath);
@@ -173,10 +154,16 @@ export function discoverSkillCandidates(
     const source = files.get(skillPath)!;
     const text = decodeText(source);
     const metadata = text === undefined ? undefined : parseSkillMetadata(text, id);
-    const owned = indexedPaths.filter((path) => directory === "" ? true : path === skillPath || path.startsWith(`${directory}/`)).sort();
+    // Nested examples stay with the parent, but an internal Skill and its
+    // supporting tree must never slip through as another Skill's attachments.
+    if (!isInternal(metadata)) {
+      if (owners.has("") && directory.includes("/") && basename(dirname(logicalSkillDirectory(directory, declarations))) !== "skills") continue;
+      if (candidates.some((owner) => owner.directory && directory.startsWith(`${owner.directory}/`))) continue;
+    }
     let reason: string | undefined;
     if (!isSkillId(id)) reason = `Invalid skill id '${String(id)}'.`;
     else if (source.byteLength > SKILL_FILE_MAX_BYTES) reason = `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES} bytes.`;
+    else if (isBinary(source)) reason = "Invalid binary SKILL.md.";
     else if (!text || !metadata) reason = "SKILL.md is not valid UTF-8.";
     else if (metadata.diagnostics.some((diagnostic) => /Invalid YAML|must be a/.test(diagnostic))) {
       reason = metadata.diagnostics.join(" ");
@@ -184,44 +171,46 @@ export function discoverSkillCandidates(
     const candidate: SkillCandidate = {
       directory, id, skillPath,
       metadata: metadata ?? parseSkillMetadata("", id),
-      files: owned,
+      files: [],
       shallow: reason ? { ok: false, reason } : { ok: true }
     };
     candidates.push(candidate);
+    owners.set(directory, candidate);
   }
-  return classifySkillCandidates(candidates, commandFiles);
+  const commandFiles: string[] = [];
+  for (const path of indexedPaths) {
+    let directory = dirname(path);
+    while (directory !== "." && !owners.has(directory)) directory = dirname(directory);
+    // Root command templates go through command validation, never straight
+    // into the root Skill's supporting files.
+    if (directory === "." && /\.md$/i.test(path) && COMMAND_ROOTS.some((root) => path.startsWith(`${root}/`))) {
+      commandFiles.push(path);
+    } else {
+      owners.get(directory === "." ? "" : directory)?.files.push(path);
+    }
+  }
+  for (const candidate of candidates) candidate.files.sort();
+  candidates.sort((left, right) => left.directory.localeCompare(right.directory));
+  return { candidates, commandFiles };
 }
 
-function classifySkillCandidates(candidates: SkillCandidate[], commandFiles: string[], ignoredDuplicates: SkillDiscovery["ignoredDuplicates"] = [], logicalDirectory: (path: string) => string = (path) => path): SkillDiscovery {
-  candidates.sort((left, right) => left.directory.localeCompare(right.directory));
+function isInternal(skill: SkillMetadata | undefined): boolean {
+  const metadata = skill?.frontMatter.metadata;
+  if (!metadata || typeof metadata !== "object" || !("internal" in metadata)) return false;
+  return metadata.internal === true || metadata.internal === "true";
+}
 
-  const valid = candidates.filter((candidate) => candidate.shallow.ok);
-  let deterministic = false;
-  let ambiguity: string | undefined;
-  if (valid.length === 1) {
-    // A lone copy under docs/, examples/ or test/ is still a copy: ask the
-    // analyzer rather than installing whatever documentation the repository
-    // happens to ship.
-    deterministic = !hasDenylistedSegment(logicalDirectory(valid[0]!.directory));
-    if (!deterministic) {
-      ambiguity = `The only candidate is inside a documentation, test, or example directory: '${valid[0]!.directory}'.`;
-    }
-  } else if (valid.length > 1) {
-    const parents = new Set(valid.map((candidate) => dirname(logicalDirectory(candidate.directory))));
-    const parent = parents.size === 1 ? [...parents][0]! : undefined;
-    const allDirectChildren = parent !== undefined
-      && parent !== "."
-      && parent !== ""
-      && valid.every((candidate) => candidate.directory !== "" && dirname(logicalDirectory(candidate.directory)) === parent);
-    if (allDirectChildren && !hasDenylistedSegment(parent) && !valid.some((candidate) => hasDenylistedSegment(logicalDirectory(candidate.directory)))) {
-      deterministic = true;
-    } else {
-      ambiguity = valid.length === 1
-        ? undefined
-        : "The candidates are spread across unrelated directories.";
-    }
+/** Agent mirrors have the same logical parent. Direct siblings can form a
+ * collection at the repository root just as they can under skills/. */
+function selectionAmbiguity(candidates: SkillCandidate[], declarations: SkillSourceDeclarations): string | undefined {
+  const directories = candidates.map(({ directory }) => logicalSkillDirectory(directory, declarations));
+  if (directories.some(hasDenylistedSegment)) {
+    return "A candidate is inside a documentation, test, or example directory.";
   }
-  return { candidates, valid, deterministic, ...(ambiguity ? { ambiguity } : {}), ignoredDuplicates, commandFiles };
+  if (candidates.every(({ id }) => id === candidates[0]!.id)) return undefined;
+  const parents = new Set(directories.map((path) => dirname(path)));
+  if (parents.size > 1) return "The candidates are spread across unrelated directories.";
+  return undefined;
 }
 
 function candidateSummary(candidate: SkillCandidate): SkillCandidateSummary {
@@ -246,6 +235,135 @@ function ambiguityFailure(source: GithubSource, candidates: readonly SkillCandid
     "Import one of these directories instead:",
     candidateChoices(source, candidates)
   ].join("\n"));
+}
+
+function explicitlyLinked(source: GithubSource, candidate: SkillCandidate): boolean {
+  return source.skillFile === candidate.skillPath || (source.kind === "tree" && Boolean(source.path) && source.path === candidate.directory);
+}
+
+async function analyzeSkills(
+  valid: SkillCandidate[], source: GithubSource, input: string, ambiguity: string, options: ImportSkillPackOptions
+) {
+  if (!options.analyzer) throw ambiguityFailure(source, valid, ambiguity);
+  const request = {
+    repository: source.repositoryUrl,
+    sourceUrl: input.trim(),
+    candidates: valid.map(candidateSummary),
+    ...(options.signal ? { signal: options.signal } : {})
+  };
+  let repair: string | undefined;
+  for (;;) {
+    if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+    let response: unknown;
+    try {
+      response = await options.analyzer(repair ? { ...request, repair } : request);
+    } catch (error) {
+      if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+      throw ambiguityFailure(source, valid, `Dext could not analyze this repository: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      return validateSkillImportSelection(response, request.candidates);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (repair) throw ambiguityFailure(source, valid, message);
+      repair = message;
+    }
+  }
+}
+
+function defaultSelectionReason(candidate: SkillCandidate, source: GithubSource, count: number): string {
+  if (explicitlyLinked(source, candidate)) return "Explicitly linked Skill.";
+  if (candidate.id === source.repo) return "Matches the repository name.";
+  return count === 1 ? "Only eligible Skill." : "Public Skill in the same collection.";
+}
+
+async function selectSkills(
+  candidates: SkillCandidate[], source: GithubSource, input: string, declarations: SkillSourceDeclarations,
+  options: ImportSkillPackOptions, hash: (path: string) => string | undefined
+) {
+  const analysis: SkillPackAnalysis = { mode: "deterministic", selected: [], excluded: [], skipped: [] };
+  const eligible = candidates.filter((candidate) => {
+    const path = skillCandidateDirectory(candidate.directory);
+    if (!candidate.shallow.ok) {
+      analysis.excluded.push({ path, reason: `Invalid Skill: ${candidate.shallow.reason}` });
+    } else if (isInternal(candidate.metadata) && !explicitlyLinked(source, candidate)) {
+      analysis.skipped.push({ path, reason: "Internal Skill (metadata.internal: true)." });
+    } else {
+      return true;
+    }
+    return false;
+  });
+  if (!eligible.length) {
+    throw new Error([
+      analysis.excluded.length === candidates.length ? "No candidate skill passed validation:" : "No public Skill is available in this scope:",
+      ...[...analysis.excluded, ...analysis.skipped].map(({ path, reason }) => `- ${path}: ${reason}`)
+    ].join("\n"));
+  }
+  const variants = collectSkillVariants(eligible, hash, declarations);
+  const valid = variants.candidates;
+  analysis.skipped.push(...analysis.excluded, ...variants.skipped);
+  const ambiguity = valid.length === 1 && explicitlyLinked(source, valid[0]!) ? undefined : selectionAmbiguity(valid, declarations);
+  const selection = ambiguity ? await analyzeSkills(valid, source, input, ambiguity, options) : undefined;
+  if (selection) {
+    analysis.mode = "ai";
+    if (selection.summary) analysis.summary = selection.summary;
+    if (selection.confidence !== "low") analysis.confidence = selection.confidence;
+  }
+
+  // A single choice controls all public variants of an id. Keep the decision
+  // per directory so the report can distinguish AI suggestions from mirrors.
+  const choices = new Map<string, SkillImportChoice>();
+  const recommended = new Set(selection?.skillDirectories);
+  const excluded = new Map(selection?.excluded.map(({ path, reason }) => [path, reason]));
+  const reasons = new Map<string, string>();
+  for (const candidate of valid) {
+    const { id, metadata, directory, skillPath } = candidate;
+    const path = skillCandidateDirectory(directory);
+    const picked = !selection || recommended.has(path);
+    let reason = defaultSelectionReason(candidate, source, valid.length);
+    if (selection) reason = picked ? "AI selected this Skill for the pack." : `AI excluded: ${excluded.get(path) ?? "Not in the proposed pack."}`;
+    reasons.set(directory, reason);
+    const choice = choices.get(id);
+    if (!choice) {
+      choices.set(id, { id, name: metadata.name ?? id, description: metadata.description, paths: [skillPath], picked, reason });
+    } else {
+      choice.paths.push(skillPath);
+      if (picked && !choice.picked) {
+        choice.picked = true;
+        choice.reason = reason;
+      }
+    }
+  }
+
+  let overrides = options.overrides;
+  if (choices.size > 1 && options.chooseSkills) {
+    if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
+    const picked = await options.chooseSkills([...choices.values()]);
+    if (!picked || options.signal?.aborted) throw new Error("Skill import stopped by user.");
+    if (picked.some((id) => !choices.has(id))) throw new Error("Unknown Skill selection.");
+    const ids = new Set(picked);
+    overrides = { included: [], excluded: [] };
+    for (const { id, picked: suggested } of choices.values()) {
+      if (!suggested && ids.has(id)) overrides.included.push(id);
+      if (suggested && !ids.has(id)) overrides.excluded.push(id);
+    }
+  }
+  if (overrides && (overrides.included.length || overrides.excluded.length)) analysis.overrides = overrides;
+  const selected = valid.filter(({ id, directory }) => {
+    const path = skillCandidateDirectory(directory);
+    const included = overrides?.included.includes(id);
+    const omitted = overrides?.excluded.includes(id);
+    if (omitted || (!included && !choices.get(id)!.picked)) {
+      analysis.skipped.push({ path, reason: omitted ? "Not selected by the user." : reasons.get(directory)! });
+      return false;
+    }
+    if (included) reasons.set(directory, "Selected by the user.");
+    else if (selection && !recommended.has(path)) reasons.set(directory, "Agent variant of an AI-selected Skill.");
+    analysis.selected.push(directory);
+    return true;
+  });
+  if (!selected.length) throw new Error("Select at least one Skill to import.");
+  return { selected, analysis, reasons };
 }
 
 /** Indexes the repository, chooses a pack, fetches and validates selected files and
@@ -295,10 +413,26 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
   }
   const upstreamVersion = repositoryVersion(files);
   const declarations = skillSourceDeclarations(allFiles);
+  if (source.skillFile && !files.has(source.skillFile)) {
+    throw new Error(`The linked SKILL.md was not found in the downloaded archive: ${source.skillFile}.`);
+  }
+  const packName = repositoryName(source);
+  const { candidates, commandFiles: commandPaths } = discoverSkillCandidates(files, packName, paths, declarations);
+  if (!candidates.length) {
+    if (commandPaths.length) {
+      throw new Error("This repository contains commands but no SKILL.md. Dext imports skill packs, not command-only repositories.");
+    }
+    throw new Error("No SKILL.md was found in the linked repository directory. Dext will not generate a skill from a README.");
+  }
+  const scoped = source.skillFile ? candidates.filter((candidate) => candidate.skillPath === source.skillFile) : candidates;
+  const { selected, analysis, reasons } = await selectSkills(scoped, reportSource, input, declarations, options,
+    (path) => snapshot?.fileHashes?.get(path) ?? (allFiles.has(path) ? fileHash(allFiles.get(path)!) : undefined));
+
   // A hook configuration is fetched only after a plugin manifest names it, and
   // the files a hook reads are mirrored so `__dirname/..` and the plugin root
   // resolve exactly as they do upstream. Nothing is executed here.
-  const present = new Set(paths);
+  const omitted = new Set(candidates.filter((candidate) => !selected.includes(candidate)).flatMap((candidate) => candidate.files));
+  const present = new Set(paths.filter((path) => !omitted.has(path)));
   const upstreamPaths = hookUpstreamPaths(declarations.plugins, present);
   let upstreamError: string | undefined;
   if (upstreamPaths.length) {
@@ -314,116 +448,10 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
   const hookDeclarations = upstreamError
     ? { hooks: [], notes: [] }
     : readSkillPackHooks({ plugins: declarations.plugins, files, present });
-  if ((source.kind === "blob" || source.kind === "raw")
-    && !files.has(`${source.path ? `${source.path}/` : ""}SKILL.md`)) {
-    throw new Error(`The linked SKILL.md was not found in the downloaded archive: ${source.skillFile ?? source.path}.`);
-  }
-  const discovered = discoverSkillCandidates(files, repositoryName(source), paths);
-  if (!discovered.candidates.length) {
-    if (discovered.commandFiles.length) {
-      throw new Error("This repository contains commands but no SKILL.md. Dext imports skill packs, not command-only repositories.");
-    }
-    throw new Error("No SKILL.md was found in the linked repository directory. Dext will not generate a skill from a README.");
-  }
-  const variants = collectSkillVariants(discovered.candidates, (path) => snapshot?.fileHashes?.get(path)
-    ?? (allFiles.has(path) ? fileHash(allFiles.get(path)!) : undefined), declarations);
-  const discovery = classifySkillCandidates(variants.candidates, discovered.commandFiles, variants.skipped, (path) => logicalSkillDirectory(path, declarations));
-  const shallowInvalid = discovery.candidates.filter((candidate) => !candidate.shallow.ok);
-  if (!discovery.valid.length) {
-    throw new Error([
-      "No candidate skill passed validation:",
-      ...shallowInvalid.map((candidate) => `- ${candidate.directory || "."}: ${candidate.shallow.reason}`)
-    ].join("\n"));
-  }
-
-  let selected: SkillCandidate[];
-  let packName: string;
-  let analysisMode: "deterministic" | "ai" = "deterministic";
-  let summary: string | undefined;
-  let confidence: "high" | "medium" | undefined;
-  let selectedFromAnalysis: Set<string> | undefined;
-  const skipped: SkillPackAnalysis["skipped"] = [
-    ...discovery.ignoredDuplicates,
-    ...shallowInvalid.map((candidate) => ({
-      path: candidate.directory || ".",
-      reason: candidate.shallow.reason ?? "invalid skill"
-    }))
-  ];
-  const sourceName = repositoryName(source);
-  const repositoryNamedCandidates = discovery.valid.filter((candidate) =>
-    candidate.id === sourceName && (candidate.directory === "" || candidate.directory === sourceName));
-  if (repositoryNamedCandidates.length === 1) {
-    // A repository that publishes a Skill with its own name has an explicit
-    // package entry point. Prefer it over unrelated internal or companion
-    // Skills, so a normal repository URL remains deterministic.
-    selected = repositoryNamedCandidates;
-    packName = repositoryName(source);
-    for (const candidate of discovery.valid) {
-      if (selected.includes(candidate)) continue;
-      skipped.push({ path: candidate.directory || ".", reason: "repository-named Skill selected deterministically" });
-    }
-  } else if (discovery.deterministic) {
-    selected = discovery.valid;
-    packName = repositoryName(source);
-  } else {
-    if (!options.analyzer) throw ambiguityFailure(reportSource, discovery.valid, discovery.ambiguity);
-    if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
-    const analysisRequest = {
-      repository: source.repositoryUrl,
-      sourceUrl: input.trim(),
-      candidates: discovery.valid.map(candidateSummary),
-      ...(options.signal ? { signal: options.signal } : {})
-    };
-    let response: unknown;
-    try {
-      response = await options.analyzer(analysisRequest);
-    } catch (error) {
-      if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
-      throw ambiguityFailure(reportSource, discovery.valid, `Dext could not analyze this repository: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    let selection;
-    let selectionError: string | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        selection = validateSkillImportSelection(response, analysisRequest.candidates);
-        break;
-      } catch (error) {
-        selectionError = error instanceof Error ? error.message : String(error);
-        if (attempt === 1) {
-          throw ambiguityFailure(reportSource, discovery.valid, selectionError);
-        }
-        if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
-        try {
-          response = await options.analyzer({ ...analysisRequest, repair: selectionError });
-        } catch (retryError) {
-          if (options.signal?.aborted) throw new Error("Skill import stopped by user.");
-          throw ambiguityFailure(reportSource, discovery.valid, `Dext could not repair the analysis: ${retryError instanceof Error ? retryError.message : String(retryError)}`);
-        }
-      }
-    }
-    if (!selection) throw ambiguityFailure(reportSource, discovery.valid, selectionError ?? "AI analysis did not return a selection.");
-    const byDirectory = new Map(discovery.valid.map((candidate) => [skillCandidateDirectory(candidate.directory), candidate]));
-    selected = selection.skillDirectories.map((directory) => byDirectory.get(directory)!);
-    const selectedIds = new Set(selected.map((candidate) => candidate.id));
-    selected = discovery.valid.filter((candidate) => selectedIds.has(candidate.id));
-    selectedFromAnalysis = new Set(selected.map((candidate) => candidate.directory));
-    // The analyzer chooses Skill directories, but it must not rename the
-    // upstream pack. Keeping the source-derived name makes updates stable and
-    // keeps `skill-packs/<id>` recognizable beside the GitHub repository.
-    packName = repositoryName(source);
-    analysisMode = "ai";
-    summary = selection.summary || undefined;
-    confidence = selection.confidence === "low" ? undefined : selection.confidence;
-    for (const candidate of discovery.valid) {
-      if (selectedFromAnalysis.has(candidate.directory)) continue;
-      const excluded = selection.excluded.find((entry) => entry.path === skillCandidateDirectory(candidate.directory));
-      skipped.push({ path: candidate.directory || ".", reason: excluded?.reason ?? "not selected by the analysis" });
-    }
-  }
 
   await loadFiles([
     ...selected.flatMap((candidate) => candidate.files),
-    ...discovery.commandFiles,
+    ...commandPaths,
     ...paths.filter((path) => !path.includes("/") && LICENSE_NAME.test(path))
   ]);
 
@@ -475,6 +503,7 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
       name: metadata.name ?? candidate.id,
       description: metadata.description,
       directory: candidate.directory,
+      selectionReason: reasons.get(candidate.directory)!,
       agent,
       file: `${installedRoot}/SKILL.md`,
       commands: [],
@@ -508,7 +537,7 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
   const commandFiles = new Map<string, Uint8Array>();
   const validCommands: Array<{ path: string; agent: string; id: string; identity: string; bytes: Uint8Array; parsed: ParsedSkillCommand; mapping: string }> = [];
   const selectedIds = new Set(selected.map((candidate) => candidate.id));
-  for (const path of [...discovery.commandFiles].sort()) {
+  for (const path of commandPaths.sort()) {
     if (!/\.md$/i.test(path) || !files.has(path)) continue;
     const bytes = files.get(path)!;
     const id = basename(path).replace(/\.md$/i, "");
@@ -598,17 +627,10 @@ export async function importSkillPack(input: string, options: ImportSkillPackOpt
     skills: records,
     commands,
     ...(hookDeclarations.hooks.length ? { hooks: hookDeclarations.hooks } : {}),
-    analysis: {
-      mode: analysisMode,
-      ...(summary ? { summary } : {}),
-      ...(confidence ? { confidence } : {}),
-      selected: records.map((record) => record.directory),
-      excluded: shallowInvalid.map((candidate) => ({ path: candidate.directory || ".", reason: candidate.shallow.reason ?? "invalid skill" })),
-      skipped
-    }
+    analysis
   };
   const report = formatSkillPackReport(manifest);
-  const primaryId = records.find((record) => record.id === packId)?.id ?? records[0]!.id;
+  const primaryId = records.find((record) => record.id.toLowerCase() === packId)?.id ?? records[0]!.id;
   const primaryCandidate = baseVariants.get(primaryId)!;
   const primary = records.find((record) => record.id === primaryId && record.directory === primaryCandidate.directory)!;
   const primarySource = files.get(primaryCandidate.skillPath);
