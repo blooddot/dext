@@ -4151,6 +4151,12 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.turn-output, [
   --turn-markdown-accent: var(--vscode-charts-blue, #3794ff);
   --turn-code-color: color-mix(in srgb, var(--vscode-textLink-foreground) 25%, var(--vscode-foreground));
 }
+body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-message .markdown-body {
+  color: color-mix(in srgb, var(--vscode-foreground) 76%, transparent);
+  & :is(strong, b, h1, h2, h3, h4, h5, h6):not(a *) {
+    color: color-mix(in srgb, var(--vscode-foreground) 86%, transparent);
+  }
+}
 
 .turn-output .markdown-body :is(h2, h3, h4) { position: relative; }
 .turn-output .markdown-body :is(h2, h3, h4)::before {
@@ -4183,6 +4189,11 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.turn-output, [
   margin-inline: 0;
   font-size: 15px;
   line-height: 1.8;
+}
+
+#result-body .agent-trace-message .markdown-body,
+.history-record-body .agent-trace-message .markdown-body {
+  font-size: 14px;
 }
 
 /* 1.7 leading leaves upstream's .25em between list items looking cramped. */
