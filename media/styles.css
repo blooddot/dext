@@ -1768,6 +1768,8 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   font-variant-numeric: tabular-nums;
 }
 .turn-metrics > summary .codicon { font-size: 13px; }
+.turn-metrics > summary .codicon-clock { color: var(--turn-green, inherit); }
+.turn-metrics > summary .codicon-dashboard { color: var(--turn-gold, inherit); }
 .turn-metrics[open] > summary { border-radius: 0; box-shadow: inset 0 -1px currentColor; }
 .metric-ring {
   width: 12px;
@@ -4095,7 +4097,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section-action
 }
 
 .turn-mode[data-mode="code"] {
-  color: var(--vscode-terminal-ansiCyan, #4fc1ff);
+  color: var(--dext-code-accent);
 }
 
 /* GitHub Markdown supplies typography, spacing and content colors. These
@@ -4127,6 +4129,37 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .markdown-body {
 .markdown-body :is(strong, b, h1, h2, h3, h4, h5, h6) {
   color: var(--vscode-foreground);
 }
+
+body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.output-turn, .history-record) {
+  --turn-green: color-mix(in srgb, var(--vscode-terminal-ansiGreen, #73c991) 65%, var(--vscode-descriptionForeground));
+  --turn-gold: color-mix(in srgb, var(--dext-plan-label) 75%, var(--vscode-descriptionForeground));
+}
+body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.turn-output, [data-turn-section="process"]) {
+  --turn-markdown-accent: var(--vscode-charts-blue, #3794ff);
+}
+body:not(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output {
+  --turn-code-color: color-mix(in srgb, var(--turn-markdown-accent) 63%, var(--vscode-descriptionForeground));
+}
+
+.turn-output .markdown-body :is(h2, h3, h4) { position: relative; }
+.turn-output .markdown-body :is(h2, h3, h4)::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  /* Align with the visible glyphs on the first line of a wrapped heading. */
+  top: calc(.5lh + .07em);
+  transform: translateY(-50%);
+  width: 3px;
+  height: .95em;
+  border-radius: 2px;
+  background: var(--turn-markdown-accent, currentColor);
+}
+:is(.turn-output, [data-turn-section="process"]) .markdown-body li::marker { color: var(--turn-markdown-accent, currentColor); }
+.turn-output .markdown-body code:not(pre code, a code) {
+  color: var(--turn-code-color, inherit);
+  background-color: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+}
+.turn-output .markdown-body a code { --turn-code-color: var(--vscode-textLink-foreground); color: var(--turn-code-color); }
 
 /* Process and Output share the conversation's own width. The canvas is
    already capped on .app-shell, so letting the prose fill it keeps the

@@ -111,6 +111,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
   await evaluate(`traceText(${JSON.stringify('正在核对记录。\n\n- 第一项\n- 第二项')}, true)`);
   await settle();
   assert.equal(await evaluate(`terminalTurn.querySelector('.agent-trace-message p').textContent`), '正在核对记录。');
+  assert.equal(await evaluate(`getComputedStyle(terminalTurn.querySelector('.markdown-body li'),'::marker').color`), 'rgb(55, 148, 255)');
   assert.ok(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`) > 0);
   await checkFirstLineIcon(traceBody);
   await evaluate(`traceText('## ' + 'Progress '.repeat(30), true)`);
