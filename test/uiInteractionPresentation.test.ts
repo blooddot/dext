@@ -7,6 +7,20 @@ function field(definition: Record<string, unknown>): UiField {
 }
 
 describe("choices a submitted question offered", () => {
+  it.each(["select", "radio", "checkbox"] as const)("marks only the %s value when it matches another option's label", (type) => {
+    const target = field({ id: "target", type, label: "Target", options: [
+      { value: "preview", label: "Preview" }, { value: "Preview", label: "Production" }
+    ] });
+    expect(uiFieldChoices(target, { type, selected: ["Preview"] })).toEqual([
+      { label: "Preview", selected: false }, { label: "Production", selected: true }
+    ]);
+  });
+  it("keeps a typed answer separate from an option with the same value", () => {
+    const target = field({ id: "target", type: "radio", label: "Target", options: ["custom"], allow_custom: true });
+    expect(uiFieldChoices(target, { type: "radio", selected: [], custom: "custom" })).toEqual([
+      { label: "custom", selected: false }, { label: "custom", selected: true, custom: true }
+    ]);
+  });
   it("keeps the offered order and marks the picked options", () => {
     const choices = answerChoices([
       { value: "index", label: "Index only", description: "Cheapest to keep in sync." },

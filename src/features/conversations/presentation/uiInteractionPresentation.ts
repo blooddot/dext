@@ -12,6 +12,16 @@ export function interactionCardClass(form: UiFormDefinition): string {
     ? "agent-input-card command-approval" : "agent-input-card";
 }
 
+export function renderInteractionHistory<E>(adapter: UiRenderAdapter<E>, cards: readonly E[]): { disclosure: E; body: E; count: E } {
+  const count = adapter.element("span", {}, [String(cards.length)]);
+  const summary = DisclosureTrigger(adapter, [
+    TraceChevron(adapter), adapter.element("span", { class: "turn-section-meta" }, ["Interactions · ", count])
+  ]);
+  const body = adapter.element("div", { class: "turn-section-body" }, cards);
+  const disclosure = Disclosure(adapter, summary, [body], { class: "turn-section agent-input-history" });
+  return { disclosure, body, count };
+}
+
 export function renderInteractionSummary<E>(adapter: UiRenderAdapter<E>, title: string, fields: Children<E>): E {
   const summary = DisclosureTrigger(adapter, [TraceChevron(adapter), adapter.element("strong", {}, [title])]);
   const body = adapter.element("div", { class: "agent-input-disclosure-body" }, fields);
@@ -52,13 +62,17 @@ export interface AnswerChoice { label: string; description?: string | undefined;
  * covers — a typed reply — becomes its own selected row. */
 export function answerChoices(options: readonly { label: string; value?: string | undefined; description?: string | undefined }[],
   answers: readonly (string | undefined)[]): AnswerChoice[] {
-  const chosen: string[] = [];
-  for (const answer of answers) { const value = answer?.trim(); if (value && !chosen.includes(value)) chosen.push(value); }
-  const covered = (option: { label: string; value?: string | undefined }): boolean =>
-    chosen.includes(option.label) || (option.value !== undefined && chosen.includes(option.value));
+  // Form selections use exact values. Native Agent questions only have labels.
+  const keys = new Set(options.map(option => option.value ?? option.label));
+  const chosen = new Set<string>();
+  for (const answer of answers) {
+    if (answer === undefined) continue;
+    const value = keys.has(answer) ? answer : answer.trim();
+    if (value) chosen.add(value);
+  }
   return [
-    ...options.map((option) => ({ label: option.label, ...(option.description ? { description: option.description } : {}), selected: covered(option) })),
-    ...chosen.filter((value) => !options.some((option) => option.label === value || option.value === value))
+    ...options.map((option) => ({ label: option.label, ...(option.description ? { description: option.description } : {}), selected: chosen.has(option.value ?? option.label) })),
+    ...[...chosen].filter(value => !keys.has(value))
       .map((value) => ({ label: value, selected: true, custom: true }))
   ];
 }
@@ -69,7 +83,9 @@ export function uiFieldChoices(field: UiField, answer: UiFieldAnswer | undefined
   if (field.type === "input") return [];
   const selection = answer && answer.type !== "input" ? answer.selected : [];
   const custom = answer && answer.type !== "input" && "custom" in answer ? answer.custom : undefined;
-  return answerChoices(field.options, [...selection, custom]);
+  const choices = answerChoices(field.options, selection);
+  if (custom?.trim()) choices.push({ label: custom.trim(), selected: true, custom: true });
+  return choices;
 }
 
 /** A settled field: its answer text and the choices it offered, if any. The live
