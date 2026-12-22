@@ -78,7 +78,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       `Dext ignored ${skippedHistory.length} unreadable conversation history file(s): ${listed}${skippedHistory.length > 3 ? ", …" : ""}. They are unchanged in ${historyDirectory}.`
     );
   }
-  const preferences = new DextConversationPreferences(context.workspaceState);
+  const preferences = new DextConversationPreferences(context.workspaceState, textOnly => {
+    sidebar.setProcessFilter(textOnly);
+    historyPanel.setProcessFilter(textOnly);
+  });
   // Appearance belongs to Dext, not to one Webview: the sidebar, History and every
   // editor tab are separate documents, so the choice is persisted host-side and
   // broadcast instead of being stored in a single document's localStorage.

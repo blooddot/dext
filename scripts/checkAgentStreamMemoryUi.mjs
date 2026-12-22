@@ -73,7 +73,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
     await settle();
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-message').length`), 1);
     assert.equal(await evaluate(`document.querySelectorAll('${row} .agent-trace-command').length`), 1);
-    await click(`${row} .turn-section-body > .output-copy`);
+    await click(`${row} .process-toolbar > .output-copy`);
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), `${prose}\n\nRun\n${tool}`);
     await evaluate(`document.querySelector('${row} .agent-trace-tool').open=true;
       document.querySelector('${row} .agent-trace-command').open=true`);
@@ -101,6 +101,14 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
     terminalTurn.querySelector('[data-turn-section=process]').open=true`);
   await settle();
   assert.equal(await evaluate('terminalCode.textContent'), '', 'folded command defers its body inside an open Process');
+  await click('[data-turn-id="terminal"] [data-process-view="text"]');
+  assert.deepEqual(await evaluate(`[
+    terminalTurn.querySelector('.agent-trace-command').offsetHeight,
+    terminalTurn.querySelector('.process-toolbar > .output-copy').offsetHeight,
+    getComputedStyle(terminalTurn.querySelector('.agent-stream-panel'), '::before').content,
+    document.querySelector('[data-turn-id="turn"] [data-process-view="text"]').ariaPressed
+  ]`), [0, 0, '"No text to show"', 'true'], 'a tools-only turn offers a way back to All and no empty copy');
+  assert.equal(await evaluate(`terminalTurn.querySelector('[data-process-view="text"]').textContent`), 'Text');
   assert.equal(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`), 0);
   const traceBody = '[data-turn-id="terminal"] [data-phase="reasoning"] > .agent-stream-text';
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${traceBody}'),'::before').content`), 'none');
@@ -114,6 +122,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
   assert.equal(await evaluate(`getComputedStyle(terminalTurn.querySelector('.markdown-body li'),'::marker').color`), 'rgb(55, 148, 255)');
   assert.ok(await evaluate(`terminalTurn.querySelector('.agent-trace-message').offsetHeight`) > 0);
   await checkFirstLineIcon(traceBody);
+  await click('[data-turn-id="terminal"] [data-process-view="all"]');
   await evaluate(`traceText('## ' + 'Progress '.repeat(30), true)`);
   await settle();
   await checkFirstLineIcon(traceBody);
@@ -167,7 +176,7 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
   await evaluate(`window.stableHead=rollingCode.firstChild;host(${JSON.stringify(wire[2])})`);
   await settle();
   assert.deepEqual(await evaluate('[rollingCode.textContent,rollingCode.firstChild===stableHead]'), [rollingLog[0].text, true]);
-  await click('[data-turn-id="terminal"] .turn-section-body > .output-copy');
+  await click('[data-turn-id="terminal"] .process-toolbar > .output-copy');
   assert.ok((await evaluate("messages.findLast(m=>m.type==='clipboardWrite').text")).endsWith(rollingLog[0].text));
   console.log('PASS rolling preview keeps the displayed head and copies the same text as history');
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'terminal'});

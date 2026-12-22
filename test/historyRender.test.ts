@@ -707,6 +707,7 @@ describe("Dext history rendering", () => {
     const html = renderHistoryRecord(record);
     expect(html).toContain('class="process-message agent-stream-item agent-trace-message"');
     expect(html).toContain("I will inspect the selected implementation first.");
+    expect(html).not.toContain("data-process-view");
   });
 
   it("keeps a persisted Plan document out of restored history Process", () => {
@@ -760,7 +761,9 @@ describe("Dext history rendering", () => {
 
     const html = renderHistoryRecord(record);
     expect(html).toContain("Inspecting the workspace");
+    expect(html).toMatch(/data-process-view="text"[^>]*>Text<\/button>/);
     expect(html).not.toContain('data-phase="reasoning"');
+    expect(html).toContain('data-copy-text="Inspecting the workspace"');
     expect(html).toContain("git status");
     expect(html).not.toContain("Ran 1 command");
     expect(historyTurnMarkdown(record).match(/git status/g)).toHaveLength(1);

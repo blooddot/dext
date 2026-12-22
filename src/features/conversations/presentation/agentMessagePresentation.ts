@@ -193,11 +193,11 @@ export function presentAgentMessage(raw: string): AgentMessagePresentation {
 }
 
 /** Tool events can carry the command only in their title, even after completion. */
-export function processCopyText(events: Iterable<AgentStreamEvent>): string {
+export function processCopyText(events: Iterable<AgentStreamEvent>, textOnly = false): string {
   const rows: string[] = [];
   for (const { phase, title, text } of events) {
     if (phase === "compaction") rows.push(text);
-    else if (phase === "tool") {
+    else if (phase === "tool" && !textOnly) {
       const showTitle = title && text.split(/\r?\n/, 1)[0] !== title;
       rows.push(showTitle ? [title, text].filter(Boolean).join("\n") : text);
     } else if (phase === "message" || phase === "reasoning") {

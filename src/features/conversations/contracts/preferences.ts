@@ -28,6 +28,8 @@ export interface ComposerDraft {
  * implementation adds no other requirement, which keeps the controllers
  * testable without VS Code. */
 export interface ConversationPreferences {
+  processTextOnly(): boolean;
+  setProcessTextOnly(textOnly: boolean): Promise<void>;
   pinned(): string[];
   isPinned(sessionId: string): boolean;
   setPinned(sessionId: string, pinned: boolean): Promise<void>;

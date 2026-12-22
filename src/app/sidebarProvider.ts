@@ -304,6 +304,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "dextAppearance", theme });
   }
 
+  setProcessFilter(textOnly: boolean): void {
+    if (this.messageQueue.isReady) this.postWhenReady({ type: "processFilter", textOnly });
+  }
+
   async refresh(): Promise<void> {
     const session = this.activeSession;
     const state = this.application.state();
@@ -800,6 +804,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           this.composerNodeTypes = undefined;
           this.composerTypesRequested = false;
           const pendingMessages = this.messageQueue.markReady();
+          this.setProcessFilter(this.preferences.processTextOnly());
           this.inputNotices.refresh();
           await this.conversation.controller.hydrate();
           this.updateRunningContext();
@@ -820,6 +825,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           await this.postDextTypes("requested");
           break;
         }
+        case "setProcessFilter":
+          await this.preferences.setProcessTextOnly(request.textOnly);
+          break;
         case "setDextAppearance": {
           await this.appearance?.set(request.theme);
           break;

@@ -7,6 +7,7 @@ import type { MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/rend
 import { CodeBlock, Text } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle
@@ -15,6 +16,13 @@ import {
 export function renderCompaction<E>(adapter: UiRenderAdapter<E>, text: string): E {
   return TraceLine(adapter, [TraceIcon(adapter, "fold"), TraceDescription(adapter, [text])],
     { class: "agent-stream-item agent-trace-compaction", role: false }, "div");
+}
+
+export function renderProcessFilter<E>(adapter: UiRenderAdapter<E>, textOnly = false): E {
+  return adapter.element("div", { class: "process-filter", role: "group", "aria-label": "Process view" }, [
+    Button(adapter, { "data-process-view": "all", "aria-pressed": String(!textOnly) }, ["All"]),
+    Button(adapter, { "data-process-view": "text", "aria-pressed": String(textOnly) }, ["Text"])
+  ]);
 }
 
 /** The process line: one light `Worked …` row that unfolds into the timeline.

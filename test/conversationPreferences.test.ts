@@ -20,6 +20,21 @@ function session(id: string, createdAt: number, updatedAt = createdAt): { id: st
 }
 
 describe("conversation preferences", () => {
+  it("restores the workspace process filter and broadcasts only changes", async () => {
+    const memory = new MemoryState();
+    const changes: boolean[] = [];
+    const store = new DextConversationPreferences(memory as never, textOnly => changes.push(textOnly));
+    expect(store.processTextOnly()).toBe(false);
+
+    await store.setProcessTextOnly(true);
+    await store.setProcessTextOnly(true);
+    const restored = new DextConversationPreferences(memory as never);
+
+    expect(restored.processTextOnly()).toBe(true);
+    expect(changes).toEqual([true]);
+    expect(preferences().processTextOnly()).toBe(false);
+  });
+
   it("starts with no history filter applied", () => {
     const store = preferences();
 

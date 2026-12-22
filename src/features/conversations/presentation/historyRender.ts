@@ -2,7 +2,7 @@ import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerCh
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
-import { renderCompaction, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
+import { renderCompaction, renderProcessFilter, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
@@ -49,11 +49,12 @@ function contextAttribute(context: Record<string, string | boolean>): string {
   return `data-vscode-context='${escapeHtml(JSON.stringify(context))}'`;
 }
 
-function copyButton(value: string, label = "Copy"): string {
+function copyButton(value: string, label = "Copy", textOnly?: string): string {
   // Character references survive HTML's CRLF normalization on history reload.
-  const payload = escapeHtml(value).replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
+  const encode = (text: string) => escapeHtml(text).replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
+  const filtered = textOnly === undefined ? "" : ` data-copy-text="${encode(textOnly)}"`;
   const escapedLabel = escapeHtml(label);
-  return `<button class="copy-button codicon codicon-copy" type="button" data-copy="${payload}" title="${escapedLabel}" aria-label="${escapedLabel}"></button>`;
+  return `<button class="copy-button codicon codicon-copy" type="button" data-copy="${encode(value)}"${filtered} title="${escapedLabel}" aria-label="${escapedLabel}"></button>`;
 }
 
 function markdownOutput(text: string): string {
@@ -247,8 +248,8 @@ function processEvents(events: readonly AgentStreamEvent[], lines?: DextHistoryR
   return prepareHistoryTrace(events, lines).filter(isProcessEvent);
 }
 
-export function historyProcessCopyText(record: DextHistoryRecord): string {
-  return processCopyText(processEvents(record.process, record.spillLines));
+export function historyProcessCopyText(record: DextHistoryRecord, textOnly = false): string {
+  return processCopyText(processEvents(record.process, record.spillLines), textOnly);
 }
 
 export function renderHistoryProcessBody(record: DextHistoryRecord, sessionId: string): string {
@@ -267,7 +268,7 @@ function processSection(section: TurnRenderModel["process"], record: DextHistory
     const events = processEvents(record.process, record.spillLines);
     html += processRows(events, record, sessionId);
     const text = processCopyText(events);
-    if (text) action = { html: copyButton(text) };
+    if (text) action = { html: copyButton(text, "Copy process", events.some(event => event.phase === "tool") ? processCopyText(events, true) : undefined) };
   }
   return renderTurnSection(htmlUiAdapter, section, [{ html }], false, action).disclosure.html;
 }
@@ -320,7 +321,8 @@ function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHis
     rows.push(TraceLine(htmlUiAdapter, [content, ...messageActions], { class: "process-message agent-stream-item agent-trace-message", "data-phase": event.phase, role: false }, "section"));
   }
   flushTools();
-  return rows.length ? Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html : "";
+  const filter = replayEvents.some(event => event.phase === "tool") ? renderProcessFilter(htmlUiAdapter).html : "";
+  return rows.length ? filter + Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html : "";
 }
 
 /** A restored card keeps every choice the question offered, with the picked ones

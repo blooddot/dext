@@ -18,6 +18,7 @@ const FAVORITES_ONLY_KEY = "dext.historyFavoritesOnly";
 const ARCHIVED_ONLY_KEY = "dext.historyArchivedOnly";
 const SELECTIONS_KEY = "dext.conversationSelections";
 const DRAFTS_KEY = "dext.composerDrafts";
+const PROCESS_TEXT_ONLY_KEY = "dext.processTextOnly";
 
 /** Pinning keeps a conversation open across reloads, favouriting keeps it at
  * the top of history, and renaming replaces the name taken from its first
@@ -25,7 +26,18 @@ const DRAFTS_KEY = "dext.composerDrafts";
  * agent runners bind their provider session to, so none of them can detach
  * a conversation from the agent that is answering it. */
 export class DextConversationPreferences implements ConversationPreferences {
-  constructor(private readonly state: vscode.Memento) {}
+  constructor(private readonly state: vscode.Memento, private readonly onProcessFilterChange?: (textOnly: boolean) => void) {}
+
+  processTextOnly(): boolean {
+    return this.state.get<boolean>(PROCESS_TEXT_ONLY_KEY, false);
+  }
+
+  async setProcessTextOnly(textOnly: boolean): Promise<void> {
+    if (this.processTextOnly() === textOnly) return;
+    const saved = this.state.update(PROCESS_TEXT_ONLY_KEY, textOnly);
+    this.onProcessFilterChange?.(textOnly);
+    await saved;
+  }
 
   pinned(): string[] {
     return this.state.get<string[]>(PINNED_KEY, []);

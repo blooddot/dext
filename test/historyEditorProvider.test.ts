@@ -159,6 +159,11 @@ describe("History turn action routing", () => {
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({ type: "historyProcessCopied", ...target }));
     expect(state.writeText).toHaveBeenCalledExactlyOnceWith("Working on it\n\necho hello");
 
+    state.receive?.({ type: "setProcessFilter", textOnly: true });
+    state.receive?.({ type: "setProcessFilter", textOnly: "false" });
+    state.receive?.({ type: "copyHistoryProcess", ...target });
+    await vi.waitFor(() => expect(state.writeText).toHaveBeenLastCalledWith("Working on it"));
+
     state.receive?.({ type: "loadHistoryProcess", ...target });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
       type: "historyProcessBody", ...target, html: expect.stringContaining("Working on it")

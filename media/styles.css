@@ -4274,12 +4274,54 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output {
   outline-offset: -1px;
 }
 
-.turn-section-body > .output-copy.icon-button {
+.process-toolbar {
   display: flex;
-  margin: 0 0 4px auto;
+  align-items: center;
+  margin-bottom: 4px;
 }
-.turn-section-body > .output-copy[hidden],
+.process-toolbar > .output-copy.icon-button { margin-left: auto; }
+.process-filter {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.process-filter button {
+  min-height: 26px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  font: inherit;
+  cursor: pointer;
+}
+.process-filter button:hover { color: var(--vscode-foreground); }
+.process-filter button[aria-pressed="true"] {
+  color: var(--vscode-foreground);
+  box-shadow: inset 0 -2px var(--vscode-charts-blue, #3794ff);
+}
+.process-filter button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+@media (forced-colors: active) {
+  .process-filter button[aria-pressed="true"] { text-decoration: underline; }
+}
+/* Filtering leaves native details mounted, including expanded groups and commands. */
+.process-toolbar > .output-copy[hidden],
 .turn-footer-actions > .output-copy[hidden] { display: none; }
+body[data-process-text-only] [data-turn-section="process"] {
+  & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command),
+  & .process-content > :is(.process-command-group, .process-command-solo) { display: none; }
+  &:has(.process-filter):not(:has(.agent-trace-message:not([hidden]), .agent-trace-compaction)) {
+    & .process-toolbar > .output-copy, & .turn-section-actions > .copy-button { display: none; }
+    & :is(.agent-stream-panel, .process-content)::before {
+      content: "No text to show";
+      display: block;
+      padding-block: 6px;
+      color: var(--vscode-descriptionForeground);
+    }
+  }
+}
 .turn-footer-actions > .icon-button:hover:not(:disabled),
 .output-turn-actions > .icon-button:hover { color: var(--vscode-foreground); }
 .turn-footer-actions > .icon-button:has(.codicon-trash):is(:hover, :focus-visible):not(:disabled) {

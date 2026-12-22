@@ -227,6 +227,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click(processSummary);
   assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(document.querySelector('.agent-stream-item [data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'opening a finished Process renders its latest diagram');
   assert.equal(await evaluate(`document.querySelector('.agent-stream-item [data-diagram-state=ready] svg').textContent.includes('过程')`), true);
+  assert.equal(await evaluate(`document.querySelector('.process-filter')`), null, 'a text-only trace needs no filter');
   await evaluate(`host({type:'agentEvents',sessionId:'active',events:[
     {phase:'tool',id:'one',groupId:'tools',groupLabel:'Tools',title:'First',text:'start'},
     {phase:'tool',id:'two',groupId:'tools',title:'Second',text:'other'},
@@ -274,9 +275,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     focused: document.activeElement===firstCommand.querySelector('summary'),
     text: firstCommand.querySelector('code').textContent
   })`), { same: true, groupLabel: 'Tools', open: true, focused: true, text: 'start + more' });
-  await click('.turn-section-body > [title="Copy process"]');
+  await click('.process-toolbar > [title="Copy process"]');
   assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`))
     .includes('First\nstart + more\n\nSecond\nother\n\nFollowing the group'), 'Tool and message sharing an id both survive Process copy');
+  const textView = '.process-filter [data-process-view="text"]';
+  const allView = '.process-filter [data-process-view="all"]';
+  await click(textView);
+  assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='setProcessFilter')"), {type:'setProcessFilter',textOnly:true});
+  assert.deepEqual(await evaluate(`[document.querySelector('${textView}').ariaPressed,
+    ...[...document.querySelectorAll('.agent-stream-panel > details')].map(row=>row.offsetHeight)]`), ['true',0,0]);
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'read',toolKind:'file',text:'Read one.ts'}})`);
   assert.equal(await checkUsage('read and repeated command output'), 'Thinking · Ran 3 commands');
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts'],text:'Edit'}})`);
@@ -289,6 +296,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'reasoning',text:'Reviewing results'}})`);
   assert.equal(await checkUsage('thinking resumes'), 'Thinking · Edited 2 files · Ran 3 commands');
   assert.equal(await progressAnimation(), 'dext-progress-shimmer');
+  await settle();
+  assert.equal(await evaluate(`[...document.querySelectorAll('.agent-stream-panel > details')].every(row=>!row.offsetHeight)`), true);
+  await click('.process-toolbar > [title="Copy process"]');
+  const proseCopy = await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`);
+  assert.match(proseCopy, /Following the group[\s\S]*Reviewing results/);
+  assert.doesNotMatch(proseCopy, /First|start|Second|other|EncodedCommand|one\.ts|EditDone/);
+  await click(allView);
+  assert.equal(await evaluate(`firstCommand.open && firstCommand.offsetHeight>0 && firstCommand===document.querySelector('.agent-trace-command')`), true);
+  console.log('PASS Text filters grouped, standalone and incoming tools, preserves counts, copy scope and open commands');
   for (const width of [760, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     assert.ok(await evaluate(`{
@@ -334,7 +350,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     assert.equal(await evaluate(`document.querySelector('[data-turn-section="process"]').open`), false);
     const completed = await evaluate(`document.querySelector('${processSummary}').textContent`);
     await click(processSummary);
-    await click('.turn-section-body > [title="Copy process"]');
+    await click('.process-toolbar > [title="Copy process"]');
     assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`)).includes(command));
     assert.equal(await evaluate(`document.querySelector('${processSummary}').textContent`), completed);
     await click(processSummary);
@@ -377,7 +393,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       assert.ok(sizes.every(s=>s.scroll<=s.width+1), `${width}px overflow: ${JSON.stringify(sizes)}`);
     }
   };
-  await checkWidths('#result-body,.json-output,.agent-trace-command,.turn-footer,.turn-end-time');
+  await checkWidths('#result-body,.process-toolbar,.process-filter,.json-output,.agent-trace-command,.turn-footer,.turn-end-time');
   const footerSummary = '.turn-footer .turn-metrics > summary';
   assert.equal(await evaluate(`document.querySelector('${footerSummary} .codicon-chevron-down')`), null);
   await click(footerSummary);
@@ -406,6 +422,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await checkTurnActions();
   assert.equal(await evaluate(`document.querySelector('.turn-output .turn-spill')`), null);
   await click(processSummary);
+  await evaluate("host({type:'processFilter',textOnly:true})");
+  await click('.process-toolbar > [title="Copy process"]');
+  assert.equal(await evaluate("messages.findLast(m=>m.type==='clipboardWrite').text"), 'Historical trace');
+  await evaluate("host({type:'processFilter',textOnly:false})");
   await click('.agent-trace-command > summary');
   await click('.agent-trace-command [title="Open command output"]');
   assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='openSpillFile')`),
@@ -651,6 +671,13 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     await click('.json-output [data-copy]');
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='copy').text`), raw, 'history HTML parsing preserves CRLF copy payload');
     assert.equal(await evaluate(`document.querySelector('.process-command-solo pre > code').textContent`), command);
+    await click(textView);
+    assert.equal(await evaluate(`document.querySelector('.process-command-solo').offsetHeight`), 0);
+    assert.ok((await evaluate(`getComputedStyle(document.querySelector('.history-record .process-message .agent-stream-text'),'::before').content`)).includes('\uea6b'),
+      'history prose retains its comment icon when commands are hidden');
+    await evaluate(`document.querySelector('[data-turn-section="process"] > summary [data-copy]').click()`);
+    assert.equal(await evaluate(`messages.findLast(m=>m.type==='copy').text`), 'Historical trace');
+    await click(allView);
     await checkWidths('.history-content,.json-output,.process-command-solo');
   }
   console.log('PASS Conversation re-open and History replay including legacy raw JSON, exact CRLF copy and narrow layout');
@@ -708,7 +735,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate("traceRow.open=true");
   await settle();
   assert.equal(await evaluate("messages.filter(m=>m.type==='loadHistoryProcess').length"), 2);
-  await evaluate(`host({type:'historyProcessBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryProcessBody(record, history.id))}})`);
+  await evaluate(`host({type:'processFilter',textOnly:true});
+    host({type:'historyProcessBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryProcessBody(record, history.id))}})`);
+  assert.deepEqual(await evaluate(`[traceRow.querySelector('${textView}').ariaPressed,traceRow.querySelector('.process-command-solo').offsetHeight]`), ['true',0]);
+  await click(allView);
+  assert.ok(await evaluate(`traceRow.querySelector('.process-command-solo').offsetHeight`));
   assert.equal(await evaluate("traceRow.textContent.includes('Historical trace')"), true);
   assert.equal(await evaluate("traceRow.querySelector('.process-command-solo .terminal-text').textContent"), command);
   await evaluate("traceRow.open=false");

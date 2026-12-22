@@ -24,7 +24,10 @@ export interface MarkdownImageResponse {
   uri?: string;
 }
 
+export const processFilterRequestSchema = z.object({ type: z.literal("setProcessFilter"), textOnly: z.boolean() });
+
 const conversationSchemaList = [
+  processFilterRequestSchema,
   markdownImageRequestSchema,
   z.object({ type: z.literal("inputNotificationAction"), id: z.string().min(1), open: z.boolean() }),
   z.object({
@@ -142,6 +145,7 @@ export type LiveAgentEvent = AgentStreamEvent & { previewLimit?: number };
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
   | MarkdownImageResponse
+  | { type: "processFilter"; textOnly: boolean }
   | { type: "inputNotifications"; ids: string[] }
   | { type: "steering"; sessionId: string; turnId: string; available: boolean }
   | { type: "steerResult"; sessionId: string; turnId: string; error?: string }

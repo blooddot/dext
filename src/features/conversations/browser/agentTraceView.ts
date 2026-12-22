@@ -116,9 +116,9 @@ export class AgentTraceView {
 
   /** Bind the reader to this turn even after reset or history replay.
    * Joining a long timeline waits until the reader clicks. */
-  copyReader(): (() => string) | undefined {
+  copyReader(): ((textOnly: boolean) => string) | undefined {
     const events = this.copyEvents;
-    return events.size ? () => processCopyText(events.values()) : undefined;
+    return events.size ? textOnly => processCopyText(events.values(), textOnly) : undefined;
   }
 
   /** Detaches queued message renders so they cannot paint into a cached page. */

@@ -23,7 +23,7 @@ import {
   presentTurnMode,
   type TurnRenderModel
 } from "../presentation/turnPresentation.js";
-import { renderTurnMode, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { renderProcessFilter, renderTurnMode, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
 import { turnMetrics } from "../presentation/turnMetrics.js";
 import type { AgentTokenUsage, TurnTiming } from "../../../shared/contracts/types.js";
 import { TurnTitle } from "./turnTitle.js";
@@ -61,7 +61,7 @@ interface OutputTurnBody {
   /** The changed-file table; filled when the turn's changed files are known. */
   changes: HTMLElement;
   /** Read at click time: a long timeline must not be joined per event. */
-  setProcessCopy: (read: (() => string) | undefined) => void;
+  setProcessCopy: (read: ((textOnly: boolean) => string) | undefined, tool: boolean) => void;
   setMetrics: (usage?: AgentTokenUsage, timing?: TurnTiming) => void;
   setOutputCopy: (text: string) => void;
 }
@@ -131,6 +131,14 @@ export class TranscriptView {
   active: OutputTurnElements | undefined;
 
   constructor(private readonly host: TranscriptHost) {}
+
+  setProcessFilter(textOnly: boolean): void {
+    const { document } = this.host;
+    document.body.toggleAttribute("data-process-text-only", textOnly);
+    for (const button of document.querySelectorAll<HTMLElement>(".process-filter [data-process-view]")) {
+      button.setAttribute("aria-pressed", String((button.dataset.processView === "text") === textOnly));
+    }
+  }
 
   get size(): number {
     return this.turns.size;
@@ -319,8 +327,9 @@ export class TranscriptView {
     );
     // Process and Output fill in as events stream, so their copy payloads are
     // read when clicked instead of being fixed at row creation.
-    let readProcessCopy: (() => string) | undefined;
-    const processCopy = this.host.copyLive(() => readProcessCopy?.() ?? "");
+    let readProcessCopy: ((textOnly: boolean) => string) | undefined;
+    const textOnly = () => document.body.hasAttribute("data-process-text-only");
+    const processCopy = this.host.copyLive(() => readProcessCopy?.(textOnly()) ?? "");
     processCopy.title = "Copy process";
     processCopy.setAttribute("aria-label", processCopy.title);
     processCopy.hidden = true;
@@ -333,7 +342,8 @@ export class TranscriptView {
     // of a new turn. Its single "Worked" line keeps updating while it runs.
     const process = this.section(presentTurn({}).process);
     process.summary.append(inputActions);
-    process.body.append(processCopy);
+    const toolbar = adapter.element("div", { class: "process-toolbar" }, [processCopy]);
+    process.body.append(toolbar);
     const todos = this.host.createTodos();
     const questions = this.host.createQuestions(turnId, sessionId);
     const output = renderTurnOutput(adapter, []);
@@ -399,7 +409,8 @@ export class TranscriptView {
         current.lastElementChild!.replaceWith(next.lastElementChild!);
         focus?.focus({ preventScroll: true });
       },
-      setProcessCopy: (read: (() => string) | undefined) => {
+      setProcessCopy: (read, tool) => {
+        if (tool && toolbar.firstElementChild === processCopy) toolbar.prepend(renderProcessFilter(adapter, textOnly()));
         readProcessCopy = read;
         processCopy.hidden = !read;
       },

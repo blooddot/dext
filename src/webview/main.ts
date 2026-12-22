@@ -547,6 +547,7 @@ function focusPendingAgentInput(): void {
 }
 
 function restoreCachedAgentRenders(cached: CachedConversationViewState): void {
+  transcript.setProcessFilter(document.body.hasAttribute("data-process-text-only"));
   for (const turn of cached.turns.values()) {
     if (turn.disclosure.open && turn.disclosure.dataset.awaitingStoredTurn) turn.hydrate?.();
   }
@@ -2098,7 +2099,7 @@ function renderAgentEvent(event: LiveAgentEvent, replay = false, spillButton?: H
   trace.renderEvent(event, spillButton);
   // A getter: replaying a long turn calls this once per event, and joining the
   // whole timeline each time made hydration quadratic in its length.
-  transcript.active?.ensureBody().setProcessCopy?.(trace.copyReader());
+  transcript.active?.ensureBody().setProcessCopy?.(trace.copyReader(), event.phase === "tool");
 }
 
 function resetAgentTrace(): void {
@@ -2602,6 +2603,13 @@ elements.result.addEventListener("toggle", () => scroll.pin(), true);
 // Following resumes from the jump control or by scrolling back to the end.
 elements.result.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : undefined;
+  const filter = target?.closest<HTMLElement>(".process-filter [data-process-view]");
+  if (filter && filter.getAttribute("aria-pressed") !== "true") {
+    const textOnly = filter.dataset.processView === "text";
+    scroll.holdPosition();
+    transcript.setProcessFilter(textOnly);
+    vscode.postMessage({ type: "setProcessFilter", textOnly });
+  }
   if (target?.closest("summary") && !target.closest("button")) scroll.holdPosition();
 }, true);
 elements.resultBody.addEventListener("scroll", () => {
@@ -2844,6 +2852,10 @@ const showInputNotifications = createInputNotificationView((id, open) => {
 });
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
+  if (message.type === "processFilter") {
+    transcript.setProcessFilter(message.textOnly);
+    return;
+  }
   if (message.type === "inputNotifications") {
     showInputNotifications(message.ids);
     return;

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type HistorySearchTurn } from "../contracts/history.js";
 import type { ConversationPreferences } from "../contracts/preferences.js";
-import { markdownImageRequestSchema } from "../contracts/protocol.js";
+import { markdownImageRequestSchema, processFilterRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import {
   historyProcessCopyText, historyTokenStyles, renderHistoryProcessBody, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody
@@ -84,6 +84,11 @@ export class DextHistoryPanel implements vscode.Disposable {
         if (request.success && webview) {
           void resolveMarkdownImage(request.data.source, this.storage, webview).then(result => webview.postMessage(result));
         }
+        return;
+      }
+      if (message.type === "setProcessFilter") {
+        const request = processFilterRequestSchema.safeParse(raw);
+        if (request.success) void this.preferences.setProcessTextOnly(request.data.textOnly);
         return;
       }
       if (message.type === "setDextAppearance") {
@@ -168,6 +173,10 @@ export class DextHistoryPanel implements vscode.Disposable {
     void this.panel?.webview.postMessage({ type: "dextAppearance", theme });
   }
 
+  setProcessFilter(textOnly: boolean): void {
+    void this.panel?.webview.postMessage({ type: "processFilter", textOnly });
+  }
+
   dispose(): void {
     this.panel?.dispose();
   }
@@ -176,6 +185,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     type: "loadHistoryTurn" | "loadHistoryProcess" | "copyHistoryProcess"; turnId: string
   }, offset = 0, throughTurnId?: string): Promise<void> {
     const revision = this.bodyRevision;
+    const textOnly = request?.type === "copyHistoryProcess" && this.preferences.processTextOnly();
     if (this.bodySession?.id !== sessionId) this.bodySession = { id: sessionId, read: this.history.session(sessionId) };
     const pending = this.bodySession;
     const session = await pending.read.catch(() => undefined);
@@ -185,7 +195,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     if (request && request.type !== "loadHistoryTurn") {
       const record = session?.turns.find(turn => turn.id === turnId);
       if (request.type === "copyHistoryProcess") {
-        const text = record && historyProcessCopyText(record);
+        const text = record && historyProcessCopyText(record, textOnly);
         if (!text) {
           void vscode.window.showWarningMessage("No process text available to copy.");
           return;
@@ -358,7 +368,7 @@ export class DextHistoryPanel implements vscode.Disposable {
   <style>${historyTokenStyles()}</style>
   <title>Dext History</title>
 </head>
-<body class="history-panel" data-dext-theme="${this.appearance?.current ?? "auto"}">
+<body class="history-panel" data-dext-theme="${this.appearance?.current ?? "auto"}"${this.preferences.processTextOnly() ? " data-process-text-only" : ""}>
   ${content.html}
   <script nonce="${nonce}" src="${diagrams.toString()}"></script>
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
@@ -509,6 +519,16 @@ export class DextHistoryPanel implements vscode.Disposable {
     document.addEventListener('dext-appearance-change', () => {
       rerenderDiagrams(document.querySelector('.history-content'));
     });
+    function syncProcessFilter(root) {
+      const view = document.body.hasAttribute('data-process-text-only') ? 'text' : 'all';
+      for (const button of root.querySelectorAll('.process-filter [data-process-view]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.processView === view));
+      }
+    }
+    function setProcessFilter(textOnly) {
+      document.body.toggleAttribute('data-process-text-only', textOnly);
+      syncProcessFilter(document);
+    }
     function showCopied(copyButton) {
       copyButton.classList.remove('codicon-copy');
       copyButton.classList.add('codicon-check');
@@ -521,6 +541,14 @@ export class DextHistoryPanel implements vscode.Disposable {
       const more = event.target?.closest?.('[data-history-offset]');
       if (more) { loadPage(more); return; }
       const target = event.target instanceof Element ? event.target : null;
+      const filter = target?.closest('.process-filter [data-process-view]');
+      if (filter) {
+        if (filter.getAttribute('aria-pressed') === 'true') return;
+        const textOnly = filter.dataset.processView === 'text';
+        setProcessFilter(textOnly);
+        vscode.postMessage({ type: 'setProcessFilter', textOnly });
+        return;
+      }
       const copyButton = target?.closest('button[data-copy],button[data-copy-process]');
       if (copyButton) {
         event.preventDefault();
@@ -529,7 +557,10 @@ export class DextHistoryPanel implements vscode.Disposable {
           const record = copyButton.closest('.history-record');
           vscode.postMessage({ type: 'copyHistoryProcess', sessionId: record.dataset.sessionId, turnId: record.dataset.turnId });
         } else {
-          vscode.postMessage({ type: 'copy', text: copyButton.dataset.copy || '' });
+          const filtered = document.body.hasAttribute('data-process-text-only') ? copyButton.dataset.copyText : undefined;
+          const text = filtered ?? copyButton.dataset.copy;
+          if (!text) return;
+          vscode.postMessage({ type: 'copy', text });
           showCopied(copyButton);
         }
         return;
@@ -602,6 +633,10 @@ export class DextHistoryPanel implements vscode.Disposable {
     }, true);
     window.addEventListener('message', (event) => {
       const message = event.data;
+      if (message?.type === 'processFilter') {
+        setProcessFilter(message.textOnly);
+        return;
+      }
       if (message?.type === 'historySearchResults') {
         // A result for an older query must not hide the rows the current one shows.
         const input = document.querySelector('[data-history-search]');
@@ -645,6 +680,7 @@ export class DextHistoryPanel implements vscode.Disposable {
         }
         const body = marker.parentElement;
         marker.outerHTML = message.html;
+        syncProcessFilter(body);
         renderDiagrams(body);
         return;
       }

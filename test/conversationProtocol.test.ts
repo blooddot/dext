@@ -20,7 +20,8 @@ describe("conversation protocol", () => {
     expect(types).toContain("steer");
     expect(types).not.toContain("renameTurn");
     expect(types).toContain("inputNotificationAction");
-    expect(types).toHaveLength(29);
+    expect(types).toContain("setProcessFilter");
+    expect(types).toHaveLength(30);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -29,6 +30,7 @@ describe("conversation protocol", () => {
       mode: "agent", permission: "workspace-write", profileId: "codex", model: "m", reasoningEffort: "", speed: "", serviceTier: ""
     };
     const accepted = [
+      { type: "setProcessFilter", textOnly: true },
       { type: "resolveMarkdownImage", source: "C:/workspace/screenshot.png" },
       { type: "loadStoredTurn", sessionId: "conversation", turnId: "turn" },
       { type: "executeInput", mode: "agent", source: "hello" },
@@ -59,6 +61,7 @@ describe("conversation protocol", () => {
     expect(webviewRequestSchema.safeParse({ type: "executeChat", message: "hello" }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "executeInput", source: "hello" }).success).toBe(false);
     // Ownership and bounds are unchanged.
+    expect(webviewRequestSchema.safeParse({ type: "setProcessFilter", textOnly: "false" }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "togglePlanAcceptance", planPath: "a.plan.md", itemId: "accept-1" }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "togglePlanAcceptance", planPath: "", itemId: "accept-1", checked: true }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "togglePlanAcceptance", planPath: "a.plan.md", itemId: "x".repeat(129), checked: true }).success).toBe(false);
