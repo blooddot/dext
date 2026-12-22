@@ -1,5 +1,5 @@
 import { gzipSync } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_ARCHIVE_LIMITS, extractTarGz, fetchGithubArchive, resetGithubArchiveCache } from "../src/features/resources/host/githubArchive.js";
 import type { GithubSource } from "../src/features/resources/domain/skillSource.js";
 
@@ -150,6 +150,44 @@ describe("GitHub archive extraction", () => {
 });
 
 describe("fetchGithubArchive", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["finishes", "stalls", "is cancelled"] as const)("tracks archive progress when the body %s", async (outcome) => {
+    vi.useFakeTimers();
+    const bytes = fixture(["SKILL.md"]);
+    const caller = new AbortController();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let signal!: AbortSignal;
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      signal = init!.signal!;
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          body = controller;
+          signal.addEventListener("abort", () => body.error(signal.reason), { once: true });
+        }
+      }));
+    };
+
+    const result = fetchGithubArchive({ ...githubRepo(), ref: "main" }, { fetch, signal: caller.signal, limits: { timeoutMs: 50 } });
+    await vi.advanceTimersByTimeAsync(40);
+    body.enqueue(bytes.subarray(0, 10));
+    await vi.advanceTimersByTimeAsync(49);
+    expect(signal.aborted).toBe(false);
+
+    if (outcome === "finishes") {
+      body.enqueue(bytes.subarray(10));
+      body.close();
+      expect((await result).files.has("SKILL.md")).toBe(true);
+    } else if (outcome === "stalls") {
+      const failed = expect(result).rejects.toThrow("within 50 ms while downloading the repository archive");
+      await vi.advanceTimersByTimeAsync(1);
+      await failed;
+    } else {
+      caller.abort(new Error("Import cancelled"));
+      await expect(result).rejects.toThrow("Import cancelled");
+    }
+  });
+
   it("cancels an oversized streaming download without buffering the entire response", async () => {
     const cancel = vi.fn();
     let reads = 0;

@@ -2,9 +2,11 @@ import type { GithubSource } from "../domain/skillSource.js";
 import {
   DEFAULT_ARCHIVE_LIMITS,
   GithubHttpError,
+  GithubTimeoutError,
   fetchGithubArchive,
   fetchGithubBytes,
   resolveGithubRef,
+  withGithubTimeout,
   type FetchArchiveOptions,
   type FetchedArchive
 } from "./githubArchive.js";
@@ -33,25 +35,6 @@ const MAX_INDEX_ENTRIES = 100_000;
 // allow a larger bounded archive when it is used as a transport fallback.
 const FALLBACK_ARCHIVE_MAX_COMPRESSED_BYTES = 100 * 1024 * 1024;
 
-async function withTimeout<T>(options: FetchArchiveOptions, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const timeoutMs = options.limits?.timeoutMs ?? DEFAULT_ARCHIVE_LIMITS.timeoutMs;
-  const timeout = setTimeout(() => controller.abort(new Error("timeout")), timeoutMs);
-  const abort = (): void => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener("abort", abort, { once: true });
-  try {
-    controller.signal.throwIfAborted();
-    return await run(controller.signal);
-  } catch (error) {
-    if (controller.signal.aborted && !options.signal?.aborted) throw new Error(`GitHub did not respond within ${timeoutMs} ms.`);
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-    options.signal?.removeEventListener("abort", abort);
-  }
-}
-
 function safePath(path: string): boolean {
   return Boolean(path) && !path.includes("\\") && !Array.from(path).some((character) => character.charCodeAt(0) < 32)
     && path.split("/").every((part) => Boolean(part) && part !== "." && part !== ".." && !part.includes(":"));
@@ -59,7 +42,7 @@ function safePath(path: string): boolean {
 
 function shouldFallbackToArchive(error: unknown): boolean {
   return (error instanceof GithubHttpError && (error.status === 403 || error.status === 429))
-    || (error instanceof Error && /GitHub did not respond within \d+ ms/i.test(error.message));
+    || error instanceof GithubTimeoutError;
 }
 
 function fallbackArchiveOptions(options: FetchArchiveOptions): FetchArchiveOptions {
@@ -80,7 +63,8 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
   const repoApi = `${apiBase}/repos/${source.owner}/${source.repo}`;
   // A repository URL follows its latest release. Tree, blob and raw links keep
   // the branch or tag they name in the URL.
-  const resolvedRef = await withTimeout(options, async (signal) => await resolveGithubRef(source, fetcher, signal, apiBase));
+  const resolvedRef = await withGithubTimeout(options, "resolving the repository version",
+    (signal) => resolveGithubRef(source, fetcher, signal, apiBase));
   const ref = resolvedRef.ref;
   let commit = resolvedRef.commit;
   const releaseTag = resolvedRef.releaseTag;
@@ -97,9 +81,9 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
   let entries: TreeEntry[];
   let truncated = false;
   try {
-    const index = await withTimeout(options, async (signal) => {
+    const index = await withGithubTimeout(options, "reading the repository index", async (signal, progress) => {
       const json = async (url: string): Promise<unknown> => JSON.parse(new TextDecoder().decode(await fetchGithubBytes(
-        url, fetcher, signal, { ...limits, maxCompressedBytes: MAX_INDEX_BYTES }, "The GitHub file index", "application/vnd.github+json"
+        url, fetcher, signal, { ...limits, maxCompressedBytes: MAX_INDEX_BYTES }, "The GitHub file index", "application/vnd.github+json", progress
       ))) as unknown;
       const resolved = await json(`${repoApi}/commits/${encodeURIComponent(ref)}`) as { sha?: string; commit?: { tree?: { sha?: string } } };
       if (!/^[0-9a-f]{40}$/i.test(resolved.sha ?? "") || !/^[0-9a-f]{40}$/i.test(resolved.commit?.tree?.sha ?? "")) {
@@ -150,7 +134,7 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
       }
       if (plannedBytes > maxBytes) throw new Error(`The selected GitHub files exceed the ${(maxBytes / 1024 / 1024).toFixed(1)} MiB download limit.`);
       try {
-        await withTimeout(options, async (signal) => {
+        await withGithubTimeout(options, "downloading selected Skill files", async (signal, progress) => {
           // Four workers keep raw-file requests bounded without serial round trips.
           let next = 0;
           const download = async (): Promise<void> => {
@@ -163,7 +147,7 @@ export async function fetchGithubSkillSnapshot(source: GithubSource, options: Fe
               // framing makes it larger than the raw size; the exact size is
               // checked after the download, so a small padding cannot hide a lie.
               const bytes = await fetchGithubBytes(url, fetcher, signal,
-                { ...limits, maxCompressedBytes: entry.size! + 1024 }, `GitHub file '${path}'`);
+                { ...limits, maxCompressedBytes: entry.size! + 1024 }, `GitHub file '${path}'`, "application/octet-stream", progress);
               if (bytes.byteLength !== entry.size) throw new Error(`GitHub returned an unexpected size for '${path}'.`);
               files.set(path, bytes);
               downloadedBytes += bytes.byteLength;

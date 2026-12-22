@@ -7,6 +7,7 @@ export interface ArchiveLimits {
   maxCompressedBytes: number;
   maxExpandedBytes: number;
   maxFiles: number;
+  /** Maximum wait without progress during a download. */
   timeoutMs: number;
 }
 
@@ -37,6 +38,34 @@ export interface FetchArchiveOptions {
   limits?: Partial<ArchiveLimits>;
   apiBase?: string;
   codeloadBase?: string;
+}
+
+export class GithubTimeoutError extends Error {}
+
+/** Keep long transfers alive while bytes arrive. A caller's cancellation
+ * always propagates independently of the download timer. */
+export async function withGithubTimeout<T>(
+  options: FetchArchiveOptions,
+  operation: string,
+  run: (signal: AbortSignal, progress: () => void) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+  const timeoutMs = options.limits?.timeoutMs ?? DEFAULT_ARCHIVE_LIMITS.timeoutMs;
+  const timer = setTimeout(() => controller.abort(
+    new GithubTimeoutError(`GitHub did not respond within ${timeoutMs} ms while ${operation}.`)
+  ), timeoutMs);
+  try {
+    signal.throwIfAborted();
+    const result = await run(signal, () => timer.refresh());
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const ALLOWED_REDIRECT_HOSTS = new Set([
@@ -340,7 +369,8 @@ export async function fetchGithubBytes(
   signal: AbortSignal,
   limits: ArchiveLimits,
   label = "The GitHub archive",
-  accept = "application/octet-stream"
+  accept = "application/octet-stream",
+  progress?: () => void
 ): Promise<Uint8Array> {
   let current = url;
   for (let redirects = 0; redirects <= 5; redirects++) {
@@ -349,6 +379,7 @@ export async function fetchGithubBytes(
       redirect: "manual",
       signal
     });
+    progress?.();
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) throw new Error("GitHub redirected the archive without a location.");
@@ -381,6 +412,7 @@ export async function fetchGithubBytes(
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
+        if (value.byteLength) progress?.();
         if (size > limits.maxCompressedBytes) throw tooLarge();
         chunks.push(value);
       }
@@ -410,34 +442,17 @@ export async function fetchGithubArchive(source: GithubSource, options: FetchArc
   const fetcher = options.fetch ?? globalThis.fetch;
   const apiBase = (options.apiBase ?? "https://api.github.com").replace(/\/$/, "");
   const codeloadBase = (options.codeloadBase ?? "https://codeload.github.com").replace(/\/$/, "");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(new Error("timeout")), limits.timeoutMs);
-  const abort = (): void => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener("abort", abort, { once: true });
-  try {
-    const resolved = await resolveGithubRef(source, fetcher, controller.signal, apiBase);
-    const archive = await fetchGithubBytes(
-      `${codeloadBase}/${source.owner}/${source.repo}/tar.gz/${encodeURIComponent(resolved.ref)}`,
-      fetcher,
-      controller.signal,
-      limits
-    );
-    const extracted = extractTarGz(archive, limits);
-    return {
-      ...extracted,
-      source,
-      ref: resolved.ref,
-      ...(resolved.releaseTag ? { releaseTag: resolved.releaseTag } : {}),
-      ...((resolved.commit ?? extracted.commit) ? { commit: resolved.commit ?? extracted.commit! } : {})
-    };
-  } catch (error) {
-    if (controller.signal.aborted && !options.signal?.aborted) {
-      throw new Error(`GitHub did not respond within ${limits.timeoutMs} ms.`);
-    }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-    options.signal?.removeEventListener("abort", abort);
-  }
+  const resolved = await withGithubTimeout(options, "resolving the repository version",
+    (signal) => resolveGithubRef(source, fetcher, signal, apiBase));
+  const archive = await withGithubTimeout(options, "downloading the repository archive", (signal, progress) =>
+    fetchGithubBytes(`${codeloadBase}/${source.owner}/${source.repo}/tar.gz/${encodeURIComponent(resolved.ref)}`,
+      fetcher, signal, limits, "The GitHub archive", "application/octet-stream", progress));
+  const extracted = extractTarGz(archive, limits);
+  return {
+    ...extracted,
+    source,
+    ref: resolved.ref,
+    ...(resolved.releaseTag ? { releaseTag: resolved.releaseTag } : {}),
+    ...((resolved.commit ?? extracted.commit) ? { commit: resolved.commit ?? extracted.commit! } : {})
+  };
 }

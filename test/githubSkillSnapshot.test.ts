@@ -37,7 +37,10 @@ function backend(contents: Record<string, string>, extra: Entry[] = [], truncate
   return { fetch, tree };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("selective GitHub skill downloads", () => {
   it("downloads support for every imported Agent version without selecting a target", async () => {
@@ -228,6 +231,28 @@ describe("selective GitHub skill downloads", () => {
     expect(new TextDecoder().decode(snapshot.files.get("SKILL.md"))).toBe(content);
     expect(archive).toHaveBeenCalledOnce();
     expect(archive.mock.calls[0]?.[0].ref).toBe(COMMIT);
+  });
+
+  it("finishes successive raw download batches that together exceed the idle timeout", async () => {
+    vi.useFakeTimers();
+    const paths = Array.from({ length: 9 }, (_, index) => `support/${index}.md`);
+    const normal = backend(Object.fromEntries(paths.map((path) => [path, path]))).fetch;
+    const archive = vi.spyOn(archives, "fetchGithubArchive");
+    const fetch = async (input: string, init?: RequestInit) => {
+      if (input.startsWith("https://raw.githubusercontent.com/")) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+        init?.signal?.throwIfAborted();
+      }
+      return normal(input);
+    };
+    const snapshot = await fetchGithubSkillSnapshot(source, { fetch: fetch as never, limits: { timeoutMs: 50 } });
+
+    const loaded = snapshot.loadFiles(paths);
+    await vi.advanceTimersByTimeAsync(120);
+    await loaded;
+
+    expect([...snapshot.files.keys()].sort()).toEqual(paths);
+    expect(archive).not.toHaveBeenCalled();
   });
 
   it("does not hide an invalid repository behind an archive retry", async () => {
