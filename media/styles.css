@@ -4625,14 +4625,21 @@ pre {
 }
 
 .agent-stream-item.agent-trace-compaction {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 4px;
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 3px 0;
   color: var(--vscode-descriptionForeground);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.agent-trace-compaction > .codicon.codicon-fold {
+  color: var(--turn-markdown-accent, currentColor);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .agent-stream-item.agent-stream-message {
