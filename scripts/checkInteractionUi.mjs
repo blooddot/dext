@@ -160,7 +160,11 @@ try {
     }
   }
   await evaluate(`document.querySelector('dialog[open] .interaction-select > button').click()`);
-  await key(" ", 32); await key("ArrowDown", 40); await key(" ", 32);
+  await key(" ", 32); await key("ArrowDown", 40);
+  assert.deepEqual(await evaluate(`Array.from(modal.querySelectorAll('[role=option]'), item => [
+    item.ariaSelected, item.matches(':focus-visible'), getComputedStyle(item).outlineStyle
+  ])`), [["true", false, "none"], ["false", true, "solid"]], "the outline follows keyboard focus independently of the check");
+  await key(" ", 32);
   assert.equal(await evaluate(`document.querySelectorAll('[role=option][aria-selected=true]').length`), 2);
   const bounds = await evaluate(`{const r=document.querySelector(':popover-open').getBoundingClientRect();JSON.stringify({left:r.left,right:r.right,top:r.top,bottom:r.bottom})}`);
   const box = JSON.parse(bounds); assert.ok(box.left >= 0 && box.right <= 320 && box.top >= 0 && box.bottom <= 640);

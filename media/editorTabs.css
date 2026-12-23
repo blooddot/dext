@@ -10,18 +10,6 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; padding: 24px; line-height: 1.5; }
-button, input { font: inherit; }
-button {
-  border: 1px solid var(--vscode-button-border, transparent);
-  border-radius: 4px;
-  padding: 4px 10px;
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-  background: var(--vscode-button-secondaryBackground, var(--vscode-editor-inactiveSelectionBackground));
-  cursor: pointer;
-}
-button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
-button:disabled { opacity: 0.4; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 h2 { font-size: 16px; font-weight: 600; }
 h3 { font-size: 14px; font-weight: 600; }
@@ -30,17 +18,7 @@ p { overflow-wrap: anywhere; }
 /* Keep navigation geometry independent of the selected page and its content height. */
 
 .resource-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; padding: 10px 0; border-bottom: 1px solid var(--vscode-panel-border); }
-.resource-toolbar input {
-  flex: 1 1 240px;
-  min-width: 100px;
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid var(--vscode-input-border, transparent);
-  border-radius: 4px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-}
-.resource-toolbar input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.resource-toolbar input { flex: 1 1 240px; min-width: 100px; }
 .resource-toolbar h2 { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
 .resource-group { margin: 0 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent); }
 .resource-group > summary { display: flex; align-items: center; gap: 8px; padding: 8px 4px; cursor: pointer; list-style: none; color: var(--resource-accent, var(--vscode-foreground)); font-weight: 600; }
@@ -51,14 +29,15 @@ p { overflow-wrap: anywhere; }
 .resource-pack-version { color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 400; }
 /* Flex centering + a fixed width keeps the icon on the count badge's line and the
    pack checkbox column aligned with the entry checkboxes. */
-.resource-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 16px; transition: transform 120ms ease; }
+.resource-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 16px; transition: transform var(--dext-ui-duration) ease; }
 .resource-group:not([open]) .resource-group-chevron { transform: rotate(-90deg); }
 .resource-tree-actions { display: inline-flex; gap: 4px; margin-left: auto; }
-.resource-icon-button { width: 26px; height: 26px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; color: var(--vscode-foreground); flex-shrink: 0; }
+.resource-icon-button { min-height: 0; width: 26px; height: 26px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; color: var(--vscode-foreground); flex-shrink: 0; }
 .resource-icon-button:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
-.resource-scope-switch { display: inline-flex; gap: 2px; margin-left: auto; padding: 2px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
-.resource-scope-switch button { border: 0; padding: 3px 9px; background: transparent; }
-.resource-scope-switch button.is-active { color: var(--vscode-textLink-foreground, var(--resource-api-accent)); background: var(--vscode-list-activeSelectionBackground); }
+.resource-scope-switch { display: inline-flex; gap: 2px; margin-left: auto; padding: 2px; border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-surface); }
+.resource-scope-switch button { min-height: 26px; border: 0; padding: 3px 9px; background: transparent; }
+.resource-scope-switch button:not(.is-active):hover:enabled, .resource-navigation-home:hover:enabled { background: var(--vscode-list-hoverBackground); }
+.resource-scope-switch button.is-active { color: var(--dext-ui-info); background: var(--dext-ui-selection); }
 .resource-group[data-resource-type] h2 { color: var(--resource-accent); }
 .resource-group[data-resource-type] h2::before { content: ""; width: 3px; height: 14px; border-radius: 4px; background: var(--resource-accent); }
 .resource-create { color: var(--resource-accent); border-color: var(--resource-accent); background: transparent; }
@@ -69,8 +48,8 @@ body.vscode-high-contrast .resource-create, body.vscode-high-contrast-light .res
 .resource-navigation-current { min-width: 0; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); }
 .resource-navigation-home { color: var(--vscode-textLink-foreground, var(--resource-api-accent)); background: transparent; }
 .resource-group h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; }
-.resource-count, .resource-source { color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 400; }
-.resource-count { border-radius: 6px; padding: 0 6px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.resource-source { color: var(--dext-ui-muted); font-size: 12px; font-weight: 400; }
+.resource-count { color: var(--resource-accent, var(--dext-ui-muted)); }
 .resource-group ul { list-style: none; padding: 0; margin: 0; }
 .resource-api-node > ul { padding-left: 16px; }
 .resource-api-node > summary { font-size: 14px; }
@@ -84,7 +63,7 @@ body.vscode-high-contrast .resource-create, body.vscode-high-contrast-light .res
 .resource-entry:hover > .resource-entry-actions, .resource-entry:focus-within > .resource-entry-actions { opacity: 1; pointer-events: auto; }
 .resource-entry-actions .resource-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 3px; border: 0; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
 .resource-entry-actions .resource-icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
-.resource-entry-actions .resource-delete:hover { color: var(--vscode-errorForeground); }
+.resource-entry-actions .resource-delete:hover { color: var(--dext-ui-error); background: color-mix(in srgb, currentColor 10%, transparent); }
 .resource-entry-visibility { position: absolute; top: 50%; right: 28px; transform: translateY(-50%); margin: 0; accent-color: var(--resource-accent, var(--vscode-focusBorder)); }
 .resource-pack-visibility { margin: 0; accent-color: var(--resource-accent, var(--vscode-focusBorder)); }
 @media (hover: none) { .resource-entry-actions { opacity: 1; pointer-events: auto; } }
@@ -94,7 +73,6 @@ body.vscode-high-contrast .resource-create, body.vscode-high-contrast-light .res
 .resource-description { display: block; color: var(--vscode-descriptionForeground); font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
 .resource-entry-signature { display: block; margin-top: 3px; color: var(--vscode-descriptionForeground); font-size: 12px; font-family: var(--vscode-editor-font-family, monospace); font-weight: 400; overflow-wrap: anywhere; }
 .resource-result-type { cursor: help; border-bottom: 1px dotted var(--vscode-descriptionForeground); }
-.resource-empty { color: var(--vscode-descriptionForeground); padding: 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 4px; }
 .resource-content { padding: 16px; overflow: auto; border: 1px solid var(--vscode-panel-border); border-radius: 4px; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 13px); }
 .resource-content code { white-space: pre; }
 :is(.resource-panel, .resource-definition) code { background: transparent; border: 0; padding: 0; border-radius: 0; color: var(--vscode-editor-foreground, var(--vscode-foreground)); font-family: var(--vscode-editor-font-family, monospace); }
@@ -126,7 +104,7 @@ body.vscode-high-contrast .resource-create, body.vscode-high-contrast-light .res
 .resource-api-reference h3 { margin: 20px 0 8px; font-size: 14px; color: var(--vscode-descriptionForeground); text-transform: uppercase; letter-spacing: 0.04em; }
 .resource-api-specifier { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .resource-api-specifier code { font-size: 1.05em; }
-.resource-api-copy { padding: 2px 8px; font-size: 12px; }
+.resource-api-copy { min-height: 26px; padding: 2px 8px; font-size: 12px; }
 .resource-api-members { list-style: none; margin: 0; padding: 0; }
 .resource-api-type-index { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
 .resource-api-members .resource-api-members { margin: 8px 0 0 16px; padding-left: 12px; border-left: 1px solid var(--vscode-panel-border); }

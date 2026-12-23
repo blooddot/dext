@@ -88,7 +88,7 @@ body[data-dext-theme="light"]:not(.vscode-high-contrast):not(.vscode-high-contra
   color: var(--vscode-foreground);
   min-height: 100vh;
   --vscode-foreground: #3b3b3b;
-  --vscode-descriptionForeground: #3b3b3b;
+  --vscode-descriptionForeground: #616161;
   --vscode-disabledForeground: #616161;
   --vscode-icon-foreground: #3b3b3b;
   --vscode-sideBar-background: #f8f8f8;

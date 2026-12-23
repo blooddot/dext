@@ -26,8 +26,8 @@
   --dext-quiet-divider: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
 }
 
-/* Radius scale, the only two numbers: 4px for controls and chips, 6px for
-   surfaces; 999px is reserved for pills and dots. */
+/* Compact conversation chrome uses 4px and 6px. Forms and editor tabs
+   share their control and surface radii through ui.css. */
 
 body.vscode-light {
   --dext-plan-label: #806b00;
@@ -490,10 +490,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
-  border-radius: 6px;
+  border-radius: var(--dext-ui-surface);
   color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
-  box-shadow: 0 18px 48px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.45));
+  box-shadow: var(--dext-ui-shadow);
 }
 
 .methods-dialog::backdrop {
@@ -538,19 +538,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   overflow: auto;
 }
 
-.resource-search {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0 0 8px;
-  padding: 6px 8px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border));
-  border-radius: 4px;
-  font: inherit;
-}
-
-.resource-search:focus { outline: 1px solid var(--vscode-focusBorder); }
+.resource-search { margin: 0 0 8px; }
 
 /* Agent-driven UI stays inside the Dext conversation surface instead of
    opening VS Code's editor-level Quick Pick. This keeps keyboard focus and
@@ -560,10 +548,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   max-width: none;
   padding: 0;
   border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
-  border-radius: 6px;
+  border-radius: var(--dext-ui-surface);
   color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
-  box-shadow: 0 18px 48px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.45));
+  box-shadow: var(--dext-ui-shadow);
 }
 
 .ui-dialog::backdrop {
@@ -588,52 +576,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   font-weight: 600;
 }
 
-.ui-dialog-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 5px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.ui-dialog-option:hover {
-  background: var(--vscode-list-hoverBackground);
-}
-
-.ui-dialog-option:has(input:focus-visible) {
-  background: var(--vscode-list-focusBackground, var(--vscode-list-hoverBackground));
-}
-
-.ui-dialog-option input {
-  accent-color: var(--vscode-focusBorder);
-}
-
-/* Chromium draws a large, theme-dependent focus ring around native radio and
-   checkbox controls. The option row already communicates focus/hover state,
-   so avoid that ring obscuring the control itself. */
-.ui-dialog-option input:focus {
-  outline: none;
-  box-shadow: none;
-}
-
-.ui-dialog-input {
-  width: 100%;
-  min-height: 30px;
-  padding: 6px 8px;
-  border: 1px solid var(--vscode-input-border, transparent);
-  border-radius: 4px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  font: inherit;
-  resize: vertical;
-}
-
-.ui-dialog-input:focus {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
+.ui-dialog-input { resize: vertical; }
 
 .ui-dialog-actions {
   display: flex;
@@ -642,21 +585,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   padding: 0 12px 12px;
 }
 
-.ui-dialog-actions button {
-  min-width: 74px;
-  min-height: 28px;
-  padding: 4px 12px;
-  border: 1px solid var(--vscode-button-border, transparent);
-  border-radius: 4px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  cursor: pointer;
-}
-
-.ui-dialog-actions button.secondary {
-  color: var(--vscode-button-secondaryForeground);
-  background: var(--vscode-button-secondaryBackground);
-}
+.ui-dialog-actions button { min-width: 74px; }
 
 .mcp-assistant-dialog {
   width: min(640px, calc(100vw - 28px));
@@ -5003,7 +4932,7 @@ button.method-row:hover {
 /* Reports and code blocks must not set the grid's intrinsic column width. */
 .agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
 .agent-inputs:has(> .agent-input-card) { margin: 10px 0; }
-:where(.agent-inputs) > .agent-input-card { position: relative; min-width: 0; padding: 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; background: var(--vscode-editor-background); }
+:where(.agent-inputs) > .agent-input-card { position: relative; min-width: 0; padding: 14px; border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-surface); background: var(--vscode-editor-background); }
 .agent-input-disclosure > summary { display: flex; align-items: center; gap: 6px; min-height: 26px; cursor: pointer; list-style: none; }
 .agent-input-disclosure > summary::-webkit-details-marker { display: none; }
 .agent-input-disclosure > summary:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
@@ -5020,38 +4949,26 @@ button.method-row:hover {
 .agent-input-choices { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; }
 .agent-input-choice { display: flex; align-items: flex-start; gap: 6px; padding: 3px 6px; border-radius: 4px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 .agent-input-choice > .codicon { flex: 0 0 auto; margin-top: 2px; font-size: 12px; opacity: 0; }
-.agent-input-choice.selected { color: var(--vscode-foreground); background: var(--vscode-list-inactiveSelectionBackground); }
+.agent-input-choice.selected { color: var(--vscode-foreground); background: var(--dext-ui-selection); }
 .agent-input-choice.selected > .codicon { opacity: 1; color: var(--vscode-charts-green, var(--vscode-focusBorder)); }
 .agent-input-choice small { display: block; margin-top: 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .agent-input-choice small.agent-input-choice-source { margin: 0 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .agent-input-disclosure-body .interaction-description { margin: 0; }
-.agent-input-option { display: flex; gap: 8px; align-items: flex-start; padding: 8px; margin: 4px 0; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
-.agent-input-option:hover { background: var(--vscode-list-hoverBackground); }
-.agent-input-option:has(input:checked) { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }
-.agent-input-option input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--vscode-focusBorder); }
-.agent-input-option span { min-width: 0; overflow-wrap: anywhere; }
-.agent-input-option small { display: block; margin-top: 3px; color: var(--vscode-descriptionForeground); }
-.agent-input-custom { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 7px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; font: inherit; }
-.agent-input-custom:focus-visible, .agent-input-option:focus-within, .agent-input-actions button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.agent-input-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.agent-input-actions button { padding: 5px 10px; border: 0; border-radius: 4px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); cursor: pointer; }
-.agent-input-actions .agent-input-submit { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-.agent-input-actions button:disabled { opacity: .5; cursor: default; }
 .agent-input-answer { margin: 4px 0 0; color: var(--vscode-descriptionForeground); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Shared workflow and Agent fields. Scoped selectors leave MCP controls intact. */
 .interaction-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .interaction-form > p, .interaction-head > h3, .interaction-field p { margin: 0; overflow-wrap: anywhere; }
 .interaction-head { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.interaction-head > h3 { font-size: 14px; font-weight: 600; padding-right: 56px; }
+.interaction-head > h3 { font-size: 15px; padding-right: 56px; }
 /* Descriptions carry whole agent reports, so they wrap and scroll instead of stretching the dialog. */
-.interaction-description.markdown-body { max-height: 50vh; overflow: auto; margin: 0; color: var(--vscode-foreground); font-size: 12px; line-height: 1.6; white-space: normal; }
+.interaction-description.markdown-body { max-height: 50vh; overflow: auto; margin: 0; color: var(--dext-ui-muted); font-size: 13px; line-height: 1.6; white-space: normal; }
 .interaction-description img { display: block; margin: 8px 0; border-radius: 4px; }
 .agent-inputs > .agent-input-card.command-approval { padding: 8px 10px; }
 .command-approval .interaction-head > h3 { font-size: 13px; line-height: 22px; }
 .command-approval .interaction-close { top: 7px; }
 .command-approval .interaction-form { margin: 0; gap: 8px; }
 .command-approval .interaction-actions { padding-top: 0; border: 0; }
-.command-approval .interaction-actions .interaction-button { padding: 4px 12px; }
+.command-approval .interaction-actions .interaction-button { min-height: 26px; padding: 3px 10px; }
 .command-approval .agent-input-disclosure-body { margin-top: 6px; }
 /* Approval Markdown has a warning followed by label/value pairs. History
    wraps each literal in a copyable block, while live cards use bare pre. */
@@ -5100,11 +5017,11 @@ button.method-row:hover {
 .markdown-diagram-status { color: var(--vscode-descriptionForeground); }
 .markdown-diagram-staging { position: fixed; top: 0; left: 0; width: 1200px; visibility: hidden; pointer-events: none; }
 .interaction-field { border: 0; padding: 0; margin: 0; min-width: 0; }
-.interaction-field legend { font-weight: 600; font-size: 12px; padding: 0; margin-bottom: 8px; overflow-wrap: anywhere; max-width: 100%; }
-.interaction-field p, .interaction-option small, .interaction-select-popup small { display: block; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.interaction-field legend { font-weight: 500; font-size: 13px; padding: 0; margin-bottom: 8px; overflow-wrap: anywhere; max-width: 100%; }
+.interaction-field p, .interaction-option small, .interaction-select-popup small { display: block; color: var(--dext-ui-muted); font-size: 12px; line-height: 1.5; }
 .interaction-field > p { margin-bottom: 8px; }
 .interaction-options { display: flex; flex-direction: column; gap: 4px; }
-.interaction-review-count { margin-left: 10px; color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.interaction-review-count { margin-left: 8px; color: var(--dext-ui-info); vertical-align: middle; }
 .interaction-review { min-width: 0; max-height: 45vh; overflow: auto; }
 .interaction-review .interaction-option[hidden] { display: none; }
 .interaction-review .interaction-field:only-child legend { position: absolute; clip-path: inset(50%); }
@@ -5115,45 +5032,36 @@ button.method-row:hover {
 .interaction-fullscreen .interaction-review .interaction-option small:not(.interaction-option-detail) { display: block; }
 .interaction-fullscreen .interaction-form:has(.interaction-review) .interaction-head { flex: none; min-height: auto; }
 .interaction-fullscreen .interaction-review { flex: 1 1 auto; max-height: none; }
-.interaction-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
-.interaction-option:hover { background: var(--vscode-list-hoverBackground); }
-.interaction-option:has(input:checked) { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }
-.interaction-option input { flex: 0 0 auto; margin: 2px 0 0; width: auto; accent-color: var(--vscode-focusBorder); }
 .interaction-option span { min-width: 0; line-height: 1.45; }
 .interaction-option small { margin-top: 3px; }
-/* Native controls only: the reference chips are a Monaco surface, and its own
-   input textarea must keep its invisible sizing. */
-.interaction-form input:not(.monaco-editor *):not([type=radio]):not([type=checkbox]), .interaction-form textarea:not(.monaco-editor *) { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 9px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); border-radius: 6px; font: inherit; }
-.interaction-form input:not(.monaco-editor *):not([type=radio]):not([type=checkbox]):focus, .interaction-form textarea:not(.monaco-editor *):focus { border-color: var(--vscode-focusBorder); }
 .interaction-form input.file-drop-active, .interaction-form textarea.file-drop-active, .interaction-reference-field.file-drop-active { box-shadow: inset 0 0 0 2px var(--vscode-focusBorder); }
 .interaction-form textarea:not(.monaco-editor *) { min-height: 84px; line-height: 1.5; resize: vertical; }
 /* A multiline answer shows `@path` as the Composer's chip; resizing follows the
    textarea it replaces. */
-.interaction-reference-field { box-sizing: border-box; width: 100%; height: 96px; resize: vertical; overflow: hidden; border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); border-radius: 6px; background: var(--vscode-input-background); }
+.interaction-reference-field { height: 96px; resize: vertical; overflow: hidden; }
 .interaction-reference-line { height: 34px; resize: none; }
-.interaction-reference-field:focus-within { border-color: var(--vscode-focusBorder); }
-.interaction-form :focus-visible:not(.monaco-editor *), .interaction-select-popup :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-/* Keep keyboard focus on the option row instead of boxing the selection dot. */
-.interaction-option input:is([type=radio], [type=checkbox]):focus { outline: none; box-shadow: none; }
-.interaction-option:has(input:focus-visible) { border-color: var(--vscode-focusBorder); }
-.interaction-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
-.interaction-form button, .interaction-close { cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
-.interaction-form button { padding: 5px 9px; border: 1px solid var(--vscode-widget-border); border-radius: 4px; background: var(--vscode-button-secondaryBackground, var(--vscode-input-background)); color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); }
-.interaction-actions .interaction-button { padding: 6px 14px; border-radius: 6px; font-weight: 500; }
-.interaction-actions .interaction-button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
-.interaction-actions .interaction-primary { border-color: transparent; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-.interaction-actions .interaction-primary:hover { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
-.interaction-form button:disabled { opacity: 0.6; cursor: default; }
-.interaction-form button:disabled:hover { background: var(--vscode-button-secondaryBackground, var(--vscode-input-background)); }
-.interaction-actions .interaction-primary:disabled:hover { background: var(--vscode-button-background); }
-.interaction-error { padding: 7px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 6px; background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--vscode-errorForeground); font-size: 12px; }
+.interaction-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dext-ui-edge);
+}
+.interaction-error { padding: 7px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 6px; background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--dext-ui-error); font-size: 12px; }
 .interaction-error:empty, .interaction-field-error:empty { display: none; }
-.interaction-field > .interaction-field-error { color: var(--vscode-errorForeground); margin: 6px 0 0; }
-.interaction-dialog { position: fixed; box-sizing: border-box; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--vscode-widget-border); border-radius: 6px; background: var(--vscode-editor-background); color: var(--vscode-foreground); box-shadow: 0 16px 40px rgb(0 0 0 / 36%); overflow: hidden; }
+.interaction-field > .interaction-field-error { color: var(--dext-ui-error); margin: 6px 0 0; }
+.interaction-field-error:not(:empty)::before, .interaction-error:not(:empty)::before {
+  content: "\ea87" / "";
+  font: 14px/1 codicon;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.interaction-dialog { position: fixed; box-sizing: border-box; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-surface); background: var(--vscode-editor-background); color: var(--vscode-foreground); box-shadow: var(--dext-ui-shadow); overflow: hidden; }
 /* The form scrolls, not the dialog, so the close button stays pinned to the corner. */
 .interaction-dialog .interaction-form { box-sizing: border-box; max-height: calc(100vh - 32px); padding: 18px 20px 16px; overflow: auto; }
-.interaction-dialog::backdrop { background: rgb(0 0 0 / 45%); }
-.interaction-close { position: absolute; top: 10px; right: 10px; z-index: 1; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); font-size: 16px; line-height: 1; }
+.interaction-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.interaction-close { position: absolute; top: 10px; right: 10px; z-index: 1; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); font-size: 16px; line-height: 1; cursor: pointer; }
 .interaction-close:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-foreground); }
 /* Fullscreen spans the full height so the composer below and the bar above stay
    covered, keeps the 16px gutter the dialog already leaves at its own size on the
@@ -5175,16 +5083,7 @@ button.method-row:hover {
 .interaction-select > button:first-child { position: relative; min-width: 0; flex: 1; padding-right: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .interaction-select > button:first-child::after { content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-70%) rotate(45deg); }
 .interaction-select > button[aria-expanded=true]::after { transform: translateY(-25%) rotate(225deg); }
-.interaction-select-popup { box-sizing: border-box; position: fixed; margin: 0; padding: 4px; overflow: hidden; border: 1px solid var(--vscode-widget-border); border-radius: 4px; background: var(--vscode-editor-background); color: var(--vscode-foreground); }
-.interaction-select-popup:popover-open { display: flex; flex-direction: column; gap: 4px; }
-.interaction-select-popup [role=listbox] { overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
-.interaction-select-popup [role=status] { padding: 6px; color: var(--vscode-descriptionForeground); }
-.interaction-select-popup input { flex: none; }
-.interaction-select-popup button { display: block; width: 100%; border: 0; padding: 7px; color: inherit; background: transparent; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.interaction-select-popup button[hidden] { display: none; }
-.interaction-select-popup button:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground, inherit); }
-.interaction-select-popup [aria-selected=true] { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 3px 0 var(--vscode-focusBorder); }
-@media (forced-colors: active) { .interaction-select-popup [aria-selected=true] { border: 2px solid Highlight; } }
+
 
 .resource-toolbar { flex-wrap: wrap; }
 .resource-toolbar .plan-target-group { flex: 1; min-width: 100px; }
