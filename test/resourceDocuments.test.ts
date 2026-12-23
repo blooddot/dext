@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import { DextApplication } from "../src/app/application.js";
-import { UI_LIMITS, validateUiFormResult } from "../src/shared/contracts/uiForm.js";
+import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
+import { UI_LIMITS, validateUiFormResult, type UiInteractionState } from "../src/shared/contracts/uiForm.js";
 import type { UiInteraction } from "../src/shared/contracts/types.js";
 import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
@@ -705,6 +706,36 @@ describe("resource documents", () => {
     } })).rejects.toThrow("Skill import stopped by user");
     expect(resource.origin).toBeUndefined();
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it("previews a filtered selection and imports only the later confirmed Skill", async () => {
+    const url = useSkillArchive(new Map(Array.from({ length: 12 }, (_, index) =>
+      [`tool-${index}/SKILL.md`, Buffer.from("# Tool")])));
+    const broker = new UiInteractionBroker();
+    const events: UiInteractionState[] = [];
+    const ui: UiInteraction = {
+      form: async () => { throw new Error("Expected a live review"); },
+      open: (form, handlers, signal) => broker.open("session", "turn", form, handlers, signal, event => events.push(event))
+    };
+    const reply = (action: string, selected: string[]) => {
+      const { requestId, revision } = events.at(-1)!;
+      return broker.respond("session", "turn", requestId, {
+        kind: "ui", type: "form", status: "submitted", action, answers: { skills0: { type: "checkbox", selected } }
+      }, revision);
+    };
+    const pending = application.draftResource({ type: "skill", scope: "global" }, url, { resourceSource: "import", ui });
+    try {
+      await vi.waitFor(() => expect(events[0]?.revision).toBe(0), { timeout: 2000 });
+      expect(reply("preview", ["tool-1", "tool-9"])).toBe(true);
+      await Promise.resolve();
+      expect(events.at(-1)).toMatchObject({ status: "waiting", feedback: "Last preview (2)\ntool-1\ntool-9", busy: false });
+      expect(reply("submit", ["tool-8"])).toBe(true);
+      expect((await pending).draft.name).toBe("tool-8");
+      expect(events.at(-1)?.feedback).toBeUndefined();
+    } finally {
+      broker.dispose();
+      await pending.catch(() => undefined);
+    }
   });
 
   it("lets the user choose only the last Skill across multiple checkbox groups", async () => {

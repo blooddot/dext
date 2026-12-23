@@ -59,7 +59,7 @@ const conversationSchemaList = [
   z.object({
     type: z.literal("uiResponse"),
     sessionId: z.string().min(1).max(128), turnId: z.string().min(1).max(128), requestId: z.string().min(1).max(128),
-    response: uiFormResultSchema
+    revision: z.number().int().nonnegative().optional(), response: uiFormResultSchema
   }).strict(),
   z.object({ type: z.literal("retryTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),
   z.object({ type: z.literal("forkFromTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),

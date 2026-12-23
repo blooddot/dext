@@ -1,3 +1,4 @@
+import type { UiLiveHandle, UiLiveHandlers } from "./uiLive.js";
 import type { UiShowResult } from "./uiComposition.js";
 import type { UiFormDefinition, UiFormResult, UiInteractionState } from "./uiForm.js";
 import type { UiViewResult } from "./uiView.js";
@@ -395,6 +396,7 @@ export interface McpProcessEvent {
 
 /** Host-owned, cancellable interaction surface shared by all UI APIs. */
 export interface UiInteraction {
+  open?(definition: UiFormDefinition, handlers: UiLiveHandlers, signal?: AbortSignal): UiLiveHandle;
   form(definition: UiFormDefinition, signal?: AbortSignal): Promise<UiFormResult>;
 }
 

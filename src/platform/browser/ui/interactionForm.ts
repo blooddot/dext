@@ -1,32 +1,14 @@
-import { UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiFieldAnswer, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
-import { selectionGroupField, type FieldControl } from "./selectionGroupField.js";
+import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiFieldAnswer, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
+import { selectionGroupField } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
-import { interactionField, interactionTextInput } from "./interactionControls.js";
-import { renderInteractionSummary } from "../presentation/uiInteractionPresentation.js";
+import { interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
+import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { Form } from "../../../shared/lib/ui/input/formComponents.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-
-export type CreateReferenceField = (options: InteractionReferenceFieldOptions) => InteractionReferenceField;
-
-export interface InteractionReferenceFieldOptions {
-  value: string;
-  placeholder?: string;
-  ariaLabel: string;
-  required: boolean;
-  multiline: boolean;
-  onChange(): void;
-}
-
-export interface InteractionReferenceField {
-  element: HTMLElement;
-  value(): string;
-  clear(): void;
-  disable(): void;
-}
+import { domUiAdapter } from "../domUiAdapter.js";
 
 let fieldErrorId = 0;
 
@@ -41,6 +23,12 @@ function fieldIssue(answer: UiFieldAnswer, required: boolean): { message: string
 
 export class InteractionForm {
   readonly element: HTMLFormElement;
+  /** Managed dialogs can handle an action and keep the current controls alive. */
+  onAction?: (result: UiFormResult) => void;
+  onCancel?: () => void;
+  private readonly actionButtons = new Map<string, HTMLButtonElement>();
+  private readonly feedback: HTMLElement;
+  private readonly lockedActions = new Set<string>();
   private sent = false;
   private inactive = false;
   private refresh = (): void => {};
@@ -66,7 +54,7 @@ export class InteractionForm {
     let attempted: string | undefined;
     const fieldErrors = new Map<string, HTMLElement>();
     const touched = new Set<string>();
-    const actionButtons = new Map<string, HTMLButtonElement>();
+    const actionButtons = this.actionButtons;
     const reason = (cause: unknown): string => cause instanceof Error ? cause.message : "Check your answers.";
     const showFieldErrors = (answers: UiFormAnswers): boolean => {
       let invalid = false;
@@ -121,8 +109,8 @@ export class InteractionForm {
       }
       for (const action of definition.actions) {
         const button = actionButtons.get(action.id)!;
-        button.disabled = action.requires.some(id => !Object.hasOwn(normalized, id));
-        if (attempted === action.id && button.disabled) {
+        button.disabled = this.lockedActions.has(action.id) || action.requires.some(id => !Object.hasOwn(normalized, id));
+        if (attempted === action.id && button.disabled && !this.lockedActions.has(action.id)) {
           // Submission owns the detailed field error for an action-specific requirement.
           try { validateUiAnswers(definition, answers, action.id); }
           catch (cause) { error.textContent = reason(cause); }
@@ -130,11 +118,15 @@ export class InteractionForm {
       }
     };
     const submit = (action: string): void => {
-      if (this.sent || this.inactive) return;
+      if (this.sent || this.inactive || this.lockedActions.has(action)) return;
       attempted = action;
       const current = this.read();
       if (showFieldErrors(current)) return;
-      try { this.send({ kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, current, action) }); }
+      try {
+        const result: UiFormResult = { kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, current, action) };
+        if (this.onAction) this.onAction(result);
+        else this.send(result);
+      }
       catch (cause) { error.textContent = reason(cause); }
     };
     const fieldsets: HTMLElement[] = [];
@@ -168,7 +160,7 @@ export class InteractionForm {
     }
     list.append(...renderUiFields(adapter, definition, fieldsets));
     if (review) {
-      if (total > 10) {
+      if (total > REVIEW_FILTER_THRESHOLD) {
         const search = interactionTextInput("Filter options", "", "Filter by name, description or path", { type: "search" });
         const empty = element("p", { role: "status", hidden: true }, ["No matching options"]);
         const rows = [...list.querySelectorAll<HTMLElement>(".interaction-option")];
@@ -209,6 +201,8 @@ export class InteractionForm {
       actionButtons.set(action.id, button);
       actions.append(button);
     }
+    this.feedback = element("div", { class: "interaction-feedback", role: "status" }, []);
+    head.after(this.feedback);
     this.element.append(error, actions);
     this.element.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -217,6 +211,24 @@ export class InteractionForm {
     this.refresh = refresh;
     refresh();
   }
+  field(name: string): HTMLFieldSetElement {
+    const field = this.controls.get(name)?.element.closest("fieldset");
+    if (!field) throw new Error(`Unknown form field: ${name}`);
+    return field;
+  }
+  setStatus(text: string): void {
+    if (this.feedback.textContent !== text) this.feedback.textContent = text;
+  }
+  syncActions(actions: UiFormDefinition["actions"], busy = false): void {
+    if (this.inactive) return;
+    this.lockedActions.clear();
+    for (const action of actions) {
+      const button = this.actionButtons.get(action.id)!;
+      if (button.textContent !== action.label) button.textContent = action.label;
+      if (busy || action.disabled) this.lockedActions.add(action.id);
+    }
+    this.refresh();
+  }
   get firstFieldControl(): HTMLElement | null {
     return this.element.querySelector<HTMLElement>(":is(input, textarea, select, button[aria-haspopup=listbox]):enabled");
   }
@@ -224,7 +236,11 @@ export class InteractionForm {
   private publicDraft(answers: UiFormAnswers): UiFormAnswers {
     const result = { ...answers }; for (const field of this.definition.fields) if (field.secret) delete result[field.id]; return result;
   }
-  cancel(): void { this.send({ kind: "ui", type: "form", status: "cancelled", answers: {} }); }
+  cancel(): void {
+    if (this.inactive) return;
+    if (this.onCancel) this.onCancel();
+    else this.send({ kind: "ui", type: "form", status: "cancelled", answers: {} });
+  }
   private send(result: UiFormResult): void {
     if (this.sent || this.inactive) return; this.sent = true; this.saveDraft({});
     this.disable(); this.respond(result);

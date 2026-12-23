@@ -1,4 +1,4 @@
-import { renderMarkdownDiagrams } from "../../../platform/browser/markdownDiagrams.js";
+import { renderMarkdownDiagrams } from "../markdownDiagrams.js";
 import { dextMarkdown } from "../../../shared/lib/markdown.js";
 
 const markdown = dextMarkdown();

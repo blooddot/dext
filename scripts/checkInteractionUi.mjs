@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
-import { readSidebarBody } from "./monaco-ref-lab/serve.mjs";
 
 const candidates = [process.env.DEXT_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].filter(Boolean);
 let executable;
@@ -38,7 +37,7 @@ try {
     if (lineBreak) await key("Enter", 13);
     await evaluate("new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
   };
-  const bundle = await build({ stdin: { contents: 'export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/features/conversations/browser/interactionForm.ts"; export { InteractionDialog } from "./src/features/conversations/browser/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
+  const bundle = await build({ stdin: { contents: 'export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
   await evaluate(bundle.outputFiles[0].text);
   // Mermaid is a separate lazy bundle. This harness has no server, so evaluate it
   // once and let `markdownDiagrams.ts` use the renderer it installs on globalThis;
@@ -103,6 +102,34 @@ try {
     && composed.element.querySelector('[data-ui=alert]').textContent.includes("Choose")
     && !composed.element.querySelector("input,form,dialog")`), true);
   await evaluate(`composed.element.remove();replies.length=0;`);
+  for (const presentation of ["inline", "dialog"]) {
+    await evaluate(`{
+      window.liveReplies=[];
+      window.liveView=new InteractionUI.AgentInputView(()=>{}, (card,result)=>liveReplies.push([card.revision,result.action]));
+      document.getElementById("turn").append(liveView.element);liveView.setRunning(true);
+      window.liveForm=InteractionUI.parseUiForm({title:"Live",presentation:"${presentation}",fields:[
+        {id:"note",type:"input",label:"Note",default:"initial"}
+      ]});
+      window.publishLive=(revision,label,busy=false)=>liveView.updateUi({
+        ...state('live',{...liveForm,actions:[{...liveForm.actions[0],label}]}),revision,busy,feedback:'<b>'+label+'</b>'
+      });
+      publishLive(0,'Preview');
+      window.liveInput=liveView.element.querySelector('input');
+      window.liveAction=liveView.element.querySelector('button[type=submit]');
+    }`);
+    await evaluate(`liveInput.focus();liveInput.value='edited';liveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      liveInput.setSelectionRange(1,4);liveAction.click();liveAction.click();
+      publishLive(1,'Working',true);publishLive(3,'Save');publishLive(2,'Stale');`);
+    assert.deepEqual(await evaluate("liveReplies"), [[0,"submit"]]);
+    assert.deepEqual(await evaluate(`[liveInput===document.activeElement,liveInput.value,liveInput.selectionStart,
+      liveInput.selectionEnd,liveAction.textContent,liveView.element.querySelector('.interaction-feedback').innerHTML]`),
+      [true,"edited",1,4,"Save","&lt;b&gt;Save&lt;/b&gt;"]);
+    await evaluate("liveAction.click()");
+    assert.deepEqual(await evaluate("liveReplies"), [[0,"submit"],[3,"submit"]]);
+    await evaluate(`liveView.updateUi({...state('live',liveForm),revision:4,status:'closed'});publishLive(1,'Late')`);
+    assert.equal(await evaluate("!!liveView.element.querySelector('form,dialog')"), false);
+    await evaluate("liveView.element.remove()");
+  }
   // A collection can span multiple groups. Filtering changes visibility only.
   await evaluate(`window.reviewView=createView();
     reviewView.updateUi(state('import', {
@@ -472,18 +499,73 @@ try {
   await evaluate(`document.getElementById('previous').focus();window.focusDialog=new InteractionUI.InteractionDialog(new InteractionUI.InteractionForm(InteractionUI.uiCallForm('confirm',{message:'Focus check'}),()=>{}));document.body.append(focusDialog.element);focusDialog.open();focusDialog.close();window.nextFocus=document.createElement('button');document.body.append(nextFocus);nextFocus.focus();focusDialog.close();`);
   assert.equal(await evaluate(`document.activeElement===nextFocus`), true, "closing an already closed dialog does not steal focus");
   await evaluate(`focusDialog.element.remove();nextFocus.remove();`);
-  const sidebar = await readSidebarBody();
-  for (const id of ["mcp-assistant-dialog"]) {
-    const template = sidebar.match(new RegExp(`<dialog id="${id}"[\\s\\S]*?</dialog>`))?.[0];
-    assert.ok(template, `${id} template exists`);
-    await evaluate(`document.body.insertAdjacentHTML('beforeend',${JSON.stringify(template)});document.getElementById(${JSON.stringify(id)}).showModal();`);
-    assert.equal(await evaluate(`document.querySelector('#${id} input, #${id} textarea').disabled`), false);
-    const fits = await evaluate(`{const rect=document.getElementById('${id}').getBoundingClientRect();rect.left>=0 && rect.right<=innerWidth}`);
-    assert.equal(fits, true, `${id} fits the narrow viewport`);
-    assert.equal(await evaluate(`document.querySelectorAll('form form').length`), 0);
-    await key("Escape", 27); assert.equal(await evaluate(`document.getElementById('${id}').open`), false);
-    await evaluate(`document.getElementById('${id}').remove()`);
-  }
+  // Local dialogs use the same browser controls under the sidebar CSP, with no conversation reply.
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    document.getElementById('previous').focus();
+    window.localReplies = replies.length;
+    window.localResult = ui.show(ui.Dialog({ title: 'Confirm', children: [
+      ui.Text({ text: 'Discard <img src=x> [draft](https://example.org)?' }),
+      ui.Input({ name: 'reason', label: 'Reason' })
+    ] }));
+    const dialog = document.querySelector('dialog.interaction-dialog[open]');
+    window.literalTitle = dialog.textContent.includes('<img src=x>') && !dialog.querySelector('img, a');
+  }`);
+  assert.equal(await evaluate('literalTitle'), true);
+  await send("Input.insertText", { text: "reviewed" });
+  await evaluate("document.querySelector('dialog[open] .interaction-primary').click()");
+  assert.deepEqual(await evaluate("Promise.race([localResult, new Promise(done => setTimeout(() => done('dialog timeout'), 3000))])"), {
+    kind: "ui", type: "show", status: "submitted", action: "submit", values: { reason: "reviewed" }
+  });
+  assert.equal(await evaluate("document.activeElement.id"), "previous");
+  assert.equal(await evaluate("!document.querySelector('dialog.interaction-dialog') && replies.length === localReplies"), true);
+  // Exercise the same managed dialog as the sidebar, with deterministic host replies.
+  await evaluate(`window.mcpPosts=[];window.mcp=new InteractionUI.McpAssistantView({
+    post:message=>mcpPosts.push(message),beforeOpen:()=>{}
+  });mcp.open();window.assistant=document.querySelector('.mcp-assistant-dialog');
+    window.act=()=>assistant.querySelector('.interaction-primary').click();
+    window.docInput=assistant.querySelector('textarea');`);
+  assert.equal(await evaluate(`document.activeElement===docInput && docInput.maxLength===80000 && !assistant.querySelector('form form')`), true);
+  assert.equal(await evaluate(`{const r=assistant.getBoundingClientRect();r.left>=0 && r.right<=innerWidth}`), true);
+  await writeFile(join(artifacts, "mcp-start.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+  await evaluate(`docInput.value='Example';act();window.firstId=mcpPosts[0].requestId`);
+  await key("Escape",27);
+  await evaluate(`mcp.updateExecution(firstId,true);act()`);
+  assert.deepEqual(await evaluate("mcpPosts.map(x=>x.type)"), ["generateMcp", "stopExecution"]);
+  assert.equal(await evaluate("assistant.open && mcpPosts[1].turnId===firstId"), true);
+  await evaluate(`mcp.updateExecution(firstId,false);act();window.req=mcpPosts.at(-1).requestId;
+    window.draftServer={name:'docs',transport:'http',url:'https://example.test'};
+    mcp.generated(firstId,draftServer);
+    mcp.progress(req,{phase:'status',text:'Reading documentation'});`);
+  assert.equal(await evaluate(`assistant.textContent.includes('Reading documentation') && assistant.querySelectorAll('fieldset:not([hidden])').length===1`), true);
+  await evaluate(`mcp.generated(req,draftServer);mcp.toolsDiscovered(req,[{name:'read'},{name:'write'}]);
+    mcp.updateExecution(req,false);
+    assistant.querySelector('input[value=global]').click();`);
+  assert.equal(await evaluate(`{const process=assistant.querySelector('.mcp-assistant-process summary span:nth-child(2)');
+    const submit=assistant.querySelector('.interaction-primary').getBoundingClientRect();
+    process.getBoundingClientRect().height<30 && submit.top>=0 && submit.bottom<=innerHeight}`), true, "review action and process heading fit a narrow viewport");
+  await writeFile(join(artifacts, "mcp-review.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+  await evaluate(`
+    window.manifest=assistant.querySelector('textarea[aria-label="Review configuration"]');
+    manifest.focus();manifest.value=JSON.stringify({...draftServer,url:''});
+    manifest.dispatchEvent(new Event('input',{bubbles:true}));act();`);
+  assert.equal(await evaluate("mcpPosts.at(-1).type"), "generateMcp", "invalid edited configuration stays local");
+  await evaluate(`manifest.value=JSON.stringify({...draftServer,url:'https://another.test',timeoutMs:8000});
+    manifest.dispatchEvent(new Event('input',{bubbles:true}));act();window.discovery=mcpPosts.at(-1).requestId;
+    mcp.toolsDiscovered(req,[{name:'stale'}]);`);
+  assert.equal(await evaluate("mcpPosts.at(-1).type"), "prepareMcp");
+  assert.equal(await evaluate("mcpPosts.at(-1).server.timeoutMs"), 8000);
+  assert.equal(await evaluate(`document.activeElement===manifest && assistant.querySelector('.interaction-primary').disabled`), true);
+  await evaluate(`mcp.toolsDiscovered(discovery,[{name:'read'},{name:'edit',description:'Modify files'}]);
+    assistant.querySelector('input[value=edit]').click();act();act();`);
+  assert.deepEqual(await evaluate(`mcpPosts.filter(x=>x.type==='createMcp').map(x=>[x.scope,x.selectedTools,x.server.url])`),
+    [["global", ["read"], "https://another.test"]]);
+  await evaluate(`window.saveId=mcpPosts.at(-1).requestId;mcp.fail(saveId,'Write failed');act();mcp.created(saveId)`);
+  assert.equal(await evaluate("assistant.open && mcpPosts.at(-1).requestId!==saveId"), true);
+  await evaluate(`mcp.created(mcpPosts.at(-1).requestId);mcp.open()`);
+  assert.equal(await evaluate(`!assistant.isConnected && document.querySelector('.mcp-assistant-dialog textarea').value===''`), true);
+  await key("Escape", 27);
+  assert.equal(await evaluate(`!document.querySelector('.mcp-assistant-dialog')`), true);
   // A field answer is text, so dropped files and pasted images both arrive as
   // `@path` at the caret the reader left behind.
   await evaluate(`window.fileForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Files',fields:[{id:'note',type:'input',label:'Note',multiline:true}]}),()=>{},{},draft=>{window.fileDraft=draft;},createField);

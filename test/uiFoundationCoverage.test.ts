@@ -408,7 +408,7 @@ describe("sidebar Webview baselines", () => {
       { type: "executing", sessionId: "active", value: true, turnId: "mcp-1", source: "Add MCP with AI" },
       { type: "mcpProgress", requestId: "mcp-1", event: progress },
       { type: "executing", sessionId: "active", value: false, turnId: "mcp-1" },
-      { type: "error", message: "Generation cancelled." }
+      { type: "error", mcpRequestId: "mcp-1", message: "Generation cancelled." }
     ]);
     expect(application.discoverMcpTools).not.toHaveBeenCalled();
     expect(application.createMcpManifest).not.toHaveBeenCalled();
@@ -426,8 +426,11 @@ describe("sidebar Webview baselines", () => {
     await sidebar.receive({ type: "prepareMcp", requestId: "review", scope: "global", server });
     expect(application.discoverMcpTools).toHaveBeenLastCalledWith({ ...server, scope: "global" });
     expect(post).toHaveBeenLastCalledWith({ type: "mcpToolsDiscovered", requestId: "review", tools });
-    await sidebar.receive({ type: "createMcp", scope: "global", selectedTools: ["read"], server });
+    await sidebar.receive({ type: "createMcp", requestId: "bad", server: { ...server, url: "" } });
+    expect(post).toHaveBeenLastCalledWith({ type: "error", mcpRequestId: "bad", message: "Invalid Webview request." });
+    expect(application.createMcpManifest).not.toHaveBeenCalled();
+    await sidebar.receive({ type: "createMcp", requestId: "save", scope: "global", selectedTools: ["read"], server });
     expect(application.createMcpManifest).toHaveBeenCalledExactlyOnceWith(server, "global", ["read"]);
-    expect(post).toHaveBeenLastCalledWith({ type: "mcpCreated", name: "docs" });
+    expect(post).toHaveBeenLastCalledWith({ type: "mcpCreated", requestId: "save", name: "docs" });
   });
 });

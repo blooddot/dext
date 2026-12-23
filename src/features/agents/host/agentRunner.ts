@@ -16,7 +16,6 @@ import { ClaudeTodoTracker, isClaudeTodoTool } from "../domain/agentTodoTracking
 import { compactionEvent } from "../domain/contextCompaction.js";
 import { planTodoReports } from "../../conversations/domain/planTodoProgress.js";
 import { elicitationFormQuestions, elicitationFormResponse } from "../domain/elicitationForm.js";
-import { uiCallForm } from "../../../shared/contracts/uiForm.js";
 import { cliCompletion } from "../domain/cliCompletion.js";
 import { agentTimeout, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_AGENT_IDLE_TIMEOUT_MS } from "../domain/agentTimeout.js";
 import { trackCliToolActivity } from "../domain/agentToolActivity.js";
@@ -25,7 +24,7 @@ import { prepareNativeSkills, skillInput, type NativeSkills } from "./nativeSkil
 import { claudeDiscovery, codexDiscovery, type CliDiscovery } from "./cliDiscovery.js";
 import { CodexConversationConnection } from "./codexConversationConnection.js";
 import { codexAppServerArguments, runCodexConversation, supportsCodexAppServer } from "./codexConversationRunner.js";
-import { approveToolCall } from "./toolApproval.js";
+import { approveToolCall, requestToolApproval } from "./toolApproval.js";
 import { codexErrorMessage } from "../domain/codexError.js";
 import { conversationInstructionDelivery, type ConversationInstructions } from "../domain/conversationInstructions.js";
 import { structuredApiInput, structuredApiInstructions } from "../domain/structuredInstructions.js";
@@ -1025,10 +1024,8 @@ export async function runClaudeConversation(request: AgentConversationRequest, o
     if (!ui) return { subtype: "success", response: { behavior: "deny", message: "Dext has no surface to approve this call." } };
     const title = typeof control.display_name === "string" && control.display_name ? control.display_name : toolName || "Tool";
     const detail = claudePermissionDetail(control);
-    const answer = await ui.form(uiCallForm("confirm", {
-      message: [title, detail].filter(Boolean).join("\n\n"), confirm_label: "Allow once", cancel_label: "Deny"
-    }), signal);
-    return answer.status === "submitted"
+    const allowed = await requestToolApproval(ui, "dialog", "Confirm", [title, detail].filter(Boolean).join("\n\n"), signal);
+    return allowed
       ? { subtype: "success", response: { behavior: "allow" } }
       : { subtype: "success", response: { behavior: "deny", message: "The user denied this call." } };
   };

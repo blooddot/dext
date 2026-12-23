@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { composeUiForm, uiShowSchema } from "../src/shared/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/contracts/uiView.js";
 import { UI_LIMITS } from "../src/shared/contracts/uiForm.js";
-import { interactionUi } from "../src/shared/lib/ui/interactionUi.js";
+import { interactionUi, selectionReviewUi } from "../src/shared/lib/ui/interactionUi.js";
 import { ui } from "../src/shared/lib/ui/uiComponents.js";
 import { renderUiFields } from "../src/shared/lib/ui/uiViewPresentation.js";
 import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
@@ -81,4 +81,19 @@ it.each(["before", "during"])("discards an aborted %s request without leaking it
   const host = interactionUi({ form }, controller.signal);
   await expect(host.show(ui.Dialog({ title, children: [] }))).rejects.toBeInstanceOf(ExecutionCancelledError);
   expect(form).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+});
+
+it("keeps large review descriptions out of the script payload and validates the combined selection", async () => {
+  const ids = Array.from({ length: UI_LIMITS.options }, (_, index) => `skill${index}`);
+  const options = new Map([...ids, "extra"].map(value => [value, { value, label: value, description: "x".repeat(1500) }]));
+  const review = selectionReviewUi({ form: async form => {
+    expect(form.selectionReview?.skipped).toEqual(["private"]);
+    expect(form.fields[0]).toMatchObject({ type: "checkbox", options: expect.arrayContaining([options.get("skill1")]) });
+    return { kind: "ui", type: "form", status: "submitted", answers: { second: { type: "checkbox", selected: ["extra"] } } };
+  } }, options, ["private"]);
+  const result = await review.show(review.Form({ title, children: [
+    review.CheckboxGroup({ name: "first", label: "Group 1", options: ids, required: false }),
+    review.CheckboxGroup({ name: "second", label: "Group 2", options: ["extra"], required: false })
+  ] }));
+  expect(result.values).toEqual({ second: ["extra"] });
 });

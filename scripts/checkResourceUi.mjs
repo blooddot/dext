@@ -83,6 +83,21 @@ try {
   await evaluate(`document.getElementById('permission-control').click()`);
   assert.equal(await evaluate(`document.getElementById('permission-menu').textContent.includes('Save as · Global')`), true);
   await key("Escape", 27);
+  const chooseResource = () => evaluate("document.getElementById('resource-choose').click()");
+  const accept = () => evaluate("document.querySelector('dialog[open] .interaction-primary').click()");
+  const choices = () => evaluate("sent.filter(m => m.type === 'chooseResource')");
+  await chooseResource();
+  await evaluate("document.querySelector('dialog[open] .interaction-cancel').click()");
+  assert.deepEqual(await choices(), [], "cancel preserves the current draft");
+  await chooseResource();
+  await evaluate("activate('chat')");
+  await accept();
+  assert.deepEqual(await choices(), [], "confirmation cannot discard a different tab's draft");
+  await evaluate("activate('resource')");
+  await chooseResource();
+  await accept();
+  assert.deepEqual(await choices(), [{ type: "chooseResource", sessionId: "resource" }]);
+  await evaluate("host({type:'resourceContext',sessionId:'resource',resource})");
   await evaluate(`document.getElementById('resource-preview').click()`);
   assert.deepEqual(await evaluate(`sent.at(-1)`), {type:"previewResource",sessionId:"resource"});
   await evaluate(`host({type:'resourceContext',sessionId:'resource',resource});document.getElementById('resource-save').click()`);
@@ -271,6 +286,24 @@ try {
   assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, "320 skills/import layout");
   assert.equal(await evaluate(`(()=>{const r=document.getElementById('resource-source-toggle').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`), true);
 
+  // Use the bundled sidebar entry and message routing for the entire MCP dialog lifetime.
+  await evaluate(`host({type:'mcpAssistant'});
+    window.mcpDialog=document.querySelector('dialog.mcp-assistant-dialog');
+    window.mcpSubmit=mcpDialog.querySelector('.interaction-primary');
+    mcpDialog.querySelector('textarea').value='Connect docs';mcpSubmit.click();
+    window.generation=sent.at(-1).requestId;`);
+  assert.equal(await evaluate("sent.at(-1).type"), "generateMcp");
+  await evaluate(`host({type:'executing',sessionId:'resource',turnId:generation,value:true});
+    host({type:'mcpGenerated',requestId:generation,server:{name:'docs',transport:'http',url:'https://example.test'}});
+    host({type:'mcpToolsDiscovered',requestId:generation,tools:[{name:'read'},{name:'write'}]});
+    host({type:'executing',sessionId:'resource',turnId:generation,value:false});
+    mcpDialog.querySelector('[value=write]').click();mcpSubmit.click();
+    window.create=sent.at(-1);`);
+  assert.deepEqual(await evaluate("[create.type,create.scope,create.selectedTools]"), ["createMcp","project",["read"]]);
+  await evaluate(`host({type:'error',mcpRequestId:create.requestId,message:'Please retry'});`);
+  assert.equal(await evaluate("mcpDialog.textContent.includes('Please retry') && !mcpSubmit.disabled"), true);
+  await evaluate(`mcpSubmit.click();host({type:'mcpCreated',requestId:sent.at(-1).requestId,name:'docs'})`);
+  assert.equal(await evaluate("mcpDialog.isConnected"), false);
   assert.deepEqual(await evaluate(`uiErrors`), []);
   console.log("PASS: resource tab entry, resource types and palettes, save destinations, shared composer, stop, scoped preview/save, tab isolation, save failure/retry, retained saved tab, synchronized action colors, neutral disabled actions, keyboard focus, pack tree with tri-state skills, selected-only slash completion, Describe/Import URL gating and resourceSource, AI report before Draft, hidden/disabled states, 320 px import layout, narrow dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
 } finally {

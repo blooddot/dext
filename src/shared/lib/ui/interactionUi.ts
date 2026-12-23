@@ -1,6 +1,7 @@
 import { composeUiForm, uiShowResult, type UiShowResult, type UiSurface } from "../../contracts/uiComposition.js";
+import type { UiLiveHandlers } from "../../contracts/uiLive.js";
 import type { UiInteraction } from "../../contracts/types.js";
-import { validateUiFormResult } from "../../contracts/uiForm.js";
+import { validateUiFormResult, type UiFormDefinition, type UiOption } from "../../contracts/uiForm.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
 import { ui } from "./uiComponents.js";
 
@@ -15,5 +16,34 @@ export async function showUi(host: UiInteraction, view: unknown, signal?: AbortS
 
 /** Bind to one request, never to global session state. */
 export function interactionUi(host: UiInteraction, signal?: AbortSignal) {
-  return { ...ui, show: (view: UiSurface) => showUi(host, view, signal) };
+  return {
+    ...ui,
+    show: (view: UiSurface) => showUi(host, view, signal),
+    open(view: UiSurface, handlers: UiLiveHandlers) {
+      if (!host.open) throw new Error("This host does not support live views.");
+      if (signal?.aborted) throw new ExecutionCancelledError();
+      return host.open(composeUiForm(view), handlers, signal);
+    }
+  };
+}
+
+/** Keep long host descriptions and skipped paths outside the script payload
+ * budget. Only checkbox values enter the form contract and return to the host. */
+export function selectionReviewUi(host: UiInteraction, options: ReadonlyMap<string, UiOption>, skipped: string[], signal?: AbortSignal) {
+  function populate(form: UiFormDefinition): UiFormDefinition {
+    for (const field of form.fields) {
+      if (field.type !== "checkbox") throw new Error("Selection reviews require checkbox groups.");
+      field.options = field.options.map(({ value }) => {
+        const option = options.get(value);
+        if (!option || option.value !== value) throw new Error("Unknown review option.");
+        return option;
+      });
+    }
+    form.selectionReview = { skipped };
+    return form;
+  }
+  const review: UiInteraction = { form: (form, abort) => host.form(populate(form), abort) };
+  const open = host.open?.bind(host);
+  if (open) review.open = (form, handlers, abort) => open(populate(form), handlers, abort);
+  return interactionUi(review, signal);
 }

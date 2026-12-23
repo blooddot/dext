@@ -4,6 +4,14 @@ import { conversationRequestSchemas } from "../src/features/conversations/contra
 import { webviewRequestSchema } from "../src/platform/webviewProtocol.js";
 
 describe("conversation protocol", () => {
+  it.each([0, 7, -1, 0.5, "1"])("validates live interaction revision %s", revision => {
+    const result = webviewRequestSchema.safeParse({
+      type: "uiResponse", sessionId: "s", turnId: "t", requestId: "r", revision,
+      response: { kind: "ui", type: "form", status: "cancelled", answers: {} }
+    });
+    expect(result.success).toBe(revision === 0 || revision === 7);
+  });
+
   it("composes its messages into the host's one request union", () => {
     const types = conversationRequestSchemas.map((schema) => schema.shape.type.value);
     expect(types).toContain("executeInput");

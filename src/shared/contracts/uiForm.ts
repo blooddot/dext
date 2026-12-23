@@ -2,6 +2,7 @@ import type { UiButton, UiSlot } from "./uiComposition.js";
 import { z } from "zod";
 import type { UiResult } from "./types.js";
 
+export const REVIEW_FILTER_THRESHOLD = 10;
 export const UI_LIMITS = { fields: 32, actions: 8, options: 200, text: 20000, label: 2000, bytes: 200000 } as const;
 export type UiPresentation = "inline" | "dialog";
 export interface UiOption {
@@ -12,7 +13,7 @@ export interface UiOption {
   detail?: string;
 }
 /** One submit button. The pressed button's id comes back as the result's `action`. */
-export interface UiFormAction { variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
+export interface UiFormAction { disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
 interface UiFieldBase { id: string; label: string; description?: string | undefined; required: boolean }
 export interface UiSelectionField extends UiFieldBase {
   type: "select" | "radio" | "checkbox";
@@ -57,6 +58,9 @@ export function uiFieldAnswer(answers: UiFormAnswers | undefined, id: string): U
 export interface UiFormResult { kind: "ui"; type: "form"; status: "submitted" | "cancelled"; answers: UiFormAnswers; action?: string | undefined }
 export interface UiInteractionState {
   sessionId: string; turnId: string; requestId: string; form: UiFormDefinition;
+  revision?: number;
+  busy?: boolean;
+  feedback?: string;
   status: "waiting" | "submitted" | "cancelled" | "closed";
   answers?: UiFormAnswers;
   action?: string | undefined;
@@ -105,7 +109,7 @@ export const uiFormResultSchema = z.object({
 
 export function validateUiFormResult(form: UiFormDefinition, value: unknown): UiFormResult {
   checkSize(value);
-  const result = uiFormResultSchema.parse(value);
+  const result = uiFormResultSchema.parse(value, { jitless: true });
   if (result.status === "submitted") {
     const action = result.action ?? (form.actions.length === 1 ? form.actions[0]!.id : undefined);
     if (action === undefined) throw new Error("Choose a form action.");
@@ -119,7 +123,7 @@ function checkSize(value: unknown): void {
 }
 export function parseUiForm(value: unknown): UiFormDefinition {
   checkSize(value);
-  const parsed = uiFormDefinitionSchema.parse(value);
+  const parsed = uiFormDefinitionSchema.parse(value, { jitless: true });
   const ids = new Set<string>();
   const fields: UiField[] = parsed.fields.map((field) => {
     if (ids.has(field.id) || ["__proto__", "constructor", "prototype"].includes(field.id)) throw new Error(`Invalid or duplicate field id: ${field.id}`);
@@ -163,6 +167,7 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
   const answers = uiFormAnswersSchema.parse(value, { jitless: true });
   const action = actionId === undefined ? undefined : form.actions.find((candidate) => candidate.id === actionId);
   if (actionId !== undefined && !action) throw new Error(`Unknown form action: ${actionId}`);
+  if (action?.disabled) throw new Error(`Disabled form action: ${action.id}`);
   const ids = new Set(form.fields.map((field) => field.id));
   if (Object.keys(answers).some((id) => !ids.has(id))) throw new Error("Unknown form field in answer.");
   const normalized: UiFormAnswers = {};

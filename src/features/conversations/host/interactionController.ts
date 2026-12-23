@@ -1,5 +1,5 @@
 import type { AgentInputAnswers, AgentInputRequest, AgentStreamEvent, UiInteraction } from "../../../shared/contracts/types.js";
-import type { UiFormDefinition, UiFormResult } from "../../../shared/contracts/uiForm.js";
+import type { UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import { AgentInputBroker } from "./agentInputBroker.js";
 import { InputNotifications, type InputNotificationTarget } from "./inputNotifications.js";
 import { UiInteractionBroker } from "./uiInteractionBroker.js";
@@ -35,10 +35,12 @@ export class InteractionController {
     turnId: string,
     publish: (event: AgentStreamEvent) => void
   ): UiInteraction {
+    const send = (state: UiInteractionState): void => {
+      publish({ phase: "input", id: state.requestId, text: "", uiInteraction: publicInteractionState(state) });
+    };
     return {
-      form: (form: UiFormDefinition, signal?: AbortSignal): Promise<UiFormResult> => this.uiInputs.request(sessionId, turnId, form, signal, (state) => {
-        publish({ phase: "input", id: state.requestId, text: "", uiInteraction: publicInteractionState(state) });
-      })
+      form: (form, signal) => this.uiInputs.request(sessionId, turnId, form, signal, send),
+      open: (form, handlers, signal) => this.uiInputs.open(sessionId, turnId, form, handlers, signal, send)
     };
   }
 
@@ -50,8 +52,8 @@ export class InteractionController {
     this.agentInputs.respond(sessionId, turnId, requestId, answers);
   }
 
-  respondUi(sessionId: string, turnId: string, requestId: string, response: unknown): boolean {
-    return this.uiInputs.respond(sessionId, turnId, requestId, response);
+  respondUi(sessionId: string, turnId: string, requestId: string, response: unknown, revision?: number): boolean {
+    return this.uiInputs.respond(sessionId, turnId, requestId, response, revision);
   }
 
   /** Tracks whether the shown turn has a request waiting for the reader. */
@@ -86,6 +88,7 @@ export class InteractionController {
   }
 
   clearTurn(sessionId: string, turnId: string): void {
+    this.uiInputs.clearTurn(sessionId, turnId);
     this.inputNotifications?.clearTurn(sessionId, turnId);
     if (this.pendingInputFocus?.sessionId === sessionId && this.pendingInputFocus.turnId === turnId) {
       this.pendingInputFocus = undefined;

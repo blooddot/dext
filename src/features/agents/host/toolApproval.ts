@@ -1,4 +1,6 @@
-import { UI_LIMITS, uiCallForm } from "../../../shared/contracts/uiForm.js";
+import type { UiInteraction } from "../../../shared/contracts/types.js";
+import { interactionUi } from "../../../shared/lib/ui/interactionUi.js";
+import { UI_LIMITS } from "../../../shared/contracts/uiForm.js";
 import { randomUUID } from "node:crypto";
 import type { AgentConversationRequest } from "./agentRunner.js";
 
@@ -25,6 +27,20 @@ function approvalDetail([label, value]: [string, unknown]): string {
   return `**${label}**\n\n${literal}`;
 }
 
+export async function requestToolApproval(host: UiInteraction, presentation: "inline" | "dialog",
+  title: string, description: string, signal?: AbortSignal): Promise<boolean> {
+  const ui = interactionUi(host, signal);
+  const surface = presentation === "inline" ? ui.Form : ui.Dialog;
+  const answer = await ui.show(surface({
+    title, description, children: [],
+    footer: [
+      ui.Button({ action: "cancel", label: "Deny" }),
+      ui.Button({ action: "submit", label: "Allow once", variant: "primary" })
+    ]
+  }));
+  return answer.status === "submitted" && answer.action === "submit";
+}
+
 /** Apply the active tier to one tool call. Manual review requires complete details. */
 export async function approveToolCall(request: AgentConversationRequest, title: string, details: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
   const ui = request.metadata.ui;
@@ -41,10 +57,8 @@ export async function approveToolCall(request: AgentConversationRequest, title: 
   const waitId = "approval:" + randomUUID();
   request.metadata.onTurnWait?.(waitId, "approval", true);
   try {
-    const answer = await ui.form(uiCallForm("confirm", {
-      presentation: "inline", label: title, message, confirm_label: "Allow once", cancel_label: "Deny"
-    }), signal);
-    return !signal?.aborted && !request.signal?.aborted && answer.status === "submitted";
+    const allowed = await requestToolApproval(ui, "inline", title, message, signal);
+    return !signal?.aborted && !request.signal?.aborted && allowed;
   } catch {
     // Cancellation or losing the conversation surface never grants access.
     return false;

@@ -362,6 +362,25 @@ async function checkFormLayoutAndValidation({ evaluate, click, key, settle, send
     form: { title: '确认是否继续处理当前项目中所有未提交的代码变更并生成报告', presentation, fields,
       show_cancel: true, cancel_label: 'Cancel', actions: [{ id: 'submit', label: 'Submit', primary: true, requires: [] }] }
   })})`);
+  await evaluate(`window.liveCard={
+    sessionId:'active',turnId:'t1',requestId:'live-review',status:'waiting',revision:0,
+    form:{title:'Review selection',presentation:'inline',show_cancel:true,cancel_label:'Cancel',
+      fields:[{id:'skills0',label:'Skills',type:'checkbox',required:false,options:[{value:'docs',label:'Docs'}],default:['docs']}],
+      actions:[{id:'preview',label:'Preview selection',primary:false,requires:[]},{id:'submit',label:'Continue import',primary:true,requires:[]}]}
+  };form(liveCard)`);
+  await settle();
+  await evaluate(`window.review=[...document.querySelectorAll('.agent-input-card form')].at(-1);
+    review.querySelector('.interaction-actions button:nth-child(2)').click();
+    form({...liveCard,revision:3,feedback:'Last preview (1): docs'});`);
+  await settle();
+  assert.equal(await evaluate("review.isConnected && review.textContent.includes('Last preview (1): docs')"), true);
+  await evaluate(`review.requestSubmit()`);
+  assert.deepEqual(await evaluate(`sent.filter(m=>m.type==='uiResponse' && m.requestId==='live-review')
+    .map(m=>[m.revision,m.response.action,m.response.answers.skills0.selected])`), [[0,'preview',['docs']],[3,'submit',['docs']]]);
+  await evaluate(`form({...liveCard,status:'submitted',revision:4,action:'submit',answers:{skills0:{type:'checkbox',selected:['docs']}}})`);
+  await settle();
+  assert.equal(await evaluate("review.isConnected"),false);
+  console.log('PASS live selection preview preserves controls and returns the current revision');
   const options = Array.from({ length: 20 }, (_, i) => ({ value: String(i), label: 'Item ' + i }));
   await request('tall', 'inline', [{ type: 'checkbox', label: 'Items', id: 'items', required: true, options, default: ['0'] }]);
   await settle();

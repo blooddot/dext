@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { interactionUi } from "../src/shared/lib/ui/interactionUi.js";
+import type { UiLiveHandlers } from "../src/shared/contracts/uiLive.js";
+import { compactAgentEvents } from "../src/features/conversations/domain/agentEventLog.js";
+import { describe, expect, it, vi } from "vitest";
 import { uiCallForm } from "../src/shared/contracts/uiForm.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 import { InteractionController } from "../src/features/conversations/host/interactionController.js";
@@ -92,5 +95,101 @@ describe("InteractionController", () => {
     expect(stored?.answers?.open).toEqual({ answers: ["visible"] });
     expect(stored?.answers?.secret).toBeUndefined();
     expect(JSON.stringify(await h.history.sessions())).not.toContain("hunter2");
+  });
+});
+
+function liveForm(handlers: UiLiveHandlers, signal?: AbortSignal) {
+  const h = createConversationHarness();
+  const events: AgentStreamEvent[] = [];
+  const host = h.interactions.uiInteraction("session", "turn", event => events.push(event));
+  const ui = interactionUi(host, signal);
+  const view = ui.open(ui.Form({ title: "Review",
+    children: [ui.Input({ name: "note", label: "Note" })],
+    footer: [ui.Button({ action: "preview", label: "Preview" }), ui.Button({ action: "save", label: "Save", variant: "primary" })]
+  }), handlers);
+  const current = () => events.at(-1)!.uiInteraction!;
+  function respond(action: string, revision = current().revision, note = "draft"): boolean {
+    const reply = action === "cancel" ? { status: "cancelled", answers: {} }
+      : { status: "submitted", action, answers: { note: { type: "input", value: note } } };
+    return h.interactions.respondUi("session", "turn", current().requestId, { kind: "ui", type: "form", ...reply }, revision);
+  }
+  return { h, events, current, respond, view };
+}
+
+describe("live UI", () => {
+  it("accepts one action per revision and only commits the final answers", async () => {
+    const { view, events, current, respond } = liveForm({
+      onAction(event, handle) {
+        if (event.action === "save") return "submit";
+        handle.setStatus("Preview ready");
+        handle.update("preview", { disabled: true, label: "Previewed" });
+      }
+    });
+    expect(respond("preview", 0)).toBe(true);
+    expect(respond("preview", 0)).toBe(false);
+    expect(respond("save")).toBe(false);
+    await Promise.resolve();
+    expect(current()).toMatchObject({ status: "waiting", busy: false, feedback: "Preview ready" });
+    expect(current().answers).toBeUndefined();
+    expect(events[0]!.uiInteraction!.form.actions[0]!.label).toBe("Preview");
+    expect(respond("preview")).toBe(false);
+    expect(respond("save", 0)).toBe(false);
+    expect(respond("save", current().revision, "final")).toBe(true);
+    await expect(view.closed).resolves.toMatchObject({ status: "submitted", action: "save", values: { note: "final" } });
+    const history = compactAgentEvents(events);
+    expect(history).toHaveLength(1);
+    expect(history[0]!.uiInteraction?.feedback).toBeUndefined();
+    expect(JSON.stringify(history)).not.toContain("draft");
+    expect(respond("save")).toBe(false);
+    expect(() => view.update("save", { label: "Late" })).toThrow("closed");
+  });
+
+  it("preserves the previous snapshot on invalid updates and closes only once", async () => {
+    const { view, events, current } = liveForm({ onAction() {} });
+    expect(() => view.update("missing", { label: "New" })).toThrow("Unknown form action");
+    expect(() => view.update("save", { label: "  " })).toThrow();
+    expect(() => view.update("save", { label: "Changed", type: "Input" } as { label: string })).toThrow();
+    expect(current().revision).toBe(0);
+    view.update("save", { label: "Commit" });
+    expect(current().form.submit_label).toBe("Commit");
+    view.close(); view.close();
+    await expect(view.closed).resolves.toBeUndefined();
+    expect(events.map(event => event.uiInteraction?.status)).toEqual(["waiting", "waiting", "closed"]);
+  });
+
+  it("lets cancellation win while the action is pending and ignores its late completion", async () => {
+    let done!: () => void;
+    const pending = new Promise<void>(resolve => { done = resolve; });
+    const onCancel = vi.fn();
+    const { view, current, respond } = liveForm({ onCancel, onAction: async () => { await pending; return "submit" as const; } });
+    expect(respond("save")).toBe(true);
+    expect(respond("cancel", 0)).toBe(true);
+    done();
+    await expect(view.closed).resolves.toMatchObject({ status: "cancelled", values: {} });
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(current().status).toBe("cancelled");
+    expect(respond("save")).toBe(false);
+  });
+
+  it.each(["abort", "turn", "dispose"])("releases pending callbacks on %s", async end => {
+    const controller = new AbortController();
+    const { h, view, current, respond } = liveForm({ onAction() {} }, controller.signal);
+    const failure = expect(view.closed).rejects.toThrow(/cancelled/i);
+    h.interactions.clearTurn("other", "turn");
+    expect(current().status).toBe("waiting");
+    if (end === "turn") h.interactions.clearTurn("session", "turn");
+    else if (end === "abort") controller.abort();
+    else h.interactions.dispose();
+    await failure;
+    expect(current().status).toBe("closed");
+    expect(respond("save")).toBe(false);
+  });
+
+  it("closes a view when its action fails without publishing answers", async () => {
+    const { view, current, respond } = liveForm({ onAction() { throw new Error("Preview failed"); } });
+    expect(respond("preview")).toBe(true);
+    await expect(view.closed).rejects.toThrow("Preview failed");
+    expect(current().status).toBe("closed");
+    expect(current().answers).toBeUndefined();
   });
 });

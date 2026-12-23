@@ -65,7 +65,7 @@ export const uiShowSchema = z.unknown().superRefine((value, context) => {
 
 /** Compile once per request. The layout stores references, never a second copy of field data. */
 export function composeUiForm(value: unknown): UiFormDefinition {
-  const root = uiShowSchema.parse(value);
+  const root = uiShowSchema.parse(value, { jitless: true });
   const fields: Record<string, unknown>[] = [];
   const searches = new Map<string, boolean>();
   function slot(node: UiBody): UiSlot {
@@ -97,6 +97,7 @@ export function composeUiForm(value: unknown): UiFormDefinition {
   }
   const form = parseUiForm({
     title: root.title, description: root.description, presentation: root.type === "Dialog" ? "dialog" : "inline", fields,
+    submit_label: (submit?.find(button => button.variant === "primary") ?? submit?.[0])?.label,
     show_cancel: !root.footer || cancel.length === 1, cancel_label: cancel[0]?.label,
     actions: submit?.map(button => ({ id: button.action, label: button.label, description: button.description,
       primary: button.variant === "primary", requires: button.requires }))
@@ -109,7 +110,7 @@ export function composeUiForm(value: unknown): UiFormDefinition {
     const variant = submit?.[index]?.variant;
     if (variant) action.variant = variant;
   }
-  return { ...form, layout };
+  return layout.length ? { ...form, layout } : form;
 }
 
 export interface UiShowResult {

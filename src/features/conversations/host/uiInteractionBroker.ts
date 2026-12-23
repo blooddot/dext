@@ -1,3 +1,5 @@
+import type { UiLiveHandle, UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
+import { openLiveRequest } from "./liveUiRequest.js";
 import { randomBytes } from "node:crypto";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { validateUiFormResult, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
@@ -5,7 +7,22 @@ import { validateUiFormResult, type UiFormDefinition, type UiFormResult, type Ui
 /** Only a matching live request may consume a response. Answers are validated
  * against the host's definition, never a definition supplied by the Webview. */
 export class UiInteractionBroker {
-  private readonly pending = new Map<string, { state: UiInteractionState; finish: (result?: UiFormResult) => void }>();
+  private readonly pending = new Map<string, {
+    sessionId: string; turnId: string; respond(value: unknown, revision?: number): boolean; abort(): void;
+  }>();
+
+  open(sessionId: string, turnId: string, form: UiFormDefinition, handlers: UiLiveHandlers, signal: AbortSignal | undefined,
+    publish: (state: UiInteractionState) => void): UiLiveHandle {
+    const requestId = randomBytes(12).toString("hex");
+    const key = JSON.stringify([sessionId, turnId, requestId]);
+    const request = openLiveRequest({ sessionId, turnId, requestId, form: structuredClone(form), status: "waiting" },
+      handlers, signal, publish, () => this.pending.delete(key));
+    this.pending.set(key, { sessionId, turnId, respond: request.respond, abort: request.abort });
+    try { request.start(); }
+    catch (error) { this.pending.delete(key); throw error; }
+    return request.handle;
+  }
+
   request(sessionId: string, turnId: string, form: UiFormDefinition, signal?: AbortSignal,
     onState: (state: UiInteractionState) => void = () => {}, requestId = randomBytes(12).toString("hex")): Promise<UiFormResult> {
     if (signal?.aborted) return Promise.reject(new ExecutionCancelledError());
@@ -25,7 +42,11 @@ export class UiInteractionBroker {
         }
         if (result) resolve(result); else reject(new ExecutionCancelledError());
       };
-      this.pending.set(key, { state, finish });
+      this.pending.set(key, { sessionId, turnId, abort, respond(value, revision) {
+        if (revision !== undefined) return false;
+        finish(validateUiFormResult(state.form, value));
+        return true;
+      } });
       signal?.addEventListener("abort", abort, { once: true });
       try { onState(state); } catch (error) {
         this.pending.delete(key);
@@ -34,14 +55,15 @@ export class UiInteractionBroker {
       }
     });
   }
-  respond(sessionId: string, turnId: string, requestId: string, value: unknown): boolean {
+  respond(sessionId: string, turnId: string, requestId: string, value: unknown, revision?: number): boolean {
     const pending = this.pending.get(JSON.stringify([sessionId, turnId, requestId]));
-    if (!pending) return false;
-    try {
-      const result = validateUiFormResult(pending.state.form, value);
-      pending.finish(result);
-      return true;
-    } catch { return false; }
+    try { return pending?.respond(value, revision) ?? false; }
+    catch { return false; }
   }
-  dispose(): void { for (const pending of [...this.pending.values()]) pending.finish(); }
+  clearTurn(sessionId: string, turnId: string): void {
+    for (const pending of [...this.pending.values()]) {
+      if (sessionId === pending.sessionId && turnId === pending.turnId) pending.abort();
+    }
+  }
+  dispose(): void { for (const pending of [...this.pending.values()]) pending.abort(); }
 }

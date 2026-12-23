@@ -1,6 +1,33 @@
+import type { UiFieldAnswer } from "../../../shared/contracts/uiForm.js";
 import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../domUiAdapter.js";
 import { Field, Input, Textarea } from "../../../shared/lib/ui/input/formComponents.js";
+
+export type CreateReferenceField = (options: InteractionReferenceFieldOptions) => InteractionReferenceField;
+
+export interface InteractionReferenceFieldOptions {
+  value: string;
+  placeholder?: string;
+  ariaLabel: string;
+  required: boolean;
+  multiline: boolean;
+  onChange(): void;
+}
+
+export interface InteractionReferenceField {
+  element: HTMLElement;
+  value(): string;
+  clear(): void;
+  disable(): void;
+}
+
+export interface FieldControl {
+  element: HTMLElement;
+  read(): UiFieldAnswer;
+  clearSecret(): void;
+  /** Released when the form is terminal and its answers are already read. */
+  disable?(): void;
+}
 
 export function interactionField(label: string, required: boolean, description?: string): HTMLFieldSetElement {
   return Field(domUiAdapter(document), `${label}${required ? " *" : ""}`, [], {

@@ -1,8 +1,7 @@
 import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
-import type { FieldControl } from "./selectionGroupField.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
-import { interactionOptionDescription } from "./interactionControls.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { interactionOptionDescription, type FieldControl } from "./interactionControls.js";
+import { domUiAdapter } from "../domUiAdapter.js";
 
 let popupId = 0;
 const SEARCH_THRESHOLD = 10;

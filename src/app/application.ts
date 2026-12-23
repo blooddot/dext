@@ -39,7 +39,8 @@ import { applyPatchHandler } from "../platform/vscode/patchHost.js";
 import { execute, terminalRunHandler } from "../platform/vscode/terminalHost.js";
 import { loadEditorTokenTheme } from "../platform/vscode/theme.js";
 import type { SidebarState } from "../platform/webviewProtocol.js";
-import { UI_LIMITS, type UiSelectionField } from "../shared/contracts/uiForm.js";
+import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, type UiOption } from "../shared/contracts/uiForm.js";
+import { selectionReviewUi } from "../shared/lib/ui/interactionUi.js";
 
 import { parseMcpManifest } from "../features/mcp/domain/mcpManifest.js";
 import { McpToolRegistry, authDiagnostic, mcpCredentialKind, redactedMcpUrl } from "../features/mcp/host/mcpRegistry.js";
@@ -1728,31 +1729,43 @@ export class DextApplication {
   }
 
   private async chooseImportSkills(
-    choices: SkillImportChoice[], skipped: SkillPackManifest["analysis"]["skipped"], { ui, signal }: Readonly<ExecutionMetadata>
+    choices: SkillImportChoice[], skipped: SkillPackManifest["analysis"]["skipped"], { ui: host, signal }: Readonly<ExecutionMetadata>
   ): Promise<string[] | undefined> {
-    if (!ui) throw new Error("Open the Skill import in a Dext conversation to choose Skills.");
-    // Keep a large collection on one card within the per-answer option limit.
-    const fields: UiSelectionField[] = [];
-    for (let start = 0; start < choices.length; start += UI_LIMITS.options) {
-      const group = choices.slice(start, start + UI_LIMITS.options);
-      fields.push({
-        id: `skills${fields.length}`, type: "checkbox", required: false,
-        label: choices.length > group.length ? `Skills ${start + 1}–${start + group.length}` : "Skills",
-        default: group.filter((item) => item.picked).map((item) => item.id),
-        options: group.map(({ id, name, paths, description, reason }) => ({
-          value: id, label: name === id ? id : `${name.slice(0, 120)} (${id})`,
-          description: description.slice(0, UI_LIMITS.label), detail: [reason, ...paths].join("\n")
-        }))
+    if (!host) throw new Error("Open the Skill import in a Dext conversation to choose Skills.");
+    const options = new Map<string, UiOption>();
+    for (const { id, name, description, reason, paths } of choices) {
+      options.set(id, {
+        value: id, label: name === id ? id : `${name.slice(0, 120)} (${id})`,
+        description: description.slice(0, UI_LIMITS.label), detail: [reason, ...paths].join("\n")
       });
     }
-    const result = await ui.form({
-      title: "Choose Skills to import", description: "", presentation: "inline", fields,
-      selectionReview: { skipped: skipped.map(({ path, reason }) => `${path} · ${reason}`) },
-      submit_label: "Continue import", cancel_label: "Cancel", show_cancel: true,
-      actions: [{ id: "submit", label: "Continue import", primary: true, requires: [] }]
-    }, signal);
-    if (result.status === "cancelled") return undefined;
-    return Object.values(result.answers).flatMap((answer) => answer.type === "checkbox" ? answer.selected : []);
+    const ui = selectionReviewUi(host, options, skipped.map(({ path, reason }) => `${path} · ${reason}`), signal);
+    const children = [];
+    for (let start = 0; start < choices.length; start += UI_LIMITS.options) {
+      const group = choices.slice(start, start + UI_LIMITS.options);
+      children.push(ui.CheckboxGroup({
+        name: `skills${children.length}`, required: false,
+        label: choices.length > group.length ? `Skills ${start + 1}–${start + group.length}` : "Skills",
+        defaultValue: group.filter(item => item.picked).map(item => item.id), options: group.map(item => item.id)
+      }));
+    }
+    const preview = !!host.open && choices.length > REVIEW_FILTER_THRESHOLD;
+    const form = ui.Form({
+      title: "Choose Skills to import", children,
+      footer: [ui.Button({ action: "cancel", label: "Cancel" }),
+        ...(preview ? [ui.Button({ action: "preview", label: "Preview selection" })] : []),
+        ui.Button({ action: "submit", label: "Continue import", variant: "primary" })]
+    });
+    const result = preview ? await ui.open(form, {
+      onAction(event, view) {
+        if (event.action === "submit") return "submit";
+        const selected = Object.values(event.values).flat();
+        const summary = `Last preview (${selected.length})\n${selected.join("\n")}`;
+        view.setStatus(summary.length > UI_LIMITS.text ? summary.slice(0, UI_LIMITS.text - 1) + "…" : summary);
+        view.update("preview", { label: "Refresh preview" });
+      }
+    }).closed : await ui.show(form);
+    return result?.status === "submitted" ? Object.values(result.values).flat() : undefined;
   }
 
   /** Seam for host tests: an import never needs a real network call to prove

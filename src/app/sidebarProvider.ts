@@ -44,17 +44,15 @@ import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../pla
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
 import { dextBuiltinNames } from "../features/workflow/domain/dextTypesStatus.js";
 import type { WebviewResponse } from "../platform/webviewProtocol.js";
+import { isRecord } from "../shared/lib/record.js";
 import { webviewRequestSchema } from "../platform/webviewProtocol.js";
 import type { DextAppearanceController } from "../platform/vscode/appearance.js";
 import type { DextAppearance } from "../shared/contracts/appearance.js";
 import { htmlUiAdapter } from "../shared/lib/ui/htmlUiAdapter.js";
 import { Inline, Stack, Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
 import { Menu, MenuTrigger, Tab, TabList } from "../shared/lib/ui/navigation/navigationComponents.js";
-import { Button, Label } from "../shared/lib/ui/input/nativeControls.js";
+import { Button } from "../shared/lib/ui/input/nativeControls.js";
 import { Alert, Badge } from "../shared/lib/ui/feedback/feedbackComponents.js";
-import { Form, NativeSelect, Textarea } from "../shared/lib/ui/input/formComponents.js";
-import { Dialog } from "../shared/lib/ui/overlay/dialog.js";
-import { Disclosure, DisclosureTrigger } from "../shared/lib/ui/content/disclosure.js";
 
 function imageExtension(mimeType: string): string | undefined {
   const normalized = mimeType.toLowerCase().split(";")[0]!.trim();
@@ -781,7 +779,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private async receive(raw: unknown): Promise<void> {
     const parsed = webviewRequestSchema.safeParse(raw);
     if (!parsed.success) {
-      await this.post({ type: "error", message: "Invalid Webview request." });
+      const mcpRequestId = isRecord(raw) && typeof raw.requestId === "string" &&
+        (raw.type === "generateMcp" || raw.type === "prepareMcp" || raw.type === "createMcp") ? raw.requestId : undefined;
+      await this.post({ type: "error", message: "Invalid Webview request.", ...(mcpRequestId ? { mcpRequestId } : {}) });
       return;
     }
     const request = parsed.data;
@@ -908,7 +908,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           this.conversation.interactions.respondAgent(request.sessionId, request.turnId, request.requestId, request.answers);
           break;
         case "uiResponse":
-          if (!this.conversation.interactions.respondUi(request.sessionId, request.turnId, request.requestId, request.response)) {
+          if (!this.conversation.interactions.respondUi(request.sessionId, request.turnId, request.requestId, request.response, request.revision)) {
             await this.post({ type: "error", message: "Invalid or expired interaction response." });
           }
           break;
@@ -1311,7 +1311,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             };
           await this.application.createMcpManifest(server, request.scope ?? "project", request.selectedTools);
           await this.refresh();
-          await this.post({ type: "mcpCreated", name: server.name });
+          await this.post({ type: "mcpCreated", name: server.name, ...(request.requestId ? { requestId: request.requestId } : {}) });
           break;
         }
       }
@@ -1322,6 +1322,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       }
       await this.post({
         type: "error",
+        ...((request.type === "generateMcp" || request.type === "prepareMcp" || request.type === "createMcp") && request.requestId
+          ? { mcpRequestId: request.requestId } : {}),
         ...("sessionId" in request && request.sessionId ? { sessionId: request.sessionId } : {}),
         message: error instanceof Error ? error.message : String(error)
       });
@@ -1753,42 +1755,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     </section>
 
     </main>
-    ${Dialog(htmlUiAdapter, { labelledBy: "mcp-assistant-title" }, [
-      Form(htmlUiAdapter, "Add MCP with AI", [{ html: `
-        <header class="methods-dialog-header">
-          <div id="mcp-assistant-title" class="methods-dialog-title"><i class="codicon codicon-sparkle"></i><span>Add MCP with AI</span></div>
-          <button id="mcp-assistant-close" class="icon-button" type="button" title="Cancel" aria-label="Cancel"><i class="codicon codicon-close"></i></button>
-        </header>
-        <div class="mcp-assistant-body">
-          <div class="mcp-assistant-message">Tell Dext what to connect. Paste MCP documentation, a registry URL, or a short description and Dext will draft the server configuration for you.</div>
-          ${Textarea(htmlUiAdapter, { id: "mcp-assistant-input", class: "ui-dialog-input mcp-assistant-input", rows: "5",
-            "aria-label": "Describe the MCP server", placeholder: "https://example.com/mcp/docs or describe the server" }).html}
-          <div id="mcp-assistant-status" class="mcp-assistant-status" aria-live="polite"></div>
-          ${Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, [{ html: '<i class="disclosure-chevron codicon codicon-chevron-right" aria-hidden="true"></i><span>Process</span><span id="mcp-assistant-process-meta" class="disclosure-meta"></span>' }]),
-            [htmlUiAdapter.element("div", { id: "mcp-assistant-process-body", class: "mcp-assistant-process-body" }, [])],
-            { id: "mcp-assistant-process", class: "mcp-assistant-process", hidden: true }).html}
-          <div id="mcp-assistant-tools" class="mcp-assistant-tools" hidden></div>
-          ${Label(htmlUiAdapter, { class: "mcp-assistant-label", for: "mcp-assistant-preview" }, ["Review configuration"]).html}
-          ${Textarea(htmlUiAdapter, { id: "mcp-assistant-preview", class: "ui-dialog-input mcp-assistant-preview", rows: "10", hidden: true }).html}
-          ${Label(htmlUiAdapter, { id: "mcp-assistant-scope-label", class: "mcp-assistant-label", for: "mcp-assistant-scope", hidden: true }, ["Save to"]).html}
-          ${NativeSelect(htmlUiAdapter, { id: "mcp-assistant-scope", class: "ui-dialog-input", hidden: true }, [
-            htmlUiAdapter.element("option", { value: "project" }, ["Project (.dext/mcp)"]),
-            htmlUiAdapter.element("option", { value: "global" }, ["Dext global storage"])
-          ]).html}
-        </div>
-        <footer class="ui-dialog-actions">${Button(htmlUiAdapter, { id: "mcp-assistant-generate" }, ["Generate"]).html}${Button(htmlUiAdapter, { id: "mcp-assistant-save", hidden: true }, ["Save MCP"]).html}</footer>
-      ` }], { class: "ui-dialog-surface", method: "dialog" })
-    ], { id: "mcp-assistant-dialog", class: "ui-dialog mcp-assistant-dialog" }).html}
-    ${Dialog(htmlUiAdapter, { labelledBy: "ui-dialog-title" }, [
-      Form(htmlUiAdapter, "Confirm", [{ html: `
-        <header class="methods-dialog-header">
-          <div id="ui-dialog-title" class="methods-dialog-title"></div>
-          <button id="ui-dialog-close" class="icon-button" type="button" title="Cancel" aria-label="Cancel"><i class="codicon codicon-close"></i></button>
-        </header>
-        <div id="ui-dialog-body" class="ui-dialog-body"></div>
-        <footer id="ui-dialog-actions" class="ui-dialog-actions"></footer>
-      ` }], { id: "ui-dialog-form", class: "ui-dialog-surface", method: "dialog" })
-    ], { id: "ui-dialog", class: "ui-dialog" }).html}
   ` }], { attributes: { class: "app-shell", "data-gap": false } }).html}
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
   <script nonce="${nonce}" src="${script.toString()}"></script>

@@ -1,13 +1,15 @@
+import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
 import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
+import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
 import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
 import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { InteractionForm, type CreateReferenceField } from "./interactionForm.js";
-import { InteractionDialog, interactionFullscreen } from "./interactionDialog.js";
-import { interactionMarkdown } from "./interactionMarkdown.js";
+import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
+import type { CreateReferenceField } from "../../../platform/browser/ui/interactionControls.js";
+import { InteractionDialog, interactionFullscreen } from "../../../platform/browser/ui/interactionDialog.js";
+import { interactionMarkdown } from "../../../platform/browser/ui/interactionMarkdown.js";
 
 export interface InteractionDraftStore {
   get(key: string): UiFormAnswers | undefined;
@@ -16,6 +18,7 @@ export interface InteractionDraftStore {
 interface Card {
   id: string; status: string; form: UiFormDefinition; answers?: UiFormAnswers; action?: string | undefined;
   element: HTMLElement; control?: InteractionForm; dialog?: InteractionDialog;
+  live?: UiInteractionState;
   send: (result: UiFormResult) => void;
 }
 /** API requests and native Agent questions share controls, with separate answer adapters. */
@@ -55,7 +58,24 @@ export class AgentInputView {
       element: document.createElement("section"), send: (result) => this.respond(state.id, agentFormAnswers(result)) });
   }
   updateUi(state: UiInteractionState): boolean {
-    return this.put({ id: `ui:${state.requestId}`, status: state.status, form: state.form, action: state.action, ...(state.answers ? { answers: state.answers } : {}),
+    const id = `ui:${state.requestId}`;
+    const previous = this.cards.get(id);
+    if (previous?.live?.revision !== undefined &&
+      (previous.status !== "waiting" || state.revision === undefined || state.revision <= previous.live.revision)) return false;
+    if (previous?.live && state.status === "waiting") {
+      previous.live = state;
+      previous.form = state.form;
+      previous.send = result => this.respondUi(state, result);
+      previous.control?.setStatus(state.feedback ?? "");
+      previous.control?.syncActions(state.form.actions, state.busy);
+      return false;
+    }
+    if (state.revision !== undefined && state.status !== "waiting") {
+      const key = `${this.scope}:${id}`;
+      this.drafts.delete(key);
+      this.store?.set(key, {});
+    }
+    return this.put({ id, ...(state.revision === undefined ? {} : { live: state }), status: state.status, form: state.form, action: state.action, ...(state.answers ? { answers: state.answers } : {}),
       element: document.createElement("section"), send: (result) => this.respondUi(state, result) });
   }
   private put(card: Card): boolean {
@@ -96,10 +116,20 @@ export class AgentInputView {
       const save = (draft: UiFormAnswers): void => { this.drafts.set(key, draft); this.store?.set(key, draft); };
       const form = new InteractionForm(card.form, (result) => {
         card.send(result);
+        if (card.live) return; // Only the host settles an in-flight action or cancellation.
         const answers = { ...result.answers };
         for (const field of card.form.fields) if (field.secret) delete answers[field.id];
         this.put({ ...card, status: result.status, answers, action: result.action, element: document.createElement("section") });
       }, this.drafts.get(key) ?? this.store?.get(key) ?? {}, save, this.createReferenceField);
+      if (card.live) {
+        form.onAction = result => {
+          // Lock immediately, even before the host acknowledges this revision.
+          form.syncActions(card.form.actions, true);
+          card.send(result);
+        };
+        form.setStatus(card.live.feedback ?? "");
+        form.syncActions(card.form.actions, card.live.busy);
+      }
       card.control = form;
       if (card.form.presentation === "dialog") {
         const dialog = new InteractionDialog(form); card.dialog = dialog;

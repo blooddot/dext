@@ -1,16 +1,8 @@
 import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
 import { Button, Checkbox, Label, Radio } from "../../../shared/lib/ui/input/nativeControls.js";
-import { interactionOptionDescription, interactionTextInput } from "./interactionControls.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import type { CreateReferenceField, InteractionReferenceField } from "./interactionForm.js";
+import { interactionOptionDescription, interactionTextInput, type FieldControl, type CreateReferenceField, type InteractionReferenceField } from "./interactionControls.js";
+import { domUiAdapter } from "../domUiAdapter.js";
 
-export interface FieldControl {
-  element: HTMLElement;
-  read(): UiFieldAnswer;
-  clearSecret(): void;
-  /** Released when the form is terminal and its answers are already read. */
-  disable?(): void;
-}
 let groupId = 0;
 
 function customAnswer(field: UiSelectionField, draft: UiFieldAnswer | undefined, onChange: () => void, createReferenceField?: CreateReferenceField):

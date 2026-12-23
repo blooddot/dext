@@ -65,6 +65,8 @@ function storedProcess(process: readonly AgentStreamEvent[], limit: number, spil
     if (next.uiInteraction) {
       if (last.get(`ui:${next.uiInteraction.requestId}`) !== index) return;
       next.uiInteraction = publicInteractionState(next.uiInteraction);
+      delete next.uiInteraction.feedback;
+      delete next.uiInteraction.busy;
       if (next.uiInteraction.status === "waiting") next.uiInteraction.status = "closed";
       const text = JSON.stringify(next.uiInteraction);
       if (text.length > limit) {

@@ -19,9 +19,25 @@ it("shows a multiline command and a provider reason as inert text in an Ask appr
   const { request, form } = setup();
   const command = "git status\r\n~~~\n![link](https://example.org/)";
   expect(await approveToolCall(request, "Approve", { Command: command, Reason: { text: "# Title" } })).toBe(true);
+  expect(form.mock.calls[0]![0]).toMatchObject({
+    presentation: "inline", title: "Approve", cancel_label: "Deny", submit_label: "Allow once",
+    fields: [], actions: [{ id: "submit", label: "Allow once", primary: true }]
+  });
   const html = dextMarkdown().render(form.mock.calls[0]![0].description);
   expect(html).toContain(command.replace("\r\n", "\n"));
   expect(html).not.toMatch(/<img|<a |<h1/);
+});
+
+it.each([
+  { status: "submitted", action: "unknown" }, { status: "cancelled", action: undefined }
+] as const)("denies an approval with $status and $action and clears the wait", async response => {
+  const { request, form } = setup();
+  const onTurnWait = vi.fn();
+  request.metadata = { ...request.metadata, onTurnWait };
+  form.mockResolvedValueOnce({ kind: "ui", type: "form", answers: {}, ...response });
+  expect(await approveToolCall(request, "Approve", { Command: "git status" })).toBe(false);
+  const id = onTurnWait.mock.calls[0]![0];
+  expect(onTurnWait.mock.calls).toEqual([[id, "approval", true], [id, "approval", false]]);
 });
 
 it.each(["", "a".repeat(UI_LIMITS.text), "git\u202estatus"])("denies an empty, oversized or misleading Ask command without a card %#", async command => {

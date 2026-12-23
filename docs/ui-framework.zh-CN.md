@@ -30,7 +30,17 @@ if (result.status === "submitted") {
 | 传输 | 用户脚本通过内核发出一次请求。内置业务用 interactionUi 绑定当次宿主和取消信号 | [dextRuntime.mjs](../src/runner/dextRuntime.mjs)、[Pi 弹窗](../src/features/agents/host/piInteractions.ts) |
 | 组件契约 | 只读树与交互树复用展示和布局规则。交互树将控件提取为字段，在原位置留下字段引用 | [uiView.ts](../src/shared/contracts/uiView.ts)、[uiComposition.ts](../src/shared/contracts/uiComposition.ts) |
 | 交互 | 校验原始请求、实际动作、答案和取消状态，折叠为面向业务的返回值 | [interactionUi.ts](../src/shared/lib/ui/interactionUi.ts)、[uiForm.ts](../src/shared/contracts/uiForm.ts) |
-| 视图 | 同一遍历处理只读树、实时控件和历史答案，按介质生成 DOM 或 HTML | [uiViewPresentation.ts](../src/shared/lib/ui/uiViewPresentation.ts)、[InteractionForm](../src/features/conversations/browser/interactionForm.ts) |
+| 视图 | 同一遍历处理只读树、实时控件和历史答案，按介质生成 DOM 或 HTML | [uiViewPresentation.ts](../src/shared/lib/ui/uiViewPresentation.ts)、[InteractionForm](../src/platform/browser/ui/interactionForm.ts) |
+
+## 第二阶段内部接入
+
+用户脚本、Agent 工具审批和侧栏确认框都用同一组构建器声明组件，通过 `ui.show` 获取 `status`、`action` 和 `values`。业务入口根据交互的归属选择宿主。
+
+- [工具审批](../src/features/agents/host/toolApproval.ts)用 `interactionUi` 绑定本次请求。会话负责等待、取消、历史回放和权限判断。行内审批使用 `ui.Form`，弹窗审批使用 `ui.Dialog`。
+- [侧栏](../src/webview/main.ts)用 [dialogUi](../src/platform/browser/ui/dialogUi.ts) 确认丢弃未发送消息或资源草稿。标题等用户内容通过 `ui.Text` 显示为纯文本。结果只交给本地调用者，不进入会话记录。
+- [浏览器控件](../src/platform/browser/ui/)负责表单校验反馈、选择、键盘操作、全屏和焦点。会话可以注入带引用的编辑器，本地弹窗默认使用原生输入框。
+- [Skill 导入](../src/app/application.ts)通过 `ui.show(ui.Form(...))` 组合多组 `ui.CheckboxGroup`。每组最多 200 项，跨组统一计数和筛选。宿主按标识补充长描述、来源路径和跳过原因，返回值只包含选中的标识。
+- [MCP Assistant](../src/webview/mcpAssistantView.ts)在 Webview 内使用 `ui.open(ui.Dialog(...))`。弹窗复用表单字段与操作按钮，生成和工具发现期间保持编辑状态。文档输入独立遵循 MCP 消息的 80,000 字符限制。工具选择复用复选框组控件。配置变更后需要重新发现工具，旧请求的回执不会覆盖新结果。
 
 ## 组件目录
 
@@ -74,14 +84,35 @@ if (result.status === "submitted") {
 
 选中行使用背景和选中标记，悬停与按压使用状态色。键盘焦点有独立轮廓，高对比度保留清晰边界。弹窗打开时优先聚焦首个可编辑控件，没有字段时聚焦弹窗。Esc 先关闭子浮层，再退出全屏或取消弹窗。关闭后恢复先前焦点。校验错误关联具体控件，提交等待期间禁止重复发送。窄栏允许折行，组件复用标签和原生键盘语义。
 
-## 持续交互与动态更新设计
+## 内部持续交互
 
-本阶段 `ui.show` 只等待单次交互。搜索、选中、草稿、聚焦、校验和按钮状态在本地实时更新。以下为持续交互的设计约定，尚未提供 `ui.open`、`update` 和 `close`。
+用户脚本仍通过 `ui.show` 等待单次提交。下面的 `ui.open` 示例只适用于扩展宿主内部绑定了会话的 `interactionUi`。工作流子进程尚未开放持续交互。
 
-- `await ui.open(view)` 创建当前运行持有的视图句柄。视图内稳定的 id 定位组件，name 继续标识业务数据。宿主以运行、视图和版本标识隔离请求。
-- `await view.update(id, props)` 按序更新目标属性。更新前按原组件类型校验，拒绝未知 id、变更类型或名称以及失效的版本。失败时保留上一版。未触及的输入、焦点和滚动位置保持不变。
-- 事件流按顺序返回动作与必要数据，回调只存在于调用端。关闭、运行结束和取消释放监听器并拒绝后续更新。历史保存最终可公开快照，不保存事件处理器。
-- 下一阶段用插件内部真实的长任务验证更新、交错请求、异常恢复和终止，再开放给用户。
+```ts
+const view = ui.open(ui.Form({
+  title: "Review",
+  children: [ui.Input({ name: "note", label: "Note" })],
+  footer: [
+    ui.Button({ action: "preview", label: "Preview" }),
+    ui.Button({ action: "save", label: "Save", variant: "primary" })
+  ]
+}), {
+  onAction(event, controls) {
+    if (event.action === "save") return "submit";
+    controls.setStatus(String(event.values.note));
+    controls.update("preview", { label: "Refresh preview" });
+  }
+});
+const result = await view.closed;
+```
+
+- `update(action, props)` 按操作标识更新按钮的 `label` 或 `disabled`。空更新、未知属性、未知操作或已关闭的视图会报错。`setStatus(text)` 显示临时纯文本。更新保留字段、选择、光标和滚动位置。
+- `onAction` 只收到通过宿主校验的数据。等待回调时暂停提交，用户仍可取消。回调返回 `"submit"` 才提交本次结果。`view.closed` 返回提交或取消结果，主动调用 `view.close()` 则返回 `undefined`。中止运行和回调异常会使等待失败。
+- [宿主请求](../src/features/conversations/host/liveUiRequest.ts)按会话、回合、请求和版本匹配提交。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
+- Skill 导入超过 10 项时，在支持持续交互的会话里提供 `Preview selection`。它显示上次预览时的选中项，包括当前筛选隐藏的项。修改选择后可以刷新预览。只有 `Continue import` 会继续导入，最终以这次提交的选择为准。
+- MCP Assistant 在浏览器内使用相同的按钮更新和状态提示。它直接处理本地事件，通过 MCP 请求标识匹配生成与保存回执。
+
+后续再把视图句柄、异步事件以及运行结束清理接入脚本内核，补充生成的声明和 API 参考。
 
 ## 旧接口迁移
 

@@ -1,4 +1,5 @@
-import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, renderInteractionSummary, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
+import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
+import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";

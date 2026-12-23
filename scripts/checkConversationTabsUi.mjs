@@ -90,12 +90,22 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.deepEqual(await evaluate(`sent.filter(m=>m.type==='pinConversation'||m.type==='closeConversation')`), [
     { type: 'pinConversation', sessionId: 'pinned', pinned: false }, { type: 'closeConversation', sessionId: 'active' }
   ]);
+  await evaluate('sent.length = 0');
   // Composer drafts follow their tab. Switching, a host-initiated switch and a
   // brand-new conversation must each show that tab's own text.
   const input = () => evaluate(`document.querySelector('#code-editor .view-lines').textContent`);
   await click('#code-editor');
   await send('Input.insertText', { text: 'draftA' });await settle();
   assert.equal(await input(), 'draftA', 'typing updates the active tab draft');
+  await click('.conversation-tab-close');
+  assert.equal(await evaluate("document.activeElement.matches('dialog.interaction-dialog[open]')"), true);
+  await key('Enter', 13);
+  assert.equal(await evaluate("document.querySelector('dialog[open]').textContent.includes('Discard unsent messages')"), true);
+  await key('Escape', 27);
+  await settle();
+  assert.equal(await evaluate("document.querySelector('dialog[open]')"), null);
+  assert.equal(await evaluate("sent.some(m => m.type === 'closeConversation')"), false);
+  assert.equal(await input(), 'draftA', 'cancelling keeps the unsent draft');
   await evaluate(`document.querySelector('.conversation-tab[data-session-id="pinned"] .conversation-tab-label').focus()`);
   await key('Enter', 13);
   assert.deepEqual(await selectionState(), [['active','false',false], ['pinned','true',true]]);
@@ -125,6 +135,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click('.conversation-tab[data-session-id="pinned"] .conversation-tab-label');
   assert.equal(await input(), 'draftB', 'the older tab still owns its draft');
   assert.deepEqual(await dividers(), [false,false,false], 'the divider disappears when either tab becomes active');
+  await click('[data-session-id=active] .conversation-tab-close');
+  await click('dialog[open] .interaction-primary');
+  assert.deepEqual(await evaluate("sent.filter(m => m.type === 'closeConversation')"), [
+    { type: 'closeConversation', sessionId: 'active' }
+  ]);
+  assert.equal(await input(), 'draftB', 'discarding an inactive draft leaves the active draft alone');
   const order = () => evaluate(`[...document.querySelectorAll('.conversation-tab')].map(tab=>tab.dataset.sessionId)`);
   const point = (id, fraction) => evaluate(`(() => {
     const rect=document.querySelector('[data-session-id="${id}"] .conversation-tab-label').getBoundingClientRect();

@@ -15,7 +15,7 @@
 | 条目状态、提示、反馈与空态 | [feedbackComponents.ts](../src/shared/lib/ui/feedback/feedbackComponents.ts) |
 | 堆叠、行内布局与分段 | [layoutComponents.ts](../src/shared/lib/ui/layout/layoutComponents.ts) |
 | 原生按钮、单选、复选与标签 | [nativeControls.ts](../src/shared/lib/ui/input/nativeControls.ts) |
-| 表单与对话框结构 | [formComponents.ts](../src/shared/lib/ui/input/formComponents.ts) 和 [dialog.ts](../src/shared/lib/ui/overlay/dialog.ts)，由 [InteractionForm](../src/features/conversations/browser/interactionForm.ts) 和 [InteractionDialog](../src/features/conversations/browser/interactionDialog.ts) 接入 |
+| 表单与对话框结构 | [formComponents.ts](../src/shared/lib/ui/input/formComponents.ts) 和 [dialog.ts](../src/shared/lib/ui/overlay/dialog.ts)，由 [InteractionForm](../src/platform/browser/ui/interactionForm.ts) 和 [InteractionDialog](../src/platform/browser/ui/interactionDialog.ts) 接入 |
 | 标签与 Composer 菜单组合 | [conversationTabs.ts](../src/features/conversations/browser/conversationTabs.ts) 和 [composerMenu.ts](../src/features/conversations/browser/composerMenu.ts) |
 | 导航状态、菜单键盘与焦点绑定 | [navigationBindings.ts](../src/platform/browser/navigationBindings.ts) |
 | 脚本只读树与应答数据 | [uiView.ts](../src/shared/contracts/uiView.ts) 和 [uiForm.ts](../src/shared/contracts/uiForm.ts) |

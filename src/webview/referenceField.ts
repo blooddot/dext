@@ -1,7 +1,7 @@
 import { monaco } from "./monacoEnvironment.js";
 import { ReferenceEditor, type ReferenceEditorOptions } from "./referenceEditor.js";
 import { referenceInsertion } from "../platform/browser/fileDrop.js";
-import type { InteractionReferenceField, InteractionReferenceFieldOptions } from "../features/conversations/browser/interactionForm.js";
+import type { InteractionReferenceField, InteractionReferenceFieldOptions } from "../platform/browser/ui/interactionControls.js";
 
 /** A plain-text answer or queued draft. Only single-line answers submit on Enter. */
 export class ReferenceField extends ReferenceEditor implements InteractionReferenceField {

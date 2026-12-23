@@ -8,7 +8,7 @@ import { prepareHistoryTrace } from "../features/conversations/domain/agentTrace
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
 import { renderTurnDisclosureSummary, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../shared/lib/ui/content/contentComponents.js";
-import { Button } from "../shared/lib/ui/input/nativeControls.js";
+import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
 import { TraceCollapsible, TraceCollapsibleContent, TraceIcon, TraceTitle } from "../shared/lib/ui/content/traceComponents.js";
 import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 import {
@@ -59,7 +59,7 @@ import { ConversationBrowser, ConversationViewStore, conversationSignature } fro
 import { enableConversationTabDrag } from "../features/conversations/browser/conversationTabDrag.js";
 import { renderConversationTabs, selectRenderedConversationTab } from "../features/conversations/browser/conversationTabs.js";
 import { bindMenuKeys, focusMenuItem, focusMenuSelection, setTabSelected } from "../platform/browser/navigationBindings.js";
-import type { InteractionReferenceFieldOptions } from "../features/conversations/browser/interactionForm.js";
+import type { InteractionReferenceFieldOptions } from "../platform/browser/ui/interactionControls.js";
 import { OutputScrollController } from "../features/conversations/browser/outputScrollController.js";
 import { planActions, renderPlanToolbar as renderPlanToolbarView } from "../features/conversations/browser/planControls.js";
 import { QueuedTurns, type QueuedTurn } from "../features/conversations/browser/queuedTurn.js";
@@ -107,19 +107,6 @@ registerMarkdownImages(vscode);
 
 const elements = {
   conversationTabs: element<HTMLElement>("conversation-tabs"),
-  mcpAssistantDialog: element<HTMLDialogElement>("mcp-assistant-dialog"),
-  mcpAssistantClose: element<HTMLButtonElement>("mcp-assistant-close"),
-  mcpAssistantInput: element<HTMLTextAreaElement>("mcp-assistant-input"),
-  mcpAssistantStatus: element<HTMLElement>("mcp-assistant-status"),
-  mcpAssistantProcess: element<HTMLDetailsElement>("mcp-assistant-process"),
-  mcpAssistantProcessMeta: element<HTMLElement>("mcp-assistant-process-meta"),
-  mcpAssistantProcessBody: element<HTMLElement>("mcp-assistant-process-body"),
-  mcpAssistantTools: element<HTMLElement>("mcp-assistant-tools"),
-  mcpAssistantPreview: element<HTMLTextAreaElement>("mcp-assistant-preview"),
-  mcpAssistantScope: element<HTMLSelectElement>("mcp-assistant-scope"),
-  mcpAssistantScopeLabel: element<HTMLElement>("mcp-assistant-scope-label"),
-  mcpAssistantGenerate: element<HTMLButtonElement>("mcp-assistant-generate"),
-  mcpAssistantSave: element<HTMLButtonElement>("mcp-assistant-save"),
   resourceToolbar: element<HTMLElement>("resource-toolbar"),
   resourceTarget: element<HTMLButtonElement>("resource-target"),
   resourceChoose: element<HTMLButtonElement>("resource-choose"),
@@ -127,12 +114,6 @@ const elements = {
   resourceStatus: element<HTMLElement>("resource-status"),
   resourcePreview: element<HTMLButtonElement>("resource-preview"),
   resourceSave: element<HTMLButtonElement>("resource-save"),
-  uiDialog: element<HTMLDialogElement>("ui-dialog"),
-  uiDialogForm: element<HTMLFormElement>("ui-dialog-form"),
-  uiDialogTitle: element<HTMLElement>("ui-dialog-title"),
-  uiDialogClose: element<HTMLButtonElement>("ui-dialog-close"),
-  uiDialogBody: element<HTMLElement>("ui-dialog-body"),
-  uiDialogActions: element<HTMLElement>("ui-dialog-actions"),
   inputSection: element<HTMLElement>("input-section"),
   inputShell: element<HTMLElement>("input-shell"),
   inputError: element<HTMLElement>("input-error"),
@@ -285,7 +266,7 @@ if (typeof ResizeObserver === "function") {
 // on demand, naming whatever makes the range disagree with what it paints.
 installResultScrollProbe({ body: elements.resultBody, result: elements.result });
 
-let pendingConfirmation: (() => void) | undefined;
+let confirming = false;
 
 const clipboard = new ClipboardClient((request) => vscode.postMessage(request));
 const fileSearch = new FileSearchClient((request) => vscode.postMessage(request));
@@ -398,7 +379,8 @@ document.addEventListener("focusin", event => {
 function createTurnQuestions(turnId: string, sessionId: string | undefined): AgentInputView {
   return new AgentInputView((requestId, answers) => {
     if (sessionId) vscode.postMessage({ type: "agentInputResponse", sessionId, turnId, requestId, answers });
-  }, (state, response) => vscode.postMessage({ type: "uiResponse", sessionId: state.sessionId, turnId: state.turnId, requestId: state.requestId, response }),
+  }, (state, response) => vscode.postMessage({ type: "uiResponse", sessionId: state.sessionId, turnId: state.turnId, requestId: state.requestId, response,
+    ...(state.revision === undefined ? {} : { revision: state.revision }) }),
   `${sessionId}:${turnId}`, {
     get: (key) => pendingInteractionDrafts.get(key) ?? vscode.getState()?.interactionDrafts?.[key],
     set: (key, draft) => {
@@ -1037,46 +1019,27 @@ function run(): void {
   clearSubmittedInput();
 }
 
-function cancelUi(): void {
-  pendingConfirmation = undefined;
-  if (elements.uiDialog.open) elements.uiDialog.close();
-}
-
-function openConfirmationDialog(message: string, onConfirm: () => void): void {
-  pendingConfirmation = onConfirm;
-  closeComposerMenus();
-  elements.uiDialogTitle.textContent = "Confirm";
-  elements.uiDialogBody.replaceChildren();
-  elements.uiDialogActions.replaceChildren();
-  const text = document.createElement("div");
-  text.textContent = message;
-  elements.uiDialogBody.append(text);
-  elements.uiDialogActions.append(
-    uiButton("Cancel", true, cancelUi),
-    uiButton("Confirm", false, () => {
-      const confirm = pendingConfirmation;
-      pendingConfirmation = undefined;
-      if (elements.uiDialog.open) elements.uiDialog.close();
-      confirm?.();
-    })
-  );
-  if (!elements.uiDialog.open) elements.uiDialog.showModal();
-}
-
-function uiButton(label: string, secondary: boolean, onClick: () => void): HTMLButtonElement {
-  const button = Button(domUiAdapter(document), { class: secondary && "secondary" }, [label]) as HTMLButtonElement;
-  button.addEventListener("click", onClick);
-  return button;
+async function openConfirmationDialog(message: string, onConfirm: () => void): Promise<void> {
+  if (confirming) return;
+  confirming = true;
+  try {
+    closeComposerMenus();
+    const result = await ui.show(ui.Dialog({
+      title: "Confirm", children: [ui.Text({ text: message })],
+      footer: [
+        ui.Button({ action: "cancel", label: "Cancel" }),
+        ui.Button({ action: "submit", label: "Confirm", variant: "primary" })
+      ]
+    }));
+    if (result.status === "submitted" && result.action === "submit") onConfirm();
+  } catch (error) {
+    renderInputError(error);
+  } finally {
+    confirming = false;
+  }
 }
 
 const mcp = new McpAssistantView({
-  elements: {
-    dialog: elements.mcpAssistantDialog, close: elements.mcpAssistantClose, input: elements.mcpAssistantInput,
-    status: elements.mcpAssistantStatus, process: elements.mcpAssistantProcess, processMeta: elements.mcpAssistantProcessMeta,
-    processBody: elements.mcpAssistantProcessBody, tools: elements.mcpAssistantTools, preview: elements.mcpAssistantPreview,
-    scope: elements.mcpAssistantScope, scopeLabel: elements.mcpAssistantScopeLabel,
-    generate: elements.mcpAssistantGenerate, save: elements.mcpAssistantSave
-  },
   post: (message) => vscode.postMessage(message),
   beforeOpen: () => closeComposerMenus()
 });
@@ -1096,13 +1059,14 @@ function changeResourceOptions(resourceType: ResourceKind, scope: ResourceScope)
   if (!sessionId || !resource || composerSelectionLocked()) return;
   closeComposerMenus();
   const submit = (): void => {
+    if (browser.activeId !== sessionId || activeResource() !== resource || composerSelectionLocked()) return;
     resourceErrors.delete(sessionId);
     resourcePending.add(sessionId);
     vscode.postMessage({ type: "resourceOptions", sessionId, resourceType, scope });
     updateRunState();
   };
   if (resourceType !== resource.type && resource.draft) {
-    openConfirmationDialog("Discard the current resource draft and change its type?", submit);
+    void openConfirmationDialog("Discard the current resource draft and change its type?", submit);
   } else submit();
 }
 
@@ -1666,7 +1630,7 @@ function closeConversation(sessionId: string): void {
   if (drafts.hasUnsent(sessionId) || queuedTurns.list(sessionId).length) {
     const title = [...elements.conversationTabs.querySelectorAll<HTMLElement>(".conversation-tab")]
       .find((tab) => tab.dataset.sessionId === sessionId)?.title ?? "this conversation";
-    openConfirmationDialog(`Discard unsent messages in “${title}” and close it?`, () => {
+    void openConfirmationDialog(`Discard unsent messages in “${title}” and close it?`, () => {
       drafts.delete(sessionId);
       queuedTurns.delete(sessionId);
       persistQueuedTurns();
@@ -2712,13 +2676,14 @@ jumpToNextTurn.addEventListener("click", () => {
   scroll.jumpToNextTurn();
 });
 elements.problems.addEventListener("click", () => composer().goToFirstDiagnostic());
-elements.mcpAssistantClose.addEventListener("click", () => mcp.requestClose());
-elements.mcpAssistantGenerate.addEventListener("click", () => mcp.generate());
-elements.mcpAssistantSave.addEventListener("click", () => mcp.save());
 elements.resourceTarget.addEventListener("click", () => sendResourceAction(activeResource()?.draft || activeResource()?.target ? "previewResource" : "chooseResource"));
 elements.resourceChoose.addEventListener("click", () => {
-  const choose = (): void => sendResourceAction("chooseResource");
-  if (activeResource()?.draft) openConfirmationDialog("Discard the current resource draft and select another resource?", choose);
+  const resource = activeResource();
+  const sessionId = browser.activeId;
+  const choose = (): void => {
+    if (browser.activeId === sessionId && activeResource() === resource) sendResourceAction("chooseResource");
+  };
+  if (resource?.draft) void openConfirmationDialog("Discard the current resource draft and select another resource?", choose);
   else choose();
 });
 elements.resourcePreview.addEventListener("click", () => sendResourceAction("previewResource"));
@@ -2768,7 +2733,7 @@ function bindTargetFileSelection(target: HTMLElement | null, kind: "plan" | "res
         vscode.postMessage({ type: "selectDroppedFile", target: kind, path: paths[0]!, ...(sessionId ? { sessionId } : {}) });
         updateRunState();
       };
-      if (resource?.draft) openConfirmationDialog("Discard the current resource draft and select another resource?", submit);
+      if (resource?.draft) void openConfirmationDialog("Discard the current resource draft and select another resource?", submit);
       else submit();
       return true;
     },
@@ -2777,22 +2742,6 @@ function bindTargetFileSelection(target: HTMLElement | null, kind: "plan" | "res
 }
 const removePlanTargetFileDrop = bindTargetFileSelection(planTargetGroup, "plan");
 const removeResourceTargetFileDrop = bindTargetFileSelection(resourceTargetGroup, "resource");
-elements.mcpAssistantDialog.addEventListener("click", (event) => {
-  if (event.target === elements.mcpAssistantDialog) mcp.requestClose();
-});
-elements.mcpAssistantDialog.addEventListener("cancel", (event) => {
-  // Native dialog Esc dispatches `cancel` before closing. Intercept it while
-  // active so Esc behaves exactly like the close button and backdrop click.
-  if (!mcp.busy) return;
-  event.preventDefault();
-  mcp.requestClose();
-});
-elements.uiDialogClose.addEventListener("click", cancelUi);
-elements.uiDialog.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  cancelUi();
-});
-elements.uiDialogForm.addEventListener("submit", (event) => event.preventDefault());
 elements.attachFiles.addEventListener("click", () => {
   referenceFocus.reset();
   vscode.postMessage({ type: "chooseFiles" });
@@ -3065,7 +3014,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   if (message.type === "mcpProgress") mcp.progress(message.requestId, message.event);
   if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools);
   if (message.type === "mcpGenerated") mcp.generated(message.requestId, message.server);
-  if (message.type === "mcpCreated") mcp.created(message.name);
+  if (message.type === "mcpCreated" && message.requestId) mcp.created(message.requestId);
   if (message.type === "execution") {
     // A background turn changes the session while its DOM may be cached.
     // Drop that snapshot so returning to the tab renders the new turn once.
@@ -3177,6 +3126,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     if (!executing) flushQueuedTurn();
   }
   if (message.type === "error") {
+    if (message.mcpRequestId) { mcp.fail(message.mcpRequestId, message.message); return; }
     // A refused request will never send the state message its control was
     // waiting for, so the pending wait ends here.
     if (message.sessionId) pendingBuilds.delete(message.sessionId);
@@ -3190,7 +3140,6 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     // A rejected request still owns whatever it disabled when it was sent, such
     // as Plan's Build button, so re-render instead of waiting for a state message.
     updateRunState();
-    mcp.fail(message.message);
   }
   if (message.type === "setInput") {
     composer().setValue(message.source);

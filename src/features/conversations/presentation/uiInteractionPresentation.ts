@@ -2,7 +2,7 @@ import type { AgentInputAnswers, AgentInputRequest } from "../../../shared/contr
 import type { UiField, UiFieldAnswer, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import { TraceChevron } from "../../../shared/lib/ui/content/traceComponents.js";
-import type { Children, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 
 /** Older turns also store approvals as inline confirmations. Network-only
  * requests share the title but have no command to show as a shell prompt. */
@@ -20,12 +20,6 @@ export function renderInteractionHistory<E>(adapter: UiRenderAdapter<E>, cards: 
   const body = adapter.element("div", { class: "turn-section-body" }, cards);
   const disclosure = Disclosure(adapter, summary, [body], { class: "turn-section agent-input-history" });
   return { disclosure, body, count };
-}
-
-export function renderInteractionSummary<E>(adapter: UiRenderAdapter<E>, title: string, fields: Children<E>): E {
-  const summary = DisclosureTrigger(adapter, [TraceChevron(adapter), adapter.element("strong", {}, [title])]);
-  const body = adapter.element("div", { class: "agent-input-disclosure-body" }, fields);
-  return Disclosure(adapter, summary, [body], { class: "agent-input-disclosure" });
 }
 
 export function agentInputForm(request: AgentInputRequest): UiFormDefinition {

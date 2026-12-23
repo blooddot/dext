@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mcpDraftSchema } from "../features/mcp/contracts/mcpDraft.js";
 import type { McpDiscoveredTool, McpServerConfig } from "../features/mcp/contracts/mcp.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../shared/contracts/types.js";
 import type { AgentProfile, AgentSelection } from "../features/agents/contracts/agent.js";
@@ -24,17 +25,6 @@ export function parseDextAppearanceRequest(value: unknown): DextAppearance | und
   const parsed = setDextAppearanceRequestSchema.safeParse(value);
   return parsed.success && isDextAppearance(parsed.data.theme) ? parsed.data.theme : undefined;
 }
-
-/** HTTP MCP credentials are never written to a manifest: bearer uses the
- * SecretStorage token in an Authorization header, query attaches it to the
- * request URL under the declared parameter name. */
-const mcpHttpAuthSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("bearer") }).strict(),
-  z.object({
-    type: z.literal("query"),
-    name: z.string().min(1).max(64).regex(/^[A-Za-z_][A-Za-z0-9_.-]*$/)
-  }).strict()
-]);
 
 export type ConversationSummary = ConversationSummaryContract;
 
@@ -99,29 +89,14 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("saveResource"), sessionId: z.string().min(1) }),
   z.object({ type: z.literal("generateMcp"), requestId: z.string().min(1), document: z.string().min(1).max(80000) }),
   z.object({
-    type: z.literal("createMcp"),
+    type: z.literal("createMcp"), requestId: z.string().min(1).optional(),
     scope: z.enum(["project", "global"]).optional(),
     selectedTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
-    server: z.discriminatedUnion("transport", [
-      z.object({
-        name: z.string().min(1).max(80), transport: z.literal("stdio"),
-        command: z.string().min(1).max(512), args: z.array(z.string().max(512)).max(32).optional(),
-        auth: z.object({ type: z.literal("token"), env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/) }).optional(),
-        timeoutMs: z.number().int().min(1000).max(120000).optional()
-      }).strict(),
-      z.object({
-        name: z.string().min(1).max(80), transport: z.literal("http"),
-        url: z.string().min(1).max(2048), auth: mcpHttpAuthSchema.optional(),
-        timeoutMs: z.number().int().min(1000).max(120000).optional()
-      }).strict()
-    ])
+    server: mcpDraftSchema
   }),
   z.object({
     type: z.literal("prepareMcp"), requestId: z.string().min(1), scope: z.enum(["project", "global"]).optional(),
-    server: z.discriminatedUnion("transport", [
-      z.object({ name: z.string().min(1).max(80), transport: z.literal("stdio"), command: z.string().min(1).max(512), args: z.array(z.string().max(512)).max(32).optional(), auth: z.object({ type: z.literal("token"), env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/) }).optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }).strict(),
-      z.object({ name: z.string().min(1).max(80), transport: z.literal("http"), url: z.string().min(1).max(2048), auth: mcpHttpAuthSchema.optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }).strict()
-    ])
+    server: mcpDraftSchema
   })
 ]);
 
@@ -180,7 +155,7 @@ export type WebviewResponse =
   | { type: "mcpProgress"; requestId: string; event: AgentStreamEvent }
   | { type: "mcpToolsDiscovered"; requestId: string; tools: McpDiscoveredTool[] }
   | { type: "mcpGenerated"; requestId: string; server: McpServerConfig }
-  | { type: "mcpCreated"; name: string }
+  | { type: "mcpCreated"; name: string; requestId?: string }
   | { type: "inputKind"; kind: "empty" | "workflow" | "invalid" }
   | { type: "insertFileReferences"; expressions: string[] }
   | { type: "insertReview"; text: string }
@@ -204,5 +179,5 @@ export type WebviewResponse =
   | { type: "focusInput" }
   | { type: "triggerSuggest" }
   | { type: "triggerParameterHints" }
-  | { type: "error"; message: string; sessionId?: string }
+  | { type: "error"; message: string; sessionId?: string; mcpRequestId?: string }
   | { type: "focusEditor" };
