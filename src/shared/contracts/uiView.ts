@@ -65,7 +65,9 @@ const section = z.strictObject({
   children: layoutChildren
 });
 const lineChild = z.discriminatedUnion("type", [trace, ...leaves]);
-const layoutChild = z.discriminatedUnion("type", [stack, inline, section, empty, trace, ...contentLeaves]);
+export const uiLayouts = { stack, inline, section };
+export const uiContent = [empty, trace, ...contentLeaves] as const;
+const layoutChild = z.discriminatedUnion("type", [stack, inline, section, ...uiContent]);
 const node = z.discriminatedUnion("type", [trace, traceLine, ...leaves, stack, inline, section, empty]);
 
 export const UI_VIEW_NODE_TYPES = node.options.map((option) => option.shape.type.value);

@@ -392,6 +392,9 @@ function dextUiReference(declaration) {
     visit(declaration);
   }
   collectDisplayType(rootType);
+  for (const symbol of exports) {
+    if (["UiSurface", "UiShowResult"].includes(symbol.getName())) collectDisplayType(symbol);
+  }
   const uiTypes = exports.filter((symbol) => displayTypes.has(symbol)).map((symbol) => {
     return {
       ...memberOf(symbol, checker, source, 0),

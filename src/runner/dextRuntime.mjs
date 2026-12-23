@@ -10,6 +10,7 @@
  * maps the bare `dext` specifier to this file for the kernel and user code alike.
  */
 
+import { ui as components } from "../shared/lib/ui/uiComponents.ts";
 import { toDextJson } from "./dextSerialization.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -122,7 +123,7 @@ async function invoke(method, options) {
     throw new Error(`${method}() takes one object of named arguments, for example ${method}({ input: "..." }).`);
   }
   const display = method === "ui.render";
-  const converted = toDextJson(args, `The arguments of ${method}()`, "", { plain: display });
+  const converted = toDextJson(args, `The arguments of ${method}()`, "", { plain: display || method === "ui.show", interaction: method === "ui.show" });
   // A call reaches Output only when it asked for `echo: true`; otherwise the step is
   // marked quiet, which hides its result from Output while the caller and history
   // keep the full record.
@@ -205,6 +206,8 @@ export async function template(options) {
 
 /** Interactive questions and read-only output for the current turn. */
 export const ui = {
+  ...components,
+  show: (view) => invoke("ui.show", view),
   select: (options) => invoke("ui.select", options),
   radio: (options) => invoke("ui.radio", options),
   checkbox: (options) => invoke("ui.checkbox", options),
@@ -212,7 +215,7 @@ export const ui = {
   confirm: (options) => invoke("ui.confirm", options),
   alert: (options) => invoke("ui.alert", options),
   form: (options) => invoke("ui.form", options),
-  render: async (options) => { await invoke("ui.render", options); }
+  render: async (options) => { await invoke("ui.render", Object.getOwnPropertyDescriptor(options ?? {}, "type") ? { nodes: [options] } : options); }
 };
 
 const MCP_PROXY_MARKER = Symbol("dext.mcp");

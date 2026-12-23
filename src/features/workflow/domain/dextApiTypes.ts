@@ -17,6 +17,7 @@
  * functions and reference cycles cannot be sent, and a `Date` becomes an ISO
  * string. The generated declaration says so in its own comments.
  */
+import { COMPONENT_TYPES, componentMembers } from "./uiComponentTypes.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { CLI_BUILTIN_IDS, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
 import { builtinTypeDefinition, type BuiltinTypeDefinition } from "./builtinTypeDefinitions.js";
@@ -448,6 +449,7 @@ function declaredTypeNames(): Set<string> {
   return new Set([
     ...collectCatalogTypes(shapeRoots()).map((definition) => dextTypeName(definition.name)),
     ...BUILTIN_METHODS.map(methodReturnType),
+    ...COMPONENT_TYPES.keys(),
     ...MANUAL_TYPE_NAMES
   ]);
 }
@@ -586,6 +588,7 @@ function renderTypesDocument(generated: GeneratedTypes): string {
   const blocks = [
     ...renderManualTypes(generated.types.map((type) => type.name)),
     ...definitions.map(renderBuiltinType),
+    ...COMPONENT_TYPES.values(),
     ...generated.types.map(renderGeneratedInterface)
   ];
   return `${blocks.join("\n\n")}\n`;
@@ -605,6 +608,11 @@ function renderUiGroup(): string {
   return [
     "/** Interactive questions and read-only output for the current turn. */",
     "export const ui: {",
+    ...componentMembers(),
+    "  /** ui.show — wait for a single action, with values inferred from named controls. */",
+    "  show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;",
+    "  /** Render one read-only component. */",
+    "  render(node: UiNode): Promise<void>;",
     ...members,
     "};"
   ].join("\n");

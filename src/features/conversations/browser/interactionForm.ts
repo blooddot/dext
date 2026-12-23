@@ -1,9 +1,10 @@
-import { UI_LIMITS, validateUiAnswers, type UiFieldAnswer, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
+import { UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiFieldAnswer, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "../../../shared/contracts/uiForm.js";
 import { selectionGroupField, type FieldControl } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
 import { interactionField, interactionTextInput } from "./interactionControls.js";
 import { renderInteractionSummary } from "../presentation/uiInteractionPresentation.js";
+import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { Form } from "../../../shared/lib/ui/input/formComponents.js";
@@ -136,12 +137,13 @@ export class InteractionForm {
       try { this.send({ kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, current, action) }); }
       catch (cause) { error.textContent = reason(cause); }
     };
+    const fieldsets: HTMLElement[] = [];
     for (const field of definition.fields) {
       const fieldset = interactionField(field.label, field.required, field.description);
       const changed = (): void => refresh(field.id);
       let control: FieldControl;
+      const answer = uiFieldAnswer(draft, field.id);
       if (field.type === "input") {
-        const answer = draft[field.id];
         const initial = answer?.type === "input" ? answer.value : field.default ?? "";
         // A secret never leaves the native control, so it cannot be projected.
         const reference = field.secret ? undefined : createReferenceField?.({
@@ -159,11 +161,12 @@ export class InteractionForm {
           input.addEventListener("input", changed);
           control = { element: input, read: () => ({ type: "input", value: input.value }), clearSecret: () => { if (field.secret) input.value = ""; } };
         }
-      } else control = field.type === "select" ? selectField(field, draft[field.id], changed) : selectionGroupField(field, draft[field.id], changed, createReferenceField);
+      } else control = field.type === "select" ? selectField(field, answer, changed) : selectionGroupField(field, answer, changed, createReferenceField);
       const feedback = Alert(adapter, "", { class: "interaction-field-error", id: `interaction-error-${++fieldErrorId}` });
       fieldErrors.set(field.id, feedback);
-      this.controls.set(field.id, control); fieldset.append(control.element, feedback); list.append(fieldset);
+      this.controls.set(field.id, control); fieldset.append(control.element, feedback); fieldsets.push(fieldset);
     }
+    list.append(...renderUiFields(adapter, definition, fieldsets));
     if (review) {
       if (total > 10) {
         const search = interactionTextInput("Filter options", "", "Filter by name, description or path", { type: "search" });
@@ -196,8 +199,10 @@ export class InteractionForm {
     for (const action of [...definition.actions].sort((left, right) => Number(left.primary) - Number(right.primary))) {
       const promoted = action.primary && primary === undefined;
       if (promoted) primary = action.id;
+      const primaryStyle = action.variant ? action.variant === "primary" : promoted;
       const button = Button(adapter, {
-        type: promoted ? "submit" : "button", class: `interaction-button${promoted ? " interaction-primary" : ""}`,
+        type: promoted ? "submit" : "button", class: `interaction-button${primaryStyle ? " interaction-primary" : ""}`,
+        "data-variant": action.variant ?? false,
         title: action.description || false
       }, [action.label]) as HTMLButtonElement;
       if (!promoted) button.addEventListener("click", () => submit(action.id));

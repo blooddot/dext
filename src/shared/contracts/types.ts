@@ -1,3 +1,4 @@
+import type { UiShowResult } from "./uiComposition.js";
 import type { UiFormDefinition, UiFormResult, UiInteractionState } from "./uiForm.js";
 import type { UiViewResult } from "./uiView.js";
 import type { WritableAgentPermission } from "./permissions.js";
@@ -241,7 +242,7 @@ export interface UiInputResult extends DextResultBase {
   value?: string;
 }
 
-export type UiResult = UiSelectResult | UiRadioResult | UiCheckboxResult | UiConfirmResult | UiInputResult | UiAlertResult | UiFormResult;
+export type UiResult = UiSelectResult | UiRadioResult | UiCheckboxResult | UiConfirmResult | UiInputResult | UiAlertResult | UiFormResult | UiShowResult;
 
 /** Raw result of an MCP tools/call request. TypedDict custom APIs adapt only
  * the structured payload into domain-specific result kinds. */

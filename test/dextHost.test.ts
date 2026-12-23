@@ -238,6 +238,30 @@ describe("Dext kernel host", () => {
     expect(response.steps?.at(-1)?.stream?.text).toBe("submitted\n");
   });
 
+  it.each(["submitted", "cancelled"] as const)("runs a composed task dialog through the host when %s", { timeout: 30000 }, async status => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const source = await readFile("docs/examples/ui-task-dialog.ts", "utf8");
+    const response = await kernel.runSource(source, { execution: { ui: {
+      form: async form => {
+        expect(form.presentation).toBe("dialog");
+        expect(form.fields.map(field => field.id)).toEqual(["taskName", "scope", "checks"]);
+        expect(form.layout?.map(item => item.type)).toEqual(["Section", "Alert", "Field"]);
+        if (status === "cancelled") return { kind: "ui", type: "form", status, answers: {} };
+        return { kind: "ui", type: "form", status, action: "submit", answers: {
+          taskName: { type: "input", value: "Example" }, scope: { type: "select", selected: ["project"] },
+          checks: { type: "checkbox", selected: ["单元测试"] }
+        } };
+      }
+    } } });
+    expect(response.executions.map(item => item.invocation.method)).toEqual(status === "submitted" ? ["ui.show", "ui.render"] : ["ui.show"]);
+    expect(response.executions[0]?.result).toEqual({ kind: "ui", type: "show", status,
+      action: status === "submitted" ? "submit" : "cancel",
+      values: status === "submitted" ? { taskName: "Example", scope: "project", checks: ["单元测试"] } : {} });
+    if (status === "submitted") expect(JSON.stringify(response.executions[1]?.result)).toContain("Example · project · 单元测试");
+  });
+
   it("renders through the real host without an interaction handler and refuses JSON coercion", { timeout: 30000 }, async () => {
     const root = await workspace();
     const runtime = builtinRuntime(root);

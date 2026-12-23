@@ -3,6 +3,8 @@ import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
 import { renderCompaction, renderProcessFilter, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
+import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
+import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
@@ -360,11 +362,11 @@ function inputHistory(events: readonly AgentStreamEvent[]): string {
       return htmlUiAdapter.element("section", { class: "agent-input-card" }, [summary]);
     }
     const action = state.form.actions?.find((action) => action.id === state.action);
-    const fields = state.form.fields.map((field) =>
-      `<div class="agent-input-field">${answerField(presentAnswerField(field, state.answers?.[field.id]))}</div>`).join("");
+    const fields = renderUiFields(htmlUiAdapter, state.form, state.form.fields.map((field) =>
+      ({ html: `<div class="agent-input-field">${answerField(presentAnswerField(field, uiFieldAnswer(state.answers, field.id)))}</div>` })));
     const description = state.form.description ? historyMarkdown(state.form.description, "interaction-description markdown-body").html : "";
     const title = answeredCardTitle(state.form.title, state.status === "submitted", action?.label);
-    const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description + fields }]);
+    const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description }, ...fields]);
     return htmlUiAdapter.element("section", { class: interactionCardClass(state.form) }, [summary]);
   });
   return renderInteractionHistory(htmlUiAdapter, cards).disclosure.html;

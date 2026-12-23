@@ -57,7 +57,7 @@ declare module "dext" {
     | { kind: "symbol"; name: string };
 
   /** Every value a Dext API can return. */
-  export type DextResult = AskResult | PlanResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | SkillResult | McpRawResult;
+  export type DextResult = AskResult | PlanResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | UiShowResult | SkillResult | McpRawResult;
 
   /** Codex per-call model selection options. */
   export interface AgentModelOptions {
@@ -323,6 +323,15 @@ declare module "dext" {
     type: "Separator";
   }
 
+  /** Result returned by ui.show. */
+  export interface UiShowResult {
+    kind: "ui";
+    type: "show";
+    status: "submitted" | "cancelled";
+    action: string;
+    values: Record<string, string | string[]>;
+  }
+
   /** A read-only busy indicator. */
   export interface UiSpinner {
     type: "Spinner";
@@ -380,6 +389,42 @@ declare module "dext" {
     text: string;
   }
 
+  export interface UiInput { type: "Input"; name: string; label: string; description?: string; required?: boolean; placeholder?: string; defaultValue?: string }
+
+  export interface UiTextarea { type: "Textarea"; name: string; label: string; description?: string; required?: boolean; placeholder?: string; defaultValue?: string }
+
+  export interface UiSelect { type: "Select"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string; searchable?: boolean; placeholder?: string }
+
+  export interface UiMultiSelect { type: "MultiSelect"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string[]; searchable?: boolean; placeholder?: string }
+
+  export interface UiRadioGroup { type: "RadioGroup"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string }
+
+  export interface UiCheckboxGroup { type: "CheckboxGroup"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string[] }
+
+  export interface UiButton { type: "Button"; label: string; action: string; description?: string; variant?: "primary" | "secondary" | "ghost" | "outline"; requires?: string[] }
+
+  export type UiControl = UiInput | UiTextarea | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
+
+  export type UiBody = UiControl | Exclude<UiLayoutChild, UiStack | UiInline | UiSection>
+    | (Omit<UiStack, "children"> & { children: UiBody[] })
+    | (Omit<UiInline, "children"> & { children: UiBody[] })
+    | (Omit<UiSection, "children"> & { children: UiBody[] });
+
+  export interface UiSurface { type: "Dialog" | "Form"; title: string; description?: string; children: UiBody[]; footer?: UiButton[] }
+
+  type UiFields<T> = T extends UiControl ? T : T extends UiLayoutChild ? never : T extends { children: (infer C)[] }
+    ? UiBody extends C ? UiControl : UiFields<C> : never;
+
+  export type UiValues<T> = {
+    [F in UiFields<T> as F["name"]]: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string)
+      | (false extends F["required"] ? undefined : never)
+  };
+
+  export type UiSubmission<T> = Omit<UiShowResult, "values" | "status"> & (
+    | { status: "submitted"; values: UiValues<T> }
+    | { status: "cancelled"; action: "cancel"; values: {} }
+  );
+
   /** Ask — Hold a read-only conversation about a string input with optional inline Dext references. */
   export function ask(options: { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AskResult>;
 
@@ -403,6 +448,56 @@ declare module "dext" {
 
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {
+    Stack<const C extends UiBody[]>(props: Omit<UiStack, "type" | "children"> & { children: C }): Omit<UiStack, "children"> & { children: C };
+    Inline<const C extends UiBody[]>(props: Omit<UiInline, "type" | "children"> & { children: C }): Omit<UiInline, "children"> & { children: C };
+    Section<const C extends UiBody[]>(props: Omit<UiSection, "type" | "children"> & { children: C }): Omit<UiSection, "children"> & { children: C };
+    /** An explicitly empty state. */
+    Empty(props: Omit<UiEmpty, "type">): UiEmpty;
+    /** A plain-text node. */
+    Text(props: Omit<UiText, "type">): UiText;
+    /** Read-only Markdown with inert links, images and raw HTML. */
+    Markdown(props: Omit<UiMarkdown, "type">): UiMarkdown;
+    /** Inline code with literal text. */
+    Code(props: Omit<UiCode, "type">): UiCode;
+    /** Preformatted code with literal text. Script output keeps its copy control disabled. */
+    CodeBlock(props: Omit<UiCodeBlock, "type">): UiCodeBlock;
+    Separator(): UiSeparator;
+    /** A visible label for a task or general feedback. */
+    Badge(props: Omit<UiBadge, "type">): UiBadge;
+    /** A read-only busy indicator. */
+    Spinner(props: Omit<UiSpinner, "type">): UiSpinner;
+    /** A static feedback message. */
+    Alert(props: Omit<UiAlert, "type">): UiAlert;
+    /** A list of process rows. */
+    Trace(props: Omit<UiTrace, "type">): UiTrace;
+    /** A process row. A standalone root row is supported for compatibility. */
+    TraceLine(props: Omit<UiTraceLine, "type">): UiTraceLine;
+    /** A decorative icon for a process row. */
+    TraceIcon(props: Omit<UiTraceIcon, "type">): UiTraceIcon;
+    /** The title of a process row. */
+    TraceTitle(props: Omit<UiTraceTitle, "type">): UiTraceTitle;
+    /** A description for a process row. */
+    TraceDescription(props: Omit<UiTraceDescription, "type">): UiTraceDescription;
+    /** Create Input for ui.show. */
+    Input<const N extends string, R extends boolean = true>(props: Omit<UiInput, "type" | "name" | "required"> & { name: N; required?: R }): UiInput & { name: N; required?: NoInfer<R> };
+    /** Create Textarea for ui.show. */
+    Textarea<const N extends string, R extends boolean = true>(props: Omit<UiTextarea, "type" | "name" | "required"> & { name: N; required?: R }): UiTextarea & { name: N; required?: NoInfer<R> };
+    /** Create Select for ui.show. */
+    Select<const N extends string, R extends boolean = true>(props: Omit<UiSelect, "type" | "name" | "required"> & { name: N; required?: R }): UiSelect & { name: N; required?: NoInfer<R> };
+    /** Create MultiSelect for ui.show. */
+    MultiSelect<const N extends string, R extends boolean = true>(props: Omit<UiMultiSelect, "type" | "name" | "required"> & { name: N; required?: R }): UiMultiSelect & { name: N; required?: NoInfer<R> };
+    /** Create RadioGroup for ui.show. */
+    RadioGroup<const N extends string, R extends boolean = true>(props: Omit<UiRadioGroup, "type" | "name" | "required"> & { name: N; required?: R }): UiRadioGroup & { name: N; required?: NoInfer<R> };
+    /** Create CheckboxGroup for ui.show. */
+    CheckboxGroup<const N extends string, R extends boolean = true>(props: Omit<UiCheckboxGroup, "type" | "name" | "required"> & { name: N; required?: R }): UiCheckboxGroup & { name: N; required?: NoInfer<R> };
+    /** Create Button for ui.show. */
+    Button(props: Omit<UiButton, "type">): UiButton;
+    Dialog<const C extends UiBody[]>(props: Omit<UiSurface, "type" | "children"> & { children: C }): Omit<UiSurface, "children"> & { type: "Dialog"; children: C };
+    Form<const C extends UiBody[]>(props: Omit<UiSurface, "type" | "children"> & { children: C }): Omit<UiSurface, "children"> & { type: "Form"; children: C };
+    /** ui.show — wait for a single action, with values inferred from named controls. */
+    show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;
+    /** Render one read-only component. */
+    render(node: UiNode): Promise<void>;
     /** ui.select — Request select interaction and wait for the user's response. */
     select(options: { label: string; options: string[]; multiple?: boolean; placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiSelectResult>;
     /** ui.radio — Request radio interaction and wait for the user's response. */
@@ -417,6 +512,8 @@ declare module "dext" {
     alert(options: { message: string; acknowledge_label?: string; presentation?: "inline" | "dialog" }): Promise<UiAlertResult>;
     /** ui.form — Request form interaction and wait for the user's response. */
     form(options: { title: string; fields: UiField[]; description?: string; submit_label?: string; cancel_label?: string; show_cancel?: boolean; actions?: UiAction[]; on_cancel?: "return" | "abort"; presentation?: "inline" | "dialog" }): Promise<UiFormResult>;
+    /** ui.show — Show a ui.Dialog or inline ui.Form and wait for one action. Submitted values are keyed by field name. */
+    show(options: { type: "Dialog" | "Form"; title: string; description?: string; children: UiBody[]; footer?: UiButton[] }): Promise<UiShowResult>;
     /** ui.render — Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it. */
     render(options: { nodes: UiNode[] }): Promise<void>;
   };

@@ -131,6 +131,24 @@ const METHODS: readonly CallableDefinition[] = [
   },
   ...(["select", "radio", "checkbox", "input", "confirm", "alert", "form"] as const).map(uiDefinition),
   {
+    id: "ui.show", title: "Show UI", kind: "command", version: "1.0.0",
+    description: "Show a ui.Dialog or inline ui.Form and wait for one action. Submitted values are keyed by field name.",
+    input: [
+      { name: "type", type: "enum", values: ["Dialog", "Form"], required: true },
+      { name: "title", type: "string", required: true }, { name: "description", type: "string" },
+      { name: "children", type: "list", required: true, items: { name: "component", type: "object", shapeType: "UiBody" } },
+      { name: "footer", type: "list", items: { name: "button", type: "object", shapeType: "UiButton" } }
+    ],
+    output: { kind: "ui", resultType: "UiShowResult", fields: [
+      { name: "kind", type: "enum", values: ["ui"], required: true },
+      { name: "type", type: "enum", values: ["show"], required: true },
+      { name: "status", type: "enum", values: ["submitted", "cancelled"], required: true },
+      { name: "action", type: "string", required: true },
+      { name: "values", type: "object", shapeType: "dict[str, string | list[string]]", required: true }
+    ] },
+    executor: { kind: "deterministic", handler: "uiShow" }
+  },
+  {
     id: "ui.render",
     title: "Render UI",
     description: "Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it.",

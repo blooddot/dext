@@ -1,3 +1,4 @@
+import { showUi } from "../../../shared/lib/ui/interactionUi.js";
 import { uiCallForm, uiCallResult, validateUiFormResult, type UiAction } from "../../../shared/contracts/uiForm.js";
 import type { UiNode } from "../../../shared/contracts/uiView.js";
 import { performance } from "node:perf_hooks";
@@ -244,6 +245,10 @@ export const DEFAULT_HANDLERS: Readonly<Record<string, DeterministicHandler>> = 
   uiConfirm: uiHandler("confirm"),
   uiAlert: uiHandler("alert"),
   uiForm: uiHandler("form"),
+  uiShow: ({ arguments: view, metadata }) => {
+    if (!metadata.ui) throw new Error("ui.show requires an interactive Dext host.");
+    return showUi(metadata.ui, view, metadata.signal);
+  },
   uiRender: ({ arguments: { nodes } }) => ({ kind: "view", nodes: nodes as UiNode[] }),
   runSkill: () => {
     throw new Error("skill requires a configured Agent profile.");

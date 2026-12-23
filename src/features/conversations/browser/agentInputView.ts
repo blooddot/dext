@@ -1,6 +1,8 @@
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
 import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, renderInteractionSummary, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
+import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
+import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { InteractionForm, type CreateReferenceField } from "./interactionForm.js";
@@ -122,7 +124,7 @@ export class AgentInputView {
     card.element.onkeydown = null;
     const action = card.form.actions.find((action) => action.id === card.action);
     const title = answeredCardTitle(card.form.title, card.status === "submitted", action?.label);
-    const fields = card.form.fields.map((field) => this.field(card, field));
+    const fields = renderUiFields(adapter, card.form, card.form.fields.map((field) => this.field(card, field)));
     if (card.form.description) fields.unshift(interactionMarkdown(card.form.description));
     card.element.append(renderInteractionSummary(adapter, title, fields));
     // Keep the same disclosures open as more replies arrive. Parallel requests
@@ -147,7 +149,7 @@ export class AgentInputView {
    * gone. Fields without options keep their answer as plain text. */
   private field(card: Card, field: UiField): HTMLElement {
     const fieldBody = document.createElement("div"); fieldBody.className = "agent-input-field";
-    const presented = presentAnswerField(field, card.answers?.[field.id]);
+    const presented = presentAnswerField(field, uiFieldAnswer(card.answers, field.id));
     const label = document.createElement("strong"); label.textContent = presented.label; fieldBody.append(label);
     if (!presented.choices.length) {
       const value = document.createElement("p"); value.className = "agent-input-answer"; value.textContent = presented.answer;

@@ -1,6 +1,7 @@
 import { f, type AxSignature } from "@ax-llm/ax";
 import { z, type ZodType } from "zod";
 import { formatDiagnostics } from "../../../shared/protocol/resultBoundary.js";
+import { uiShowSchema } from "../../../shared/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema, uiViewResultSchema } from "../../../shared/contracts/uiView.js";
 import {
   askResultSchema,
@@ -98,6 +99,7 @@ function scalarSchema(field: FieldDefinition): ZodType {
 }
 
 function inputSchema(definition: CallableDefinition): ZodType {
+  if (definition.id === "ui.show") return uiShowSchema;
   if (definition.id === "ui.render") return uiRenderArgumentsSchema;
   const shape: Record<string, ZodType> = {};
   for (const field of definition.input) {
@@ -218,7 +220,7 @@ export class AxAdapter {
   }
 
   validateInput(contract: AxMethodContract, value: Record<string, InvocationValue>): void {
-    if (contract.methodId === "ui.render") {
+    if (contract.methodId === "ui.render" || contract.methodId === "ui.show") {
       const parsed = contract.inputSchema.safeParse(value);
       if (!parsed.success) {
         throw new Error(formatDiagnostics(parsed.error, {

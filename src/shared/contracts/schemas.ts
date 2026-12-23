@@ -1,4 +1,4 @@
-import { uiFormResultSchema } from "./uiForm.js";
+import { UI_LIMITS, uiFormResultSchema } from "./uiForm.js";
 import { uiViewResultSchema } from "./uiView.js";
 import { z } from "zod";
 
@@ -65,6 +65,10 @@ export const uiResultSchema = z.discriminatedUnion("type", [
   z.object({ kind: z.literal("ui"), type: z.literal("checkbox"), selected: uiSelections, custom: z.string().max(20000).optional() }).strict(),
   z.object({ kind: z.literal("ui"), type: z.literal("alert"), status: z.enum(["acknowledged", "dismissed"]) }).strict(),
   uiFormResultSchema,
+  z.strictObject({ kind: z.literal("ui"), type: z.literal("show"), status: z.enum(["submitted", "cancelled"]),
+    action: z.string().min(1).max(128), values: z.record(z.string().max(128), z.union([z.string().max(UI_LIMITS.text), uiSelections]))
+      .refine(values => Object.keys(values).length <= UI_LIMITS.fields) })
+    .refine(result => result.status === "cancelled" ? result.action === "cancel" && !Object.keys(result.values).length : result.action !== "cancel"),
   z.object({ kind: z.literal("ui"), type: z.literal("confirm"), confirmed: z.boolean() }).strict(),
   z.object({ kind: z.literal("ui"), type: z.literal("input"), value: z.string().optional() }).strict()
 ]);

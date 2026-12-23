@@ -352,7 +352,7 @@ export class DextKernelHost {
       if (!isCurrent()) return;
       // The kernel receives JSON, so a result that cannot cross that boundary is
       // refused here with a readable message instead of degrading silently.
-      const maxDepth = method === "ui.render" ? serializationLimits.uiRenderDepth : undefined;
+      const maxDepth = method === "ui.render" || method === "ui.show" ? serializationLimits.uiRenderDepth : undefined;
       const boundaryResponse = toBoundaryJson(response, `The result of ${method}()`, maxDepth);
       reply = {
         type: "response",

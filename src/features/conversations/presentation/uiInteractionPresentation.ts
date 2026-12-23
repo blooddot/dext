@@ -130,6 +130,10 @@ export function uiResultText(value: unknown): string {
   if (result.type === "confirm" && typeof result.confirmed === "boolean") return result.confirmed ? "Confirmed" : "Cancelled";
   if (result.type === "input") return typeof result.value === "string" ? result.value.slice(0, 20000) : "No input";
   if (result.type === "alert") return result.status === "acknowledged" ? "Acknowledged" : "Dismissed";
+  if (result.type === "show" && result.values && typeof result.values === "object") {
+    return [String(result.action), ...Object.entries(result.values).map(([name, value]) =>
+      `${name}: ${Array.isArray(value) ? value.join(", ") : String(value)}`)].join("\n").slice(0, 20000);
+  }
   if (result.type === "form" && result.answers && typeof result.answers === "object") {
     const status = typeof result.action === "string" && result.action ? `${String(result.status)} (${result.action})` : String(result.status);
     return [status, ...Object.entries(result.answers).map(([id, answer]) => `${id}: ${uiResultText(answer)}`)].join("\n").slice(0, 20000);

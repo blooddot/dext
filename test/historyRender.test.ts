@@ -174,6 +174,13 @@ describe("Dext history rendering", () => {
     expect(html.match(/<details class="agent-input-disclosure">/g)).toHaveLength(2);
     expect(html).toMatch(/Question — Submitted.*First.*Review — Closed/s);
   });
+  it("keeps an omitted optional field named toString unanswered in history", () => {
+    const form = parseUiForm({ title: "Review", fields: [{ id: "toString", label: "Note", type: "input", required: false }] });
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
+      { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "submitted", answers: {} } }
+    ] });
+    expect(html).toContain("No answer submitted");
+  });
   it("shows the selected form action in restored history", () => {
     const form = parseUiForm({ title: "Review", fields: [], actions: [{ id: "revise", label: "Revise <analysis>" }, { id: "approve", label: "Approve" }] });
     const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [

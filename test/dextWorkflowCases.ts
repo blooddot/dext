@@ -56,7 +56,7 @@ export function workflowCases(runnerDirectory: string): void {
       });
       const source = [
         'import { ask, ui } from "dext";',
-        'const first = await ui.render({ nodes: [{ type: "Text", text: "one" }] });',
+        'const first = await ui.render(ui.Text({ text: "one" }));',
         'console.log("between", first);',
         'const second = await ui.render({ nodes: [{ type: "Code", text: "two" }] });',
         'if (second !== undefined) throw new Error("ui.render must resolve void");',

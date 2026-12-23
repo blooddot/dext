@@ -1,5 +1,7 @@
 # Dext 通用 UI 组件目录
 
+组合 API 的公开范围和接入示例见 [Dext UI 架构与 API](./ui-framework.zh-CN.md)。下表记录底层渲染部件及原有快捷方法，`ui.show` 额外开放 Form、Dialog、Button 和输入组件的声明式组合。
+
 组件属性、默认值、合法部件、渲染介质和公开范围见下表。当前注册入口、承载页面和回归夹具见[界面覆盖索引](./ui-foundation-coverage.zh-CN.md)。
 
 ## 模块与宿主

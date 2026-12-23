@@ -240,7 +240,13 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
   background: var(--vscode-button-background);
   &:hover:enabled { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
 }
-.interaction-cancel, .interaction-options > button, .interaction-select > button:not([aria-haspopup]) {
+.interaction-button[data-variant="outline"] {
+  background: transparent;
+  &:hover:enabled { background: var(--vscode-list-hoverBackground); }
+}
+[data-ui-body], [data-ui-body] [data-ui="section"] { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+[data-ui-body] [data-ui="inline"] > .interaction-field { flex: 1 1 160px; }
+.interaction-button[data-variant="ghost"], .interaction-cancel, .interaction-options > button, .interaction-select > button:not([aria-haspopup]) {
   background: transparent;
   border-color: transparent;
   color: var(--dext-ui-muted);

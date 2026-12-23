@@ -21,7 +21,7 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
     "aria-label": field.label, "aria-multiselectable": field.multiple ? "true" : false
   }, []);
   const options: HTMLButtonElement[] = [];
-  const search = field.options.length > SEARCH_THRESHOLD ? adapter.element("input", {
+  const search = (field.searchable ?? field.options.length > SEARCH_THRESHOLD) ? adapter.element("input", {
     type: "search", placeholder: "Search options…", "aria-label": `Search ${field.label}`, "aria-controls": id,
     autocomplete: "off", tabindex: "-1"
   }, []) as HTMLInputElement : undefined;

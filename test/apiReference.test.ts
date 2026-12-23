@@ -314,7 +314,7 @@ describe("API reference catalog", () => {
     expect(module("js.Array").members[0]!.members!.some((member) => member.name === "map")).toBe(true);
     const ui = shipped!.dext?.find((member) => member.name === "ui");
     expect(ui?.members?.find((member) => member.name === "render")).toMatchObject({
-      signature: "render(options: { nodes: UiNode[]; }): Promise<void>"
+      signature: "render(node: UiNode): Promise<void>\nrender(options: { nodes: UiNode[]; }): Promise<void>"
     });
     const nodes = shipped!.dext?.find((member) => member.name === "UiNode");
     expect(nodes?.signature).toContain("UiTraceLine");
@@ -324,6 +324,9 @@ describe("API reference catalog", () => {
       methods: () => BUILTIN_METHODS.map((method) => ({ ...method, source: "builtin" })),
       reference: async () => shipped
     });
+    const show = (await apis.definition("api:global:ui/show.ts"))!;
+    expect(show.entry.apiExample).toContain("ui.show(ui.Dialog(");
+    expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiControl", "UiButton", "UiSurface", "UiShowResult"]));
     const detail = (await apis.definition("api:global:ui/render.ts"))!;
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
     const displayNames = ["Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",

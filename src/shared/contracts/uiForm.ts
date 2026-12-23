@@ -1,3 +1,4 @@
+import type { UiButton, UiSlot } from "./uiComposition.js";
 import { z } from "zod";
 import type { UiResult } from "./types.js";
 
@@ -11,13 +12,14 @@ export interface UiOption {
   detail?: string;
 }
 /** One submit button. The pressed button's id comes back as the result's `action`. */
-export interface UiFormAction { id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
+export interface UiFormAction { variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
 interface UiFieldBase { id: string; label: string; description?: string | undefined; required: boolean }
 export interface UiSelectionField extends UiFieldBase {
   type: "select" | "radio" | "checkbox";
   options: UiOption[];
   default?: string[] | undefined;
   multiple?: boolean | undefined;
+  searchable?: boolean;
   allow_custom?: boolean | undefined;
   custom_placeholder?: string | undefined;
   placeholder?: string | undefined;
@@ -36,6 +38,8 @@ export interface UiFormDefinition {
   cancel_label: string; show_cancel: boolean; presentation: UiPresentation;
   /** Always nonempty: a form without declared actions gets one built from submit_label. */
   actions: UiFormAction[];
+  /** Component order for composed forms. Field slots reference the normalized controls. */
+  layout?: UiSlot[];
   /** Host-only checkbox review. All groups form one selection, with skipped sources shown separately. */
   selectionReview?: { skipped: string[] };
 }
@@ -44,6 +48,12 @@ export type UiFieldAnswer =
   | { type: "radio" | "checkbox"; selected: string[]; custom?: string | undefined }
   | { type: "input"; value: string };
 export type UiFormAnswers = Record<string, UiFieldAnswer>;
+
+/** Optional fields can have names inherited from Object.prototype. */
+export function uiFieldAnswer(answers: UiFormAnswers | undefined, id: string): UiFieldAnswer | undefined {
+  return answers && Object.hasOwn(answers, id) ? answers[id] : undefined;
+}
+
 export interface UiFormResult { kind: "ui"; type: "form"; status: "submitted" | "cancelled"; answers: UiFormAnswers; action?: string | undefined }
 export interface UiInteractionState {
   sessionId: string; turnId: string; requestId: string; form: UiFormDefinition;
@@ -57,8 +67,8 @@ const text = z.string().max(UI_LIMITS.text);
 const selected = z.array(z.string().max(UI_LIMITS.label)).max(UI_LIMITS.options);
 const optionSchema = z.union([label, z.object({ value: label, label, description: text.optional() }).strict()]);
 const base = { id: z.string().min(1).max(128), label, description: text.optional(), required: z.boolean().default(true) };
-const options = z.array(optionSchema).min(1).max(UI_LIMITS.options);
-const selection = { ...base, options, default: selected.optional() };
+export const uiOptionsSchema = z.array(optionSchema).min(1).max(UI_LIMITS.options);
+const selection = { ...base, options: uiOptionsSchema, default: selected.optional() };
 const custom = { allow_custom: z.boolean().default(false), custom_placeholder: text.optional() };
 export const uiFieldSchema = z.discriminatedUnion("type", [
   z.object({ ...selection, type: z.literal("select"), multiple: z.boolean().default(false), placeholder: text.optional() }).strict(),
@@ -158,7 +168,7 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
   const normalized: UiFormAnswers = {};
   for (const field of form.fields) {
     const required = field.required || action?.requires.includes(field.id) === true;
-    const answer = Object.hasOwn(answers, field.id) ? answers[field.id] : undefined;
+    const answer = uiFieldAnswer(answers, field.id);
     if (!answer) { if (required) throw new Error(`${field.label}: an answer is required.`); continue; }
     if (answer.type !== field.type) throw new Error(`${field.label}: wrong answer type.`);
     if (field.type === "input" && answer.type === "input") {

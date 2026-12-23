@@ -1,0 +1,84 @@
+import { expect, it, vi } from "vitest";
+import { composeUiForm, uiShowSchema } from "../src/shared/contracts/uiComposition.js";
+import { uiRenderArgumentsSchema, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/contracts/uiView.js";
+import { UI_LIMITS } from "../src/shared/contracts/uiForm.js";
+import { interactionUi } from "../src/shared/lib/ui/interactionUi.js";
+import { ui } from "../src/shared/lib/ui/uiComponents.js";
+import { renderUiFields } from "../src/shared/lib/ui/uiViewPresentation.js";
+import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
+import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
+
+const title = "Project";
+const scope = ui.Select({ label: "Scope", name: "scope", options: ["Global", "Local"], defaultValue: "Local", searchable: false });
+const save = ui.Button({ label: "Save", action: "save", variant: "primary" });
+const cancel = ui.Button({ label: "Cancel", action: "cancel" });
+
+it("composes an inline form with ordered layout slots and inert HTML replay", () => {
+  const row = ui.Inline({ children: [ui.Text({ text: "Before" }), scope, ui.Code({ text: "<after>" })] });
+  const view = ui.Form({ title, children: [ui.Section({ title: "Settings", children: [row] })], footer: [cancel, save] });
+  const form = composeUiForm(view);
+  const [body] = renderUiFields(htmlUiAdapter, form, [{ html: "<span>Local</span>" }]);
+
+  expect(form).toMatchObject({ presentation: "inline", show_cancel: true, actions: [{ id: "save", primary: true }],
+    fields: [{ id: "scope", type: "select", default: ["Local"], searchable: false }] });
+  expect(body!.html).toMatch(/Settings.*Before.*Local.*&lt;after&gt;/);
+  expect(body!.html).not.toMatch(/<input|<select|<button/);
+  expect(uiRenderArgumentsSchema.safeParse({ nodes: [row] }).success).toBe(false);
+  expect(Object.keys(ui)).toEqual(expect.arrayContaining(UI_VIEW_NODE_TYPES));
+});
+
+it("returns scalar and list values through the internal show API and omits unanswered optional fields", async () => {
+  const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted", answers: {
+    scope: { type: "select", selected: ["Global"] }, tags: { type: "select", selected: ["A", "B"] },
+    color: { type: "radio", selected: ["Red"] }, note: { type: "input", value: "  " }
+  } }) });
+  const result = await host.show(ui.Dialog({ title, children: [scope,
+    ui.MultiSelect({ name: "tags", label: "Tags", options: ["A", "B"], defaultValue: ["A"] }),
+    ui.RadioGroup({ name: "color", label: "Color", options: ["Red"] }),
+    ui.Textarea({ name: "note", label: "Note", required: false }),
+    ui.Input({ name: "toString", label: "Optional inherited key", required: false })
+  ] }));
+  expect(result).toEqual({ kind: "ui", type: "show", action: "submit", status: "submitted",
+    values: { scope: "Global", tags: ["A", "B"], color: "Red" } });
+});
+
+it.each([
+  [[scope, scope], [save], "duplicate field id"],
+  [[{ ...scope, name: "__proto__" }], [save], "Invalid or duplicate"],
+  [[{ ...scope, defaultValue: "Unknown" }], [save], "Invalid default"],
+  [[scope], [save, save], "at most one primary"],
+  [[scope], [save, cancel, cancel], "one ghost cancel"],
+  [[scope], [cancel], "submit action"],
+  [[scope], [{ ...save, requires: ["other"] }], "Unknown required field"],
+  [[{ ...scope, secret: true }], [save], "Unrecognized key"],
+  [[{ ...scope, class: "external" }], [save], "Unrecognized key"],
+  [[ui.Text({ text: "x".repeat(UI_LIMITS.bytes) })], [save], "size limit"]
+] as const)("rejects invalid controls or actions (%s, %s) with %s", (children, footer, error) => {
+  expect(() => composeUiForm({ type: "Form", title, children, footer })).toThrow(error);
+});
+
+it("bounds the component count and recursive depth before parsing", () => {
+  let node: unknown = scope;
+  for (let i = 0; i < UI_VIEW_MAX_DEPTH; i++) node = { type: "Stack", children: [node] };
+  for (const children of [[node], Array<unknown>(UI_VIEW_MAX_NODES).fill(scope)]) {
+    expect(() => uiShowSchema.parse({ type: "Form", title, children })).toThrow("count or depth");
+  }
+});
+
+it("validates the response against the original field options", async () => {
+  const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted", action: "save",
+    answers: { scope: { type: "select", selected: ["Forged"] } } }) });
+  await expect(host.show(ui.Dialog({ title, children: [scope], footer: [save] }))).rejects.toThrow("unknown option");
+});
+
+it.each(["before", "during"])("discards an aborted %s request without leaking its answer", async when => {
+  const controller = new AbortController();
+  const form = vi.fn(async () => {
+    controller.abort();
+    return { kind: "ui", type: "form", status: "submitted", answers: {} } as const;
+  });
+  if (when === "before") controller.abort();
+  const host = interactionUi({ form }, controller.signal);
+  await expect(host.show(ui.Dialog({ title, children: [] }))).rejects.toBeInstanceOf(ExecutionCancelledError);
+  expect(form).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+});

@@ -38,7 +38,7 @@ try {
     if (lineBreak) await key("Enter", 13);
     await evaluate("new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
   };
-  const bundle = await build({ stdin: { contents: 'export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/features/conversations/browser/interactionForm.ts"; export { InteractionDialog } from "./src/features/conversations/browser/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
+  const bundle = await build({ stdin: { contents: 'export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/features/conversations/browser/interactionForm.ts"; export { InteractionDialog } from "./src/features/conversations/browser/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
   await evaluate(bundle.outputFiles[0].text);
   // Mermaid is a separate lazy bundle. This harness has no server, so evaluate it
   // once and let `markdownDiagrams.ts` use the renderer it installs on globalThis;
@@ -74,6 +74,35 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   const theme = async (background, foreground, accent) => evaluate(`document.getElementById('theme').textContent=${JSON.stringify(`:root{--vscode-font-family:Segoe UI,sans-serif;--vscode-font-size:13px;--vscode-editor-background:${background};--vscode-sideBar-background:${background};--vscode-foreground:${foreground};--vscode-input-background:${background};--vscode-input-foreground:${foreground};--vscode-descriptionForeground:${foreground};--vscode-widget-border:${foreground};--vscode-focusBorder:${accent};--vscode-button-background:${accent};--vscode-button-foreground:${background};--vscode-list-inactiveSelectionBackground:${background};--vscode-errorForeground:${foreground}} body{background:${background};color:${foreground};padding:8px} main{min-width:0}`)}`);
   await theme("#181818", "#dddddd", "#66aaff");
+  // Script surfaces and built-in dialogs use the same slots, including the settled card.
+  await evaluate(`{
+    const {ui, composeUiForm} = InteractionUI;
+    const form = composeUiForm(ui.Dialog({ title:"Check project", children:[
+      ui.Section({title:"Settings", children:[
+        ui.Select({name:"scope", label:"Scope", options:["Project","Global"], searchable:true, defaultValue:"Project"})
+      ]}),
+      ui.Alert({text:"Choose at least one check."}),
+      ui.CheckboxGroup({name:"checks", label:"Checks", options:["Build"], required:false})
+    ], footer:[
+      ui.Button({action:"cancel", label:"Cancel"}), ui.Button({action:"draft", label:"Draft", variant:"outline"}),
+      ui.Button({action:"submit", label:"Submit", variant:"primary", requires:["checks"]})
+    ]}));
+    window.composed=createView();
+    composed.updateUi(state("composed", form));
+    window.task=composed.element.querySelector("form");
+  }`);
+  assert.equal(await evaluate(`document.activeElement===task.querySelector('section [aria-haspopup=listbox]')`), true);
+  assert.deepEqual(await evaluate(`Array.from(task.querySelectorAll('.interaction-actions button'), b=>[b.textContent,b.disabled])`),
+    [["Cancel",false],["Draft",false],["Submit",true]]);
+  await evaluate(`task.querySelector('[aria-haspopup=listbox]').click()`);
+  assert.equal(await evaluate(`task.querySelector('input[type=search]').getBoundingClientRect().width>0`), true);
+  await key("Escape", 27);
+  await evaluate(`task.querySelector('[value=Build]').click();task.querySelector('button[type=submit]').click()`);
+  assert.equal(await evaluate(`replies.at(-1).result.action`), "submit");
+  assert.equal(await evaluate(`composed.element.querySelector('[data-ui=section]').textContent.includes("Project")
+    && composed.element.querySelector('[data-ui=alert]').textContent.includes("Choose")
+    && !composed.element.querySelector("input,form,dialog")`), true);
+  await evaluate(`composed.element.remove();replies.length=0;`);
   // A collection can span multiple groups. Filtering changes visibility only.
   await evaluate(`window.reviewView=createView();
     reviewView.updateUi(state('import', {

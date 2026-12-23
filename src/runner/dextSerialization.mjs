@@ -26,7 +26,7 @@ function kindOf(value) {
   return typeof value;
 }
 
-export function toDextJson(value, label = "value", path = "", { plain = false } = {}) {
+export function toDextJson(value, label = "value", path = "", { plain = false, interaction = false } = {}) {
   const seen = new Set();
   // A UI level uses a node object and its children array. The shared limit
   // covers the response envelope and leaves room for the host's depth diagnostic.
@@ -92,8 +92,8 @@ export function toDextJson(value, label = "value", path = "", { plain = false } 
       case "array": {
         if (seen.has(current)) throw new Error(`${label} contains a circular reference at ${describe(currentPath)}.`);
         if (plain) {
-          // Every array in a valid ui.render argument is a list of UI nodes.
-          nodeCount += current.length;
+          // Options and default values in interactive controls are data, not components.
+          if (!interaction || /(?:^|\.)(children|footer)$/.test(currentPath)) nodeCount += current.length;
           if (nodeCount > limits.uiRenderMaxNodes) throw new Error(`UI tree exceeds ${limits.uiRenderMaxNodes} nodes.`);
           chargeBytes(2 + Math.max(0, current.length - 1));
           if (Object.getPrototypeOf(current) !== Array.prototype || Reflect.ownKeys(current).length !== current.length + 1) {

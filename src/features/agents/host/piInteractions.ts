@@ -2,8 +2,8 @@ import type { AgentConversationRequest } from "./agentRunner.js";
 import { providerAnswers } from "./imageInput.js";
 import type { AgentInputAnswers, AgentInputQuestion } from "../../../shared/contracts/types.js";
 import type { AgentTimeout } from "../domain/agentTimeout.js";
-import { piObject, piText, type PiUiRequest } from "../contracts/pi.js";
-import { uiCallForm } from "../../../shared/contracts/uiForm.js";
+import { piText, type PiUiRequest } from "../contracts/pi.js";
+import { interactionUi } from "../../../shared/lib/ui/interactionUi.js";
 
 export async function piQuestion(request: AgentConversationRequest, id: string, questions: AgentInputQuestion[], signal: AbortSignal, timeout: AgentTimeout): Promise<unknown> {
   const respond = request.metadata.requestAgentInput, emit = request.onEvent;
@@ -37,16 +37,31 @@ export async function piUi(request: AgentConversationRequest, frame: PiUiRequest
   timeout.toolStarted(`ui:${frame.id}`);
   try {
     const title = piText(frame.title, "Pi");
-    const form = frame.method === "confirm" ? uiCallForm("confirm", { message: `${title}\n${piText(frame.message)}`, confirm_label: "Yes", cancel_label: "No" })
-      : frame.method === "select" ? uiCallForm("select", { label: title, options: frame.options })
-        : uiCallForm("input", { label: title, multiline: frame.method === "editor", placeholder: piText(frame.placeholder) });
-    if (frame.method === "editor" && typeof frame.prefill === "string" && form.fields[0]?.type === "input") form.fields[0].default = frame.prefill;
-    const result = await request.metadata.ui.form(form, controller.signal);
+    const host = request.metadata.ui;
+    const ui = interactionUi({
+      form: (form, signal) => {
+        // Pi represents an empty edit as a submitted string.
+        if (form.fields[0]?.type === "input") form.fields[0].preserveEmpty = true;
+        return host.form(form, signal);
+      }
+    }, controller.signal);
+    const input = { name: "answer", label: title, required: false, placeholder: piText(frame.placeholder) };
+    let view;
+    if (frame.method === "confirm") {
+      view = ui.Dialog({ title: "Confirm", description: `${title}\n${piText(frame.message)}`, children: [], footer: [
+        ui.Button({ label: "No", action: "cancel" }), ui.Button({ label: "Yes", action: "submit", variant: "primary" })
+      ] });
+    } else if (frame.method === "select") {
+      if (!Array.isArray(frame.options) || !frame.options.every(option => typeof option === "string")) return cancelled;
+      view = ui.Dialog({ title, children: [ui.Select({ name: "answer", label: title, options: frame.options, placeholder: "Select…" })] });
+    } else {
+      const field = frame.method === "editor" ? ui.Textarea({ ...input, defaultValue: piText(frame.prefill) }) : ui.Input(input);
+      view = ui.Dialog({ title, children: [field] });
+    }
+    const result = await ui.show(view);
     if (controller.signal.aborted || signal.aborted || result.status !== "submitted") return cancelled;
     if (frame.method === "confirm") return { type: "extension_ui_response", id: frame.id, confirmed: true };
-    const answer = piObject(result.answers.answer);
-    const selected = Array.isArray(answer.selected) ? (answer.selected as unknown[]).filter((value): value is string => typeof value === "string") : [];
-    return { type: "extension_ui_response", id: frame.id, value: frame.method === "select" ? selected[0] : answer.value };
+    return { type: "extension_ui_response", id: frame.id, value: result.values.answer };
   } catch { return cancelled; }
   finally { if (timer) clearTimeout(timer); signal.removeEventListener("abort", abort); timeout.toolFinished(`ui:${frame.id}`); }
 }

@@ -1,3 +1,5 @@
+import type { UiSlot } from "../../contracts/uiComposition.js";
+import type { UiFormDefinition } from "../../contracts/uiForm.js";
 import { uiViewResultSchema, type UiNode } from "../../contracts/uiView.js";
 import { Alert, Badge, Empty, Spinner } from "./feedback/feedbackComponents.js";
 import { Button } from "./input/nativeControls.js";
@@ -12,8 +14,19 @@ import type { MarkupAdapter } from "./renderAdapter.js";
 export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown): E | undefined {
   const view = uiViewResultSchema.safeParse(payload);
   if (!view.success) return undefined;
-  const render = (node: UiNode, sectionLevel: 3 | 4 | 5 | 6): E => {
+  return renderTree(adapter, view.data.nodes);
+}
+
+/** Live controls and inert answer summaries occupy the same slots in the same tree. */
+export function renderUiFields<E>(adapter: MarkupAdapter<E>, form: UiFormDefinition, fields: E[]): E[] {
+  if (!form.layout) return fields;
+  return [renderTree(adapter, form.layout, new Map(form.fields.map((field, index) => [field.id, fields[index]!])))];
+}
+
+function renderTree<E>(adapter: MarkupAdapter<E>, nodes: (UiNode | UiSlot)[], fields?: Map<string, E>): E {
+  const render = (node: UiNode | UiSlot, sectionLevel: 3 | 4 | 5 | 6): E => {
     switch (node.type) {
+      case "Field": return fields!.get(node.name)!;
       case "Stack":
         return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap });
       case "Inline":
@@ -65,7 +78,7 @@ export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown): E 
       }
     }
   };
-  return adapter.element("div", { "data-script-view": true }, view.data.nodes.map((node) =>
+  return adapter.element("div", { "data-script-view": true, "data-ui-body": !!fields }, nodes.map((node) =>
     node.type === "TraceLine" ? Trace(adapter, [render(node, 3)]) : render(node, 3)));
 }
 

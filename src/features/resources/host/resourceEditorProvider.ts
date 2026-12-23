@@ -214,6 +214,24 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
       const reference = await options.reference?.();
       const entry = entries(reference).find(candidate => candidate.id === id);
       if (!entry) return undefined;
+      if (entry.name === "ui.show") {
+        const apiTypes = reference?.dext?.filter(({ name }) => name.startsWith("Ui"));
+        const apiExample = [
+          'import { ui } from "dext";',
+          "",
+          'const result = await ui.show(ui.Dialog({',
+          '  title: "Project settings",',
+          '  children: [',
+          '    ui.Input({ name: "task", label: "Task name" }),',
+          '    ui.Select({ name: "scope", label: "Scope", options: ["Project", "Global"] })',
+          '  ]',
+          '}));',
+          'if (result.status === "submitted") {',
+          '  await ui.render(ui.Text({ text: result.values.task }));',
+          '}'
+        ].join("\n");
+        return { entry: { ...entry, ...(apiTypes?.length ? { apiTypes } : {}), apiExample }, content: "" };
+      }
       if (entry.name !== "ui.render") return { entry, content: "" };
       const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name));
       return {
