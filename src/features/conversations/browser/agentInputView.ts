@@ -77,7 +77,8 @@ export class AgentInputView {
     if (!this.running || card?.status !== "waiting" || !card.control) return false;
     card.element.scrollIntoView({ block: "center" });
     card.dialog?.open();
-    card.control.element.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
+    const target = card.control.firstFieldControl ?? card.dialog?.element ?? card.control.element.querySelector<HTMLButtonElement>("button:enabled");
+    target?.focus({ preventScroll: true });
     return true;
   }
   resume(): void { if (this.running) for (const card of this.cards.values()) card.dialog?.open(); }

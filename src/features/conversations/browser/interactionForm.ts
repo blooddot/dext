@@ -212,6 +212,9 @@ export class InteractionForm {
     this.refresh = refresh;
     refresh();
   }
+  get firstFieldControl(): HTMLElement | null {
+    return this.element.querySelector<HTMLElement>(":is(input, textarea, select, button[aria-haspopup=listbox]):enabled");
+  }
   private read(): UiFormAnswers { return Object.fromEntries([...this.controls].map(([id, control]) => [id, control.read()])); }
   private publicDraft(answers: UiFormAnswers): UiFormAnswers {
     const result = { ...answers }; for (const field of this.definition.fields) if (field.secret) delete result[field.id]; return result;

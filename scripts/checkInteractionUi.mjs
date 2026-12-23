@@ -151,6 +151,7 @@ try {
   assert.equal(await evaluate(`view.element.textContent.includes('Submitted')`), true);
   await evaluate(`document.getElementById('previous').focus();window.dropdown=InteractionUI.uiCallForm('select',{label:'Targets',options:['one','two'],multiple:true});view.updateUi(state('dropdown',dropdown));`);
   await evaluate(`window.modal=document.querySelector('dialog[open]');document.getElementById('previous').focus();`);
+  assert.equal(await evaluate(`document.activeElement===modal.querySelector('[aria-haspopup=listbox]')`), true, "a dialog opens on the first field");
   assert.equal(await evaluate(`modal.contains(document.activeElement)`), true, "native modality prevents focusing the background");
   for (const modifiers of [0, 8]) {
     for (let i = 0; i < 7; i++) {
@@ -413,6 +414,9 @@ try {
   }
   await evaluate(`window.notice=state('notice',InteractionUI.uiCallForm('alert',{message:'Read this'}));view.updateUi(notice);`);
   assert.equal(await evaluate(`document.querySelectorAll('dialog[open] .interaction-actions button').length`), 1);
+  assert.equal(await evaluate(`document.activeElement===document.querySelector('dialog[open]')`), true, "a notice does not initially focus a window or submit button");
+  await evaluate(`view.focusRequest('ui','notice')`);
+  assert.equal(await evaluate(`document.activeElement===document.querySelector('dialog[open]')`), true, "revealing the same notice keeps the action unfocused");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1, button: "left", clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 1, y: 1, button: "left", clickCount: 1 });
   assert.equal(await evaluate(`document.querySelectorAll('dialog[open]').length`), 1);
@@ -475,6 +479,7 @@ try {
   const feedback = `除了要滚动到对应天赋树节点外，还要打开那个节点的气泡说明 @${attachment} ，代码见 @${codeReference}`;
   await evaluate(`window.chipForm=new InteractionUI.InteractionForm(InteractionUI.parseUiForm({title:'Review',presentation:'dialog',fields:[{id:'feedback',type:'input',label:'补充说明',required:false,multiline:true}],actions:[{id:'revise',label:'补充说明，重新制定方案',requires:['feedback'],primary:true}]}),(result)=>{window.chipReply=result;},{feedback:{type:'input',value:${JSON.stringify(feedback)}}},()=>{},createField);
     window.chipDialog=new InteractionUI.InteractionDialog(chipForm);document.body.append(chipDialog.element);chipDialog.open();window.chipEditor=chipForm.element.querySelector('.interaction-reference-field');`);
+  assert.equal(await evaluate(`chipEditor.contains(document.activeElement)`), true, "opening the dialog focuses its first Monaco field");
   assert.equal(await evaluate(`waitChips(chipEditor,2)`), 2, "attachment and code references each render one chip");
   assert.equal(await evaluate(`[...chipEditor.querySelectorAll('.dext-ref-chip')].some(chip=>chip.textContent.includes('review.ts 3-4'))`), true, "a code reference shows its compact label");
   assert.equal(await evaluate(`chipEditor.querySelector('.dext-ref-chip').textContent.includes('…')`), true, "a narrow field elides the chip label");

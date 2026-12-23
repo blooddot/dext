@@ -24,7 +24,7 @@ export function interactionFullscreen(target: HTMLElement): HTMLButtonElement {
 export class InteractionDialog {
   readonly element: HTMLDialogElement;
   private previousFocus: HTMLElement | undefined;
-  constructor(form: InteractionForm) {
+  constructor(private readonly form: InteractionForm) {
     const adapter = domUiAdapter(form.element.ownerDocument);
     this.element = Dialog(adapter, { label: form.definition.title }, [], { class: "interaction-dialog" }) as HTMLDialogElement;
     const close = Button(adapter, { class: "interaction-close", "aria-label": "Close interaction" }, ["×"]);
@@ -43,6 +43,8 @@ export class InteractionDialog {
     const active = this.element.ownerDocument.activeElement;
     this.previousFocus = active instanceof HTMLElement ? active : undefined;
     this.element.showModal();
+    // Notices and confirmations start on the dialog, away from window and submit buttons.
+    (this.form.firstFieldControl ?? this.element).focus({ preventScroll: true });
   }
   close(): void {
     if (!this.element.open) return;
