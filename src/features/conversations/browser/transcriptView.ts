@@ -91,7 +91,7 @@ export interface TranscriptHost {
   copyInput(source: string): void;
   /** A copy control whose payload is resolved at click time, for content that is
    * still streaming when the title bar is created. */
-  copyLive(read: () => string): HTMLButtonElement;
+  copyLive(read: () => string, format: "text" | "output"): HTMLButtonElement;
   edit(source: string): void;
   openInput(): void;
   retryTurn(sessionId: string, turnId: string): void;
@@ -329,12 +329,12 @@ export class TranscriptView {
     // read when clicked instead of being fixed at row creation.
     let readProcessCopy: ((textOnly: boolean) => string) | undefined;
     const textOnly = () => document.body.hasAttribute("data-process-text-only");
-    const processCopy = this.host.copyLive(() => readProcessCopy?.(textOnly()) ?? "");
+    const processCopy = this.host.copyLive(() => readProcessCopy?.(textOnly()) ?? "", "text");
     processCopy.title = "Copy process";
     processCopy.setAttribute("aria-label", processCopy.title);
     processCopy.hidden = true;
     const outputCopyText = { value: "" };
-    const outputCopy = this.host.copyLive(() => outputCopyText.value);
+    const outputCopy = this.host.copyLive(() => outputCopyText.value, "output");
     outputCopy.title = "Copy output";
     outputCopy.setAttribute("aria-label", outputCopy.title);
     outputCopy.hidden = true;

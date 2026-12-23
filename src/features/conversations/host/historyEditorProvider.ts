@@ -537,7 +537,7 @@ export class DextHistoryPanel implements vscode.Disposable {
         copyButton.classList.add('codicon-copy');
       }, 900);
     }
-    document.addEventListener('click', (event) => {
+    document.addEventListener('click', async (event) => {
       const more = event.target?.closest?.('[data-history-offset]');
       if (more) { loadPage(more); return; }
       const target = event.target instanceof Element ? event.target : null;
@@ -560,7 +560,8 @@ export class DextHistoryPanel implements vscode.Disposable {
           const filtered = document.body.hasAttribute('data-process-text-only') ? copyButton.dataset.copyText : undefined;
           const text = filtered ?? copyButton.dataset.copy;
           if (!text) return;
-          vscode.postMessage({ type: 'copy', text });
+          const rich = copyButton.matches('.turn-output > button') && await window.dextWriteOutputClipboard?.(text);
+          if (!rich) vscode.postMessage({ type: 'copy', text });
           showCopied(copyButton);
         }
         return;

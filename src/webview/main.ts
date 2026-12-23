@@ -1,5 +1,6 @@
 import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
+import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
@@ -416,7 +417,7 @@ const transcript = new TranscriptView({
   activeTurnId: () => activeTurnId,
   activeExecutionSessionId: () => activeExecutionSessionId,
   copyInput: (source) => { void clipboard.write(source); },
-  copyLive: (read) => copyButtonFrom(read),
+  copyLive: copyButtonFrom,
   edit: (source) => composer().setValue(source),
   openInput: () => composer().focus(),
   retryTurn: (sessionId, turnId) => vscode.postMessage({ type: "retryTurn", sessionId, turnId }),
@@ -1804,7 +1805,7 @@ function copyButton(text: string): HTMLButtonElement {
 }
 
 /** Streaming sections resolve their payload at click time. */
-function copyButtonFrom(read: () => string): HTMLButtonElement {
+function copyButtonFrom(read: () => string, format: "text" | "output" = "text"): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "icon-button compact output-copy";
@@ -1813,14 +1814,17 @@ function copyButtonFrom(read: () => string): HTMLButtonElement {
   const icon = document.createElement("i");
   icon.className = "codicon codicon-copy";
   button.append(icon);
+  const copy = async () => {
+    const text = read();
+    const rich = format === "output" && await writeOutputClipboard(text);
+    if (!rich && !await clipboard.write(text)) return;
+    icon.className = "codicon codicon-check";
+    window.setTimeout(() => { icon.className = "codicon codicon-copy"; }, 900);
+  };
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    void clipboard.write(read()).then((success) => {
-      if (!success) return;
-      icon.className = "codicon codicon-check";
-      window.setTimeout(() => { icon.className = "codicon codicon-copy"; }, 900);
-    });
+    void copy();
   });
   return button;
 }

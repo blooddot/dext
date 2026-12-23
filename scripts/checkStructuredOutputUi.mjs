@@ -36,7 +36,9 @@ const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code
 ], output: JSON.stringify(response) };
 const code = `const text = '${'x'.repeat(200)}';\n`;
 const imagePath = 'C:/github/blooddot/dext/.tmp-tb/monaco-ref-lab/steer-preview.png';
-const markdown = '```typescript\n' + code + '```\n\n**More output**\n\n![Preview](' + imagePath + ') ![Missing](./missing.png)';
+const markdown = '```typescript\n' + code + '```\n\n**More output**\n\n![Preview](' + imagePath + ') ![Missing](./missing.png)'
+  + '\n\n## Git 历史\n\n| 日期 | 提交 | 作者 | 内容 |\n|---|---|---|---|\n'
+  + '| 2025-02-07 | `89a7a6ff56b` | guohong | [装备排序](https://example.com/issue) |';
 const markdownResponse = { kind: 'workflow', executions: [execution({ kind: 'ask', text: markdown })] };
 const markdownRecord = { ...record, id: 'markdown', input: 'Markdown starting with code', mode: 'ask',
   process: [], output: JSON.stringify(markdownResponse) };
@@ -46,6 +48,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`document.body.innerHTML=${JSON.stringify(body)};
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
     window.messages=[];
+    window.richCopies=[];
+    navigator.clipboard.write=async items=>{
+      if(window.denyRichCopy)throw new DOMException('Denied','NotAllowedError');
+      richCopies.push(...items);
+    };
     window.acquireVsCodeApi=()=>({postMessage:m=>{messages.push(m);if(m.type==='clipboardWrite')queueMicrotask(()=>host({type:'clipboardWriteResult',requestId:m.requestId,success:true}));},getState:()=>({}),setState:()=>{}});
     window.host=m=>window.dispatchEvent(new MessageEvent('message',{data:m}));`);
   await evaluate(mermaidBundle.outputFiles[0].text);
@@ -87,12 +94,29 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
         return output.height > 0 && block.height > 0 && ${messageType === 'copy' ? 'output.bottom <= block.top' : 'block.bottom <= output.top'};
       })()`), true, `Output and code copy occupy separate rows at ${width}px`);
     }
+    await evaluate('messages.length=0; richCopies.length=0');
+    await click(output);
+    assert.equal(await evaluate('richCopies.length'), 1);
+    assert.equal(await evaluate(`messages.some(m=>m.type===${JSON.stringify(messageType)})`), false, 'no second plain write');
+    assert.equal(await evaluate("richCopies[0].getType('text/plain').then(blob=>blob.text())"), markdown);
+    assert.deepEqual(await evaluate(`(async()=>{
+      const html=await (await richCopies[0].getType('text/html')).text();
+      const doc=new DOMParser().parseFromString(html,'text/html');
+      return {
+        heading:doc.querySelector('h2')?.textContent,
+        rows:[...doc.querySelectorAll('tr')].map(row=>[...row.cells].map(cell=>cell.textContent)),
+        href:doc.querySelector('td a')?.href, code:doc.querySelector('pre code')?.textContent,
+        extras:doc.querySelectorAll('button,img,dext-local-image,.markdown-code-toolbar').length
+      };
+    })()`), { heading:'Git 历史', rows:[['日期','提交','作者','内容'],['2025-02-07','89a7a6ff56b','guohong','装备排序']],
+      href:'https://example.com/issue', code, extras:0 });
     for (const [selector, label, expected] of [[output, 'Copy output', markdown], [block, 'Copy code', code]]) {
       assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-label')`), label);
-      await evaluate('messages.length = 0');
+      await evaluate(`messages.length = 0; window.denyRichCopy=${selector === output}`);
       await click(selector);
       assert.equal(await evaluate(`messages.findLast(m => m.type === ${JSON.stringify(messageType)})?.text`), expected);
     }
+    assert.equal(await evaluate('richCopies.length'), 1, 'code copy stays text only');
   };
   const checkChangedFileActions = async (turn, sessionId, turnId, diffMessage) => {
     // Let the turn's pending scroll and layout run before the click helper measures its targets.
@@ -573,8 +597,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     .map(row=>(row.querySelector('[data-script-view] strong') ?? row).textContent.trim())`;
   const expectedOutput = turn => ['Display first', 'Display second', turn.error];
   const checkInterruptedCopy = async turn => {
+    await evaluate('richCopies.length=0');
     await click(`[data-turn-id="${turn.id}"] .turn-footer [title="Copy output"]`);
-    const copied = await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`);
+    const copied = await evaluate("richCopies[0].getType('text/plain').then(blob=>blob.text())");
     assert.ok(copied.includes('Display first') && copied.endsWith('Display second\n\n' + turn.error), turn.id);
   };
   for (const turn of interruptedTurns) {

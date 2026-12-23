@@ -536,6 +536,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
     // in memory so it need not write outside the workspace.
     const bundle = await esbuild.build({ write: false, absWorkingDir: extensionUri.fsPath, stdin: { resolveDir: extensionUri.fsPath, contents: `
       import { DextCodeEditor } from './src/webview/codeEditor.ts';
+      import { writeOutputClipboard } from './src/features/conversations/browser/outputClipboard.ts';
       import { registerMarkdownImages } from './src/platform/browser/markdownImages.ts';
       import { monaco } from './src/webview/monacoEnvironment.ts';
       import * as composerTypescript from 'monaco-editor/languages/features/typescript/register.js';
@@ -618,6 +619,14 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
           document.body.addEventListener('paste',imagePaste,true);
           try {
             editor.setMode("chat");editor.setValue('');editor.focus();
+            const answer='| 日期 | 提交 |\\n|---|---|\\n| 2025 | abc |';
+            check(await writeOutputClipboard(answer),'Webview can write a rich answer');
+            const [copied]=await navigator.clipboard.read();
+            const plain=await (await copied.getType('text/plain')).text();
+            const rich=await (await copied.getType('text/html')).text();
+            const table=new DOMParser().parseFromString(rich,'text/html').querySelector('table');
+            check(plain.replaceAll('\\r\\n','\\n')===answer,'Markdown survives a Webview clipboard round trip');
+            check(table?.rows[1]?.cells[1]?.textContent==='abc','HTML table survives a Webview clipboard round trip');
             await navigator.clipboard.writeText('@src/pasted.ts');
             document.execCommand('paste');
             await new Promise(r=>setTimeout(r,200));
