@@ -508,7 +508,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
         { type: 'Markdown', source: '**Display first** [link](https://example.com/path) `src/view.ts`\n\n```mermaid\ngraph TD; A-->B\n```' }
       ] },
       { type: 'Section', title: 'Details', children: [{ type: 'CodeBlock', code: 'src/view.ts' }] },
-      { type: 'Section', title: 'Notes', children: [{ type: 'Alert', text: 'Review the file', tone: 'info' }] }
+      { type: 'Section', title: 'Notes', children: [
+        { type: 'Alert', text: 'Review the file', tone: 'info' },
+        { type: 'Spinner', label: 'Checking' }
+      ] }
     ] }
   ] });
   const viewTwo = execution({ kind: 'view', nodes: [{ type: 'Text', text: 'Display second' }] });
@@ -538,8 +541,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-turn-id=display-view] [data-ui=section] > h3')].map(node=>node.textContent)`),
     ['Summary', 'Details', 'Notes']);
   assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-script-view] .output-copyable > pre > code').textContent`), 'src/view.ts');
+  const spinnerMotion = () => evaluate(`getComputedStyle(document.querySelector('[data-turn-id=display-view] [data-ui=spinner] .codicon')).animationName`);
+  assert.equal(await spinnerMotion(), 'dext-loading-spin');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await spinnerMotion(), 'none');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-script-view] button:disabled').getClientRects().length`), 0);
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'display-view',
     changes:[{path:'src/view.ts',reason:'fixture change'}]});`);
+  assert.equal(await spinnerMotion(), 'none', 'recorded progress must stop moving once the turn settles');
   assert.deepEqual(await evaluate(`(() => {
     const turn = document.querySelector('[data-turn-id=display-view]');
     return {

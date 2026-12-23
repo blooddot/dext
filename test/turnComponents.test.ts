@@ -106,6 +106,23 @@ function traceFixture<E>(adapter: MarkupAdapter<E>, interactive: boolean): E {
 }
 
 describe("shared view primitives", () => {
+  it.each(["info", "warning", "error"] as const)("keeps %s feedback consistent in the live view and History without changing copied text", (tone) => {
+    const report: UiViewResult = { kind: "view", nodes: [
+      { type: "Text", text: "Summary", tone },
+      { type: "Badge", status: "completed", text: "Build", tone },
+      { type: "TraceLine", tone, children: [{ type: "TraceDescription", text: "Details", tone }] },
+      { type: "Alert", text: "Check files", tone }
+    ] };
+
+    const markup = renderUiView(htmlUiAdapter, report)!.html;
+    const dom = renderUiView(domUiAdapter(parsedDocument()), report);
+
+    expect(comparableStructure(markup)).toEqual([serializeOuter(dom as unknown as ParsedElement)]);
+    expect(markup.match(/data-ui-tone="\w+"/g)).toEqual(Array(5).fill(`data-ui-tone="${tone}"`));
+    expect(markup).toContain(`class="codicon codicon-${tone}" aria-hidden="true"`);
+    expect(uiViewText(report)).toBe("Summary\n\nBuild\n\nDetails\n\nCheck files");
+  });
+
   it("preserves section hierarchy, layout defaults and text order in both media", () => {
     const report = { kind: "view", nodes: [{
       type: "Stack", children: [{

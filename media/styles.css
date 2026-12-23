@@ -3549,6 +3549,13 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
 }
 
+/* A recorded Spinner is static on completed turns and in History. */
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.vscode-reduce-motion) .output-turn:has(> summary > .turn-running:not([hidden])) [data-ui="spinner"] > .codicon {
+    animation: dext-loading-spin 900ms linear infinite;
+  }
+}
+
 .turn-running.codicon::before {
   content: "";
 }

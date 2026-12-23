@@ -1,9 +1,7 @@
 import { uiViewResultSchema, type UiNode } from "../../contracts/uiView.js";
-import { Alert } from "./feedback/feedbackComponents.js";
+import { Alert, Badge, Empty, Spinner } from "./feedback/feedbackComponents.js";
 import { Button } from "./input/nativeControls.js";
-import { Empty } from "./feedback/feedbackComponents.js";
 import { Inline, Section, Stack } from "./layout/layoutComponents.js";
-import { Badge, Spinner } from "./feedback/feedbackComponents.js";
 import {
   Code, CodeBlock, Markdown,
   Separator, Text, inertMarkdownText
@@ -33,20 +31,20 @@ export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown): E 
       case "TraceLine":
         return TraceLine(adapter, node.children.map((child) => render(child, sectionLevel)), {
           "data-status": node.status ?? false,
-          ...(node.tone ? { class: `agent-result-detail ${node.tone}` } : {})
+          "data-ui-tone": node.tone ?? false
         });
       case "TraceIcon":
         return TraceIcon(adapter, node.icon);
       case "TraceTitle":
-        return TraceTitle(adapter, [node.text], { class: "agent-result-title" });
+        return TraceTitle(adapter, [node.text], { "data-ui": "trace-title" });
       case "TraceDescription":
-        return TraceDescription(adapter, [node.text], { class: `agent-result-meta${node.tone ? ` ${node.tone}` : ""}` });
+        return TraceDescription(adapter, [node.text], { "data-ui": "trace-description", "data-ui-tone": node.tone ?? "muted" });
       case "Text":
-        return adapter.element("span", node.tone ? { class: `agent-result-detail ${node.tone}` } : {}, [Text(node.text)]);
+        return adapter.element("span", { "data-ui-tone": node.tone ?? false }, [Text(node.text)]);
       case "Markdown":
         return Markdown(adapter, node.source, { trustedLinks: false });
       case "Code":
-        return Code(adapter, node.text);
+        return Code(adapter, node.text, { "data-ui": "code" });
       case "CodeBlock":
         return adapter.element("div", { class: "output-copyable" }, [
           CodeBlock(adapter, node.code),
@@ -56,12 +54,15 @@ export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown): E 
         return Separator(adapter);
       case "Badge":
         return Badge(adapter, node.text, {
-          class: "agent-todo-status", "data-status": node.status ?? false, "data-ui-tone": node.tone ?? false
+          "data-ui": "badge", "data-status": node.status ?? false, "data-ui-tone": node.tone ?? false
         });
       case "Spinner":
-        return adapter.element("span", {}, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
-      case "Alert":
-        return Alert(adapter, node.text, { role: false, class: `agent-result-detail ${node.tone ?? "info"}` });
+        return adapter.element("span", { "data-ui": "spinner" }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
+      case "Alert": {
+        const tone = node.tone ?? "info";
+        const icon = tone === "error" || tone === "warning" ? tone : "info";
+        return Alert(adapter, [TraceIcon(adapter, icon), node.text], { role: false, "data-ui": "alert", "data-ui-tone": tone });
+      }
     }
   };
   return adapter.element("div", { "data-script-view": true }, view.data.nodes.map((node) =>
