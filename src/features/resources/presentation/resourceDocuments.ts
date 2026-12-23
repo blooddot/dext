@@ -1,6 +1,5 @@
 import type { ApiReferenceMember, ApiReferenceModule } from "../../workflow/contracts/apiReference.js";
 import type { ApiFlow } from "../../workflow/contracts/apiFlow.js";
-import type { EditorTabState } from "../../../platform/editor-tabs/editorTabState.js";
 import { skillEntryId, type ResourceDefinitionDocument, type ResourceEntry, type ResourceListDocument, type ResourcePackRef, type ResourcePanelOptions, type ResourceTreeNode } from "../contracts/resourceDocuments.js";
 import { RESOURCE_LABELS, RESOURCE_PAGE_LABELS, resourceDirectorySegments, type ResourceKind, type ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiFlow } from "./apiFlowDiagram.js";
@@ -118,7 +117,8 @@ export function renderResourceNavigation(options: ResourcePanelOptions): string 
         "data-resource-scope": value, class: value === options.scope ? "is-active" : "", "aria-pressed": String(value === options.scope)
       }, [RESOURCE_PAGE_LABELS[value]])))] : [];
   return Navigation(adapter, "Resource navigation", {
-    class: "resource-navigation", "data-resource-scroll": String(navigation.scrollTop)
+    class: "resource-navigation", "data-resource-scroll": String(navigation.scrollTop),
+    "data-resource-state": options.tabState ? JSON.stringify(options.tabState) : false
   }, [
     Button(adapter, { "data-resource-navigate": "back", "aria-label": "Back", title: "Back", disabled: !navigation.canGoBack }, ["←"]),
     Button(adapter, { "data-resource-navigate": "forward", "aria-label": "Forward", title: "Forward", disabled: !navigation.canGoForward }, ["→"]),
@@ -426,111 +426,6 @@ export function renderCategoryTree(document: ResourceListDocument, collapsed: Se
 }
 
 
-/**
- * Filter the loaded list in place so typing keeps focus; forward open and toolbar commands.
- */
-export function resourceClientScript(state?: EditorTabState): string {
-  const restore = state ? `api.setState(${JSON.stringify(state)});` : "";
-  return `<script>(function(){
-    var api=window.__dextApi||(window.__dextApi=acquireVsCodeApi());${restore}
-    var collapsed=new Set((document.body.dataset.resourceCollapsed||'').split('\\u001f').filter(Boolean));
-    function nodes(){return Array.from(document.querySelectorAll('[data-resource-node]'));}
-    function search(){return document.querySelector('[data-resource-search]');}
-    function query(){var input=search();return input?input.value.trim().toLocaleLowerCase():'';}
-    function viewState(){var input=search();return {query:input?input.value:undefined,scrollTop:window.scrollY,collapsed:Array.from(collapsed)};}
-    function expanded(){
-      return nodes().filter(function(group){return !group.parentElement.closest('[data-resource-node]');}).some(function(group){return group.open;});
-    }
-    function syncButtons(){
-      document.querySelectorAll('[data-resource-toggle-label]').forEach(function(button){
-        var open=expanded(),label=(open?'Collapse ':'Expand ')+button.getAttribute('data-resource-toggle-label');
-        button.title=label;button.setAttribute('aria-label',label);button.setAttribute('aria-expanded',String(open));
-        button.querySelector('[data-resource-icon="collapse-all"]').hidden=!open;
-        button.querySelector('[data-resource-icon="expand-all"]').hidden=open;
-      });
-    }
-    function setOpen(node,open){
-      node.open=open;var id=node.getAttribute('data-resource-node');
-      if(open)collapsed.delete(id);else collapsed.add(id);
-    }
-    function announceCopy(button){
-      var previous=button.textContent;button.textContent='Copied';
-      setTimeout(function(){button.textContent=previous;},1200);
-    }
-    function packMark(box){var pack=box.closest('details[data-resource-pack]');return pack?[pack,pack.querySelector('.resource-pack-visibility')]:[null,null];}
-    /* The host does not re-render the list for a visibility toggle, so the pack's
-       checked/indeterminate state is recomputed here. */
-    function syncPack(box){
-      var found=packMark(box),pack=found[0],mark=found[1];
-      if(!pack||!mark)return;
-      var boxes=pack.querySelectorAll('.resource-entry-visibility'),shown=0;
-      boxes.forEach(function(box){if(box.checked)shown++;});
-      mark.checked=shown===boxes.length;mark.indeterminate=shown>0&&shown<boxes.length;
-    }
-    function applyPack(mark){
-      var found=packMark(mark),pack=found[0];
-      if(!pack)return;
-      pack.querySelectorAll('.resource-entry-visibility').forEach(function(box){box.checked=mark.checked;});
-      mark.indeterminate=false;
-    }
-    document.addEventListener('click',function(event){
-      var element=event.target.closest('[data-resource-command],[data-resource-open],[data-resource-navigate],[data-resource-toggle],[data-resource-toggle-all],[data-resource-copy],button[data-resource-scope]');
-      if(!element||element.disabled)return;
-      var copied=element.getAttribute('data-resource-copy');
-      if(copied){
-        // The host owns the clipboard: a Webview cannot be relied on to reach it.
-        event.preventDefault();
-        if(document.querySelector('.resource-navigation'))api.postMessage({type:'resourceCopy',text:copied,viewState:viewState()});
-        announceCopy(element);
-        return;
-      }
-      if(element.hasAttribute('data-resource-toggle-all')){
-        event.preventDefault();var open=!expanded();nodes().forEach(function(node){setOpen(node,open);});syncButtons();return;
-      }
-      var nodeId=element.getAttribute('data-resource-toggle');
-      if(nodeId){event.preventDefault();var node=nodes().find(function(item){return item.getAttribute('data-resource-node')===nodeId;});if(node)setOpen(node,!node.open);syncButtons();return;}
-      var scope=element.getAttribute('data-resource-scope');
-      if(scope){api.postMessage({type:'resourceScope',scope:scope,viewState:viewState()});return;}
-      var direction=element.getAttribute('data-resource-navigate'),command=element.getAttribute('data-resource-command'),id=element.getAttribute('data-resource-open');
-      var message=direction?{type:'resourceNavigate',direction:direction}:command?{
-        type:'resourceCommand',command:command,kind:element.getAttribute('data-resource-kind')||undefined,
-        path:element.getAttribute('data-resource-path')||undefined,id:element.getAttribute('data-resource-id')||undefined,
-        pack:element.getAttribute('data-resource-pack')||undefined
-      }:id?{type:'resourceOpen',id:id}:null;
-      if(message){if(command&&message.type==='resourceCommand'){
-        /* A checkbox already flipped its checkedness before this handler ran, so
-           preventing the default would roll that back; only sync the pack. */
-        if(element.type==='checkbox'){if(element.classList.contains('resource-pack-visibility'))applyPack(element);else syncPack(element);}
-        else event.preventDefault();
-      }if(document.querySelector('.resource-navigation'))message.viewState=viewState();api.postMessage(message);}
-    });
-    document.addEventListener('toggle',function(event){
-      var node=event.target;if(!node.matches('[data-resource-node]'))return;
-      if(!query()){var id=node.getAttribute('data-resource-node');if(node.open)collapsed.delete(id);else collapsed.add(id);}
-      syncButtons();
-    },true);
-    function filter(){
-      var needle=query(),total=0;
-      document.querySelectorAll('[data-resource-search-text]').forEach(function(row){
-        row.hidden=!(row.getAttribute('data-resource-search-text')||'').toLocaleLowerCase().includes(needle);if(!row.hidden)total++;
-      });
-      nodes().forEach(function(group){
-        var count=group.querySelectorAll('[data-resource-search-text]:not([hidden])').length;
-        group.hidden=!!needle&&!count;
-        group.open=needle?count>0:!collapsed.has(group.getAttribute('data-resource-node'));
-        var badge=group.querySelector(':scope > summary .resource-count');if(badge)badge.textContent=String(count);
-      });
-      var empty=document.querySelector('[data-resource-no-results]');if(empty)empty.hidden=!needle||total>0;
-      syncButtons();
-    }
-    document.addEventListener('input',function(event){if(event.target.matches('[data-resource-search]'))filter();});
-    document.querySelectorAll('input[data-resource-indeterminate]').forEach(function(box){box.indeterminate=true;});
-    filter();
-    var navigation=document.querySelector('[data-resource-scroll]');
-    if(navigation)requestAnimationFrame(function(){window.scrollTo(0,Number(navigation.getAttribute('data-resource-scroll'))||0);});
-  })();</script>`;
-}
-
 /** Renders the list page for API or Global Resources, preserving search, grouping and refresh. */
 export function renderResourceList(document: ResourceListDocument, options: ResourcePanelOptions = {}): string {
   const prefix = options.commandPrefix ?? "dext";
@@ -559,7 +454,7 @@ export function renderResourceList(document: ResourceListDocument, options: Reso
     + toolbar.html
     + (groups || resourceEmpty(`No ${RESOURCE_LABELS[document.kind]} resources found.`))
     + resourceEmpty("No matching resources.", { "data-resource-no-results": true, hidden: true })
-    + `</div><script>document.body.dataset.resourceCollapsed=${JSON.stringify([...collapsed].join("\u001f"))};</script>${resourceClientScript(options.tabState)}`;
+    + `</div>`;
 }
 
 
@@ -569,7 +464,7 @@ export function renderResourceError(id: string, message: string, options: Resour
   return `<div class="resource-panel resource-error" data-resource-id="${escapeResourceHtml(id)}" data-resource-error="1">`
     + renderResourceNavigation(options)
     + Alert(htmlUiAdapter, message, { role: false }).html
-    + resourceRefreshButton(prefix) + `</div>${resourceClientScript(options.tabState)}`;
+    + resourceRefreshButton(prefix) + `</div>`;
 }
 
 
@@ -671,7 +566,7 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
   ], "header");
   return `<div class="resource-definition" data-resource-id="${escapeResourceHtml(entry.id)}">`
     + renderResourceNavigation(options)
-    + `${toolbar.html}${apiDetails}${apiTypes}${apiExample}${flow}${referenceDetails}${source}</div>${resourceClientScript(options.tabState)}`;
+    + `${toolbar.html}${apiDetails}${apiTypes}${apiExample}${flow}${referenceDetails}${source}</div>`;
 }
 
 function resourceSource(title: string, content: string, highlight: boolean, exposeSource = false): string {

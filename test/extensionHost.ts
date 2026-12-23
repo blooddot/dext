@@ -20,6 +20,8 @@ import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
 import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
 import { applyPatchHandler } from "../src/platform/vscode/patchHost.js";
 import type { AgentResult, ApplyResult, InvocationAst } from "../src/shared/contracts/types.js";
+import { renderEditorTabHtml } from "../src/platform/editor-tabs/editorTabHtml.js";
+import { renderResourceList } from "../src/features/resources/presentation/resourceDocuments.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
 const hostTypesDirectory = `hostFixture${randomUUID().replaceAll("-", "")}`;
@@ -44,6 +46,7 @@ async function runHostChecks(): Promise<void> {
   await extension.activate();
   assert.equal(extension.isActive, true, "Dext extension activates.");
   await autoApplyPatchHostTest();
+  await resourcePaintHostTest(extension.extensionUri);
   // The Monaco Webview check asserts a clean CSP and fails on this checkout with
   // "script-src eval" (reproduced on VS Code 1.132.0 and 1.138.0 with a webview
   // bundle byte-identical to the committed build config). It runs first, so it
@@ -507,6 +510,49 @@ async function composerTypesForTest(): Promise<unknown> {
   const app = new DextApplication(undefined, undefined, storage);
   await app.reload();
   return await app.composerTypes();
+}
+
+/** Probe after the controls, so parsing can reach them before VS Code serves the CSS. */
+async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
+  const panel = vscode.window.createWebviewPanel("dext.test.paint", "Resource paint", vscode.ViewColumn.Active,
+    { enableScripts: true, localResourceRoots: [extensionUri] });
+  try {
+    const webview = panel.webview;
+    const asset = (...parts: string[]) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, ...parts)).toString();
+    type PaintProbe = { initial: number; ready: boolean; interactive: boolean; reduced: boolean };
+    const result = new Promise<PaintProbe>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Resource paint probe timed out")), 10000);
+      webview.onDidReceiveMessage((message: PaintProbe) => { clearTimeout(timer); resolve(message); });
+    });
+    const list = renderResourceList({ kind: "api", scope: "project", query: "", entries: [], groups: [] }, {
+      scope: "project", availableScopes: ["project", "global"],
+      navigation: { canGoBack: false, canGoForward: false, scrollTop: 0 }
+    });
+    const probe = `<script>
+      const api = acquireVsCodeApi();
+      const button = document.querySelector('button[data-resource-scope="global"]');
+      const initial = button.getAnimations().length;
+      const measure = () => {
+        if (!document.body.hasAttribute('data-dext-ready')) { requestAnimationFrame(measure); return; }
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || document.body.classList.contains('vscode-reduce-motion');
+        const ready = getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)';
+        button.classList.add('is-active');
+        const interactive = button.getAnimations().some(animation => animation.transitionProperty === 'background-color');
+        api.postMessage({ initial, ready, interactive, reduced });
+      };
+      requestAnimationFrame(measure);
+    </script>`;
+    webview.html = renderEditorTabHtml(list + probe, asset("media", "editorTabs.css"), webview.cspSource, {
+      appearance: { theme: "auto", stylesheetUri: asset("media", "appearance.css"), scriptUri: asset("dist", "webview", "appearance.js") }
+    });
+    const paint = await result;
+    assert.equal(paint.initial, 0, "No native button colors animate on first paint");
+    assert.ok(paint.ready, "The inactive scope starts transparent");
+    assert.equal(paint.interactive, !paint.reduced, "Selection transitions respect reduced motion after paint");
+    console.log("Resources Webview first paint and selection transition passed.");
+  } finally {
+    panel.dispose();
+  }
 }
 
 /** Run the production component with real VS Code resource URLs, CSP and workers. */

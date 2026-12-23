@@ -203,7 +203,7 @@ describe("History turn action routing", () => {
     panel.refresh();
     state.receive?.({ type: "loadHistoryTurn", sessionId: "session-1", turnId: "turn-1" });
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({ type: "historyTurnBody" })));
-    expect(state.post).toHaveBeenCalledTimes(1);
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ type: "historySessionBody" }));
   });
 
   it("forwards a toolbar click without toggling the row", () => {
@@ -316,10 +316,16 @@ describe("History turn action routing", () => {
   });
 
   it("lists only conversations that recorded a turn", async () => {
+    const initial = state.html;
     await history.updateResourceContext("empty-shell", { type: "rule", scope: "global" });
+    await history.addSuccess("second", [], { kind: "workflow", executions: [] }, "session-2", "ask", "turn-2");
     panel.refresh();
-    expect(state.html).toContain("session-1");
-    expect(state.html).not.toContain("empty-shell");
+    expect(state.html).toBe(initial);
+    expect(state.post).toHaveBeenCalledExactlyOnceWith({
+      type: "historyIndex", colors: expect.any(String),
+      html: expect.stringContaining('data-history-session-id="session-2"')
+    });
+    expect(state.post).not.toHaveBeenCalledWith(expect.objectContaining({ html: expect.stringMatching(/empty-shell|<script|<html/) }));
   });
 
   it("unions host reply matches with local name and prompt hits", () => {

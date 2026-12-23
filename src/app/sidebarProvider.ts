@@ -22,6 +22,7 @@ import { installedPiPlugins } from "../features/agents/host/piPlugins.js";
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
 import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
+import type { ResourcePageUpdate } from "../features/resources/contracts/resourceDocuments.js";
 import { renderResourcePreview } from "../features/resources/presentation/resourceDocuments.js";
 import { renderEditorTabHtml } from "../platform/editor-tabs/editorTabHtml.js";
 import { FileSearchController } from "../features/workspace/host/fileSearchController.js";
@@ -300,6 +301,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   /** Broadcasts the host-level choice into this document. */
   setAppearance(theme: DextAppearance): void {
     this.postWhenReady({ type: "dextAppearance", theme });
+    void this.draftPreview?.webview.postMessage({ type: "dextAppearance", theme });
   }
 
   setProcessFilter(textOnly: boolean): void {
@@ -465,15 +467,18 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     });
     const panel = this.draftPreview ?? this.createDraftPreview();
     panel.title = `Dext Preview: ${draft.name}`;
-    panel.webview.html = this.previewHtml(panel.webview, body);
+    if (panel.webview.html) {
+      void panel.webview.postMessage({ type: "resourcePage", html: body } satisfies ResourcePageUpdate);
+    } else {
+      panel.webview.html = this.previewHtml(panel.webview, body);
+    }
     panel.reveal();
   }
 
   private createDraftPreview(): vscode.WebviewPanel {
-    // shortcut: outside the editor-tab appearance broadcast, an open preview keeps
-    // its palette until reopened; move it into EditorTabManager if that matters.
     const panel = vscode.window.createWebviewPanel("dext.resourcePreview", "Dext Preview", vscode.ViewColumn.Beside, {
       enableScripts: true,
+      retainContextWhenHidden: true,
       localResourceRoots: [this.extensionUri]
     });
     this.draftPreview = panel;
@@ -494,8 +499,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         scriptUri: asset("dist", "webview", "appearance.js").toString(),
         colorStyle: appearanceColorStyle()
       },
-      // Mermaid's SVG needs inline styles, so the script only loads with a flow.
-      ...(body.includes("data-api-flow") ? { scriptUri: asset("dist", "webview", "apiFlow.js").toString() } : {})
+      scriptUri: asset("dist", "webview", "apiFlow.js").toString()
     });
   }
 

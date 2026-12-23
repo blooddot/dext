@@ -28,6 +28,11 @@ function update(): void {
 
 update();
 
+// Allow one paint with the resolved palette before enabling interaction transitions.
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  document.body.dataset.dextReady = "";
+}));
+
 // VS Code adds and removes its theme classes on <body> after the document has
 // loaded. High contrast must win over Light/Dark immediately, a workbench that
 // switches into the palette's own kind must fall back to its variables, and

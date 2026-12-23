@@ -17,6 +17,8 @@ body {
   --dext-ui-surface: 8px;
   --dext-ui-shadow: 0 8px 24px var(--vscode-widget-shadow, rgb(0 0 0 / 25%));
   --dext-ui-duration: 120ms;
+  --dext-ui-fast: 80ms;
+  --dext-ui-chevron: 60ms;
 }
 
 /* Small coloured labels need darker ink on the built-in light palette. */
@@ -38,11 +40,15 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
   --dext-ui-choice-highlight: var(--vscode-list-focusBackground, var(--vscode-list-hoverBackground));
   --dext-ui-choice-focus: var(--vscode-focusBorder);
 }
+/* VS Code can lay out native controls before linked styles arrive. */
 @media (prefers-reduced-motion: reduce) {
-  body { --dext-ui-duration: 0ms; }
+  body { --dext-ui-duration: 0ms; --dext-ui-fast: 0ms; --dext-ui-chevron: 0ms; }
 }
-body.vscode-reduce-motion {
+body.vscode-reduce-motion,
+body[data-dext-theme]:not([data-dext-ready]) {
   --dext-ui-duration: 0ms;
+  --dext-ui-fast: 0ms;
+  --dext-ui-chevron: 0ms;
 }
 
 [data-ui="stack"],

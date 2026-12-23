@@ -352,14 +352,14 @@ describe("sidebar Webview baselines", () => {
     });
     const panel = {
       title: "", reveal: vi.fn(), onDidDispose: vi.fn(),
-      webview: { cspSource: "test:", html: "", asWebviewUri: (uri: unknown) => uri }
+      webview: { cspSource: "test:", html: "", asWebviewUri: (uri: unknown) => uri, postMessage: vi.fn() }
     };
     createWebviewPanel.mockClear();
     createWebviewPanel.mockReturnValue(panel);
     const request = { type: "previewResource", sessionId: "active" };
     await sidebar.receive(request);
     expect(createWebviewPanel).toHaveBeenCalledWith("dext.resourcePreview", "Dext Preview", -2, {
-      enableScripts: true, localResourceRoots: [{}]
+      enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [{}]
     });
     expect(application.apiFlow).toHaveBeenCalledWith(resource.draft!.content, "demo");
     expect(panel.title).toBe("Dext Preview: demo");
@@ -381,6 +381,8 @@ describe("sidebar Webview baselines", () => {
     await sidebar.receive(request);
     expect(createWebviewPanel).toHaveBeenCalledOnce();
     expect(panel.reveal).toHaveBeenCalledTimes(2);
+    expect(panel.webview.html).toBe(html);
+    expect(panel.webview.postMessage).toHaveBeenCalledWith({ type: "resourcePage", html: expect.stringContaining("Z &lt;unsafe&gt;") });
   });
 
   it("stops only the matching MCP generation and reports its request completion", async () => {

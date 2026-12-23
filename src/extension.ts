@@ -103,8 +103,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   } = {};
   const renderEditorHtml = (panel: VscodeWebviewPanelLike, body: string): string => {
     const webview = (panel as vscode.WebviewPanel).webview;
-    // An API page replaces this script with the local Mermaid entry only when a flow exists.
-    const script = body.includes("data-api-flow") ? "apiFlow.js" : undefined;
     return renderEditorTabHtml(body,
       webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "media", "editorTabs.css")).toString(),
       webview.cspSource,
@@ -120,7 +118,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "appearance.js")).toString(),
           colorStyle: appearanceColorStyle()
         },
-        ...(script ? { scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", script)).toString() } : {})
+        scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "apiFlow.js")).toString()
       });
   };
   const editorTabs = new EditorTabManager(

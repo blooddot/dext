@@ -43,6 +43,28 @@ const setup = () => {
 };
 
 describe("Resources editor tab", () => {
+  it("keeps the visible scope when selected again during a pending switch", async () => {
+    const { host, manager, restorer } = setup();
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: dataSource(), scope: "project" });
+    await provider.showList();
+    const panel = host.created[0]!.panel;
+    const postMessage = vi.fn();
+    Object.assign(panel, { postMessage });
+    const render = vi.spyOn(panel, "setHtml");
+
+    const pending = provider.handleMessage(provider.listTabKey, { type: "resourceScope", scope: "global" });
+    await provider.handleMessage(provider.listTabKey, { type: "resourceScope", scope: "project" });
+    await pending;
+    expect(provider.currentScope).toBe("project");
+    expect(postMessage).not.toHaveBeenCalled();
+
+    await provider.handleMessage(provider.listTabKey, { type: "resourceScope", scope: "global" });
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "resourcePage", html: expect.stringContaining('data-resource-scope="global" class="is-active"')
+    });
+    expect(render).not.toHaveBeenCalled();
+  });
+
   it("ignores commands from other page kinds and reloads its list after refresh", async () => {
     const { host, manager, restorer } = setup();
     const onCommand = vi.fn();

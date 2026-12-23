@@ -1,3 +1,4 @@
+import { mountResourcePage } from "./resourcePage.js";
 import { renderMermaidSvg } from "../../../platform/browser/markdownDiagrams.js";
 
 /**
@@ -30,9 +31,9 @@ async function renderFlow(root: HTMLElement): Promise<void> {
   }
 }
 
-for (const root of document.querySelectorAll<HTMLElement>("[data-api-flow]")) void renderFlow(root);
-// Mermaid inlines its palette into the SVG; repaint an open flow when the
-// host-level appearance changes instead of leaving a dark diagram on Light.
-document.addEventListener("dext-appearance-change", () => {
+function renderFlows(): void {
   for (const root of document.querySelectorAll<HTMLElement>("[data-api-flow]")) void renderFlow(root);
-});
+}
+
+mountResourcePage(renderFlows);
+document.addEventListener("dext-appearance-change", renderFlows);

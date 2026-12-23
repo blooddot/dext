@@ -782,5 +782,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate("traceRow.open=true");
   await settle();
   assert.equal(await evaluate("messages.filter(m=>m.type==='loadHistoryProcess').length"), 2);
+  const updatedIndex = renderHistorySession(history, { lazy: true, favorite: true });
+  await evaluate(`window.searchControl=document.querySelector('[data-history-search]');searchControl.focus();
+    host({type:'historyIndex', html:${JSON.stringify(updatedIndex)}, colors:''})`);
+  await settle();
+  assert.deepEqual(await evaluate(`[document.activeElement===searchControl,searchControl.value,
+    document.querySelector('.history-session.favorite').open,recordRow.isConnected,recordRow.open,traceRow.isConnected,traceRow.open]`),
+    [true,'Ordinary Markdown',true,true,true,true,true], 'refresh retains search, open turns and loaded content');
+  const changedIndex = renderHistorySession({ ...history, updatedAt: history.updatedAt + 1 }, { lazy: true });
+  await evaluate(`host({type:'historyIndex', html:${JSON.stringify(changedIndex)}, colors:''})`);
+  await settle();
+  assert.equal(await evaluate(`recordRow.isConnected`), false);
+  assert.equal(await evaluate(`messages.filter(m=>m.type==='loadHistorySession').length`), 2, 'refresh reloads changed open sessions');
   console.log('PASS long conversations retain navigable summaries and mount only requested turn bodies');
 });

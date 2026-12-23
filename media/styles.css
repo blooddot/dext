@@ -254,7 +254,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 .agent-todo-verify { margin-top: 2px; font-size: 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; white-space: normal; }
 .agent-todo-group > details > summary { list-style: none; cursor: pointer; }
 .agent-todo-group > details > summary::-webkit-details-marker { display: none; }
-.agent-todo-group > details > summary > .disclosure-chevron { transition: transform 60ms linear; }
+.agent-todo-group > details > summary > .disclosure-chevron { transition: transform var(--dext-ui-chevron) linear; }
 .agent-todo-group > details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 .agent-todo-group > details > .agent-todo-list { padding-inline-start: 24px; }
 
@@ -780,6 +780,7 @@ main {
 .history-search:focus { outline: 1px solid var(--vscode-focusBorder); }
 
 .history-content {
+  scrollbar-gutter: stable;
   flex: 1 1 auto;
   min-height: 0;
   padding: 6px 0 18px;
@@ -860,7 +861,7 @@ main {
   flex: 0 0 12px;
   color: var(--vscode-descriptionForeground);
   font-size: 12px;
-  transition: transform 60ms linear;
+  transition: transform var(--dext-ui-chevron) linear;
 }
 
 .history-view details[open] > summary > .disclosure-chevron {
@@ -1322,7 +1323,7 @@ main {
   border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #454545) 82%, var(--vscode-foreground));
   border-radius: 6px;
   background: var(--vscode-editor-background);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color var(--dext-ui-duration) ease, box-shadow var(--dext-ui-duration) ease;
 }
 
 .code-editor:focus-within {
@@ -2449,7 +2450,7 @@ body.image-page {
   background: color-mix(in srgb, var(--vscode-editorWidget-background, var(--vscode-editor-background)) 78%, transparent);
   font: inherit;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color var(--dext-ui-duration) ease, border-color var(--dext-ui-duration) ease, box-shadow var(--dext-ui-duration) ease;
 }
 
 .composer-control:hover,
@@ -3360,7 +3361,7 @@ button.primary.stopping {
      themselves remain quiet until hovered or focused. */
   opacity: 0.78;
   will-change: opacity, visibility;
-  transition: color 120ms ease, background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  transition: color var(--dext-ui-duration) ease, background var(--dext-ui-duration) ease, border-color var(--dext-ui-duration) ease, opacity var(--dext-ui-duration) ease;
 }
 
 /* Scroll owns the scrollbar column. The controller removes this class after a
@@ -3463,7 +3464,7 @@ button.primary.stopping {
   align-self: flex-start;
   margin-top: 4px;
   opacity: 0;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--dext-ui-duration) ease-out;
 }
 
 .output-turn > summary:hover > .disclosure-chevron,
@@ -3645,7 +3646,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 80ms ease-out;
+  transition: opacity var(--dext-ui-fast) ease-out;
 }
 
 .turn-section > summary:has(> .output-turn-actions) > .turn-section-meta {
@@ -3783,7 +3784,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   flex: 0 0 12px;
   width: 12px;
   font-size: 12px;
-  transition: opacity 120ms ease-out, transform 120ms ease-out;
+  transition: opacity var(--dext-ui-duration) ease-out, transform var(--dext-ui-duration) ease-out;
 }
 
 .turn-section.agent-input-history[open] > summary,
@@ -3910,7 +3911,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--dext-ui-duration) ease-out;
 }
 
 .turn-section > summary:hover .turn-section-actions,
@@ -4224,7 +4225,7 @@ body[data-process-text-only] [data-turn-section="process"] {
   margin: 0 0 4px auto;
   border-radius: 4px;
   opacity: 0;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--dext-ui-duration) ease-out;
 }
 
 .turn-output > :is(.copy-button, .output-copy)[hidden] {
@@ -4789,7 +4790,7 @@ button.method-row:hover {
   cursor: pointer;
   list-style: none;
   border-radius: 4px;
-  transition: background-color 80ms ease;
+  transition: background-color var(--dext-ui-fast) ease;
 }
 
 .method-group-summary:hover {

@@ -88,7 +88,7 @@ try {
   async function load(body, options = {}, bootstrap = '') {
     pageHtml = ui.renderEditorTabHtml('<script>' + bootstrap
       + 'window.messages=[];window.acquireVsCodeApi=()=>({postMessage:message=>messages.push(message),setState:state=>{window.tabState=state;}});</script>'
-      + body, `${origin}/style.css`, origin, { mermaidUri: `${origin}/mermaid.js`, ...options });
+      + body, `${origin}/style.css`, origin, { mermaidUri: `${origin}/mermaid.js`, scriptUri: `${origin}/apiFlow.js`, ...options });
     await send('Page.navigate', { url: `${origin}/?${Date.now()}` });
     for (let i = 0; i < 100; i++) {
       if (await evaluate(`document.readyState === 'complete' && !!document.querySelector('.editor-tab') && !!window.messages`)) {
@@ -260,10 +260,22 @@ try {
 
     }
   }
-  let providerBody = '';
+  let providerBody;
+  const updates = [];
   const manager = new ui.EditorTabManager({
-    createPanel: () => ({ setHtml: (html) => { providerBody = html; }, reveal() {}, dispose() {} })
+    createPanel: () => ({
+      setHtml(html) { assert.equal(providerBody, undefined, 'only the initial navigation sets HTML'); providerBody = html; },
+      postMessage(message) { updates.push(message); }, reveal() {}, dispose() {}
+    })
   });
+  async function navigate(message) {
+    await provider.handleMessage(provider.listTabKey, message);
+    assert.equal(updates.length, 1);
+    const update = updates.pop();
+    assert.equal(update.type, 'resourcePage');
+    assert.doesNotMatch(update.html, /<script|<html/i);
+    await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(update)}}))`);
+  }
   const reference = JSON.parse(await readFile('dist/api-reference.json', 'utf8'));
   const provider = new ui.ResourceBrowserProvider({
     manager, restorer: new ui.EditorTabRestorer(manager), scope: 'project',
@@ -275,14 +287,21 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
   await provider.showList();
   await load(providerBody);
+  await evaluate(`window.originalDocument=document; window.search=document.querySelector('[data-resource-search]');
+    search.value='not here';search.dispatchEvent(new Event('input',{bubbles:true}));`);
   const selectDext = await evaluate(`document.querySelector('button[data-resource-scope="builtin"]').click(); messages.at(-1)`);
   assert.equal(selectDext.type, 'resourceScope');
-  await provider.handleMessage(provider.listTabKey, selectDext);
-  await load(providerBody);
+  await navigate(selectDext);
+  assert.equal(await evaluate(`document.querySelector('[data-resource-search]').value`), '');
+  await navigate(await evaluate(`document.querySelector('[data-resource-navigate="back"]').click();messages.at(-1)`));
+  assert.equal(await evaluate(`document.querySelector('[data-resource-search]').value`), 'not here');
+  await navigate(await evaluate(`document.querySelector('[data-resource-navigate="forward"]').click();messages.at(-1)`));
+  assert.equal(await evaluate(`messages.length`), 3, 'one message per navigation');
+  assert.equal(await evaluate(`window.originalDocument===document && window.tabState.page==='list'`), true);
   const openRender = await evaluate(`document.querySelector('[data-resource-open="api:global:ui/render.ts"]').click(); messages.at(-1)`);
   assert.equal(openRender.type, 'resourceOpen');
-  await provider.handleMessage(provider.listTabKey, openRender);
-  await load(providerBody);
+  await navigate(openRender);
+  assert.equal(await evaluate(`window.tabState.resourceId`), openRender.id);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   assert.equal(await evaluate(`document.querySelectorAll('.resource-api-type-index a').length`), 21);
@@ -295,6 +314,21 @@ try {
   await writeFile(join(artifacts, 'ui-render-types.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`document.querySelector('pre.resource-api-example').closest('section').scrollIntoView()`);
   await writeFile(join(artifacts, 'ui-render-example.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await send('Emulation.setDeviceMetricsOverride', { width: 1352, height: 826, deviceScaleFactor: 1, mobile: false });
+  await navigate(await evaluate(`document.querySelector('[data-resource-navigate="back"]').click();messages.at(-1)`));
+  const positions = [];
+  for (const scope of ['global', 'builtin', 'project']) {
+    const request = await evaluate(`{
+      const button=document.querySelector('button[data-resource-scope="${scope}"]');
+      window.clickedScope = button;
+      button.focus(); button.click(); messages.at(-1)
+    }`);
+    await navigate(request);
+    assert.equal(await evaluate(`document.activeElement.dataset.resourceScope`), scope);
+    assert.equal(await evaluate(`document.activeElement===window.clickedScope && clickedScope.ariaPressed==='true'`), true);
+    positions.push(await evaluate(`document.querySelector('.resource-navigation').getBoundingClientRect().left`));
+  }
+  assert.equal(new Set(positions).size, 1, 'short and long lists keep the navigation at the same position');
   console.log('PASS: editor styles, ui.render detail and navigation under CSP. Screenshots: .tmp-tb/editor-tabs-ui');
 } finally {
   server?.close();

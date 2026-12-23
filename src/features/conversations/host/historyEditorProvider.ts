@@ -48,7 +48,7 @@ export class DextHistoryPanel implements vscode.Disposable {
   showInActiveEditor(): Promise<void> {
     if (this.panel) {
       this.panel.reveal(vscode.ViewColumn.Active);
-      this.render();
+      this.refresh();
       return Promise.resolve();
     }
     this.panel = vscode.window.createWebviewPanel(
@@ -159,12 +159,18 @@ export class DextHistoryPanel implements vscode.Disposable {
         }
       }
     });
-    this.render();
+    this.panel.webview.html = this.html(this.panel.webview);
     return Promise.resolve();
   }
 
   refresh(): void {
-    this.render();
+    if (!this.panel) return;
+    this.cancelHistorySearch();
+    this.bodySession = undefined;
+    this.bodyRevision++;
+    void this.panel.webview.postMessage({
+      type: "historyIndex", html: this.sessionIndex(), colors: appearanceColorStyle()
+    });
   }
 
   /** The appearance choice is host-level; an already-open History page adopts
@@ -226,14 +232,6 @@ export class DextHistoryPanel implements vscode.Disposable {
     await this.panel?.webview.postMessage({
       type: "historyTurnBody", sessionId, turnId, html
     });
-  }
-
-  private render(): void {
-    if (!this.panel) return;
-    this.cancelHistorySearch();
-    this.bodySession = undefined;
-    this.bodyRevision++;
-    this.panel.webview.html = this.html(this.panel.webview);
   }
 
   private cancelHistorySearch(): void {
@@ -312,16 +310,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     return texts;
   }
 
-  private html(webview: vscode.Webview): string {
-    const nonce = randomBytes(16).toString("base64");
-    const codicons = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "codicons", "codicon.css"));
-    const style = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "styles.css"));
-    const appearanceStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "appearance.css"));
-    const appearanceScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "appearance.js"));
-    const markdownStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "markdown", "github-markdown.css"));
-    // Diagrams come from the shared bundles, loaded only when a turn has one.
-    const diagrams = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "diagrams.js"));
-    const mermaid = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "mermaid.js"));
+  private sessionIndex(): string {
     const ordering = this.preferences.historyOrdering();
     const favorites = new Set(ordering.favorites);
     // For the active view this is equivalent to orderHistorySessions(this.history.summaries(), ordering);
@@ -335,7 +324,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       : ordering.favoritesOnly
       ? "No favorite Dext conversations yet."
       : "No Dext history yet.";
-    const body = sessions.length
+    return sessions.length
       ? sessions.map((session) => {
         const name = this.preferences.title(session.id);
         return renderHistorySession(session, {
@@ -345,11 +334,23 @@ export class DextHistoryPanel implements vscode.Disposable {
         });
       }).join("\n")
       : Empty(htmlUiAdapter, empty, { class: "history-empty" }, "div").html;
+  }
+
+  private html(webview: vscode.Webview): string {
+    const nonce = randomBytes(16).toString("base64");
+    const codicons = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "codicons", "codicon.css"));
+    const style = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "styles.css"));
+    const appearanceStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "appearance.css"));
+    const appearanceScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "appearance.js"));
+    const markdownStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "markdown", "github-markdown.css"));
+    // Diagrams come from the shared bundles, loaded only when a turn has one.
+    const diagrams = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "diagrams.js"));
+    const mermaid = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "mermaid.js"));
     const search = Input(htmlUiAdapter, { type: "search", class: "history-search", "data-history-search": true,
       placeholder: "Search conversations", "aria-label": "Search conversations" });
     const content = Stack(htmlUiAdapter, [
       Toolbar(htmlUiAdapter, "History controls", { class: "history-toolbar" }, [search]),
-      htmlUiAdapter.markup("div", { class: "history-content" }, body, []),
+      htmlUiAdapter.markup("div", { class: "history-content" }, this.sessionIndex(), []),
       Empty(htmlUiAdapter, "No conversations match your search.", { class: "history-empty", "data-history-search-empty": true, hidden: true }, "div")
     ], { tag: "section", attributes: { class: "history-view", "aria-label": "Dext History", "data-gap": false } });
     return `<!doctype html>
@@ -364,7 +365,7 @@ export class DextHistoryPanel implements vscode.Disposable {
   <link rel="stylesheet" href="${markdownStyle.toString()}">
   <link rel="stylesheet" href="${style.toString()}">
   <link rel="stylesheet" href="${appearanceStyle.toString()}">
-  <style>${appearanceColorStyle()}</style>
+  <style id="history-colors">${appearanceColorStyle()}</style>
   <style>${historyTokenStyles()}</style>
   <title>Dext History</title>
 </head>
@@ -632,8 +633,46 @@ export class DextHistoryPanel implements vscode.Disposable {
       if (!actions || !body || !summary) return;
       (record?.open ? body : summary).append(actions);
     }, true);
+    function refreshIndex(message) {
+      const content = document.querySelector('.history-content');
+      const template = document.createElement('template');
+      template.innerHTML = message.html;
+      const top = content.scrollTop;
+      const focused = document.activeElement;
+      const previous = new Map([...content.querySelectorAll('details.history-session')].map(row => [row.dataset.historySessionId, row]));
+      pages?.disconnect();
+      for (const row of template.content.querySelectorAll('details.history-session')) {
+        const old = previous.get(row.dataset.historySessionId);
+        if (!old) continue;
+        // The host cancels outstanding reads on refresh. Reuse only complete,
+        // current transcripts, including their open turns and rendered diagrams.
+        if (old.dataset.historyVersion === row.dataset.historyVersion && old.dataset.historyLoaded
+            && !old.querySelector('[data-history-loading], [data-history-offset]:disabled')) {
+          row.querySelector('.history-session-body').replaceWith(old.querySelector('.history-session-body'));
+          row.dataset.historyLoaded = 'true';
+          observePage(row);
+        }
+        row.open = old.open;
+      }
+      content.replaceChildren(template.content);
+      const colors = document.getElementById('history-colors');
+      if (colors && colors.textContent !== message.colors) colors.textContent = message.colors;
+      cancelSearch();
+      filterSessions();
+      const query = document.querySelector('[data-history-search]').value.trim();
+      if (query.length >= 2) {
+        requestedQuery = query;
+        vscode.postMessage({ type: 'searchHistory', query });
+      }
+      content.scrollTop = top;
+      if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    }
     window.addEventListener('message', (event) => {
       const message = event.data;
+      if (message?.type === 'historyIndex' && typeof message.html === 'string') {
+        refreshIndex(message);
+        return;
+      }
       if (message?.type === 'processFilter') {
         setProcessFilter(message.textOnly);
         return;

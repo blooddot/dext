@@ -1,6 +1,6 @@
-import { describeEditorTab } from "../../../platform/editor-tabs/editorTabManager.js";
+import { describeEditorTab, type EditorTabPanelHandle } from "../../../platform/editor-tabs/editorTabManager.js";
 import { createEditorTabState } from "../../../platform/editor-tabs/editorTabState.js";
-import { type ResourceEditorProviderOptions, type ResourceEditorShowResult, type ResourcePanelOptions } from "../contracts/resourceDocuments.js";
+import { type ResourceEditorProviderOptions, type ResourceEditorShowResult, type ResourcePageUpdate, type ResourcePanelOptions } from "../contracts/resourceDocuments.js";
 import type { ResourceKind, ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiDetail, renderApiList } from "../presentation/apiPanel.js";
 import { renderGlobalResources } from "../presentation/globalResourcesPanel.js";
@@ -15,6 +15,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
   private history: ResourceLocation[];
   private position = 0;
   private revision = 0;
+  private readonly mounted = new WeakSet<EditorTabPanelHandle>();
 
   constructor(options: ResourceEditorProviderOptions) {
     super(options);
@@ -48,7 +49,9 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     if (payload.type === "resourceScope") {
       const scope = payload.scope;
       if ((scope === "global" || scope === "project" || scope === "builtin") && (this.options.availableScopes?.() ?? ["project", "global", "builtin"]).includes(scope)) {
-        if (scope !== current.scope) await this.navigate({ scope, query: "", scrollTop: 0, collapsed: [] });
+        // A second click can return to the visible scope before the first list resolves.
+        if (scope === current.scope) this.revision++;
+        else await this.navigate({ scope, query: "", scrollTop: 0, collapsed: [] });
       }
       return;
     }
@@ -71,8 +74,9 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       return;
     }
     if (payload.type === "refresh" || (payload.type === "resourceCommand" && payload.command === `${this.options.commandPrefix ?? "dext"}.reloadMethods`)) {
+      const revision = this.revision;
       if (payload.type === "resourceCommand") await this.options.onCommand?.(payload.command as string, { scope: current.scope });
-      await this.navigate(current, this.position);
+      if (revision === this.revision) await this.navigate(current, this.position);
       return;
     }
     if (payload.type === "resourceCommand" && typeof payload.command === "string") {
@@ -88,13 +92,14 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       // does too, but its checkbox already flipped in the page, so re-rendering
       // would only cost a file scan and a visible repaint.
       const reRendersList = /\.(?:deleteResource|upgradeSkillPack|installSkillPack|updateSkillPack)$/.test(payload.command);
+      const revision = this.revision;
       try {
         const changed = await this.options.onCommand?.(payload.command, parameters);
-        if (changed === true && reRendersList) {
+        if (changed === true && reRendersList && revision === this.revision) {
           await this.navigate({ query: current.query, scrollTop: current.scrollTop, scope: current.scope, collapsed: current.collapsed });
         }
       } catch (error) {
-        if (reRendersList) await this.navigate({ query: current.query, scrollTop: current.scrollTop, scope: current.scope, collapsed: current.collapsed });
+        if (reRendersList && revision === this.revision) await this.navigate({ query: current.query, scrollTop: current.scrollTop, scope: current.scope, collapsed: current.collapsed });
         throw error;
       }
       return;
@@ -145,7 +150,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       page: location.id ? "detail" : "list",
       ...(location.id ? { resourceId: location.id } : {})
     });
-    result.panel.setHtml?.(render({
+    const html = render({
       ...(this.options.commandPrefix ? { commandPrefix: this.options.commandPrefix } : {}),
       // The built-in page is the API directory: it has no categories and no directory to open.
       ...(builtin ? {} : { title: "Resources", createKinds: this.listKinds(), openResourceDirectory: true }),
@@ -159,7 +164,15 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
         ...(label ? { label } : {}),
         scrollTop: this.history[this.position]!.scrollTop
       }
-    }));
+    });
+    // An adopted panel also needs an initial document, even though open() reused it.
+    const panel = result.panel;
+    if (panel.postMessage && this.mounted.has(panel)) {
+      panel.postMessage({ type: "resourcePage", html } satisfies ResourcePageUpdate);
+    } else {
+      panel.setHtml?.(html);
+      this.mounted.add(panel);
+    }
     return { key: this.listTabKey, created: result.created };
   }
 }

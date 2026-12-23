@@ -84,6 +84,12 @@ export interface ResourceDefinitionDocument {
 }
 
 
+/** One host-rendered resource page, without scripts or document chrome. */
+export interface ResourcePageUpdate {
+  type: "resourcePage";
+  html: string;
+}
+
 export interface ResourcePanelOptions {
   /** Base command prefix used for source jumps and the existing edit flows. */
   commandPrefix?: string;

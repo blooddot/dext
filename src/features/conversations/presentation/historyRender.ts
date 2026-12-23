@@ -559,6 +559,7 @@ export function renderHistorySession(session: DextHistorySession | DextHistorySu
     class: `history-session${favorite ? " favorite" : ""}${session.archivedAt ? " archived" : ""}`,
     "data-history-lazy": view.lazy ? "true" : false,
     "data-history-session-id": view.lazy ? session.id : false,
+    "data-history-version": view.lazy ? (("contentVersion" in session && session.contentVersion) || `${session.updatedAt}:${turnCount}`) : false,
     "data-history-search-id": session.id,
     "data-history-search-text": searchText,
     "data-vscode-context": JSON.stringify(context)
