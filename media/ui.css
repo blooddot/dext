@@ -202,7 +202,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
-:is(.interaction-button, .ui-dialog-actions button, .interaction-option, .ui-dialog-option, .interaction-close, .interaction-select button,
+:is(.interaction-button, .ui-dialog-actions button, .interaction-option, .ui-dialog-option, .interaction-close, .interaction-select button, .composer-menu-option[aria-checked],
     .interaction-options > button, .resource-panel button, .resource-definition button, .resource-group > summary) {
   transition: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration), color var(--dext-ui-duration);
 }
@@ -295,23 +295,28 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 
 /* A check marks the saved choice. Keyboard focus can move independently. */
 :is(.interaction-option, .ui-dialog-option):has(input:enabled):hover,
-.interaction-select-popup button:enabled:hover {
+.interaction-select-popup button:enabled:hover,
+.composer-menu-option[aria-checked]:enabled:hover {
   background: var(--vscode-list-hoverBackground);
 }
 :is(.interaction-option, .ui-dialog-option):has(input:focus-visible),
-.interaction-select-popup button:focus-visible {
+.interaction-select-popup button:focus-visible,
+.composer-menu-option[aria-checked]:focus-visible {
   background: var(--dext-ui-choice-highlight);
   outline: 1px solid var(--dext-ui-choice-focus);
   outline-offset: -1px;
 }
 :is(.interaction-option, .ui-dialog-option):has(input:checked),
-.interaction-select-popup button[aria-selected=true] {
+.interaction-select-popup button[aria-selected=true],
+.composer-menu-option[aria-checked=true]:enabled {
   background: var(--dext-ui-selection);
 }
 :is(.interaction-option, .ui-dialog-option):has(input:checked:enabled):hover,
-.interaction-select-popup button[aria-selected=true]:hover {
+.interaction-select-popup button[aria-selected=true]:hover,
+.composer-menu-option[aria-checked=true]:enabled:hover {
   background: var(--dext-ui-selection-hover);
 }
+.composer-menu-option[aria-checked=true] > .codicon-check { color: var(--dext-ui-info); }
 
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-button, .interaction-option:has(:checked), .interaction-select-popup) {
   border-color: var(--dext-ui-edge);

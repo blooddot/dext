@@ -2795,8 +2795,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
   white-space: nowrap;
 }
 
-.composer-menu-option:hover,
-.composer-menu-option:focus-visible {
+.composer-menu-option:not([aria-checked]):hover,
+.composer-menu-option:not([aria-checked]):focus-visible {
   outline: 0;
   background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
   color: var(--vscode-menu-selectionForeground, var(--vscode-list-hoverForeground));
@@ -2811,17 +2811,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
    is picked. */
 .composer-menu-option.composer-menu-option-warning {
   color: var(--dext-full-access-accent);
-}
-
-.composer-menu-option.composer-menu-option-warning[aria-checked="true"],
-.composer-menu-option.composer-menu-option-warning:hover,
-.composer-menu-option.composer-menu-option-warning:focus-visible {
-  color: var(--dext-full-access-accent);
-  background: color-mix(
-    in srgb,
-    var(--dext-full-access-accent) 8%,
-    var(--vscode-menu-background, var(--vscode-editorWidget-background))
-  );
 }
 
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option.composer-menu-option-warning {
@@ -2865,22 +2854,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 .composer-menu-option-mode-plan,
 .composer-menu-option-mode-code {
   color: var(--mode-menu-color);
-}
-
-.composer-menu-option-mode-agent:hover,
-.composer-menu-option-mode-agent:focus-visible,
-.composer-menu-option-mode-ask:hover,
-.composer-menu-option-mode-ask:focus-visible,
-.composer-menu-option-mode-plan:hover,
-.composer-menu-option-mode-plan:focus-visible,
-.composer-menu-option-mode-code:hover,
-.composer-menu-option-mode-code:focus-visible {
-  color: var(--mode-menu-color);
-  background: color-mix(
-    in srgb,
-    var(--mode-menu-color) 16%,
-    var(--vscode-menu-background, var(--vscode-editorWidget-background))
-  );
 }
 
 .composer-model-popover .composer-menu-option {
@@ -5118,16 +5091,6 @@ button.primary.resource-save:hover:not(:disabled) {
 }
 
 .composer-menu-option[data-resource-type] { color: var(--resource-accent); }
-.composer-menu-option[data-resource-type][aria-checked="true"] {
-  background: color-mix(in srgb, var(--resource-accent) 12%, var(--vscode-menu-background, var(--vscode-editor-background)));
-}
-.composer-menu-option[data-resource-type]:hover,
-.composer-menu-option[data-resource-type]:focus-visible {
-  color: var(--resource-accent);
-  background: color-mix(in srgb, var(--resource-accent) 22%, var(--vscode-menu-background, var(--vscode-editor-background)));
-}
-.composer-menu-option[data-resource-type]:focus-visible { outline: 1px solid var(--resource-accent); outline-offset: -1px; }
-
 #resource-status[data-state="saved"] { color: var(--vscode-testing-iconPassed, var(--vscode-terminal-ansiGreen, #73c991)); }
 #resource-status[data-state="error"] { color: var(--vscode-errorForeground, #f48771); }
 
