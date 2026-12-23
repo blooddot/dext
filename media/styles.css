@@ -1392,6 +1392,21 @@ main {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--vscode-focusBorder) 40%, transparent);
 }
 
+/* Monaco positions the Find tooltips relative to the editor. Let the compact
+   tooltip extend above the input and keep its anchor clickable. */
+.code-editor:has(.find-widget.visible) {
+  position: relative;
+}
+
+.input-section:not(.composer-collapsed):has(.find-widget.visible):has(.code-editor > .context-view .workbench-hover.compact) {
+  &, & :is(.input-body, .input-panel, .code-editor) { overflow: visible; }
+}
+
+.code-editor:has(.find-widget.visible) > .context-view:has(.workbench-hover.compact) {
+  width: max-content !important;
+  pointer-events: none;
+}
+
 /* Monaco paints its own placeholder from a VS Code token; keep it clearly
    weaker than the text the reader typed. */
 .monaco-editor .editorPlaceholder {

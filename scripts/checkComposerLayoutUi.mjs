@@ -51,8 +51,33 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     assert.equal(await evaluate(`document.activeElement.matches('${findWidget} textarea[aria-label="Find"]')`), true, 'Ctrl+F focuses the find field');
     await evaluate(`Promise.all(document.querySelector('${findWidget}').getAnimations().map(animation => animation.finished))`);
     assert.equal(await firstLineOffset(), firstLineBeforeFind, `${width}px: opening Find keeps the first input line in place`);
+
+    const point = await evaluate(`{
+      const rect=document.querySelector('${findClose}').getBoundingClientRect();
+      ({x:rect.left+rect.width/2,y:rect.top+rect.height/2})
+    }`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    const tooltip = await evaluate(`new Promise(resolve => {
+      const deadline=performance.now()+3000;
+      function check() {
+        const label=document.querySelector('#code-editor [role=tooltip] .hover-contents');
+        if (!label && performance.now()<deadline) return requestAnimationFrame(check);
+        if (!label) return resolve(null);
+        const rect=label.getBoundingClientRect();
+        // Temporarily hit-test the tooltip text to detect clipping by ancestors.
+        label.style.pointerEvents='auto';
+        const visible=[rect.top+2,rect.bottom-2].every(y => label.contains(document.elementFromPoint(rect.left+rect.width/2,y)));
+        label.style.removeProperty('pointer-events');
+        resolve({text:label.textContent,visible});
+      }
+      check();
+    })`);
+    assert.deepEqual(tooltip, { text: 'Close (Escape)', visible: true }, `${width}px: the close tooltip is fully visible`);
     await click(findClose);
+    assert.equal(await evaluate(`!document.querySelector('${findWidget}.visible')`), true, `${width}px: one click closes Find with the tooltip showing`);
+    assert.equal(await evaluate(`document.activeElement.matches('#code-editor .inputarea')`), true, 'closing returns focus to Input');
   }
+  console.log('PASS Find keeps the first input line in place, with visible tooltips and a clickable close button');
 
   await send('Emulation.setDeviceMetricsOverride', { width: 940, height: 1000, deviceScaleFactor: 1, mobile: false });
   await settle();
