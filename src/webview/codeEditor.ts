@@ -64,6 +64,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
       language: options.initialMode === "chat" ? "plaintext" : "typescript", ariaLabel: "Dext input", lineHeight: 24, wordWrap: "off",
       wordWrapBreakAfterCharacters: " \t", wordWrapBreakBeforeCharacters: "", wordBreak: "keepAll",
       lineNumbersMinChars: 3, padding: { top: 8, bottom: 8 },
+      find: { addExtraSpaceOnTop: false },
       quickSuggestions: { other: true, strings: true, comments: false },
       parameterHints: { enabled: true }, hover: { delay: 300 }, renderValidationDecorations: "on"
     }, "", monaco.Uri.parse(`${DEXT_COMPOSER_SCHEME}:/composer-${++nextModel}.ts`));

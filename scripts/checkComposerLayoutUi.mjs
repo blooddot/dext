@@ -36,6 +36,24 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     assert.ok(box.sendVisible, `${label}: Send remains clickable at its bottom edge`);
     assert.equal(box.overflow, false, `${label}: no page overflow`);
   };
+  const findWidget = '#code-editor .find-widget';
+  const findClose = `${findWidget} .codicon-widget-close`;
+  const firstLineOffset = () => evaluate(`{
+    const editor=document.querySelector('#code-editor');
+    editor.querySelector('.view-line').getBoundingClientRect().top-editor.getBoundingClientRect().top
+  }`);
+  for (const width of [940, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 300, deviceScaleFactor: 1, mobile: false });
+    await settle();
+    await click('#code-editor');
+    const firstLineBeforeFind = await firstLineOffset();
+    await key('f', 70, 2);
+    assert.equal(await evaluate(`document.activeElement.matches('${findWidget} textarea[aria-label="Find"]')`), true, 'Ctrl+F focuses the find field');
+    await evaluate(`Promise.all(document.querySelector('${findWidget}').getAnimations().map(animation => animation.finished))`);
+    assert.equal(await firstLineOffset(), firstLineBeforeFind, `${width}px: opening Find keeps the first input line in place`);
+    await click(findClose);
+  }
+
   await send('Emulation.setDeviceMetricsOverride', { width: 940, height: 1000, deviceScaleFactor: 1, mobile: false });
   await settle();
   await click('#mode-control');
