@@ -3862,6 +3862,21 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
 }
 
+/* Carry the open Thinking rail across the divider at the start of the answer. */
+:is([data-turn-section="process"][open], .turn-activity:has(> [data-turn-section="process"][open])) + .turn-output {
+  position: relative;
+  margin-top: 8px;
+  &::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: -9px;
+    height: 17px;
+    border-left: 1px solid var(--dext-quiet-divider);
+    pointer-events: none;
+  }
+}
+
 .output-turn-body > .turn-output { padding-bottom: 0; }
 
 .turn-output:has(> :is(.copy-button, .output-copy):not([hidden])) {
