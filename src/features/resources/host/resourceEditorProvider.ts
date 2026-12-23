@@ -202,10 +202,33 @@ export function createFileResourceDataSource(options: FileResourceDataSourceOpti
 }
 
 
+/** ui.open keeps local callbacks in the kernel, so it has a TypeScript
+ * declaration but no serializable built-in invocation. */
+function liveUiEntry(reference: ApiReferenceCatalog | undefined): ResourceEntry[] {
+  const open = reference?.dext?.find(member => member.name === "ui")?.members?.find(member => member.name === "open");
+  if (!open) return [];
+  const path = "ui/open.ts";
+  return [{
+    id: resourceEntryId({ kind: "api", scope: "global", path }),
+    kind: "api", scope: "global", path, group: "ui", name: "ui.open", source: { kind: "directory" },
+    ...(open.documentation && { description: open.documentation }),
+    api: {
+      signature: `ui.${open.signature}`, typeParameters: "<const T extends UiSurface>",
+      parameters: [
+        { name: "view", type: "T", required: true, description: "A ui.Form or ui.Dialog with named fields and actions." },
+        { name: "handlers", type: "UiLiveHandlers<T>", required: false, description: 'Use onChange to update related fields. Return "submit" from onAction to finish. Without onAction, the first valid action submits. onCancel runs only on user cancellation.' }
+      ],
+      returnType: "Promise<UiLiveHandle<T>>"
+    },
+    ...(open.example && { apiExample: open.example })
+  }];
+}
+
 /** The built-in callable APIs and language references Dext ships its own page from. */
 export function createApiDataSource(options: ApiDataSourceOptions): ResourceEditorDataSource {
   const entries = (reference: ApiReferenceCatalog | undefined): ResourceEntry[] => [
     ...options.methods().filter((method) => method.source === "builtin").map(apiEntry),
+    ...liveUiEntry(reference),
     ...apiReferenceEntries(reference)
   ];
   return {
@@ -214,6 +237,10 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
       const reference = await options.reference?.();
       const entry = entries(reference).find(candidate => candidate.id === id);
       if (!entry) return undefined;
+      if (entry.name === "ui.open") {
+        const apiTypes = reference?.dext?.filter(({ name }) => name.startsWith("Ui")) ?? [];
+        return { entry: { ...entry, apiTypes }, content: "" };
+      }
       if (entry.name === "ui.show") {
         const apiTypes = reference?.dext?.filter(({ name }) => name.startsWith("Ui"));
         const apiExample = [

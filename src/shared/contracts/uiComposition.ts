@@ -5,7 +5,8 @@ import { uiLayouts, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayo
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
 const label = z.string().regex(/\S/).max(UI_LIMITS.label);
 const text = z.string().max(UI_LIMITS.text);
-const field = { name, label, description: text.optional(), required: z.boolean().optional() };
+const field = { name, label, description: text.optional(), required: z.boolean().optional(),
+  hidden: z.boolean().optional(), disabled: z.boolean().optional() };
 const choice = { ...field, options: uiOptionsSchema };
 const input = { ...field, placeholder: text.optional(), defaultValue: text.optional() };
 const single = { ...choice, defaultValue: label.optional() };
@@ -67,17 +68,17 @@ export const uiShowSchema = z.unknown().superRefine((value, context) => {
 export function composeUiForm(value: unknown): UiFormDefinition {
   const root = uiShowSchema.parse(value, { jitless: true });
   const fields: Record<string, unknown>[] = [];
-  const searches = new Map<string, boolean>();
+  const controls = new Map<string, UiControl>();
   function slot(node: UiBody): UiSlot {
     if (node.type === "Stack" || node.type === "Inline" || node.type === "Section") {
       return { ...node, children: node.children.map(slot) };
     }
     if (!("name" in node)) return node;
     const { name: id, label, description, required = true, defaultValue } = node;
+    controls.set(id, node);
     const common = { id, label, description, required };
     if ("options" in node) {
       const type = node.type === "CheckboxGroup" ? "checkbox" : node.type === "RadioGroup" ? "radio" : "select";
-      if ("searchable" in node && node.searchable !== undefined) searches.set(id, node.searchable);
       fields.push({ ...common, type, options: node.options,
         default: typeof defaultValue === "string" ? [defaultValue] : defaultValue,
         ...(type === "select" ? { multiple: node.type === "MultiSelect", placeholder: "placeholder" in node ? node.placeholder : undefined } : {}) });
@@ -103,8 +104,10 @@ export function composeUiForm(value: unknown): UiFormDefinition {
       primary: button.variant === "primary", requires: button.requires }))
   });
   for (const field of form.fields) {
-    const searchable = searches.get(field.id);
-    if (field.type === "select" && searchable !== undefined) field.searchable = searchable;
+    const control = controls.get(field.id)!;
+    if (control.hidden) field.hidden = true;
+    if (control.disabled) field.disabled = true;
+    if (field.type === "select" && "searchable" in control && control.searchable !== undefined) field.searchable = control.searchable;
   }
   for (const [index, action] of form.actions.entries()) {
     const variant = submit?.[index]?.variant;

@@ -389,17 +389,17 @@ declare module "dext" {
     text: string;
   }
 
-  export interface UiInput { type: "Input"; name: string; label: string; description?: string; required?: boolean; placeholder?: string; defaultValue?: string }
+  export interface UiInput { type: "Input"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
 
-  export interface UiTextarea { type: "Textarea"; name: string; label: string; description?: string; required?: boolean; placeholder?: string; defaultValue?: string }
+  export interface UiTextarea { type: "Textarea"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
 
-  export interface UiSelect { type: "Select"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string; searchable?: boolean; placeholder?: string }
+  export interface UiSelect { type: "Select"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string; searchable?: boolean; placeholder?: string }
 
-  export interface UiMultiSelect { type: "MultiSelect"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string[]; searchable?: boolean; placeholder?: string }
+  export interface UiMultiSelect { type: "MultiSelect"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string[]; searchable?: boolean; placeholder?: string }
 
-  export interface UiRadioGroup { type: "RadioGroup"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string }
+  export interface UiRadioGroup { type: "RadioGroup"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string }
 
-  export interface UiCheckboxGroup { type: "CheckboxGroup"; name: string; label: string; description?: string; required?: boolean; options: (string | UiOption)[]; defaultValue?: string[] }
+  export interface UiCheckboxGroup { type: "CheckboxGroup"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string[] }
 
   export interface UiButton { type: "Button"; label: string; action: string; description?: string; variant?: "primary" | "secondary" | "ghost" | "outline"; requires?: string[] }
 
@@ -417,13 +417,73 @@ declare module "dext" {
 
   export type UiValues<T> = {
     [F in UiFields<T> as F["name"]]: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string)
-      | (false extends F["required"] ? undefined : never)
+      | (false extends F["required"] ? undefined : true extends F["hidden"] | F["disabled"] ? undefined : never)
   };
 
   export type UiSubmission<T> = Omit<UiShowResult, "values" | "status"> & (
     | { status: "submitted"; values: UiValues<T> }
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
+
+  export type UiLiveAction<T> = T extends { footer?: (infer B extends UiButton)[] }
+    ? Exclude<B["action"], "cancel"> : string;
+
+  export type UiActionPatch = { label: string; disabled?: boolean } | { label?: string; disabled: boolean };
+
+  export type UiFieldErrors<T> = keyof UiValues<T> extends never
+    ? Record<string, never> : Partial<Record<keyof UiValues<T>, string>>;
+
+  export type UiFieldPatch<F extends UiControl> = {
+    value?: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string) | null;
+    hidden?: boolean; disabled?: boolean; required?: boolean;
+    options?: F extends UiInput | UiTextarea ? never : (string | UiOption)[];
+  };
+
+  export type UiFieldUpdates<T> = {
+    [F in UiFields<T> as F["name"]]?: UiFieldPatch<F>;
+  };
+
+  export type UiChangeEvent<T> = {
+    [K in keyof UiValues<T>]-?: { name: K; value: UiValues<T>[K] | undefined; values: Partial<UiValues<T>> }
+  }[keyof UiValues<T>];
+
+  export type UiLiveSubmission<T> = Omit<UiShowResult, "values" | "action" | "status"> & (
+    | { status: "submitted"; action: UiLiveAction<T>; values: Partial<UiValues<T>> }
+    | { status: "cancelled"; action: "cancel"; values: {} }
+  );
+
+  export interface UiLiveControls<T> {
+    /** Update a non-cancel button without resetting the fields. */
+    update(action: UiLiveAction<T>, props: UiActionPatch): Promise<void>;
+    /** Update one field. Set value to null to clear it. */
+    updateField<K extends keyof UiFieldUpdates<T>>(name: K, patch: NonNullable<UiFieldUpdates<T>[K]>): Promise<void>;
+    /** Apply all field changes atomically. Hidden and disabled fields are omitted from submissions. */
+    updateFields(fields: UiFieldUpdates<T>): Promise<void>;
+    /** Assign named values without firing onChange. Use null to clear a value. */
+    setValues(values: { [K in keyof UiValues<T>]?: UiValues<T>[K] | null }): Promise<void>;
+    /** Restore initial values, options and buttons, and clear status and errors. */
+    reset(): Promise<void>;
+    /** Replace the temporary plain-text status. An empty string clears it. */
+    setStatus(text: string): Promise<void>;
+    /** Replace field errors. Edit a field to clear its message, or pass {} to clear all. */
+    setErrors(errors: UiFieldErrors<T>): Promise<void>;
+    /** Close without submitting or triggering onCancel. */
+    close(): Promise<void>;
+  }
+
+  export interface UiLiveHandle<T> extends UiLiveControls<T> {
+    /** Wait for submission, cancellation or programmatic close (undefined). */
+    readonly closed: Promise<UiLiveSubmission<T> | undefined>;
+  }
+
+  export interface UiLiveHandlers<T> {
+    /** Return "submit" to finish. Returning nothing keeps the view open. Without a handler, actions submit. */
+    onAction?(event: Extract<UiLiveSubmission<T>, { status: "submitted" }>, view: UiLiveControls<T>): void | "submit" | Promise<void | "submit">;
+    /** Receive edits even when required fields are incomplete. Programmatic changes do not trigger this handler. */
+    onChange?(event: UiChangeEvent<T>, view: UiLiveControls<T>): void | Promise<void>;
+    /** Runs before closed resolves for user cancellation. */
+    onCancel?(): void | Promise<void>;
+  }
 
   /** Ask — Hold a read-only conversation about a string input with optional inline Dext references. */
   export function ask(options: { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AskResult>;
@@ -479,23 +539,24 @@ declare module "dext" {
     /** A description for a process row. */
     TraceDescription(props: Omit<UiTraceDescription, "type">): UiTraceDescription;
     /** Create Input for ui.show. */
-    Input<const N extends string, R extends boolean = true>(props: Omit<UiInput, "type" | "name" | "required"> & { name: N; required?: R }): UiInput & { name: N; required?: NoInfer<R> };
+    Input<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiInput, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiInput & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Create Textarea for ui.show. */
-    Textarea<const N extends string, R extends boolean = true>(props: Omit<UiTextarea, "type" | "name" | "required"> & { name: N; required?: R }): UiTextarea & { name: N; required?: NoInfer<R> };
+    Textarea<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiTextarea, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiTextarea & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Create Select for ui.show. */
-    Select<const N extends string, R extends boolean = true>(props: Omit<UiSelect, "type" | "name" | "required"> & { name: N; required?: R }): UiSelect & { name: N; required?: NoInfer<R> };
+    Select<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiSelect, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiSelect & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Create MultiSelect for ui.show. */
-    MultiSelect<const N extends string, R extends boolean = true>(props: Omit<UiMultiSelect, "type" | "name" | "required"> & { name: N; required?: R }): UiMultiSelect & { name: N; required?: NoInfer<R> };
+    MultiSelect<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiMultiSelect, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiMultiSelect & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Create RadioGroup for ui.show. */
-    RadioGroup<const N extends string, R extends boolean = true>(props: Omit<UiRadioGroup, "type" | "name" | "required"> & { name: N; required?: R }): UiRadioGroup & { name: N; required?: NoInfer<R> };
+    RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiRadioGroup, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Create CheckboxGroup for ui.show. */
-    CheckboxGroup<const N extends string, R extends boolean = true>(props: Omit<UiCheckboxGroup, "type" | "name" | "required"> & { name: N; required?: R }): UiCheckboxGroup & { name: N; required?: NoInfer<R> };
-    /** Create Button for ui.show. */
-    Button(props: Omit<UiButton, "type">): UiButton;
-    Dialog<const C extends UiBody[]>(props: Omit<UiSurface, "type" | "children"> & { children: C }): Omit<UiSurface, "children"> & { type: "Dialog"; children: C };
-    Form<const C extends UiBody[]>(props: Omit<UiSurface, "type" | "children"> & { children: C }): Omit<UiSurface, "children"> & { type: "Form"; children: C };
+    CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiCheckboxGroup, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    Button<const A extends string>(props: Omit<UiButton, "type" | "action"> & { action: A }): UiButton & { action: A };
+    Dialog<const C extends UiBody[], const F extends UiButton[] = UiButton[]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
+    Form<const C extends UiBody[], const F extends UiButton[] = UiButton[]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
     /** ui.show — wait for a single action, with values inferred from named controls. */
     show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;
+    /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */
+    open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;
     /** Render one read-only component. */
     render(node: UiNode): Promise<void>;
     /** ui.select — Request select interaction and wait for the user's response. */

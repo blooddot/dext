@@ -84,35 +84,66 @@ if (result.status === "submitted") {
 
 选中行使用背景和选中标记，悬停与按压使用状态色。键盘焦点有独立轮廓，高对比度保留清晰边界。弹窗打开时优先聚焦首个可编辑控件，没有字段时聚焦弹窗。Esc 先关闭子浮层，再退出全屏或取消弹窗。关闭后恢复先前焦点。校验错误关联具体控件，提交等待期间禁止重复发送。窄栏允许折行，组件复用标签和原生键盘语义。
 
-## 内部持续交互
+## 第三阶段 · 脚本持续交互
 
-用户脚本仍通过 `ui.show` 等待单次提交。下面的 `ui.open` 示例只适用于扩展宿主内部绑定了会话的 `interactionUi`。工作流子进程尚未开放持续交互。
+单次询问使用 `await ui.show(view)`。需要边编辑边预览或连续执行动作时，使用 `await ui.open(view, handlers)`。两种方式都接受 `ui.Form` 和 `ui.Dialog`，使用相同的组件和校验。下面的[任务预览示例](./examples/ui-live-review.ts)可以直接放入 Dext Code 运行，也可以在 API 页的 `ui.open` 条目中查看。
 
 ```ts
-const view = ui.open(ui.Form({
-  title: "Review",
-  children: [ui.Input({ name: "note", label: "Note" })],
+import { ui } from "dext";
+
+const view = await ui.open(ui.Form({
+  title: "检查任务",
+  children: [ui.Input({ name: "task", label: "任务名称" })],
   footer: [
-    ui.Button({ action: "preview", label: "Preview" }),
-    ui.Button({ action: "save", label: "Save", variant: "primary" })
+    ui.Button({ action: "cancel", label: "取消", variant: "ghost" }),
+    ui.Button({ action: "preview", label: "预览" }),
+    ui.Button({ action: "save", label: "保存", variant: "primary" })
   ]
 }), {
-  onAction(event, controls) {
+  async onAction(event, controls) {
+    if (Array.from((event.values.task ?? "").trim()).length < 2) {
+      await controls.setErrors({ task: "任务名称至少需要两个字符。" });
+      return;
+    }
     if (event.action === "save") return "submit";
-    controls.setStatus(String(event.values.note));
-    controls.update("preview", { label: "Refresh preview" });
+    await controls.setStatus(`上次预览的任务为「${event.values.task}」`);
+    await controls.update("preview", { label: "刷新预览" });
   }
 });
+
 const result = await view.closed;
+if (result?.status === "submitted") {
+  await ui.render(ui.Text({ text: `已确认任务「${result.values.task}」` }));
+}
 ```
 
-- `update(action, props)` 按操作标识更新按钮的 `label` 或 `disabled`。空更新、未知属性、未知操作或已关闭的视图会报错。`setStatus(text)` 显示临时纯文本。更新保留字段、选择、光标和滚动位置。
-- `onAction` 只收到通过宿主校验的数据。等待回调时暂停提交，用户仍可取消。回调返回 `"submit"` 才提交本次结果。`view.closed` 返回提交或取消结果，主动调用 `view.close()` 则返回 `undefined`。中止运行和回调异常会使等待失败。
+- 脚本用 `await ui.open(...)` 等待界面创建，再用 `await view.closed` 等待最终结果。脚本运行结束时，宿主会关闭未结束的界面。需要等待用户输入时，请保留最后一次等待。
+- `onAction(event, controls)` 接收通过校验的 `event.action` 和 `event.values`。返回 `"submit"` 会提交本次结果，返回空值会继续编辑。省略 `onAction` 时，第一次有效操作会直接提交。回调可以调用其他 Dext API。等待回调期间禁止重复提交，用户仍可取消。
+- `controls` 和 `view` 都提供 `update(action, props)`、`setStatus(text)`、`setErrors(errors)` 和 `close()`。脚本需用 `await` 等待每次操作的回执。`update` 可以修改已有提交按钮的 `label` 或 `disabled`。空更新、未知属性、未知操作以及关闭后的更新会报错。`setStatus("")` 清空临时纯文本。更新按钮和状态时保留字段、选择、光标和滚动位置。
+- `await controls.setErrors({ task: "这个名称已经存在" })` 按字段名一次替换所有错误。每条为 1 至 2000 个字符的非空白纯文本。字段名必须已声明，非法更新整批拒绝。传入 `{}` 清空所有错误，也可以在回调外用 `view.setErrors` 主动设置。
+- 错误显示在对应控件下方，首条提示会滚动到可见区域。提交按钮暂时禁用，用户仍可取消。编辑任一字段会清除该字段的错误，其他字段保留。校验等待期间已修改的字段会忽略旧结果。每次操作独立校验，回调设置了错误后即使返回 `"submit"` 也会保留表单。临时错误不会写入历史。
+- `view.closed` 在提交或用户取消时返回与 `ui.show` 相同的结果。用户取消时会先等待可选的 `onCancel()`，取消结果不包含草稿。主动调用 `await view.close()` 时，`view.closed` 返回 `undefined`，不会触发 `onCancel`。回调异常会让 `view.closed` 拒绝。停止运行时宿主直接清理界面。
+- 回调留在脚本进程中。宿主内部的 `interactionUi.open` 使用相同组件和动作语义，可同步取得句柄和更新控件。[脚本通信](../src/runner/dextLiveViews.ts)按运行、视图和动作匹配回执。
 - [宿主请求](../src/features/conversations/host/liveUiRequest.ts)按会话、回合、请求和版本匹配提交。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
 - Skill 导入超过 10 项时，在支持持续交互的会话里提供 `Preview selection`。它显示上次预览时的选中项，包括当前筛选隐藏的项。修改选择后可以刷新预览。只有 `Continue import` 会继续导入，最终以这次提交的选择为准。
 - MCP Assistant 在浏览器内使用相同的按钮更新和状态提示。它直接处理本地事件，通过 MCP 请求标识匹配生成与保存回执。
 
-后续再把视图句柄、异步事件以及运行结束清理接入脚本内核，补充生成的声明和 API 参考。
+### 动态字段与联动
+
+可以直接运行[配置检查环境示例](./examples/ui-linked-fields.ts)，也可以在 API 页 `ui.open` 的 `UiChangeEvent` 下查看。选择“远程”会切换目标列表、显示分支并停用附加检查。点击“恢复默认”可回到初始状态。
+
+| 调用 | 效果 |
+| --- | --- |
+| `await view.setValues({ branch: "main", checks: ["测试"] })` | 只改指定值。单选和文本传字符串，多选传字符串数组，`null` 清空 |
+| `await view.updateField("branch", { hidden: false, required: true })` | 修改单个字段，支持 `value`、`hidden`、`disabled`、`required`。选择控件还能更新 `options` |
+| `await view.updateFields({ target: { options: ["测试环境"], value: "测试环境" }, checks: { disabled: true } })` | 原子更新多项，任一非法时整批不生效 |
+| `await view.reset()` | 恢复最初的默认值、选项、可见性、必填性、按钮状态，清空提示及错误，保持界面打开 |
+
+- 输入组件初始属性支持 `hidden` 和 `disabled`。隐藏或禁用后，草稿留在表单内，字段不参与校验、动作的 `requires` 或返回值。重新启用时保留仍然有效的选择。替换选项时可同时传入新值，否则自动去掉失效选择。选项仍需 1 至 200 个且值不重复。
+- `onChange(event, controls)` 按需订阅编辑，`event.name` 可区分字段并推导 `event.value` 的类型，`event.values` 为当前可用的部分答案。清空后值可为 `undefined`。即使表单尚未填完也可以联动。未提供回调时不发送逐次编辑。程序赋值、刷新选项和重置都不会再次触发回调。
+- 等待异步回调时可继续编辑或取消。每个被改过的字段只保留最新一次待处理变化，按顺序发送。旧回调不会用先前的值覆盖等待期间的新输入。回调中可以使用其他 Dext API，建议仅对相关字段执行更新。
+- `ui.open` 提交的 `values` 允许缺少动态字段，使用前检查值是否存在。`ui.show` 对静态且可用的必填字段仍推导为确定类型。`onAction` 中更新字段或重置时会保留表单，用户确认新值后再提交。状态提示、错误和未提交的动态值不写入历史。
+- 插件内的 MCP Assistant 用同一套 `updateFields` 和 `onChange` 更新配置草稿与保存位置，编辑后原有发现结果失效。第三阶段覆盖共享表单的持续交互和脚本 API。其余旧页面的逐项迁移另行推进。
 
 ## 旧接口迁移
 

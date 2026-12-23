@@ -282,6 +282,51 @@ describe("Dext kernel host", () => {
     expect(result.steps?.[1]?.stream?.text).toContain("plain JSON at nodes[0].text");
   });
 
+  it("persists only the final ui.open answer in Code history even without an output step", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const h = createConversationHarness({
+      executeInput: (source, execution) => kernel.runSource(source, { execution, signal: execution.signal! })
+    });
+    const session = conversation("live-review");
+    try {
+      await h.seed([session]);
+      const running = h.coordinator.execute(h.controller.active(), "code", [
+        'import { ui } from "dext";',
+        'let previewed = false;',
+        'await (await ui.open(ui.Form({ title: "Review", children: [ui.Input({ name: "note", label: "Note" })] }), {',
+        '  async onAction(event, view) {',
+        '    if (previewed) return "submit";',
+        '    previewed = true;',
+        '    await view.setStatus(event.values.note);',
+        '  }',
+        '})).closed;'
+      ].join("\n"));
+      for (const note of ["private draft", "final note"]) {
+        const state = await vi.waitFor(() => {
+          const latest = h.messages.flatMap(message =>
+            message.type === "agentEvent" && message.event.uiInteraction ? [message.event.uiInteraction] : []).at(-1);
+          if (!latest || latest.busy || (note === "final note" && latest.feedback !== "private draft")) throw new Error("Waiting for the active form");
+          return latest;
+        }, { timeout: 8000 });
+        expect(h.interactions.respondUi(session.id, state.turnId, state.requestId, {
+          kind: "ui", type: "form", status: "submitted", action: "submit", answers: { note: { type: "input", value: note } }
+        }, state.revision)).toBe(true);
+      }
+      await running;
+      const record = (await h.history.session(session.id))!.turns[0]!;
+      expect(record.error).toBeUndefined();
+      expect(JSON.stringify(record)).not.toContain("private draft");
+      const html = renderHistoryRecord(record, session.id);
+      expect(html).toContain("Submitted");
+      expect(html).toContain("final note");
+      expect(html).not.toContain("<form");
+    } finally {
+      h.dispose();
+    }
+  });
+
   it.each(["available", "submit", "cancel", "stop"] as const)("runs and persists the inspection report for %s", { timeout: 30000 }, async (state) => {
     const root = await workspace();
     const path = "package.json";

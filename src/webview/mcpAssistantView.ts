@@ -8,6 +8,7 @@ import { interactionField, interactionTextInput } from "../platform/browser/ui/i
 import { selectionGroupField } from "../platform/browser/ui/selectionGroupField.js";
 import { Disclosure, DisclosureTrigger } from "../shared/lib/ui/content/disclosure.js";
 import { TraceChevron } from "../shared/lib/ui/content/traceComponents.js";
+import { UI_LIMITS } from "../shared/contracts/uiForm.js";
 import type { UiShowResult } from "../shared/contracts/uiComposition.js";
 
 export interface McpAssistantHost {
@@ -15,18 +16,18 @@ export interface McpAssistantHost {
   beforeOpen: () => void;
 }
 
-function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () => void) {
+function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () => void, onEdit: () => void) {
   const dialog = ui.open(ui.Dialog({
     title: "Add MCP with AI",
     description: "Paste MCP documentation, a registry URL, or a short description to draft a server configuration.",
     children: [
-      ui.Textarea({ name: "preview", label: "Review configuration", required: false }),
-      ui.RadioGroup({ name: "scope", label: "Save to", defaultValue: "project", options: [
+      ui.Textarea({ name: "preview", label: "Review configuration", hidden: true, required: false }),
+      ui.RadioGroup({ name: "scope", label: "Save to", hidden: true, defaultValue: "project", options: [
         { value: "project", label: "Project (.dext/mcp)" }, { value: "global", label: "Dext global storage" }
       ] })
     ],
     footer: [ui.Button({ action: "continue", label: "Generate", variant: "primary" })]
-  }), { onAction, onCancel });
+  }), { onAction, onCancel, onChange: event => { if (event.name === "preview") onEdit(); } });
   dialog.element.classList.add("mcp-assistant-dialog");
   const adapter = domUiAdapter(document);
   const { element } = adapter;
@@ -46,7 +47,6 @@ function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () =>
   const scope = dialog.field("scope");
   preview.before(prompt, process);
   preview.after(tools);
-  preview.hidden = scope.hidden = true;
   const editor = preview.querySelector("textarea")!;
   editor.rows = 10;
   input.focus();
@@ -77,9 +77,7 @@ export class McpAssistantView {
       if (this.runningRequestId) this.stop();
       else if (!this.draft) this.generate();
       else if (!this.saving && !this.discovering) this.save(values);
-    }, () => this.requestClose());
-    this.updateAction();
-    this.view.editor.addEventListener("input", () => {
+    }, () => this.requestClose(), () => {
       if (!this.view || !this.draft || this.saving) return;
       // A changed endpoint needs its own tool discovery before saving.
       this.pendingTools = undefined;
@@ -88,6 +86,7 @@ export class McpAssistantView {
       this.view.dialog.setStatus("Review the edited configuration and discover its tools.");
       this.updateAction();
     });
+    this.updateAction();
   }
 
   private requestClose(): void {
@@ -159,8 +158,10 @@ export class McpAssistantView {
     if (!this.view || requestId !== this.runningRequestId || this.stopping || this.draft) return;
     const elements = this.view;
     this.draft = this.discovering = true;
-    elements.editor.value = JSON.stringify(server, null, 2);
-    elements.preview.hidden = elements.scope.hidden = false;
+    elements.dialog.updateFields({
+      preview: { hidden: false, value: JSON.stringify(server, null, 2) },
+      scope: { hidden: false }
+    });
     this.updateAction();
     if (document.activeElement === elements.input) elements.editor.focus({ preventScroll: true });
     // Completed Conversation Process sections are collapsed by default; keep
@@ -251,12 +252,18 @@ export class McpAssistantView {
   private save(values: UiShowResult["values"]): void {
     const scope = values.scope === "global" ? "global" : "project";
     const elements = this.view!;
+    elements.dialog.setStatus("");
     let value: unknown;
-    try { value = JSON.parse(typeof values.preview === "string" ? values.preview : ""); } catch { elements.dialog.setStatus("Configuration must be valid JSON."); return; }
+    try { value = JSON.parse(typeof values.preview === "string" ? values.preview : ""); }
+    catch {
+      elements.dialog.setErrors({ preview: "Configuration must be valid JSON." });
+      return;
+    }
     const parsed = mcpDraftSchema.safeParse(value, { jitless: true });
     if (!parsed.success) {
       const issue = parsed.error.issues[0]!;
-      elements.dialog.setStatus(`Check ${issue.path.join(".") || "configuration"} — ${issue.message}`);
+      const message = `Check ${issue.path.join(".") || "configuration"} — ${issue.message}`;
+      elements.dialog.setErrors({ preview: message.slice(0, UI_LIMITS.label) });
       return;
     }
     const candidate = parsed.data;

@@ -11,6 +11,27 @@
  * plain ESM and reads these shapes by convention.
  */
 
+import { z } from "zod";
+import { actionPatch, uiFieldPatches, type UiChangeEvent } from "../shared/contracts/uiLive.js";
+import type { UiShowResult } from "../shared/contracts/uiComposition.js";
+
+const sequence = z.int().positive();
+/** The shared openUi boundary validates the entire surface before publishing it. */
+export const uiRequestSchema = z.strictObject({
+  type: z.literal("uiRequest"), runId: sequence, id: sequence, viewId: sequence,
+  command: z.discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("open"), view: z.unknown(), watchChanges: z.boolean() }),
+    z.strictObject({ op: z.literal("update"), action: z.string(), props: actionPatch }),
+    z.strictObject({ op: z.literal("status"), text: z.string() }),
+    z.strictObject({ op: z.literal("errors"), errors: z.record(z.string(), z.string()) }),
+    z.strictObject({ op: z.literal("fields"), fields: uiFieldPatches }),
+    z.strictObject({ op: z.literal("reset") }),
+    z.strictObject({ op: z.literal("close") }),
+    z.strictObject({ op: z.literal("complete"), actionId: sequence, submit: z.boolean(), error: z.string().optional() })
+  ])
+});
+export type UiRequest = z.infer<typeof uiRequestSchema>;
+
 /** Protocol revision. Bump when a message shape changes incompatibly. */
 export const DEXT_KERNEL_PROTOCOL = 1;
 
@@ -49,6 +70,7 @@ export interface DextWireStep {
 
 /** Kernel → parent. */
 export type DextKernelMessage =
+  | UiRequest
   | {
     type: "ready";
     /** Runtime facts documented in `docs/development.md`. */
@@ -70,6 +92,8 @@ export type DextKernelMessage =
 
 /** Parent → kernel. */
 export type DextHostMessage =
+  | { type: "uiAction"; runId: number; viewId: number; actionId: number; event: UiShowResult | UiChangeEvent }
+  | { type: "uiClosed"; runId: number; viewId: number; result?: UiShowResult; error?: string }
   | {
     type: "run";
     id: number;

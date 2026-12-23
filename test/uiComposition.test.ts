@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { composeUiForm, uiShowSchema } from "../src/shared/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/contracts/uiView.js";
-import { UI_LIMITS } from "../src/shared/contracts/uiForm.js";
+import type { UiFieldPatch } from "../src/shared/contracts/uiLive.js";
+import { patchUiFields, resetUiFields, uiChangeEvent } from "../src/shared/lib/ui/liveFields.js";
+import { UI_LIMITS, validateUiAnswers } from "../src/shared/contracts/uiForm.js";
 import { interactionUi, selectionReviewUi } from "../src/shared/lib/ui/interactionUi.js";
 import { ui } from "../src/shared/lib/ui/uiComponents.js";
 import { renderUiFields } from "../src/shared/lib/ui/uiViewPresentation.js";
@@ -96,4 +98,42 @@ it("keeps large review descriptions out of the script payload and validates the 
     review.CheckboxGroup({ name: "second", label: "Group 2", options: ["extra"], required: false })
   ] }));
   expect(result.values).toEqual({ second: ["extra"] });
+});
+
+const linked = composeUiForm(ui.Form({ title, children: [
+  scope, ui.MultiSelect({ name: "tags", label: "Tags", options: ["A", "B"], defaultValue: ["A"] }),
+  ui.Textarea({ name: "note", label: "Notes", hidden: true, defaultValue: "start" })
+] }));
+
+it("updates fields together, clears named values and resets the original defaults", () => {
+  const next = patchUiFields({ form: linked }, {
+    scope: { options: ["Local", { label: "Other", value: "other" }], value: "other" },
+    tags: { value: ["B"], disabled: true }, note: { value: null, required: false, hidden: false }
+  }, 1);
+  expect(next.fieldUpdates?.scope?.value?.answer).toEqual({ type: "select", selected: ["other"] });
+  expect(next.fieldUpdates?.note?.value?.answer).toEqual({ type: "input", value: "" });
+  const answers = { scope: { type: "select", selected: ["other"] }, tags: { type: "select", selected: ["B"] } };
+  expect(validateUiAnswers(next.form, answers)).toEqual({ scope: answers.scope });
+  const changed = uiChangeEvent(next.form, { kind: "ui", type: "form", status: "changed", name: "scope", answers });
+  expect(changed).toEqual({ name: "scope", value: "other", values: { scope: "other" } });
+  const reset = resetUiFields(linked, 2);
+  expect(reset.fieldUpdates?.scope?.value?.answer).toEqual({ type: "select", selected: ["Local"] });
+  expect(reset.fieldUpdates?.tags?.value?.answer).toEqual({ type: "select", selected: ["A"] });
+  expect(reset.fieldUpdates?.note?.value?.answer).toEqual({ type: "input", value: "start" });
+  expect(reset.form.fields[2]?.hidden).toBe(true);
+});
+
+it.each<[Record<string, UiFieldPatch>, string]>([
+  [{ missing: { hidden: true } }, "Unknown form field"],
+  [{ note: { options: ["X"] } }, "does not accept options"],
+  [{ tags: { options: ["X", "X"] } }, "Duplicate option value"],
+  [{ scope: { value: ["Global"] } }, "Invalid selection type"],
+  [{ tags: { value: "A" } }, "Invalid selection type"],
+  [{ tags: { value: ["B", "B"] } }, "Invalid selection for tags"],
+  [{ note: { value: ["X"] } }, "Expected text"],
+  [{ scope: { value: "removed" } }, "Invalid selection for scope"],
+  [{ scope: {} }, "Empty field update"]
+])("rejects an invalid field patch %j without changing any other field", (patch, reason) => {
+  expect(() => patchUiFields({ form: linked }, { note: { hidden: false }, ...patch }, 1)).toThrow(reason);
+  expect(linked.fields[2]?.hidden).toBe(true);
 });

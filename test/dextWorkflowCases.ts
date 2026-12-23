@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
+import type { UiInteractionState } from "../src/shared/contracts/uiForm.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DextRunError, ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
-import type { InvocationAst, RuntimeResponse } from "../src/shared/contracts/types.js";
+import type { InvocationAst, RuntimeResponse, UiInteraction } from "../src/shared/contracts/types.js";
 import { DextKernelHost } from "../src/runner/dextHost.js";
 import { uiViewResultSchema } from "../src/shared/contracts/uiView.js";
 
@@ -25,6 +27,29 @@ function response(invocation: InvocationAst): RuntimeResponse {
   };
 }
 
+function liveSession() {
+  const broker = new UiInteractionBroker();
+  const states: UiInteractionState[] = [];
+  const ui: UiInteraction = {
+    form: async () => { throw new Error("Expected a live request."); },
+    open: (form, handlers, signal) => broker.open("session", "turn", form, handlers, signal, state => states.push(state))
+  };
+  function send(value: object) {
+    const state = states.at(-1)!;
+    return broker.respond("session", "turn", state.requestId, { kind: "ui", type: "form", ...value }, state.revision);
+  }
+  function respond(action: string, task?: string) {
+    const value = action === "cancel" ? { status: "cancelled", answers: {} }
+      : { status: "submitted", action, answers: task ? { task: { type: "input", value: task } } : {} };
+    return send(value);
+  }
+  async function waitForState(expected: Partial<UiInteractionState>) {
+    await vi.waitFor(() => expect(states.at(-1)).toMatchObject(expected), { timeout: 10000 });
+    return states.at(-1)!;
+  }
+  return { execution: { ui }, states, respond, send, waitForState };
+}
+
 /** Same behavioral contract for src and dist: catches separate runtime registries. */
 export function workflowCases(runnerDirectory: string): void {
   describe("imported workflow lifetime", () => {
@@ -44,6 +69,128 @@ export function workflowCases(runnerDirectory: string): void {
       hosts.push(kernel);
       return { root, api, kernel };
     }
+
+    it("keeps preview edits live and submits only the last values from ui.open", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("", async call => ({
+        ...response(call), result: uiViewResultSchema.parse({ kind: "view", nodes: call.arguments[0]?.value })
+      }));
+      const { execution, states, respond, waitForState } = liveSession();
+      const source = await readFile("docs/examples/ui-live-review.ts", "utf8");
+      const run = kernel.runSource(source, { execution });
+      await waitForState({ status: "waiting" });
+      expect(respond("save", "短")).toBe(true);
+      const invalid = await waitForState({ busy: false, fieldErrors: { revision: 2, messages: { task: "任务名称至少需要两个字符。" } } });
+      expect(invalid.answers).toBeUndefined();
+      expect(respond("preview", "草稿")).toBe(true);
+      const preview = await waitForState({ busy: false, feedback: "上次预览的任务为「草稿」" });
+      expect(preview.fieldErrors).toBeUndefined();
+      expect(preview.form.actions[0]?.label).toBe("刷新预览");
+      expect(respond("save", "最终版本")).toBe(true);
+      const result = await run;
+      expect(states.at(-1)).toMatchObject({ status: "submitted", action: "save" });
+      expect(result.executions.map(item => item.invocation.method)).toEqual(["ui.render"]);
+      expect(JSON.stringify(result.executions)).toContain("最终版本");
+      expect(JSON.stringify(result.executions)).not.toContain("草稿");
+    });
+
+    it("links fields from a partial draft, resets the initial options and omits hidden answers", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("", async call => ({
+        ...response(call), result: uiViewResultSchema.parse({ kind: "view", nodes: call.arguments[0]?.value })
+      }));
+      const { execution, states, send, waitForState } = liveSession();
+      const source = await readFile("docs/examples/ui-linked-fields.ts", "utf8");
+      const run = kernel.runSource(source, { execution });
+      await waitForState({ watchChanges: true });
+      const mode = { type: "radio", selected: ["远程"] };
+      expect(send({ status: "changed", name: "mode", answers: { mode } })).toBe(true);
+      const remote = await waitForState({ busy: false });
+      expect(remote.fieldUpdates?.branch?.value?.answer).toEqual({ type: "input", value: "main" });
+      expect(remote.form.fields[1]).toMatchObject({ options: [{ value: "测试环境" }, { value: "预发布环境" }] });
+      expect(remote.form.fields[2]?.hidden).toBe(false);
+      expect(remote.form.fields[3]?.disabled).toBe(true);
+      const answers = { mode, target: { type: "select", selected: ["测试环境"] } };
+      expect(send({ status: "submitted", action: "run", answers })).toBe(false);
+      expect(send({ status: "submitted", action: "reset", answers: { ...answers, branch: { type: "input", value: "temp" } } })).toBe(true);
+      const reset = await waitForState({ busy: false, feedback: "" });
+      expect(reset.form).toEqual(states[0]?.form);
+      expect(send({ status: "submitted", action: "run", answers: {
+        mode: { type: "radio", selected: ["本地"] }, target: { type: "select", selected: ["当前项目"] },
+        branch: { type: "input", value: "forged" }
+      } })).toBe(true);
+      const completed = await run;
+      expect(completed.executions[0]?.result).toMatchObject({ nodes: [{ text: "当前项目" }] });
+      expect(states.at(-1)?.fieldUpdates).toBeUndefined();
+      expect(states.at(-1)?.answers).not.toHaveProperty("branch");
+    });
+
+    const openDialog = 'import { ui, ask } from "dext"; const dialog = ui.Dialog({ title: "Review", children: [] });';
+
+    it("runs nested APIs in callbacks with one dispatch slot and handles cancellation during an action", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("", async call => response(call), 1);
+      const { execution, respond, waitForState } = liveSession();
+      const run = kernel.runSource([openDialog,
+        'const view = await ui.open(dialog, {',
+        '  async onAction(event, controls) {',
+        '    const result = await ask({ input: "preview" });',
+        '    await controls.setStatus(result.text);',
+        '    await new Promise(() => {});',
+        '  },',
+        '  async onCancel() { await ask({ input: "cancel" }); }',
+        '});',
+        'console.log((await view.closed).status);'
+      ].join("\n"), { execution });
+      await waitForState({ status: "waiting" });
+      expect(respond("submit")).toBe(true);
+      await waitForState({ busy: true, feedback: "preview" });
+      expect(respond("cancel")).toBe(true);
+      const result = await run;
+      expect(result.executions.map(item => item.result)).toEqual([{ kind: "ask", text: "preview" }, { kind: "ask", text: "cancel" }]);
+      expect(result.steps?.at(-1)?.stream?.text).toBe("cancelled\n");
+    });
+
+    it("rejects failed callbacks, releases abandoned views and accepts another run", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, states, waitForState, respond } = liveSession();
+      const failed = kernel.runSource(openDialog + 'await (await ui.open(dialog, { onAction() { throw new Error("preview failed"); } })).closed;', { execution });
+      await waitForState({ status: "waiting" });
+      expect(respond("submit")).toBe(true);
+      await expect(failed).rejects.toThrow("preview failed");
+      await kernel.runSource(openDialog + "await ui.open(dialog);", { execution });
+      expect(states.map(state => state.status)).toEqual(["waiting", "waiting", "closed", "waiting", "closed"]);
+      const next = kernel.runSource(openDialog + "console.log((await (await ui.open(dialog)).closed).status);", { execution });
+      await waitForState({ status: "waiting" });
+      expect(respond("submit")).toBe(true);
+      expect((await next).steps?.at(-1)?.stream?.text).toBe("submitted\n");
+    });
+
+    it("rejects invalid updates without terminating the view and closes explicitly without cancellation", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, states } = liveSession();
+      await expect(kernel.runSource(openDialog + "await ui.open(dialog);")).rejects.toThrow("requires an interactive Dext host");
+      const result = await kernel.runSource([openDialog,
+        'const view = await ui.open(dialog, { onCancel() { throw new Error("not cancelled"); } });',
+        'try { await view.update("missing", { label: "X" }); } catch (error) { console.log(error.message); }',
+        'await view.setStatus("ready");',
+        'await view.close(); await view.close();',
+        'console.log(await view.closed);',
+        'try { await view.setStatus("late"); } catch (error) { console.log(error.message); }'
+      ].join("\n"), { execution });
+      expect(states.map(state => state.feedback)).toEqual([undefined, "ready", undefined]);
+      expect(states.at(-1)?.status).toBe("closed");
+      expect(result.steps?.map(step => step.stream?.text).join("")).toBe("Unknown form action: missing\nundefined\nUI view is closed.\n");
+    });
+
+    it("removes the live request when the run is stopped", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, waitForState, respond, states } = liveSession();
+      const controller = new AbortController();
+      const run = kernel.runSource(openDialog + "await (await ui.open(dialog)).closed;", { execution, signal: controller.signal });
+      await waitForState({ status: "waiting" });
+      controller.abort();
+      await expect(run).rejects.toBeInstanceOf(ExecutionCancelledError);
+      expect(states.at(-1)?.status).toBe("closed");
+      expect(respond("submit")).toBe(false);
+    });
 
     it("records two read-only display calls in stream order and keeps them when the run fails", { timeout: 30000 }, async () => {
       const calls: string[] = [];

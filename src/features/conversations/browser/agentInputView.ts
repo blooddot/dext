@@ -1,6 +1,6 @@
 import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
-import type { UiField, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { UiField, UiFormChange, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
 import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
 import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
@@ -29,7 +29,7 @@ export class AgentInputView {
   private history?: ReturnType<typeof renderInteractionHistory<HTMLElement>>;
   private readonly drafts = new Map<string, UiFormAnswers>();
   constructor(private readonly respond: (requestId: string, answers: AgentInputAnswers | null) => void,
-    private readonly respondUi: (state: UiInteractionState, result: UiFormResult) => void = () => {},
+    private readonly respondUi: (state: UiInteractionState, result: UiFormResult | UiFormChange) => void = () => {},
     private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly createReferenceField?: CreateReferenceField) {
     this.element.className = "agent-inputs"; this.element.hidden = true;
     this.element.setAttribute("aria-label", "Questions and interactions");
@@ -66,8 +66,9 @@ export class AgentInputView {
       previous.live = state;
       previous.form = state.form;
       previous.send = result => this.respondUi(state, result);
+      previous.control?.syncFields(state.form, state.fieldUpdates);
       previous.control?.setStatus(state.feedback ?? "");
-      previous.control?.syncActions(state.form.actions, state.busy);
+      previous.control?.syncActions(state.form.actions, state.busy, state.fieldErrors);
       return false;
     }
     if (state.revision !== undefined && state.status !== "waiting") {
@@ -114,21 +115,27 @@ export class AgentInputView {
       this.element.append(card.element);
       if (this.history) this.updateHistoryCount();
       const save = (draft: UiFormAnswers): void => { this.drafts.set(key, draft); this.store?.set(key, draft); };
+      const draft = this.drafts.get(key) ?? this.store?.get(key) ?? {};
       const form = new InteractionForm(card.form, (result) => {
         card.send(result);
         if (card.live) return; // Only the host settles an in-flight action or cancellation.
         const answers = { ...result.answers };
         for (const field of card.form.fields) if (field.secret) delete answers[field.id];
         this.put({ ...card, status: result.status, answers, action: result.action, element: document.createElement("section") });
-      }, this.drafts.get(key) ?? this.store?.get(key) ?? {}, save, this.createReferenceField);
+      }, draft, save, this.createReferenceField);
       if (card.live) {
         form.onAction = result => {
           // Lock immediately, even before the host acknowledges this revision.
           form.syncActions(card.form.actions, true);
           card.send(result);
         };
+        if (card.live.watchChanges) form.onChange = change => {
+          form.syncActions(card.form.actions, true);
+          this.respondUi(card.live!, change);
+        };
+        form.syncFields(card.form, card.live.fieldUpdates, draft);
         form.setStatus(card.live.feedback ?? "");
-        form.syncActions(card.form.actions, card.live.busy);
+        form.syncActions(card.form.actions, card.live.busy, card.live.fieldErrors);
       }
       card.control = form;
       if (card.form.presentation === "dialog") {
@@ -154,7 +161,7 @@ export class AgentInputView {
     card.element.onkeydown = null;
     const action = card.form.actions.find((action) => action.id === card.action);
     const title = answeredCardTitle(card.form.title, card.status === "submitted", action?.label);
-    const fields = renderUiFields(adapter, card.form, card.form.fields.map((field) => this.field(card, field)));
+    const fields = renderUiFields(adapter, card.form, card.form.fields.map(field => field.hidden ? adapter.element("span", { hidden: true }, []) : this.field(card, field)));
     if (card.form.description) fields.unshift(interactionMarkdown(card.form.description));
     card.element.append(renderInteractionSummary(adapter, title, fields));
     // Keep the same disclosures open as more replies arrive. Parallel requests

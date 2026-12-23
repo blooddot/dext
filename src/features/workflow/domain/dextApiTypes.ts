@@ -611,6 +611,8 @@ function renderUiGroup(): string {
     ...componentMembers(),
     "  /** ui.show — wait for a single action, with values inferred from named controls. */",
     "  show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;",
+    "  /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */",
+    "  open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;",
     "  /** Render one read-only component. */",
     "  render(node: UiNode): Promise<void>;",
     ...members,

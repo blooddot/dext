@@ -1,6 +1,8 @@
+import { fieldControls, patchUiFields, resetUiFields, uiChangeEvent } from "../../../shared/lib/ui/liveFields.js";
+import type { UiChangeEvent } from "../../../shared/contracts/uiLive.js";
 import { uiShowResult, type UiShowResult } from "../../../shared/contracts/uiComposition.js";
 import { validateUiFormResult, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { updateUiAction, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
+import { updateUiAction, uiFieldErrors, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 
 /** Revisions belong to one request. Only the host can commit answers or change
@@ -10,7 +12,7 @@ export function openLiveRequest(
   publish: (state: UiInteractionState) => void, release: () => void
 ) {
   if (signal?.aborted) throw new ExecutionCancelledError();
-  let state = { ...initial, revision: 0 };
+  let state = { ...initial, revision: 0, ...(handlers.onChange && { watchChanges: true }) };
   let active = true;
   let resolve!: (value: UiShowResult | undefined) => void;
   let reject!: (error: unknown) => void;
@@ -35,7 +37,7 @@ export function openLiveRequest(
     }
   }
   function abort(): void { finish(undefined, new ExecutionCancelledError()); }
-  function advance(change: Partial<Pick<UiInteractionState, "form" | "feedback" | "busy">>): void {
+  function advance(change: Partial<Pick<UiInteractionState, "form" | "feedback" | "busy" | "fieldErrors" | "fieldUpdates">>): void {
     if (!active) throw new Error("UI view is closed.");
     const previous = state;
     state = { ...state, ...change, revision: state.revision + 1 };
@@ -44,24 +46,46 @@ export function openLiveRequest(
   }
   const handle: UiLiveHandle = {
     closed,
+    ...fieldControls(changes => {
+      const next = patchUiFields(state, changes, state.revision + 1);
+      const errors = Object.entries(state.fieldErrors?.messages ?? {}).filter(([name]) => !Object.hasOwn(changes, name));
+      advance({ ...next, ...(state.fieldErrors && { fieldErrors: { revision: state.fieldErrors.revision, messages: Object.fromEntries(errors) } }) });
+    }),
+    reset: () => advance({ ...resetUiFields(initial.form, state.revision + 1), feedback: "",
+      fieldErrors: { revision: state.revision + 1, messages: {} } }),
     update: (id, props) => advance({ form: updateUiAction(state.form, id, props) }),
     setStatus: text => advance({ feedback: uiStatusText(text) }),
+    setErrors: errors => advance({ fieldErrors: {
+      revision: state.revision + 1, messages: uiFieldErrors(state.form, errors)
+    } }),
     close: () => finish()
   };
-  async function dispatch(result: UiFormResult): Promise<void> {
+  async function dispatch(result: UiFormResult | UiChangeEvent): Promise<void> {
     try {
-      advance({ busy: true });
+      const updates = state.fieldUpdates;
+      advance({ busy: true, ...("status" in result && { fieldErrors: undefined }) });
       if (!active) return;
-      const outcome = await handlers.onAction(uiShowResult(state.form, result), handle);
-      if (!active) return;
-      if (outcome === "submit") finish(result);
-      else advance({ busy: false });
+      if ("name" in result) {
+        await handlers.onChange?.(result, handle);
+      } else {
+        const outcome = await handlers.onAction(uiShowResult(state.form, result), handle);
+        if (outcome === "submit" && updates === state.fieldUpdates && !Object.keys(state.fieldErrors?.messages ?? {}).length) {
+          finish(result);
+          return;
+        }
+      }
+      if (active) advance({ busy: false });
     } catch (cause) {
       finish(undefined, cause instanceof Error ? cause : new Error("UI action failed.", { cause }));
     }
   }
   function respond(value: unknown, revision?: number): boolean {
     if (!active || revision === undefined || !Number.isSafeInteger(revision) || revision < 0 || revision > state.revision) return false;
+    if (value && typeof value === "object" && "status" in value && value.status === "changed") {
+      if (!handlers.onChange || revision !== state.revision || state.busy) return false;
+      void dispatch(uiChangeEvent(state.form, value));
+      return true;
+    }
     const result = validateUiFormResult(state.form, value);
     // Cancellation remains available while an asynchronous action is pending.
     if (result.status === "cancelled") finish(result);

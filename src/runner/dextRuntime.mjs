@@ -15,6 +15,7 @@ import { toDextJson } from "./dextSerialization.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const pending = new Map();
+const views = new Map();
 /** The calls this run has issued and not yet answered, so `settleCalls` can wait for
  * them: the work a run started must not outlive the turn that started it. */
 const inFlight = new Set();
@@ -25,7 +26,16 @@ let currentGeneration = 0;
 const runContext = new AsyncLocalStorage();
 
 process.on("message", (message) => {
-  if (!message || typeof message !== "object" || message.type !== "response") return;
+  if (!message || typeof message !== "object") return;
+  if (message.type === "uiAction" || message.type === "uiClosed") {
+    const entry = views.get(message.viewId);
+    if (entry && entry.run.id === message.runId && entry.run.active) {
+      // IPC events start outside the script's async context.
+      runContext.run(entry.run, () => entry.receive(message));
+    }
+    return;
+  }
+  if (message.type !== "response") return;
   const entry = pending.get(message.requestId);
   if (!entry) return;
   pending.delete(message.requestId);
@@ -33,14 +43,16 @@ process.on("message", (message) => {
 });
 
 /** Starts a run: a failure from an earlier attempt must not fail this one. */
-export async function withRun(generation, task) {
+export async function withRun(generation, id, task) {
   currentGeneration = generation;
   failures.length = 0;
-  const run = { generation, active: true };
+  const run = { generation, id, active: true };
   try {
     return await runContext.run(run, task);
   } finally {
     run.active = false;
+    // The host closes abandoned views on runDone. They must not keep this run alive.
+    views.clear();
   }
 }
 
@@ -115,6 +127,26 @@ function requireChannel() {
   }
 }
 
+async function exchange(payload) {
+  const { id } = payload;
+  flushStreams();
+  const completion = new Promise((resolve, reject) => {
+    pending.set(id, resolve);
+    try {
+      process.send(payload);
+    } catch (error) {
+      pending.delete(id);
+      reject(error);
+    }
+  });
+  inFlight.add(completion);
+  try {
+    return await completion;
+  } finally {
+    inFlight.delete(completion);
+  }
+}
+
 async function invoke(method, options) {
   requireChannel();
   if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
@@ -135,23 +167,7 @@ async function invoke(method, options) {
     method,
     arguments: converted
   };
-  flushStreams();
-  const completion = new Promise((resolve, reject) => {
-    pending.set(id, resolve);
-    try {
-      process.send(payload);
-    } catch (error) {
-      pending.delete(id);
-      reject(error);
-    }
-  });
-  inFlight.add(completion);
-  let reply;
-  try {
-    reply = await completion;
-  } finally {
-    inFlight.delete(completion);
-  }
+  const reply = await exchange(payload);
   if (reply.error) {
     flushStreams();
     process.send({ type: "step", step: { method, state: "failed", error: reply.error } });
@@ -204,9 +220,91 @@ export async function template(options) {
   return invoke("template", options);
 }
 
+/** Callbacks never leave this process. Only the surface, validated actions and
+ * small control updates cross IPC. The caller chooses when to await closed. */
+async function openView(view, handlers = {}) {
+  requireChannel();
+  const run = runContext.getStore();
+  if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
+  if (!handlers || typeof handlers !== "object" || Array.isArray(handlers)
+    || Object.keys(handlers).some(key => key !== "onAction" && key !== "onCancel" && key !== "onChange")) {
+    throw new Error("ui.open expects onAction, onChange and onCancel handlers.");
+  }
+  const { onAction, onChange, onCancel } = handlers;
+  for (const callback of [onAction, onChange, onCancel]) {
+    if (callback !== undefined && typeof callback !== "function") throw new Error("ui.open handlers must be functions.");
+  }
+  const surface = toDextJson(view, "The arguments of ui.open()", "", { plain: true, interaction: true });
+  const viewId = ++sequence;
+  const closed = Promise.withResolvers();
+  async function request(command) {
+    if (!run.active || !views.has(viewId)) {
+      if (command.op === "close" || command.op === "complete") return;
+      throw new Error("UI view is closed.");
+    }
+    const reply = await exchange({ type: "uiRequest", runId: run.id, id: ++sequence, viewId, command });
+    if (reply.error) throw new Error(reply.error);
+  }
+  async function updateFields(fields) {
+    return request(toDextJson({ op: "fields", fields }, "view.updateFields()", "", { plain: true, interaction: true }));
+  }
+  const controls = {
+    updateFields,
+    updateField: async (name, patch) => {
+      if (typeof name !== "string") throw new Error("Expected a field name.");
+      return updateFields({ [name]: patch });
+    },
+    setValues: async values => {
+      const data = toDextJson(values, "view.setValues()", "", { plain: true, interaction: true });
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Expected a map of field values.");
+      return updateFields(Object.fromEntries(Object.entries(data).map(([name, value]) => [name, { value }])));
+    },
+    reset: () => request({ op: "reset" }),
+    update: async (action, props) => request(toDextJson({ op: "update", action, props }, "view.update()", "", { plain: true })),
+    setStatus: async text => request(toDextJson({ op: "status", text }, "view.setStatus()", "", { plain: true })),
+    setErrors: async errors => request(toDextJson({ op: "errors", errors }, "view.setErrors()", "", { plain: true })),
+    close: () => request({ op: "close" })
+  };
+  async function receive(message) {
+    if (message.type === "uiClosed") {
+      views.delete(viewId);
+      try {
+        if (message.error) throw new Error(message.error);
+        if (message.result?.status === "cancelled") await onCancel?.();
+        closed.resolve(message.result);
+      } catch (error) {
+        closed.reject(error);
+      }
+      return;
+    }
+    const command = { op: "complete", actionId: message.actionId, submit: false };
+    try {
+      if ("name" in message.event) {
+        await onChange(message.event, controls);
+      } else {
+        const result = onAction ? await onAction(message.event, controls) : "submit";
+        if (result !== undefined && result !== "submit") throw new Error('onAction must return "submit" or nothing.');
+        command.submit = result === "submit";
+      }
+    } catch (error) {
+      command.error = error instanceof Error && error.message ? error.message : "UI action failed.";
+    }
+    await request(command);
+  }
+  views.set(viewId, { run, receive });
+  try {
+    await request({ op: "open", view: surface, watchChanges: !!onChange });
+    return { ...controls, closed: closed.promise };
+  } catch (error) {
+    views.delete(viewId);
+    throw error;
+  }
+}
+
 /** Interactive questions and read-only output for the current turn. */
 export const ui = {
   ...components,
+  open: openView,
   show: (view) => invoke("ui.show", view),
   select: (options) => invoke("ui.select", options),
   radio: (options) => invoke("ui.radio", options),

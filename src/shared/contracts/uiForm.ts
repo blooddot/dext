@@ -14,7 +14,7 @@ export interface UiOption {
 }
 /** One submit button. The pressed button's id comes back as the result's `action`. */
 export interface UiFormAction { disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
-interface UiFieldBase { id: string; label: string; description?: string | undefined; required: boolean }
+interface UiFieldBase { hidden?: boolean; disabled?: boolean; id: string; label: string; description?: string | undefined; required: boolean }
 export interface UiSelectionField extends UiFieldBase {
   type: "select" | "radio" | "checkbox";
   options: UiOption[];
@@ -56,11 +56,19 @@ export function uiFieldAnswer(answers: UiFormAnswers | undefined, id: string): U
 }
 
 export interface UiFormResult { kind: "ui"; type: "form"; status: "submitted" | "cancelled"; answers: UiFormAnswers; action?: string | undefined }
+export interface UiFieldUpdate {
+  revision: number;
+  value?: { revision: number; answer: UiFieldAnswer };
+}
 export interface UiInteractionState {
+  watchChanges?: boolean;
+  fieldUpdates?: Record<string, UiFieldUpdate>;
   sessionId: string; turnId: string; requestId: string; form: UiFormDefinition;
   revision?: number;
   busy?: boolean;
   feedback?: string;
+  /** A new validation replaces the previous messages. Unrelated updates keep its revision. */
+  fieldErrors?: { revision: number; messages: Record<string, string> } | undefined;
   status: "waiting" | "submitted" | "cancelled" | "closed";
   answers?: UiFormAnswers;
   action?: string | undefined;
@@ -100,6 +108,11 @@ export const uiFieldAnswerSchema = z.discriminatedUnion("type", [
 export const uiFormAnswersSchema = z.record(z.string().max(128), uiFieldAnswerSchema).refine(
   (answers) => Object.keys(answers).length <= UI_LIMITS.fields, "Too many field answers"
 );
+export const uiChangeSchema = z.strictObject({
+  kind: z.literal("ui"), type: z.literal("form"), status: z.literal("changed"),
+  name: identifier, answers: uiFormAnswersSchema
+});
+export type UiFormChange = z.infer<typeof uiChangeSchema>;
 export const uiFormResultSchema = z.object({
   kind: z.literal("ui"), type: z.literal("form"), status: z.enum(["submitted", "cancelled"]), answers: uiFormAnswersSchema,
   action: z.string().max(128).optional()
@@ -161,7 +174,7 @@ function parseUiActions(parsed: z.output<typeof uiFormDefinitionSchema>, fieldId
 export function isMultiField(field: UiSelectionField): boolean {
   return field.type === "checkbox" || (field.type === "select" && field.multiple === true);
 }
-export function validateUiAnswers(form: UiFormDefinition, value: unknown, actionId?: string): UiFormAnswers {
+export function validateUiAnswers(form: UiFormDefinition, value: unknown, actionId?: string, draft = false): UiFormAnswers {
   checkSize(value);
   // The first parse can run inside a Webview input event under a strict script CSP.
   const answers = uiFormAnswersSchema.parse(value, { jitless: true });
@@ -172,7 +185,8 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
   if (Object.keys(answers).some((id) => !ids.has(id))) throw new Error("Unknown form field in answer.");
   const normalized: UiFormAnswers = {};
   for (const field of form.fields) {
-    const required = field.required || action?.requires.includes(field.id) === true;
+    if (field.disabled || field.hidden) continue;
+    const required = !draft && (field.required || action?.requires.includes(field.id) === true);
     const answer = uiFieldAnswer(answers, field.id);
     if (!answer) { if (required) throw new Error(`${field.label}: an answer is required.`); continue; }
     if (answer.type !== field.type) throw new Error(`${field.label}: wrong answer type.`);
@@ -199,7 +213,7 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
       ? { type: "select", selected: answer.selected }
       : { type: field.type, selected: answer.selected, ...(customValue ? { custom: customValue } : {}) };
   }
-  if (form.selectionReview && !Object.keys(normalized).length) throw new Error("Select at least one option.");
+  if (!draft && form.selectionReview && !Object.keys(normalized).length) throw new Error("Select at least one option.");
   return normalized;
 }
 

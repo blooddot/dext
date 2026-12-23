@@ -12,6 +12,14 @@ describe("conversation protocol", () => {
     expect(result.success).toBe(revision === 0 || revision === 7);
   });
 
+  it("accepts a named draft change and rejects unexpected submission properties", () => {
+    const change = { kind: "ui", type: "form", status: "changed", name: "target", answers: {} };
+    const request = { type: "uiResponse", sessionId: "s", turnId: "t", requestId: "r", revision: 0 };
+    expect(webviewRequestSchema.safeParse({ ...request, response: change }).success).toBe(true);
+    expect(webviewRequestSchema.safeParse({ ...request, response: { ...change, action: "submit" } }).success).toBe(false);
+    expect(webviewRequestSchema.safeParse({ ...request, response: { ...change, name: "" } }).success).toBe(false);
+  });
+
   it("composes its messages into the host's one request union", () => {
     const types = conversationRequestSchemas.map((schema) => schema.shape.type.value);
     expect(types).toContain("executeInput");

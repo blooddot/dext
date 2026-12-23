@@ -324,6 +324,14 @@ describe("API reference catalog", () => {
       methods: () => BUILTIN_METHODS.map((method) => ({ ...method, source: "builtin" })),
       reference: async () => shipped
     });
+    const open = (await apis.definition("api:global:ui/open.ts"))!;
+    expect(open.entry.api?.signature).toContain("ui.open<const T extends UiSurface>");
+    expect(open.entry.apiExample).toContain("await view.closed");
+    expect(open.entry.apiExample).toContain("controls.setErrors");
+    expect(open.entry.apiTypes?.find(type => type.name === "UiChangeEvent")?.example).toContain("await controls.updateFields");
+    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiFieldUpdates", "UiFieldPatch", "UiLiveSubmission"]));
+    expect(open.entry.apiTypes?.find(type => type.name === "UiLiveControls")?.signature).toContain("setErrors(errors: UiFieldErrors<T>)");
+    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiLiveControls", "UiLiveHandle", "UiLiveHandlers", "UiSubmission", "UiValues"]));
     const show = (await apis.definition("api:global:ui/show.ts"))!;
     expect(show.entry.apiExample).toContain("ui.show(ui.Dialog(");
     expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiControl", "UiButton", "UiSurface", "UiShowResult"]));

@@ -2,7 +2,7 @@ import { interactionUi } from "../src/shared/lib/ui/interactionUi.js";
 import type { UiLiveHandlers } from "../src/shared/contracts/uiLive.js";
 import { compactAgentEvents } from "../src/features/conversations/domain/agentEventLog.js";
 import { describe, expect, it, vi } from "vitest";
-import { uiCallForm } from "../src/shared/contracts/uiForm.js";
+import { UI_LIMITS, uiCallForm } from "../src/shared/contracts/uiForm.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 import { InteractionController } from "../src/features/conversations/host/interactionController.js";
 import type { InputNotificationTarget } from "../src/features/conversations/host/inputNotifications.js";
@@ -142,6 +142,41 @@ describe("live UI", () => {
     expect(JSON.stringify(history)).not.toContain("draft");
     expect(respond("save")).toBe(false);
     expect(() => view.update("save", { label: "Late" })).toThrow("closed");
+  });
+
+  it("keeps a rejected submission open and clears its errors on a corrected attempt", async () => {
+    const { view, current, respond, events } = liveForm({
+      onAction(event, controls) {
+        if (event.values.note === "draft") controls.setErrors({ note: "Already taken" });
+        return "submit";
+      }
+    });
+    expect(respond("save")).toBe(true);
+    await Promise.resolve();
+    expect(current()).toMatchObject({ status: "waiting", busy: false, fieldErrors: { messages: { note: "Already taken" } } });
+    const validation = current().fieldErrors;
+    view.setStatus("Check the name");
+    expect(current().fieldErrors).toEqual(validation);
+    expect(respond("save", current().revision, "corrected")).toBe(true);
+    await expect(view.closed).resolves.toMatchObject({ status: "submitted", values: { note: "corrected" } });
+    expect(current().fieldErrors).toBeUndefined();
+    expect(JSON.stringify(compactAgentEvents(events))).not.toContain("Already taken");
+    expect(() => view.setErrors({})).toThrow("UI view is closed.");
+  });
+
+  it("replaces field messages atomically and allows clearing them without a submission", async () => {
+    const { view, current } = liveForm({ onAction() {} });
+    const errors = { note: "Invalid" };
+    view.setErrors(errors);
+    errors.note = "Changed";
+    expect(() => view.setErrors({ note: "New", unknown: "Missing" })).toThrow("Unknown form field: unknown");
+    expect(() => view.setErrors({ note: " " })).toThrow("Invalid error message for field: note");
+    expect(() => view.setErrors({ note: "x".repeat(UI_LIMITS.label + 1) })).toThrow("Invalid error message for field: note");
+    expect(current().fieldErrors).toEqual({ revision: 1, messages: { note: "Invalid" } });
+    view.setErrors({});
+    expect(current().fieldErrors?.messages).toEqual({});
+    view.close();
+    await expect(view.closed).resolves.toBeUndefined();
   });
 
   it("preserves the previous snapshot on invalid updates and closes only once", async () => {

@@ -393,7 +393,7 @@ function dextUiReference(declaration) {
   }
   collectDisplayType(rootType);
   for (const symbol of exports) {
-    if (["UiSurface", "UiShowResult"].includes(symbol.getName())) collectDisplayType(symbol);
+    if (["UiSurface", "UiSubmission", "UiShowResult", "UiLiveHandle", "UiLiveHandlers"].includes(symbol.getName())) collectDisplayType(symbol);
   }
   const uiTypes = exports.filter((symbol) => displayTypes.has(symbol)).map((symbol) => {
     return {
@@ -434,6 +434,13 @@ export function buildApiReference(declaration) {
 /** The shipped catalog text. One line, so `--check` compares exact bytes. */
 export async function buildApiReferenceText(declaration) {
   const catalog = buildApiReference(declaration ?? await buildDeclaration());
+  const open = catalog.dext.find(member => member.name === "ui")?.members?.find(member => member.name === "open");
+  if (!open) throw new Error("The Dext declaration is missing ui.open.");
+  const change = catalog.dext.find(member => member.name === "UiChangeEvent");
+  if (!change) throw new Error("The Dext declaration is missing UiChangeEvent.");
+  for (const [entry, file] of [[open, "ui-live-review.ts"], [change, "ui-linked-fields.ts"]]) {
+    entry.example = (await readFile(path.join(root, "docs/examples", file), "utf8")).replace(/\r\n/g, "\n").trim();
+  }
   if (!catalog.modules.length) throw new Error("The API reference catalog is empty.");
   return `${JSON.stringify(catalog)}\n`;
 }

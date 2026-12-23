@@ -207,7 +207,7 @@ async function run(id, file, apiRoots) {
   });
   const runtime = await import("dext");
   activeRuntime = runtime;
-  await runtime.withRun(generation, async () => {
+  await runtime.withRun(generation, id, async () => {
     const entry = pathToFileURL(path.resolve(file));
     entry.searchParams.set("dextRun", String(generation));
     try {

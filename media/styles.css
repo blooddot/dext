@@ -555,7 +555,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 .ui-dialog-actions button { min-width: 74px; }
 
 .mcp-assistant-dialog:not(.interaction-fullscreen) { width: min(640px, calc(100vw - 32px)); }
-.mcp-assistant-dialog textarea[aria-label="Review configuration"] { font-family: var(--vscode-editor-font-family, monospace); }
+.mcp-assistant-dialog textarea[aria-label="Review configuration"] {
+  height: min(23vh, calc(10lh + 12px));
+  font-family: var(--vscode-editor-font-family, monospace);
+}
 .mcp-assistant-dialog .interaction-field[hidden], .mcp-assistant-tools[hidden] { display: none; }
 
 .mcp-assistant-dialog .interaction-actions {
@@ -571,6 +574,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 .mcp-assistant-dialog .interaction-form textarea[readonly]:first-of-type { resize: none; }
 .mcp-assistant-dialog .interaction-form textarea[aria-label="Describe the MCP server"]:read-only { min-height: 40px; height: 52px; }
 .mcp-assistant-dialog .interaction-feedback {
+  flex: none;
   min-height: 18px;
   color: var(--vscode-descriptionForeground);
   font-size: 12px;

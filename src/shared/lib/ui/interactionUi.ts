@@ -1,5 +1,5 @@
 import { composeUiForm, uiShowResult, type UiShowResult, type UiSurface } from "../../contracts/uiComposition.js";
-import type { UiLiveHandlers } from "../../contracts/uiLive.js";
+import type { UiLiveHandle, UiLiveHandlers } from "../../contracts/uiLive.js";
 import type { UiInteraction } from "../../contracts/types.js";
 import { validateUiFormResult, type UiFormDefinition, type UiOption } from "../../contracts/uiForm.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
@@ -14,16 +14,18 @@ export async function showUi(host: UiInteraction, view: unknown, signal?: AbortS
   return uiShowResult(form, validateUiFormResult(form, result));
 }
 
+export function openUi(host: UiInteraction, view: unknown, handlers: UiLiveHandlers, signal?: AbortSignal): UiLiveHandle {
+  if (!host.open) throw new Error("This host does not support live views.");
+  if (signal?.aborted) throw new ExecutionCancelledError();
+  return host.open(composeUiForm(view), handlers, signal);
+}
+
 /** Bind to one request, never to global session state. */
 export function interactionUi(host: UiInteraction, signal?: AbortSignal) {
   return {
     ...ui,
     show: (view: UiSurface) => showUi(host, view, signal),
-    open(view: UiSurface, handlers: UiLiveHandlers) {
-      if (!host.open) throw new Error("This host does not support live views.");
-      if (signal?.aborted) throw new ExecutionCancelledError();
-      return host.open(composeUiForm(view), handlers, signal);
-    }
+    open: (view: UiSurface, handlers: UiLiveHandlers) => openUi(host, view, handlers, signal)
   };
 }
 

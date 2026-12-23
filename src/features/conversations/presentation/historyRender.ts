@@ -364,7 +364,7 @@ function inputHistory(events: readonly AgentStreamEvent[]): string {
     }
     const action = state.form.actions?.find((action) => action.id === state.action);
     const fields = renderUiFields(htmlUiAdapter, state.form, state.form.fields.map((field) =>
-      ({ html: `<div class="agent-input-field">${answerField(presentAnswerField(field, uiFieldAnswer(state.answers, field.id)))}</div>` })));
+      field.hidden ? { html: "" } : ({ html: `<div class="agent-input-field">${answerField(presentAnswerField(field, uiFieldAnswer(state.answers, field.id)))}</div>` })));
     const description = state.form.description ? historyMarkdown(state.form.description, "interaction-description markdown-body").html : "";
     const title = answeredCardTitle(state.form.title, state.status === "submitted", action?.label);
     const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description }, ...fields]);

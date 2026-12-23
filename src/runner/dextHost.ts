@@ -30,6 +30,7 @@ import type {
   WorkflowStepResponse
 } from "../shared/contracts/types.js";
 import type { DextHostMessage, DextKernelMessage, DextWireStep } from "./dextProtocol.js";
+import { DextLiveViews } from "./dextLiveViews.js";
 import { DEXT_KERNEL_PROTOCOL } from "./dextProtocol.js";
 import serializationLimits from "../shared/contracts/dextSerializationLimits.json";
 
@@ -112,6 +113,7 @@ export interface DextKernelHostOptions {
 }
 
 interface PendingRun {
+  views: DextLiveViews;
   id: number;
   steps: WorkflowStepResponse[];
   resolve: (value: InputExecutionResponse) => void;
@@ -299,6 +301,7 @@ export class DextKernelHost {
     this.pending = undefined;
     this.dispatchState = { active: 0, waiting: [] };
     if (pending) {
+      pending.views.dispose();
       pending.reject(runFailure(`The Dext kernel stopped (code ${code ?? "null"}${signal ? `, signal ${signal}` : ""}).`, pending.steps));
     }
   }
@@ -307,6 +310,9 @@ export class DextKernelHost {
     switch (message.type) {
       case "scriptStart":
         if (this.pending?.id === message.id) this.currentMetadata.onTurnPhase?.("script");
+        return;
+      case "uiRequest":
+        this.pending?.views.request(message);
         return;
       case "request":
         await this.onRequest(message.id, message.method, message.arguments);
@@ -319,6 +325,7 @@ export class DextKernelHost {
         if (!pending || pending.id !== message.id) return;
         this.currentMetadata.onTurnPhase?.("result");
         this.pending = undefined;
+        pending.views.dispose();
         if (!message.ok) {
           pending.reject(runFailure(message.error ?? "The Dext run failed.", pending.steps));
           return;
@@ -364,8 +371,12 @@ export class DextKernelHost {
     } finally {
       call?.finish();
     }
+    this.sendToRun(child, run.id, reply);
+  }
+
+  private sendToRun(child: ChildProcess, id: number, message: DextHostMessage): void {
     try {
-      if (isCurrent() && child.connected) child.send(reply);
+      if (this.child === child && this.pending?.id === id && child.connected) child.send(message);
     } catch {
       // The kernel died while the call was in flight; the exit handler reports it.
     }
@@ -438,7 +449,9 @@ export class DextKernelHost {
       this.currentMetadata = metadata.execution ?? {};
       this.currentContext = metadata.context ?? [];
       const promise = new Promise<InputExecutionResponse>((resolve, reject) => {
-        this.pending = { id, steps: [], resolve, reject };
+        const views = new DextLiveViews(id, this.currentMetadata.ui, this.currentMetadata.signal ?? signal,
+          message => this.sendToRun(child, id, message));
+        this.pending = { id, views, steps: [], resolve, reject };
       });
       try {
         const message: DextHostMessage = {
@@ -486,6 +499,7 @@ export class DextKernelHost {
     child?.kill();
     const pending = this.pending;
     this.pending = undefined;
+    pending?.views.dispose();
     if (pending) pending.reject(new ExecutionCancelledError(undefined, recordedOutput(pending.steps)));
   }
 

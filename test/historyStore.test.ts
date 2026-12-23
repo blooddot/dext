@@ -367,6 +367,23 @@ describe("DextHistoryStore", () => {
   });
 });
 
+it("drops transient errors and status when a waiting live form is archived", async () => {
+  const store = memoryStore(new MemoryHistoryBackend());
+  const form = uiCallForm("input", { label: "Value" });
+  await store.addSuccess("Review", [{ phase: "input", text: "", uiInteraction: {
+    sessionId: "s", turnId: "t", requestId: "r", status: "waiting", form, revision: 2,
+    busy: true, watchChanges: true, feedback: "Checking draft",
+    fieldUpdates: { answer: { revision: 1, value: { revision: 1, answer: { type: "input", value: "transient" } } } }, fieldErrors: { revision: 2, messages: { answer: "Private validation" } }
+  } }], { kind: "workflow", executions: [] }, "s", "code", "t");
+  const saved = (await store.session("s"))!.turns[0]!.process[0]!.uiInteraction!;
+  expect(saved.status).toBe("closed");
+  expect(saved.fieldErrors).toBeUndefined();
+  expect(saved.fieldUpdates).toBeUndefined();
+  expect(saved.watchChanges).toBeUndefined();
+  expect(saved.feedback).toBeUndefined();
+  expect(saved.busy).toBeUndefined();
+});
+
 it("preserves raw unknown history while bounding new interaction summaries and omitting secrets", async () => {
   const legacy = { id: "old", createdAt: 1, input: 'ui.choose(label="Old", options=["a"])', process: [], output: '{"kind":"ui","type":"choice","selected":["a"]}' };
   const backend = new MemoryHistoryBackend({ legacy: [legacy] });

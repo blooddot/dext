@@ -37,7 +37,8 @@ try {
     if (lineBreak) await key("Enter", 13);
     await evaluate("new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
   };
-  const bundle = await build({ stdin: { contents: 'export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
+  const artifacts = resolve(".tmp-tb/interaction-ui"); await mkdir(artifacts, { recursive: true });
+  const bundle = await build({ stdin: { contents: 'export { patchUiFields, resetUiFields } from "./src/shared/lib/ui/liveFields.ts"; export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
   await evaluate(bundle.outputFiles[0].text);
   // Mermaid is a separate lazy bundle. This harness has no server, so evaluate it
   // once and let `markdownDiagrams.ts` use the renderer it installs on globalThis;
@@ -108,10 +109,11 @@ try {
       window.liveView=new InteractionUI.AgentInputView(()=>{}, (card,result)=>liveReplies.push([card.revision,result.action]));
       document.getElementById("turn").append(liveView.element);liveView.setRunning(true);
       window.liveForm=InteractionUI.parseUiForm({title:"Live",presentation:"${presentation}",fields:[
-        {id:"note",type:"input",label:"Note",default:"initial"}
+        {id:"note",type:"input",label:"Note",default:"initial"},
+        {id:"detail",type:"input",label:"Detail",required:false}
       ]});
-      window.publishLive=(revision,label,busy=false)=>liveView.updateUi({
-        ...state('live',{...liveForm,actions:[{...liveForm.actions[0],label}]}),revision,busy,feedback:'<b>'+label+'</b>'
+      window.publishLive=(revision,label,busy=false,fieldErrors)=>liveView.updateUi({
+        ...state('live',{...liveForm,actions:[{...liveForm.actions[0],label}]}),revision,busy,fieldErrors,feedback:'<b>'+label+'</b>'
       });
       publishLive(0,'Preview');
       window.liveInput=liveView.element.querySelector('input');
@@ -126,9 +128,82 @@ try {
       [true,"edited",1,4,"Save","&lt;b&gt;Save&lt;/b&gt;"]);
     await evaluate("liveAction.click()");
     assert.deepEqual(await evaluate("liveReplies"), [[0,"submit"],[3,"submit"]]);
-    await evaluate(`liveView.updateUi({...state('live',liveForm),revision:4,status:'closed'});publishLive(1,'Late')`);
+    await evaluate(`window.invalidNote={revision:5,messages:{note:'<b>Already used</b>'}};
+      publishLive(4,'Checking',true);publishLive(5,'Checking',true,invalidNote);publishLive(6,'Save',false,invalidNote);
+      liveInput.form.requestSubmit();`);
+    assert.deepEqual(await evaluate(`[liveInput.getAttribute('aria-invalid'),
+      document.getElementById(liveInput.getAttribute('aria-errormessage')).innerHTML,liveAction.disabled,liveReplies.length]`),
+      ["true","&lt;b&gt;Already used&lt;/b&gt;",true,2]);
+    await evaluate(`liveInput.value='corrected';liveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      publishLive(7,'Retry',false,invalidNote);`);
+    assert.equal(await evaluate(`!liveInput.hasAttribute('aria-errormessage') && !liveInput.hasAttribute('aria-invalid')
+      && !liveAction.disabled && liveInput.value==='corrected'`), true, "status changes cannot restore a corrected error");
+    await evaluate(`liveAction.click();publishLive(8,'Checking',true);
+      liveInput.value='newer';liveInput.dispatchEvent(new Event('input',{bubbles:true}));
+      publishLive(9,'Checking',true,{...invalidNote,revision:9});publishLive(10,'Save',false,{...invalidNote,revision:9});`);
+    assert.equal(await evaluate(`!liveInput.hasAttribute('aria-invalid') && !liveAction.disabled && liveInput.value==='newer'`),
+      true, "late validation does not flag a newer draft");
+    await evaluate(`publishLive(11,'Save',false,{revision:11,messages:{note:'Taken',detail:'Check detail'}});
+      liveInput.value='corrected again';liveInput.dispatchEvent(new Event('input',{bubbles:true}));`);
+    assert.deepEqual(await evaluate(`[...liveInput.form.querySelectorAll('.interaction-field-error')].map(el=>el.textContent)`),
+      ["","Check detail"], "editing one field leaves the other errors in place");
+    assert.equal(await evaluate("liveAction.disabled"), true);
+    await evaluate(`publishLive(12,'Save',false,{revision:12,messages:{}})`);
+    assert.equal(await evaluate(`!liveAction.disabled && !liveInput.form.querySelector('[aria-invalid=true]')`), true);
+    await evaluate(`liveView.updateUi({...state('live',liveForm),revision:13,status:'closed'});publishLive(1,'Late')`);
     assert.equal(await evaluate("!!liveView.element.querySelector('form,dialog')"), false);
     await evaluate("liveView.element.remove()");
+  }
+  for (const presentation of ["inline", "dialog"]) {
+    await evaluate(`{
+      const ui=InteractionUI.ui;
+      window.linkedEvents=[];
+      window.linked=new InteractionUI.AgentInputView(()=>{},(state,response)=>linkedEvents.push({revision:state.revision,response}));
+      document.getElementById("turn").append(linked.element);linked.setRunning(true);
+      window.original=InteractionUI.composeUiForm(ui.${presentation==="dialog"?"Dialog":"Form"}({
+        title:"配置检查环境",children:[
+          ui.RadioGroup({name:"mode",label:"运行方式",options:["本地","远程"],defaultValue:"本地"}),
+          ui.Select({name:"target",label:"目标",options:["当前项目","全部项目"],defaultValue:"当前项目"}),
+          ui.Input({name:"branch",label:"分支",hidden:true}),
+          ui.CheckboxGroup({name:"checks",label:"附加检查",options:["测试","构建"],required:false})
+        ], footer:[ui.Button({action:"cancel",label:"取消",variant:"ghost"}),ui.Button({action:"run",label:"确认",variant:"primary"})]
+      }));
+      window.currentSnapshot={...state("linked",original),watchChanges:true,revision:0};
+      window.publish=(patch)=>{currentSnapshot={...currentSnapshot,...patch,revision:currentSnapshot.revision+1};linked.updateUi(currentSnapshot)};
+      linked.updateUi(currentSnapshot);
+      window.fieldAt=i=>linked.element.querySelectorAll("fieldset")[i];
+      window.targetButton=()=>fieldAt(1).querySelector("button");
+      window.branchInput=fieldAt(2).querySelector("input");
+      window.confirmLinked=linked.element.querySelector("button[type=submit]");
+    }`);
+    assert.equal(await evaluate("fieldAt(2).hidden && !confirmLinked.disabled"),true);
+    const point = await evaluate(`{
+      const radio=fieldAt(0).querySelector('input[value="远程"]');
+      radio.scrollIntoView({block:"nearest"});
+      const rect=radio.getBoundingClientRect();
+      ({x:rect.x+rect.width/2,y:rect.y+rect.height/2})
+    }`);
+    for (const type of ["mousePressed","mouseReleased"]) await send("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
+    assert.deepEqual(await evaluate("linkedEvents.map(e=>[e.revision,e.response.status,e.response.name])"),[[0,"changed","mode"]]);
+    assert.equal(await evaluate("confirmLinked.disabled"),true);
+    await evaluate(`publish({busy:true});publish(InteractionUI.patchUiFields(currentSnapshot,{
+        target:{options:["测试环境","预发布环境"],value:"测试环境"},branch:{hidden:false,value:"main"},checks:{disabled:true}
+      },2));publish({busy:false})`);
+    assert.deepEqual(await evaluate("[targetButton().textContent,branchInput.value,fieldAt(2).hidden,fieldAt(3).disabled,linkedEvents.length]"),
+      ["测试环境","main",false,true,1]);
+    if (presentation==="dialog") await writeFile(join(artifacts,"linked-fields.png"),Buffer.from((await send("Page.captureScreenshot")).data,"base64"));
+    await evaluate(`branchInput.focus();window.editBranch=value=>{branchInput.value=value;branchInput.dispatchEvent(new Event("input",{bubbles:true}));};
+      editBranch("f");publish({busy:true});editBranch("fo");editBranch("foo");
+      publish(InteractionUI.patchUiFields(currentSnapshot,{branch:{value:"stale"},target:{options:["其他环境"]}},5));
+      publish({busy:false});`);
+    assert.deepEqual(await evaluate("linkedEvents.slice(1).map(e=>[e.revision,e.response.answers.branch.value])"),[[3,"f"],[6,"foo"]]);
+    assert.equal(await evaluate("document.activeElement===branchInput && branchInput.value==='foo' && !targetButton().textContent.includes('测试环境')"),true);
+    await evaluate(`publish({busy:true});publish({busy:false});`);
+    assert.equal(await evaluate("confirmLinked.disabled"),true,"a removed required option must be selected again");
+    await evaluate(`publish(InteractionUI.resetUiFields(original,9));confirmLinked.click()`);
+    assert.deepEqual(await evaluate("[fieldAt(2).hidden,fieldAt(3).disabled,targetButton().textContent,linkedEvents.length]"),[true,false,"当前项目",4]);
+    assert.deepEqual(await evaluate("linkedEvents.at(-1).response.answers"),{mode:{type:"radio",selected:["本地"]},target:{type:"select",selected:["当前项目"]}});
+    await evaluate(`publish({status:"closed"});linked.element.remove();`);
   }
   // A collection can span multiple groups. Filtering changes visibility only.
   await evaluate(`window.reviewView=createView();
@@ -172,7 +247,6 @@ try {
   await evaluate(`view.element.remove();view=createView();view.updateUi(state('mixed',mixed));`);
   assert.equal(await evaluate(`saved['test:ui:mixed'].text.value`), "  notes\n");
   assert.equal(await evaluate(`view.element.querySelectorAll('input[type=checkbox]:checked').length`), 1);
-  const artifacts = resolve(".tmp-tb/interaction-ui"); await mkdir(artifacts, { recursive: true });
   for (const [name, background, foreground, accent] of [["dark", "#181818", "#ddd", "#66aaff"], ["light", "#fff", "#222", "#005fcc"], ["contrast", "#000", "#fff", "#ff0"]]) {
     await theme(background, foreground, accent);
     assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `${name} overflow`);
@@ -550,9 +624,22 @@ try {
     manifest.focus();manifest.value=JSON.stringify({...draftServer,url:''});
     manifest.dispatchEvent(new Event('input',{bubbles:true}));act();`);
   assert.equal(await evaluate("mcpPosts.at(-1).type"), "generateMcp", "invalid edited configuration stays local");
+  assert.equal(await evaluate(`manifest.getAttribute('aria-invalid')==='true'
+    && document.getElementById(manifest.getAttribute('aria-errormessage')).textContent.includes("Check url")
+    && assistant.querySelector('.interaction-primary').disabled`), true);
+  await evaluate(`manifest.value='{';manifest.dispatchEvent(new Event('input',{bubbles:true}));act();`);
+  assert.equal(await evaluate(`document.getElementById(manifest.getAttribute('aria-errormessage')).textContent`),
+    "Configuration must be valid JSON.");
+  assert.equal(await evaluate(`{
+    const error=document.getElementById(manifest.getAttribute('aria-errormessage')).getBoundingClientRect();
+    const actions=assistant.querySelector('.interaction-actions').getBoundingClientRect();
+    error.height>0 && error.top>=assistant.getBoundingClientRect().top && error.bottom<=actions.top && document.activeElement===manifest
+  }`), true, "field errors stay visible above the sticky actions without moving focus");
+  await writeFile(join(artifacts, "mcp-validation.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
   await evaluate(`manifest.value=JSON.stringify({...draftServer,url:'https://another.test',timeoutMs:8000});
     manifest.dispatchEvent(new Event('input',{bubbles:true}));act();window.discovery=mcpPosts.at(-1).requestId;
     mcp.toolsDiscovered(req,[{name:'stale'}]);`);
+  assert.equal(await evaluate("manifest.hasAttribute('aria-invalid')"), false);
   assert.equal(await evaluate("mcpPosts.at(-1).type"), "prepareMcp");
   assert.equal(await evaluate("mcpPosts.at(-1).server.timeoutMs"), 8000);
   assert.equal(await evaluate(`document.activeElement===manifest && assistant.querySelector('.interaction-primary').disabled`), true);
