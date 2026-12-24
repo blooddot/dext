@@ -1087,10 +1087,17 @@ export class DextApplication {
     };
   }
 
-  /** Creates a project-owned MCP manifest. The server is verified and its
-   * tools are discovered when possible, so the generated file is immediately
-   * usable while keeping the explicit allowlist required by Dext. */
-  async createMcpManifest(server: McpServerConfig, scope: "project" | "global" = "project", selectedTools?: readonly string[]): Promise<void> {
+  /** Save exactly the reviewed tool schemas without starting the server again. */
+  async createMcpManifest(server: McpServerConfig, scope: ResourceScope, tools: McpDiscoveredTool[]): Promise<vscode.Uri> {
+    this.validateMcpConnection(server, scope);
+    const file = vscode.Uri.joinPath(this.resourceRoot("mcp", scope), `${server.name}.jsonc`);
+    const content = JSON.stringify({ ...server, tools }, null, 2) + "\n";
+    await this.queueResourceWrite(() => this.commitResourceFiles(scope, [{ uri: file, content, previous: undefined }]));
+    await this.reload();
+    return file;
+  }
+
+  private validateMcpConnection(server: McpServerConfig, scope: ResourceScope): void {
     if (!/^[A-Za-z0-9_.-]+$/.test(server.name)) {
       throw new Error("MCP server names must use letters, numbers, dots, underscores, or hyphens.");
     }
@@ -1111,44 +1118,10 @@ export class DextApplication {
     if (scope === "project" && (!folder || folder.uri.scheme !== "file" || !this.workspaceTrusted)) {
       throw new Error("Creating an MCP configuration requires a trusted local workspace.");
     }
-    const directory = scope === "global"
-      ? vscode.Uri.joinPath(this.storage.globalStorageUri, "mcp")
-      : vscode.Uri.joinPath(folder!.uri, ".dext", "mcp");
-    await vscode.workspace.fs.createDirectory(directory);
-    const file = vscode.Uri.joinPath(directory, `${server.name}.jsonc`);
-    try {
-      await vscode.workspace.fs.stat(file);
-      throw new Error(`MCP configuration '${server.name}' already exists.`);
-    } catch (error) {
-      if (!(error instanceof vscode.FileSystemError && error.code === "FileNotFound")) throw error;
-    }
-    const initial = { ...server, tools: [] };
-    await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(`${JSON.stringify(initial, null, 2)}\n`));
-    await this.reload();
-    let tools: Array<Record<string, unknown>> = [];
-    try {
-      const discovered = await this.mcp.discoverServerTools(server.name);
-      const selected = selectedTools === undefined ? discovered : discovered.filter((tool) => selectedTools.includes(tool.name));
-      tools = selected.map((tool) => ({
-        // Manifest tools are local allowlist entries.  The server is already
-        // declared by the containing file, so the parser expects the MCP
-        // protocol's tool name here (not the registry's flattened
-        // `{server, tool}` representation).
-        name: tool.name,
-        ...(tool.description ? { description: tool.description } : {}),
-        ...(tool.inputSchema ? { inputSchema: tool.inputSchema } : {}),
-        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {})
-      }));
-    } catch {
-      // Saving the server is still useful when discovery needs credentials or
-      // the endpoint is temporarily unavailable; the user can edit/reload it.
-    }
-    const manifest = { ...server, tools };
-    await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`));
-    await this.reload();
   }
 
   async discoverMcpTools(server: McpServerConfig): Promise<McpDiscoveredTool[]> {
+    this.validateMcpConnection(server, server.scope ?? "project");
     return this.mcp.discoverTools(server);
   }
 

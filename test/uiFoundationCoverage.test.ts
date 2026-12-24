@@ -458,6 +458,20 @@ describe("sidebar Webview baselines", () => {
     expect(application.createMcpManifest).not.toHaveBeenCalled();
   });
 
+  it("explains failed discovery and never applies a selection to a different server", async () => {
+    const { sidebar, application, post } = sidebarFor();
+    const server = { name: "docs", transport: "stdio", command: "docs" };
+    application.discoverMcpTools.mockRejectedValue(new Error("Token required"));
+    await sidebar.receive({ type: "prepareMcp", requestId: "discover", server });
+    expect(post).toHaveBeenLastCalledWith({ type: "mcpToolsDiscovered", requestId: "discover", tools: [], warning: "Token required" });
+
+    await sidebar.receive({ type: "createMcp", requestId: "save", server: { ...server, command: "changed" } });
+    expect(application.createMcpManifest).not.toHaveBeenCalled();
+    expect(post).toHaveBeenLastCalledWith({ type: "error", mcpRequestId: "save", message: "Discover tools for this configuration before saving." });
+    await sidebar.receive({ type: "createMcp", requestId: "save", server, selectedTools: [] });
+    expect(application.createMcpManifest).toHaveBeenCalledExactlyOnceWith(server, "project", []);
+  });
+
   it("discovers MCP tools for the draft and saves the selected tools in the requested scope", async () => {
     const { sidebar, application, post } = sidebarFor();
     const server = { name: "docs", transport: "http" as const, url: "https://example.test/mcp" };
@@ -466,7 +480,7 @@ describe("sidebar Webview baselines", () => {
     application.discoverMcpTools.mockResolvedValue(tools);
     await sidebar.receive({ type: "generateMcp", requestId: "draft", document: "Example documentation" });
     expect(post).toHaveBeenCalledWith({ type: "mcpGenerated", requestId: "draft", server });
-    expect(post).toHaveBeenCalledWith({ type: "mcpToolsDiscovered", requestId: "draft", tools });
+    expect(application.discoverMcpTools).not.toHaveBeenCalled();
     await sidebar.receive({ type: "prepareMcp", requestId: "review", scope: "global", server });
     expect(application.discoverMcpTools).toHaveBeenLastCalledWith({ ...server, scope: "global" });
     expect(post).toHaveBeenLastCalledWith({ type: "mcpToolsDiscovered", requestId: "review", tools });
@@ -474,7 +488,8 @@ describe("sidebar Webview baselines", () => {
     expect(post).toHaveBeenLastCalledWith({ type: "error", mcpRequestId: "bad", message: "Invalid Webview request." });
     expect(application.createMcpManifest).not.toHaveBeenCalled();
     await sidebar.receive({ type: "createMcp", requestId: "save", scope: "global", selectedTools: ["read"], server });
-    expect(application.createMcpManifest).toHaveBeenCalledExactlyOnceWith(server, "global", ["read"]);
+    expect(application.createMcpManifest).toHaveBeenCalledExactlyOnceWith(server, "global", [tools[0]]);
+    expect(application.discoverMcpTools).toHaveBeenCalledOnce();
     expect(post).toHaveBeenLastCalledWith({ type: "mcpCreated", requestId: "save", name: "docs" });
   });
 });

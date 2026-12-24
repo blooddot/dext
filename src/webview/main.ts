@@ -1030,7 +1030,7 @@ function changeResourceOptions(resourceType: ResourceKind, scope: ResourceScope)
     vscode.postMessage({ type: "resourceOptions", sessionId, resourceType, scope });
     updateRunState();
   };
-  if (resourceType !== resource.type && resource.draft) {
+  if (resourceType !== "mcp" && resourceType !== resource.type && resource.draft) {
     void openConfirmationDialog("Discard the current resource draft and change its type?", submit);
   } else submit();
 }
@@ -2916,9 +2916,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
         console.error("Unable to open Agent settings", error);
       });
   }
-  if (message.type === "mcpAssistant") mcp.open();
+  if (message.type === "mcpAssistant") mcp.open(message.scope);
   if (message.type === "mcpProgress") mcp.progress(message.requestId, message.event);
-  if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools);
+  if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools, message.warning);
   if (message.type === "mcpGenerated") mcp.generated(message.requestId, message.server);
   if (message.type === "mcpCreated" && message.requestId) mcp.created(message.requestId);
   if (message.type === "execution") {

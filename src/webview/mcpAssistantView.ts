@@ -12,7 +12,7 @@ export interface McpAssistantHost {
   beforeOpen: () => void;
 }
 
-function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () => void, canCancel: () => boolean,
+function openAssistant(scope: "project" | "global", onAction: (result: UiShowResult) => void, onCancel: () => void, canCancel: () => boolean,
   onEdit: () => void, selectTools: (tools: string[]) => void) {
   const input = localTextarea(ui.Textarea({ name: "documentation", label: "Describe the MCP server", required: false,
     placeholder: "https://example.com/mcp/docs or describe the server" }), 80000, 5);
@@ -26,12 +26,12 @@ function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () =>
       ui.Disclosure({ id: "process", title: "Process", children: [ui.Trace({ id: "events", children: [] })] }),
       ui.Editor({ mode: "code", name: "preview", language: "json", label: "Review configuration", wordWrap: true, hidden: true, required: false }),
       ui.Stack({ id: "tools", children: [] }),
-      ui.RadioGroup({ name: "scope", label: "Save to", hidden: true, defaultValue: "project", options: [
+      ui.RadioGroup({ name: "scope", label: "Save to", hidden: true, defaultValue: scope, options: [
         { value: "project", label: "Project (.dext/mcp)" }, { value: "global", label: "Dext global storage" }
       ] })
     ],
     footer: [ui.Button({ id: "continue", action: "continue", label: "Generate", variant: "primary" })]
-  }), { onAction, onCancel, onChange: event => { if (event.name === "preview") onEdit(); } }, canCancel, {
+  }), { onAction, onCancel, onChange: event => { if (event.name === "preview" || event.name === "scope") onEdit(); } }, canCancel, {
     className: "mcp-assistant-dialog",
     regions: {
       prompt: { content: input.element },
@@ -61,10 +61,10 @@ export class McpAssistantView {
 
   constructor(private readonly host: McpAssistantHost) {}
 
-  open(): void {
+  open(scope: "project" | "global" = "project"): void {
     this.host.beforeOpen();
     if (this.view) { this.view.input.focus(); return; }
-    this.view = openAssistant(({ values }) => {
+    this.view = openAssistant(scope, ({ values }) => {
       if (this.runningRequestId) this.stop();
       else if (!this.draft) this.generate();
       else if (!this.saving && !this.discovering) this.save(values);
@@ -143,17 +143,18 @@ export class McpAssistantView {
     ] }));
   }
 
-  toolsDiscovered(requestId: string, tools: Array<{ name: string; description?: string }>): void {
+  toolsDiscovered(requestId: string, tools: Array<{ name: string; description?: string }>, warning?: string): void {
     if (!this.view || requestId !== this.requestId || this.stopping) return;
     if (!this.discovering) return;
     this.discovering = false;
     this.renderToolChoices(tools);
+    if (warning) this.view.dialog.setStatus(`${warning} Save MCP will save the configuration with no tools enabled.`);
   }
 
   generated(requestId: string, server: SidebarState["mcpServers"][number]): void {
     if (!this.view || requestId !== this.runningRequestId || this.stopping || this.draft) return;
     const elements = this.view;
-    this.draft = this.discovering = true;
+    this.draft = true;
     elements.dialog.updateFields({
       preview: { hidden: false, value: JSON.stringify(server, null, 2) },
       scope: { hidden: false }
@@ -163,7 +164,7 @@ export class McpAssistantView {
     // the MCP trace available on demand as well.
     elements.dialog.updateComponent("process", { open: false });
     this.updateProcessMeta();
-    elements.dialog.setStatus("Review the draft, choose where to save it, then confirm.");
+    elements.dialog.setStatus("Check the connection and save location. Discover tools will run the command or connect to the server.");
   }
 
   created(requestId: string): void {
@@ -278,7 +279,7 @@ export class McpAssistantView {
     } else {
       this.saving = true;
       this.host.post({ type: "createMcp", requestId, scope, selectedTools: this.pendingTools, server: candidate });
-      elements.dialog.setStatus("Saving MCP and refreshing its tools…");
+      elements.dialog.setStatus("Saving MCP…");
     }
     this.updateAction();
   }

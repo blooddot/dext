@@ -834,7 +834,7 @@ try {
     mcp.generated(firstId,draftServer);
     mcp.progress(req,{phase:'status',text:'Reading documentation'});`);
   assert.equal(await evaluate(`assistant.textContent.includes('Reading documentation') && assistant.querySelectorAll('fieldset:not([hidden])').length===1`), true);
-  await evaluate(`mcp.generated(req,draftServer);mcp.toolsDiscovered(req,[{name:'read'},{name:'write'}]);
+  await evaluate(`mcp.generated(req,draftServer);
     mcp.updateExecution(req,false);
     assistant.querySelector('input[value=global]').click();`);
   assert.equal(await evaluate(`{const process=assistant.querySelector('.mcp-assistant-process summary span:first-child');
@@ -879,8 +879,12 @@ try {
     next.querySelector('.interaction-primary').click();
     const id=mcpPosts.at(-1).requestId;
     mcp.generated(id,draftServer);
-    mcp.toolsDiscovered(id,Array.from({length:1000},(_,i)=>({name:'tool-'+i})));
     mcp.updateExecution(id,false);
+  }`);
+  await evaluate("document.querySelector('.mcp-assistant-dialog .interaction-primary').click()");
+  assert.equal(await evaluate("mcpPosts.at(-1).type"), "prepareMcp");
+  await evaluate(`{
+    mcp.toolsDiscovered(mcpPosts.at(-1).requestId,Array.from({length:1000},(_,i)=>({name:'tool-'+i})));
   }`);
   assert.equal(await evaluate(`document.querySelectorAll('.mcp-assistant-tools input:checked').length`),1000);
   await key("Escape", 27);

@@ -335,6 +335,13 @@ describe("resource conversations", () => {
       .toEqual({ type: "rule", scope: "global", saved: true, target: { name: "review", path: "review.md", content: "Revised" } });
   });
 
+  it("opens the MCP assistant with the requested destination instead of creating a blank tab", async () => {
+    const harness = createSidebarHarness();
+    await harness.receive({ type: "ready" });
+    await harness.sidebar.editResource("mcp", "global");
+    expect(harness.posted).toContainEqual({ type: "mcpAssistant", scope: "global" });
+  });
+
   it("carries the import creation mode through draft, history and retry", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({ type: "skill", scope: "global" });

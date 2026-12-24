@@ -297,7 +297,7 @@ try {
   assert.equal(await evaluate(`(()=>{const r=document.getElementById('resource-source-toggle').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`), true);
 
   // Use the bundled sidebar entry and message routing for the entire MCP dialog lifetime.
-  await evaluate(`host({type:'mcpAssistant'});
+  await evaluate(`host({type:'mcpAssistant',scope:'global'});
     window.mcpDialog=document.querySelector('dialog.mcp-assistant-dialog');
     window.mcpSubmit=mcpDialog.querySelector('.interaction-primary');
     mcpDialog.querySelector('textarea').value='Connect docs';mcpSubmit.click();
@@ -305,12 +305,15 @@ try {
   assert.equal(await evaluate("sent.at(-1).type"), "generateMcp");
   await evaluate(`host({type:'executing',sessionId:'resource',turnId:generation,value:true});
     host({type:'mcpGenerated',requestId:generation,server:{name:'docs',transport:'http',url:'https://example.test'}});
-    host({type:'mcpToolsDiscovered',requestId:generation,tools:[{name:'read'},{name:'write'}]});
-    host({type:'executing',sessionId:'resource',turnId:generation,value:false});
+    host({type:'executing',sessionId:'resource',turnId:generation,value:false});`);
+  assert.equal(await evaluate("mcpSubmit.textContent.trim()"), "Discover tools");
+  await evaluate("mcpSubmit.click()");
+  assert.equal(await evaluate("sent.at(-1).type"), "prepareMcp");
+  await evaluate(`host({type:'mcpToolsDiscovered',requestId:sent.at(-1).requestId,tools:[{name:'read'},{name:'write'}]});
     mcpDialog.querySelector('[value=write]').click();mcpSubmit.click();
     window.create=sent.at(-1);`);
   assert.equal(await evaluate("!!mcpDialog.querySelector('.interaction-code-editor .monaco-editor')"), true);
-  assert.deepEqual(await evaluate("[create.type,create.scope,create.selectedTools]"), ["createMcp","project",["read"]]);
+  assert.deepEqual(await evaluate("[create.type,create.scope,create.selectedTools]"), ["createMcp","global",["read"]]);
   await evaluate(`host({type:'error',mcpRequestId:create.requestId,message:'Please retry'});`);
   assert.equal(await evaluate("mcpDialog.textContent.includes('Please retry') && !mcpSubmit.disabled"), true);
   await evaluate(`mcpSubmit.click();host({type:'mcpCreated',requestId:sent.at(-1).requestId,name:'docs'})`);

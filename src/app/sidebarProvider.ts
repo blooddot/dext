@@ -21,7 +21,7 @@ import { InputNotificationPresenter } from "../features/conversations/host/input
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
 import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
-import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
+import type { McpDiscoveredTool, McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
 import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import type { InputExecutionResponse } from "../shared/contracts/types.js";
 import { ResourceEditors } from "../features/resources/host/resourceEditors.js";
@@ -119,6 +119,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     id: string;
     resolve: (settings: AgentSettings | null | undefined) => void;
   };
+  private mcpDiscovery?: { key: string; tools?: McpDiscoveredTool[] };
   private mcpAssistantExecution: { requestId: string; controller: AbortController } | undefined;
   private readonly pendingAttachmentDeletes = new Set<string>();
   private readonly resourceOperations = new Set<string>();
@@ -432,6 +433,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     ];
     const selected = await vscode.window.showQuickPick(items, { title: `Select ${RESOURCE_LABELS[resource.type]}`, placeHolder: "Choose a resource to edit or create a new one" });
     if (!selected) return;
+    if (!selected.value && resource.type === "mcp") {
+      this.addMcp(resource.scope);
+      return;
+    }
     const next: ResourceSession = { type: resource.type, scope: selected.value?.scope ?? resource.scope };
     if (selected.value) next.target = await this.application.readResource(next.type, next.scope, selected.value.path, selected.value.name);
     session.resource = next;
@@ -556,6 +561,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
    * revises it instead of creating another resource. */
   async editResource(type: ResourceKind, scope: ResourceScope, target?: Pick<ResourceTarget, "path" | "name">): Promise<void> {
     await vscode.commands.executeCommand("dext.sidebar.focus");
+    if (type === "mcp" && !target) {
+      this.addMcp(scope);
+      return;
+    }
     const document = target ? await this.application.readResource(type, scope, target.path, target.name) : undefined;
     await this.startConversation(false, { type, scope, ...(document ? { target: document } : {}) });
     this.showChat();
@@ -586,8 +595,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     pending.resolve(settings);
   }
 
-  addMcp(): void {
-    this.postWhenReady({ type: "mcpAssistant" });
+  addMcp(scope: ResourceScope = "project"): void {
+    this.postWhenReady({ type: "mcpAssistant", scope });
   }
 
   async newConversation(): Promise<void> {
@@ -908,6 +917,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "resourceOptions":
           await this.resourceAction(request.sessionId, async (session, resource) => {
             const requestedScope = request.scope;
+            if (request.resourceType === "mcp" && resource.type !== "mcp") {
+              this.addMcp(requestedScope);
+              return;
+            }
             if (resource.type !== request.resourceType) {
               session.resource = { type: request.resourceType, scope: requestedScope };
             } else if (resource.scope !== requestedScope) {
@@ -1303,6 +1316,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // hides the useful context in the bottom-right corner.
           if (this.mcpAssistantExecution) throw new Error("MCP generation is already running.");
           const controller = new AbortController();
+          delete this.mcpDiscovery;
           this.mcpAssistantExecution = { requestId: request.requestId, controller };
           this.updateRunningContext();
           await this.post({
@@ -1318,16 +1332,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
               onAgentEvent: (event) => this.postWhenReady({ type: "mcpProgress", requestId: request.requestId, event })
             });
             await this.post({ type: "mcpGenerated", requestId: request.requestId, server });
-            // Discover tools as soon as the draft arrives so the review step
-            // can show an explicit allowlist before the user saves anything.
-            try {
-              const tools = await this.application.discoverMcpTools(server);
-              await this.post({ type: "mcpToolsDiscovered", requestId: request.requestId, tools });
-            } catch {
-              // A draft remains editable/savable when discovery needs auth or
-              // the endpoint is temporarily unavailable.
-              await this.post({ type: "mcpToolsDiscovered", requestId: request.requestId, tools: [] });
-            }
           } finally {
             if (this.mcpAssistantExecution?.requestId === request.requestId) {
               this.mcpAssistantExecution = undefined;
@@ -1337,36 +1341,35 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           }
           break;
         }
-        case "prepareMcp": {
-          const server: McpServerConfig = request.server.transport === "stdio"
-            ? { name: request.server.name, transport: "stdio", command: request.server.command, scope: request.scope ?? "project", ...(request.server.args ? { args: request.server.args } : {}), ...(request.server.auth ? { auth: request.server.auth } : {}), ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {}) }
-            : { name: request.server.name, transport: "http", url: request.server.url, scope: request.scope ?? "project", ...(request.server.auth ? { auth: request.server.auth } : {}), ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {}) };
-          const tools = await this.application.discoverMcpTools(server);
-          await this.post({ type: "mcpToolsDiscovered", requestId: request.requestId, tools });
-          break;
-        }
+        case "prepareMcp":
         case "createMcp": {
-          // Zod's optional fields are typed as `T | undefined`; normalize them
-          // at the host boundary so exactOptionalPropertyTypes remains sound.
+          const scope = request.scope ?? "project";
           const server: McpServerConfig = request.server.transport === "stdio"
-            ? {
-              name: request.server.name,
-              transport: "stdio",
-              command: request.server.command,
-              ...(request.server.args ? { args: request.server.args } : {}),
-              ...(request.server.auth ? { auth: request.server.auth } : {}),
-              ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {})
+            ? { name: request.server.name, transport: "stdio", command: request.server.command, ...(request.server.args ? { args: request.server.args } : {}), ...(request.server.auth ? { auth: request.server.auth } : {}), ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {}) }
+            : { name: request.server.name, transport: "http", url: request.server.url, ...(request.server.auth ? { auth: request.server.auth } : {}), ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {}) };
+          const key = JSON.stringify([scope, server]);
+          if (request.type === "prepareMcp") {
+            const discovery = { key };
+            this.mcpDiscovery = discovery;
+            let tools: McpDiscoveredTool[] = [];
+            let warning: string | undefined;
+            try {
+              tools = await this.application.discoverMcpTools({ ...server, scope });
+            } catch (error) {
+              warning = error instanceof Error ? error.message : String(error);
             }
-            : {
-              name: request.server.name,
-              transport: "http",
-              url: request.server.url,
-              ...(request.server.auth ? { auth: request.server.auth } : {}),
-              ...(request.server.timeoutMs !== undefined ? { timeoutMs: request.server.timeoutMs } : {})
-            };
-          await this.application.createMcpManifest(server, request.scope ?? "project", request.selectedTools);
-          await this.refresh();
+            if (this.mcpDiscovery !== discovery) break;
+            this.mcpDiscovery.tools = tools;
+            await this.post({ type: "mcpToolsDiscovered", requestId: request.requestId, tools, ...(warning ? { warning } : {}) });
+            break;
+          }
+          if (this.mcpDiscovery?.key !== key || !this.mcpDiscovery.tools) throw new Error("Discover tools for this configuration before saving.");
+          const selected = this.mcpDiscovery.tools.filter(tool => request.selectedTools?.includes(tool.name));
+          const file = await this.application.createMcpManifest(server, scope, selected);
+          delete this.mcpDiscovery;
           await this.post({ type: "mcpCreated", name: server.name, ...(request.requestId ? { requestId: request.requestId } : {}) });
+          await this.refresh();
+          await vscode.window.showTextDocument(file, { preview: false });
           break;
         }
       }

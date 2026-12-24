@@ -1069,6 +1069,18 @@ describe("resource documents", () => {
       .rejects.toThrow(`SKILL.md is larger than ${SKILL_FILE_MAX_BYTES} bytes.`);
   });
 
+  it("creates the reviewed MCP manifest once without starting the server again", async () => {
+    const server = { name: "docs", transport: "stdio" as const, command: "example" };
+    const tools = [{ name: "read", inputSchema: { type: "object" } }];
+    const reload = vi.spyOn(application, "reload");
+    const file = await application.createMcpManifest(server, "global", tools);
+
+    expect(file.fsPath).toBe(join(root, "mcp/docs.jsonc"));
+    await expect(application.createMcpManifest(server, "global", [])).rejects.toThrow("already exists");
+    expect(JSON.parse(await readFile(file.fsPath, "utf8"))).toEqual({ ...server, tools });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it("preserves MCP allowlists and comments when updating", async () => {
     const content = '// Keep this explanation\n{"name":"server","transport":"stdio","command":"node","tools":[{"name":"lookup","inputSchema":{"type":"object"}}]}\n';
     const resource: ResourceSession = { type: "mcp", scope: "global", draft: { name: "server", content } };

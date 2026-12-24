@@ -175,9 +175,9 @@ export type WebviewResponse =
     nodeTypesVersion?: number;
   }
   | { type: "agentSettings"; requestId: string; profiles: AgentSettingsOption[] }
-  | { type: "mcpAssistant" }
+  | { type: "mcpAssistant"; scope?: "project" | "global" }
   | { type: "mcpProgress"; requestId: string; event: AgentStreamEvent }
-  | { type: "mcpToolsDiscovered"; requestId: string; tools: McpDiscoveredTool[] }
+  | { type: "mcpToolsDiscovered"; requestId: string; tools: McpDiscoveredTool[]; warning?: string }
   | { type: "mcpGenerated"; requestId: string; server: McpServerConfig }
   | { type: "mcpCreated"; name: string; requestId?: string }
   | { type: "inputKind"; kind: "empty" | "workflow" | "invalid" }
