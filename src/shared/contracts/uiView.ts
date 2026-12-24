@@ -21,7 +21,26 @@ const traceLeaves = [
   z.strictObject({ type: z.literal("TraceTitle"), text }),
   z.strictObject({ type: z.literal("TraceDescription"), text, tone })
 ] as const;
+const mediaPath = (extension: RegExp) => z.string().trim().min(1).max(8192)
+  .refine(path => !Array.from(path).some(char => char.charCodeAt(0) < 32) && !/^(?![a-z]:[\\/])[a-z][a-z0-9+.-]*:|^[\\/]{2}|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(path)
+    && extension.test(path), "Expected a local workspace or Dext attachment path.");
+const caption = z.string().regex(/\S/).max(2000);
+const size = z.int().min(1).max(2048);
+const coordinate = z.number().min(-8192).max(8192);
+const shape = { x: coordinate, y: coordinate, color: z.string().regex(/^#[\da-f]{6}([\da-f]{2})?$/i) };
+const drawing = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("rect"), ...shape, width: size, height: size }),
+  z.strictObject({ type: z.literal("circle"), ...shape, radius: size }),
+  z.strictObject({ type: z.literal("line"), ...shape, x2: coordinate, y2: coordinate, width: size.optional() }),
+  z.strictObject({ type: z.literal("text"), ...shape, text: caption, fontSize: z.int().min(6).max(128).optional() })
+]);
+export const canvasSchema = z.strictObject({
+  type: z.literal("Canvas"), label: caption, width: size, height: size, shapes: z.array(drawing).max(512)
+});
 const contentLeaves = [
+  z.strictObject({ type: z.literal("Image"), src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption }),
+  z.strictObject({ type: z.literal("Video"), src: mediaPath(/\.(mp4|webm|ogv)$/i), label: caption }),
+  canvasSchema,
   z.strictObject({ type: z.literal("Text"), text, tone }),
   z.strictObject({ type: z.literal("Markdown"), source: text }),
   z.strictObject({ type: z.literal("Code"), text }),
@@ -115,7 +134,21 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
         if (key === "children") {
           const nested = visit(value, depth + 1, fieldPath);
           if (nested) return nested;
-        } else if (typeof value !== "string" && typeof value !== "boolean") {
+        } else if (type === "Canvas" && key === "shapes") {
+          if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype
+            || value.length > 512 || Reflect.ownKeys(value).length !== value.length + 1) return issue(fieldPath, "Invalid canvas shapes.");
+          for (let i = 0; i < value.length; i++) {
+            const item: unknown = Object.getOwnPropertyDescriptor(value, i)?.value;
+            if (!plainRecord(item)) return issue(fieldPath, "Invalid canvas shape.");
+            for (const name of Reflect.ownKeys(item)) {
+              const property = Object.getOwnPropertyDescriptor(item, name)!;
+              if (typeof name !== "string" || !property.enumerable || !("value" in property)
+                || !["string", "number"].includes(typeof property.value)) return issue(fieldPath, "Invalid canvas property.");
+              characters += name.length + (typeof property.value === "string" ? property.value.length : 0);
+              if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
+            }
+          }
+        } else if (typeof value !== "string" && typeof value !== "boolean" && !(type === "Canvas" && typeof value === "number")) {
           return issue(fieldPath, "Expected a string or boolean UI field.");
         }
       }

@@ -25,7 +25,7 @@ export function interactionUi(host: UiInteraction, signal?: AbortSignal) {
   return {
     ...ui,
     show: (view: UiSurface) => showUi(host, view, signal),
-    open: (view: UiSurface, handlers: UiLiveHandlers) => openUi(host, view, handlers, signal)
+    open: (view: UiSurface, handlers: UiLiveHandlers = {}) => openUi(host, view, handlers, signal)
   };
 }
 

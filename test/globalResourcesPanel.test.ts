@@ -241,7 +241,12 @@ describe("global resources panel", () => {
       entries: [managed, skillEntry("standalone")]
     });
     const html = renderGlobalResources(document, { createKinds: ["mcp", "rule", "skill"] });
-    expect(html).toContain('data-resource-node="Skill/ponytail"');
+    const collapsed = renderGlobalResources(document, { createKinds: ["mcp", "rule", "skill"], collapsed: ["Skill/ponytail"] });
+    const packHeading = (page: string) => page.match(/<details[^>]*data-resource-node="Skill\/ponytail"[^>]*><summary>.*?<\/summary>/)?.[0];
+    expect(packHeading(html)).toContain(" open>");
+    expect(packHeading(collapsed)).not.toContain(" open>");
+    expect(packHeading(collapsed)).toContain('data-resource-toggle="Skill/ponytail"');
+    expect(packHeading(collapsed)).toContain('class="resource-count">1</span>');
     expect(html).toContain('data-resource-pack="ponytail"');
     expect(html).toContain('class="resource-pack-version">v5.3.2');
     expect(html).toContain('data-resource-command="dext.upgradeSkillPack"');

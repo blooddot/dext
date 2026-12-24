@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
 import * as vscode from "vscode";
 import { insideRoot } from "../platform/node/localPath.js";
+import { CleanForkDisplay, handleCompactFork } from "../features/conversations/host/compactFork.js";
 import { createConversationServices, type ConversationServices } from "./conversationSetup.js";
 import type { DextApplication } from "./application.js";
 import {
@@ -52,7 +53,8 @@ import type { DextAppearance } from "../shared/contracts/appearance.js";
 import { htmlUiAdapter } from "../shared/lib/ui/htmlUiAdapter.js";
 import { Inline, Stack, Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
 import { Menu, MenuTrigger, Tab, TabList } from "../shared/lib/ui/navigation/navigationComponents.js";
-import { Button } from "../shared/lib/ui/input/nativeControls.js";
+import { Button, IconButton } from "../shared/lib/ui/input/nativeControls.js";
+import { TraceIcon } from "../shared/lib/ui/content/traceComponents.js";
 import { Alert, Badge } from "../shared/lib/ui/feedback/feedbackComponents.js";
 
 function imageExtension(mimeType: string): string | undefined {
@@ -127,6 +129,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private readonly piModelDiscoveries = new Map<string, Promise<void>>();
   /** Git's dirty files when each running turn started, keyed by turn id. */
   private readonly turnBaselines = new Map<string, Promise<DirtyBaseline>>();
+  private readonly forkDisplay = new CleanForkDisplay();
 
   private get activeSession(): DextHistorySession {
     return this.conversation.controller.active();
@@ -798,7 +801,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         case "resolveMarkdownImage": {
           const webview = this.view?.webview;
-          if (webview) await webview.postMessage(await resolveMarkdownImage(request.source, this.application.storage, webview));
+          if (webview) await webview.postMessage(await resolveMarkdownImage(request.source, this.application.storage, webview, request.video));
           break;
         }
         case "ready": {
@@ -927,6 +930,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             sessionId: request.sessionId ?? this.activeSession.id, turnId: request.turnId
           });
           break;
+        case "compactFork":
+          await handleCompactFork(this.history, request, result => { void this.post(result); });
+          break;
         case "forkFromTurn":
           await vscode.commands.executeCommand("dext.history.forkFromTurn", {
             sessionId: request.sessionId ?? this.activeSession.id,
@@ -984,8 +990,12 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case "loadStoredTurn": {
-          const turn = this.sessionInMap(request.sessionId)?.turns.find(record => record.id === request.turnId);
-          if (turn) await this.post({ type: "storedTurn", sessionId: request.sessionId, turn });
+          const session = this.sessionInMap(request.sessionId);
+          const record = session?.turns.find(turn => turn.id === request.turnId);
+          if (session && record) {
+            const turn = await this.forkDisplay.turn(this.history, session, record);
+            await this.post({ type: "storedTurn", sessionId: session.id, turn });
+          }
           break;
         }
         case "outputSessionRefMiss": {
@@ -1658,15 +1668,29 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const appearanceScript = asset("dist", "webview", "appearance.js");
     const codicons = asset("dist", "codicons", "codicon.css");
     const theme = this.appearance?.current ?? "auto";
-    const composerMenu = (id: string, label: string, content: string, menuClass = "composer-popover"): string =>
-      MenuTrigger(htmlUiAdapter, `${id}-menu`, { id: `${id}-control`, class: "composer-control" }, [{ html: content }]).html
-      + "\n" + Menu(htmlUiAdapter, label, { id: `${id}-menu`, class: menuClass }).html;
+    const adapter = htmlUiAdapter;
+    const composerMenu = (id: string, label: string, icon?: string, value = "", menuClass = "composer-popover"): string =>
+      MenuTrigger(adapter, `${id}-menu`, { id: `${id}-control`, class: "composer-control" }, [
+        ...(icon ? [TraceIcon(adapter, icon, { id: `${id}-control-icon` })] : []),
+        adapter.element("span", { class: "composer-control-label" }, [label]),
+        adapter.element("span", { id: `${id}-control-value`, class: "composer-control-value" }, [value]),
+        TraceIcon(adapter, "chevron-down")
+      ]).html + Menu(adapter, label, { id: `${id}-menu`, class: menuClass }).html;
+    const targetGroup = (kind: "plan" | "resource", icon: string) => {
+      const title = `Select a ${kind}`;
+      return adapter.element("div", { class: "plan-target-group" }, [
+        Button(adapter, { id: `${kind}-target`, class: "plan-target", title }, [
+          TraceIcon(adapter, icon), adapter.element("span", { id: `${kind}-target-label` }, [`New ${kind}`])
+        ]),
+        IconButton(adapter, "chevron-down", title, { id: `${kind}-choose`, class: "plan-choose" })
+      ]);
+    };
     return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'; worker-src blob:; connect-src ${webview.cspSource};">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}'; worker-src blob:; connect-src ${webview.cspSource};">
   <meta name="dext-script-nonce" content="${nonce}">
   <meta name="dext-mermaid" content="${asset("dist", "webview", "mermaid.js").toString()}">
   <meta name="dext-editor-worker" content="${asset("dist", "webview", "editor.worker.js").toString()}">
@@ -1689,23 +1713,19 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
     <section id="input-section" class="input-section">
       <div id="input-body" class="input-body">
-        ${Toolbar(htmlUiAdapter, "Plan", { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, [{ html: `
-          <div class="plan-target-group">
-            <button id="plan-target" class="plan-target" type="button" title="Select a plan"><i class="codicon codicon-checklist"></i><span id="plan-target-label">New plan</span></button>
-            <button id="plan-choose" class="plan-choose" type="button" title="Select a plan" aria-label="Select a plan"><i class="codicon codicon-chevron-down"></i></button>
-          </div>
-          ${Badge(htmlUiAdapter, "New plan", { id: "plan-status", class: "plan-status" }).html}
-          <button id="plan-build" class="primary plan-build" type="button" title="Build the active plan" aria-label="Build the active plan"><i class="codicon codicon-play" aria-hidden="true"></i><span>Build</span></button>
-        ` }]).html}
-        ${Toolbar(htmlUiAdapter, "Resource", { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, [{ html: `
-          <div class="plan-target-group">
-            <button id="resource-target" class="plan-target" type="button" title="Select a resource"><i class="codicon codicon-file-code"></i><span id="resource-target-label">New resource</span></button>
-            <button id="resource-choose" class="plan-choose" type="button" title="Select a resource" aria-label="Select a resource"><i class="codicon codicon-chevron-down"></i></button>
-          </div>
-          ${Badge(htmlUiAdapter, "", { id: "resource-status", class: "plan-status", "aria-live": "polite" }).html}
-          ${Button(htmlUiAdapter, { id: "resource-preview", class: "resource-preview" }, ["Preview"]).html}
-          ${Button(htmlUiAdapter, { id: "resource-save", class: "primary resource-save" }, ["Save"]).html}
-        ` }]).html}
+        ${Toolbar(adapter, "Plan", { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, [
+          targetGroup("plan", "checklist"),
+          Badge(adapter, "New plan", { id: "plan-status", class: "plan-status" }),
+          IconButton(adapter, "play", "Build the active plan", { id: "plan-build", class: "primary plan-build" }, [
+            adapter.element("span", {}, ["Build"])
+          ])
+        ]).html}
+        ${Toolbar(adapter, "Resource", { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, [
+          targetGroup("resource", "file-code"),
+          Badge(adapter, "", { id: "resource-status", class: "plan-status", "aria-live": "polite" }),
+          Button(adapter, { id: "resource-preview", class: "resource-preview" }, ["Preview"]),
+          Button(adapter, { id: "resource-save", class: "primary resource-save" }, ["Save"])
+        ]).html}
         ${TabList(htmlUiAdapter, "Skill creation mode", { id: "resource-source-toggle", class: "resource-source-toggle", hidden: true }, [
           Tab(htmlUiAdapter, true, { id: "resource-source-describe", "data-resource-source": "describe" }, ["Describe"]),
           Tab(htmlUiAdapter, false, { id: "resource-source-import", "data-resource-source": "import" }, ["Import"])
@@ -1716,43 +1736,52 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             id: "attachment-bar", class: "attachment-bar hidden", "aria-label": "Image attachments", "data-gap": false
           } }).html}
           <div id="code-editor" class="code-editor" tabindex="0" aria-label="Dext input"></div>
-          <button id="attach-files" class="composer-attach icon-button" type="button" title="Attach workspace files, or hold Shift and drag files into the input" aria-label="Attach workspace files"><i class="codicon codicon-attach"></i></button>
+          ${IconButton(adapter, "attach", "Attach workspace files", {
+            id: "attach-files", class: "composer-attach icon-button",
+            title: "Attach workspace files, or hold Shift and drag files into the input"
+          }).html}
         </section>
 
-        ${Alert(htmlUiAdapter, [{ html: `
-          <span id="input-error-message" class="input-error-message"></span>
-          <button id="dismiss-input-error" class="icon-button input-error-close" type="button" title="Dismiss error" aria-label="Dismiss error"><i class="codicon codicon-close" aria-hidden="true"></i></button>
-        ` }], { id: "input-error", class: "input-error", hidden: true }, "div").html}
+        ${Alert(adapter, [
+          adapter.element("span", { id: "input-error-message", class: "input-error-message" }, []),
+          IconButton(adapter, "close", "Dismiss error", { id: "dismiss-input-error", class: "icon-button input-error-close" })
+        ], { id: "input-error", class: "input-error", hidden: true }, "div").html}
 
         ${Toolbar(htmlUiAdapter, "Composer controls", { class: "action-row" }, [{ html: `
           <div id="composer-controls" class="composer-controls">
             <div class="composer-menu">
-              ${composerMenu("mode", "Mode", '<i id="mode-control-icon" class="codicon codicon-comment-discussion" aria-hidden="true"></i><span class="composer-control-label">Mode</span><span id="mode-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>')}
+              ${composerMenu("mode", "Mode", "comment-discussion")}
             </div>
             <div id="skills-menu-shell" class="composer-menu composer-skills">
-              ${composerMenu("skills", "Skills", '<i class="codicon codicon-library" aria-hidden="true"></i><span class="composer-control-label">Skills</span><span id="skills-control-value" class="composer-control-value">No skills</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>', "composer-popover composer-skills-popover")}
+              ${composerMenu("skills", "Skills", "library", "No skills", "composer-popover composer-skills-popover")}
             </div>
             <div id="rules-menu-shell" class="composer-menu composer-skills">
-              ${composerMenu("rules", "Rules", '<i class="codicon codicon-law" aria-hidden="true"></i><span class="composer-control-label">Rules</span><span id="rules-control-value" class="composer-control-value">No rules</span><i class="codicon codicon-chevron-down" aria-hidden="true"></i>', "composer-popover composer-skills-popover")}
+              ${composerMenu("rules", "Rules", "law", "No rules", "composer-popover composer-skills-popover")}
             </div>
             <div id="permission-menu-shell" class="composer-menu">
-              ${composerMenu("permission", "Permission", '<i id="permission-control-icon" class="codicon codicon-shield" aria-hidden="true"></i><span class="composer-control-label">Permission</span><span id="permission-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>')}
+              ${composerMenu("permission", "Permission", "shield")}
             </div>
+            ${Button(adapter, { id: "problems", class: "problems-status", disabled: true }, ["No problems"]).html}
             <div id="composer-extras" class="composer-extras">
             <div class="composer-menu">
-              ${composerMenu("agent", "Agent", '<span class="composer-control-label">Agent</span><span id="agent-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>')}
+              ${composerMenu("agent", "Agent")}
             </div>
             <div class="composer-menu">
-              ${composerMenu("model", "Model", '<span class="composer-control-label">Model</span><span id="model-control-value" class="composer-control-value"></span><i class="codicon codicon-chevron-down"></i>', "composer-popover composer-model-popover")}
+              ${composerMenu("model", "Model", undefined, "", "composer-popover composer-model-popover")}
               ${Menu(htmlUiAdapter, "Model options", { id: "model-submenu", class: "composer-popover composer-model-popover composer-model-submenu" }).html}
             </div>
             </div>
-            <button id="composer-more" class="composer-more icon-button" type="button" title="More options" aria-label="More options" aria-controls="composer-extras" aria-expanded="false"><i class="codicon codicon-ellipsis"></i></button>
+            ${IconButton(adapter, "ellipsis", "More options", {
+              id: "composer-more", class: "composer-more icon-button", "aria-controls": "composer-extras", "aria-expanded": "false"
+            }).html}
           </div>
           <div class="action-actions">
-            <button id="composer-collapse" class="icon-button" type="button" title="Collapse input" aria-label="Collapse input" aria-controls="input-shell" aria-expanded="true"><i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
-            <button id="problems" class="problems-status" type="button" disabled>No problems</button>
-            <button id="run" class="primary circular-action" type="button" title="Send" aria-label="Send"><i class="codicon codicon-arrow-up" aria-hidden="true"></i><span id="run-label" hidden>Send</span></button>
+            ${IconButton(adapter, "chevron-down", "Collapse input", {
+              id: "composer-collapse", class: "icon-button", "aria-controls": "input-shell", "aria-expanded": "true"
+            }).html}
+            ${IconButton(adapter, "arrow-up", "Send", { id: "run", class: "primary circular-action" }, [
+              adapter.element("span", { id: "run-label", hidden: true }, ["Send"])
+            ]).html}
           </div>
         ` }]).html}
       </div>

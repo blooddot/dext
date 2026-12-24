@@ -87,7 +87,7 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     const css = await source("media/styles.css");
     expect(main).toContain("composer-model-group-heading");
-    expect(main).toMatch(/for \(const \{ value, label, group \} of items\)[\s\S]*?heading\.textContent = group/);
+    expect(main).toMatch(/for \(const \{ value, label, group \} of items\)[\s\S]*?composer-model-group-heading" \}, \[group\]/);
     expect(css).toContain(".composer-model-group-heading {");
   });
 
@@ -184,16 +184,11 @@ describe("sidebar panel layout", () => {
     expect(transcript).toContain('const disclosure = Disclosure(adapter, summary,');
   });
 
-  it("uses exactly Mode, Agent, and Model controls for the input footer", async () => {
+  it("switches the input editor and mode icon with the composer mode", async () => {
     const html = await source("src/app/sidebarProvider.ts");
     const main = await source("src/webview/main.ts");
     const editor = await source("src/webview/codeEditor.ts");
     const css = await source("media/styles.css");
-    expect(html).toContain('composerMenu("mode", "Mode"');
-    expect(html).toContain('id="mode-control-icon"');
-    expect(html).toContain('composerMenu("agent", "Agent"');
-    expect(html).toContain('composerMenu("model", "Model"');
-    expect(html).toContain('id: "model-submenu", class: "composer-popover composer-model-popover composer-model-submenu"');
     expect(html).not.toContain('id="agent-profile"');
     expect(main).toContain('type InputMode = "agent" | "ask" | "plan" | "code"');
     expect(main).toContain('editor?.setMode(inputMode === "code" ? "code" : "chat")');
@@ -271,12 +266,10 @@ describe("sidebar panel layout", () => {
 
   it("offers Plan beside Agent, Ask, and Code and lands its result as a document", async () => {
     const main = await source("src/webview/main.ts");
-    const sidebar = await source("src/app/sidebarProvider.ts");
     const application = await source("src/app/application.ts");
     const history = await source("src/features/conversations/presentation/historyRender.ts");
     const builtins = await source("src/features/workflow/domain/builtins.ts");
     const planControls = await source("src/features/conversations/browser/planControls.ts");
-    expect(sidebar).toContain('<div class="plan-target-group">');
     expect(main).toMatch(/renderComposerMenu\(elements\.modeMenu, \[[\s\S]*?\["plan", "Plan", "codicon-checklist"\]/);
     expect(main).toContain('plan: "Plan"');
     // A plan turn ends in a file, so the result offers the file and the handoff.
@@ -326,16 +319,9 @@ describe("sidebar panel layout", () => {
     expect(application).toMatch(/add\(vscode\.Uri\.joinPath\(vscode\.Uri\.file\(this\.workspaceRoot\), "\.dext", "api"\)\.fsPath\)/);
   });
 
-  it("lays concurrent comprehension branches out beside one another", async () => {
-    const main = await source("src/webview/main.ts");
+  it("lets concurrent branches collapse to a single column in a narrow sidebar", async () => {
     const css = await source("media/styles.css");
     const application = await source("src/app/application.ts");
-    // Branches ran at the same time, so consecutive branch steps collect into one
-    // container instead of reading as a sequence.
-    expect(main).toMatch(/if \(step\.branch === undefined\) \{[\s\S]*?fanOut = undefined;/);
-    expect(main).toContain('fanOut.className = "fan-out"');
-    expect(main).toContain('item.classList.add("fan-out-branch")');
-    expect(main).toContain("item.dataset.branch = String(step.branch + 1)");
     expect(css).toContain(".fan-out {");
     expect(css).toContain('content: "Branch " attr(data-branch)');
     // A narrow sidebar has to fall back to one column rather than squeeze.
@@ -378,7 +364,6 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     const manifest = await source("package.json");
     const css = await source("media/styles.css");
-    expect(html).toContain('composerMenu("permission", "Permission"');
     expect(html).toContain('id="permission-menu-shell"');
     // Ask is the dedicated read-only mode; Agent and Plan expose write scope.
     expect(main).toContain('elements.permissionMenuShell.hidden = inputMode !== "agent" && inputMode !== "plan"');
@@ -584,7 +569,6 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     const markdown = await source("src/shared/lib/markdown.ts");
     const css = await source("media/styles.css");
-    expect(main).toContain('const markdown = dextMarkdown();');
     expect(markdown).toContain('new MarkdownIt({ html: false, breaks: true, linkify: true })');
     expect(main).toMatch(/function copyableText[\s\S]*?Markdown\(adapter, content, \{ trustedLinks: true, copyCode: true \}\)/);
     expect(css).toContain(".markdown-body pre");
@@ -696,16 +680,6 @@ describe("sidebar panel layout", () => {
     expect(css).toMatch(/\.stream-jump-next-turn \{\s*bottom: 48px;\s*\}/);
     expect(css).toMatch(/\.stream-jump-prev-turn \{\s*bottom: 82px;\s*\}/);
     expect(css).toMatch(/\.stream-jump-top \{\s*bottom: 116px;\s*\}/);
-    expect(main).toMatch(/jumpToPrevTurn\.className = "stream-jump-prev-turn";/);
-    expect(main).toMatch(/jumpToNextTurn\.className = "stream-jump-next-turn";/);
-    // Every glyph in the jump stack is a codicon, so one font update moves them all.
-    expect(main).toMatch(/jumpToPrevTurnIcon\.className = "codicon codicon-chevron-up";/);
-    expect(main).toMatch(/jumpToNextTurnIcon\.className = "codicon codicon-chevron-down";/);
-    // The ends stack two chevrons, the turn steps keep one, and both come from
-    // the codicon font rather than a drawn glyph.
-    expect(main).toMatch(/jumpToTop\.append\(\.\.\.jumpGlyph\("up"\)\);/);
-    expect(main).toMatch(/jumpToLatest\.append\(\.\.\.jumpGlyph\("down"\)\);/);
-    expect(main).toMatch(/icon\.className = `codicon codicon-chevron-\$\{direction\}`;/);
     // The stepping controls start from the last turn the reader expanded or
     // navigated to, not from the live turn (which owns the streamed render).
     expect(main).toMatch(/currentTurn: \(\) => navigationTurn\(\)/);
@@ -744,7 +718,6 @@ describe("sidebar panel layout", () => {
     // The prompt keeps its own copy action, so copying the turn is not the only way out.
     expect(transcript).toMatch(/TURN_COPY_INPUT_ACTION\.icon[\s\S]*?this\.host\.copyInput\(source\)/);
     expect(main).toMatch(/copyInput: \(source\) => \{ void clipboard\.write\(source\); \}/);
-    expect(transcript).toContain("summary.append(runningIcon, chevron, title,");
     expect(transcript).toContain("this.host.openTurnDiff(sessionId, turnId, file.path)");
     expect(main).toMatch(/openTurnDiff: \(sessionId, turnId, path\) =>[\s\S]*?type: "openTurnDiff", sessionId, turnId/);
     expect(sidebar).toMatch(/case "openTurnDiff":[\s\S]*?dext\.history\.openTurnDiff[\s\S]*?sessionId: request\.sessionId, turnId: request\.turnId, \.\.\.\(request\.path/);
@@ -752,7 +725,6 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/addTurnChangeToInput: \(sessionId, turnId, path\) =>[\s\S]*?type: "addTurnChangeToInput"/);
     expect(sidebar).toMatch(/case "addTurnChangeToInput":[\s\S]*?dext\.history\.addTurnChangeToDext[\s\S]*?path: request\.path/);
     expect(await source("src/features/conversations/presentation/historyRender.ts")).toContain("dext.history.addTurnChangeToDext");
-    expect(transcript).toMatch(/body\.append\(todos\.element, questions\.element, process\.disclosure, output\.section, changes, footer\)/);
     expect(main).toContain("if (record.changedFiles !== undefined) transcript.setChanges(turn, sessionId, record.id, turnChanges(record))");
     // Clicking another file of the same turn switches the shown diff in that tab:
     // VS Code matches multi-diff editors on the source URI, one per turn.
@@ -874,8 +846,6 @@ describe("sidebar panel layout", () => {
     expect(trace).toContain("private group: AgentToolGroup | undefined;");
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?if \(event\.phase === "tool"\)[\s\S]*?this\.createToolCommand\(event, group\?\.body \?\? panel, group\)/);
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\);/);
-    expect(trace).toMatch(/private updateGroupLabel[\s\S]*?Ran \$\{count\} command/);
-    expect(trace).toMatch(/private createToolCommand[\s\S]*?TraceCollapsible\(adapter, summary, content, \{ class: "agent-trace-command" \}\)/);
     expect(trace).toMatch(/private renderMessageItem[\s\S]*?body\.replaceChildren\(\.\.\.renderTurnMessage/);
     expect(css).toMatch(/\.terminal-output \{[\s\S]*?max-height: 360px;[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;/);
     // Process has one whole-timeline copy control in its title bar; individual
@@ -888,28 +858,10 @@ describe("sidebar panel layout", () => {
     expect(main).not.toContain("const order = { reasoning: 0, work: 1, files: 2, tool: 3 }");
   });
 
-  it("reproduces the grouping an agent reports and falls back to adjacency otherwise", async () => {
-    const trace = await source("src/features/conversations/browser/agentTraceView.ts");
-    expect(trace).toContain("private toolGroups = new Map<string, AgentToolGroup>();");
-    // A named group is reused wherever it already sits, so a later step of the
-    // same group is never split off into a new one.
-    expect(trace).toMatch(/if \(event\.groupId\) \{[\s\S]*?this\.toolGroups\.get\(event\.groupId\)[\s\S]*?this\.toolGroups\.set\(event\.groupId, group\);/);
-    expect(trace).toMatch(/if \(event\.solo\) \{\s*this\.group = undefined;\s*return undefined;/);
-    expect(trace).toMatch(/const trailingGroup = \(group: AgentToolGroup \| undefined\): AgentToolGroup \| undefined =>[\s\S]*?group\.disclosure === panel\.lastElementChild \? group : undefined;/);
-    expect(trace).toMatch(/const group = trailingGroup\(this\.group\) \?\? this\.createToolGroup\(parent\);/);
-    // Replacing an earlier message must not split the run of commands below it.
-    expect(trace).toMatch(/if \(!item\) \{\s*\/\/[\s\S]*?this\.group = undefined;/);
-    expect(trace).not.toMatch(/this\.group = undefined;\s*const panel = this\.host\.panel\(\);/);
-    expect(trace).toMatch(/reset\(\): void \{[\s\S]*?this\.toolGroups\.clear\(\);/);
-  });
-
-  it("renders trace prose in the UI font and command output as a code panel", async () => {
+  it("uses the UI font for trace prose and keeps command output inline and scrollable", async () => {
     const css = await source("media/styles.css");
-    const trace = await source("src/features/conversations/browser/agentTraceView.ts");
     expect(css).toMatch(/\.agent-trace-message > \.agent-stream-text \{[\s\S]*?font-family: var\(--vscode-font-family\);[\s\S]*?white-space: normal;/);
-    expect(css).toMatch(/\.agent-trace-command-body \{[\s\S]*?border: 1px solid var\(--vscode-widget-border\);/);
-    expect(trace).toContain('CodeBlock(adapter, "", { class: "terminal-output agent-trace-command-body" })');
-    expect(trace).toMatch(/TraceCollapsibleTrigger\(adapter, \[this\.toolGlyph\(event\.toolKind\), summaryLabel, TraceChevron\(adapter\)\]\)/);
+    expect(css).toMatch(/\.agent-trace-command-body \{[^}]*overflow: auto;[^}]*border: 0;[^}]*white-space: pre-wrap;/);
   });
 
   it("keeps the expanded process timeline inside the transcript width", async () => {
@@ -1197,15 +1149,11 @@ describe("sidebar panel layout", () => {
   });
 
   it("collapses the composer to its toolbar row and restores it", async () => {
-    const html = await source("src/app/sidebarProvider.ts");
     const main = await source("src/webview/main.ts");
     const css = await source("media/styles.css");
-    expect(html).toContain('id="composer-collapse"');
-    expect(html).toContain('aria-controls="input-shell"');
     expect(main).toContain('elements.inputSection.classList.toggle("composer-collapsed", collapsed)');
     expect(main).toContain('elements.composerCollapse.addEventListener("click", () => setComposerCollapsed(!composerCollapsed))');
     expect(css).toContain(".input-section.composer-collapsed .input-panel");
-    expect(html).toContain('class="icon-button" type="button" title="Collapse input"');
   });
 
   it("opens the complete API list in an editor tab with search, grouping and detail", async () => {

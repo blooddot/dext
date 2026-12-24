@@ -1,25 +1,24 @@
-import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
-import { answerChoices, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, type AnswerFieldPresentation } from "./uiInteractionPresentation.js";
+import { agentInputCard, interactionCardClass, renderInteractionAnswer, renderInteractionHistory } from "./uiInteractionPresentation.js";
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
-import { renderCompaction, renderProcessFilter, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnDisclosureSummary } from "./turnComponents.js";
-import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
-import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
+import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/lib/ui/content/fileReferenceChip.js";
+import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
+import { Button, IconButton } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import {
-  Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceDescription, TraceIcon, TraceLine, TraceTitle
+  TraceChevron, TraceDescription, TraceTitle
 } from "../../../shared/lib/ui/content/traceComponents.js";
 import { latestAgentTodos, renderAgentTodos, planExecutionLabel } from "./agentTodoPresentation.js";
-import type { AgentStreamEvent, DextResult, InputExecutionResponse, PlanAcceptanceItem, RuntimeResponse, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, InputExecutionResponse, PlanAcceptanceItem, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";
 import {
   TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
-  turnTimestamp, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
+  turnTimestamp, turnSteps, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
 import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace, type HistoryTraceEvent } from "../domain/agentTraceReplay.js";
@@ -31,8 +30,9 @@ import {
   normalizeInputReferenceSource,
   type ContextReferenceOccurrence
 } from "../../workspace/domain/fileReference.js";
-import { terminalSegments } from "./terminalText.js";
-import { escapeHtml } from "../../../shared/lib/html.js";
+import {
+  renderProcessMessage, renderProcessPanel, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
+} from "./processComponents.js";
 
 // Process events are also shown in the live conversation, where Markdown owns
 // paragraph and soft-break layout. History must use the same interpretation:
@@ -42,22 +42,12 @@ function historyMarkdown(source: string, className = "markdown-body"): HtmlFragm
   return Markdown(htmlUiAdapter, source, { trustedLinks: true, copyCode: true, attributes: { class: className } });
 }
 
-function chevron(): string {
-  return `<i class="disclosure-chevron codicon codicon-chevron-right"></i>`;
-}
-
-// VS Code reads this attribute to build the native context menu and passes the
-// merged object to the invoked command.
-function contextAttribute(context: Record<string, string | boolean>): string {
-  return `data-vscode-context='${escapeHtml(JSON.stringify(context))}'`;
-}
-
 function copyButton(value: string, label = "Copy", textOnly?: string): string {
   // Character references survive HTML's CRLF normalization on history reload.
-  const encode = (text: string) => escapeHtml(text).replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
-  const filtered = textOnly === undefined ? "" : ` data-copy-text="${encode(textOnly)}"`;
-  const escapedLabel = escapeHtml(label);
-  return `<button class="copy-button codicon codicon-copy" type="button" data-copy="${encode(value)}"${filtered} title="${escapedLabel}" aria-label="${escapedLabel}"></button>`;
+  return Button(htmlUiAdapter, {
+    class: "copy-button codicon codicon-copy", "data-copy": value, "data-copy-text": textOnly ?? false,
+    title: label, "aria-label": label
+  }).html.replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
 }
 
 function markdownOutput(text: string): string {
@@ -70,48 +60,34 @@ function jsonOutput(text: string): string {
 
 /** High-frequency conversation actions stay visible on hover; the complete
  * action set remains available from the native context menu. */
-function historyActionButton(icon: string, command: string, label: string, sessionId: string, turnId?: string): string {
-  const target = turnId ? ` data-turn-id="${escapeHtml(turnId)}"` : "";
-  return `<button class="history-session-action icon-button compact" type="button" data-history-command="${escapeHtml(command)}" data-session-id="${escapeHtml(sessionId)}"${target} title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><i class="codicon codicon-${icon}"></i></button>`;
+function historyActionButton(icon: string, command: string, label: string, sessionId: string, turnId?: string): HtmlFragment {
+  return IconButton(htmlUiAdapter, icon, label, {
+    class: "history-session-action icon-button compact", "data-history-command": command,
+    "data-session-id": sessionId, "data-turn-id": turnId ?? false
+  });
 }
 
-function historyTurnActions(sessionId: string, turnId: string, spill: boolean): string {
-  return `<span class="history-turn-actions">${[
+function historyTurnActions(sessionId: string, turnId: string, spill: boolean): HtmlFragment {
+  return Toolbar(htmlUiAdapter, "Turn actions", { class: "history-turn-actions" }, [
     ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text", sessionId, turnId)] : []),
     historyActionButton(TURN_COPY_INPUT_ACTION.icon, "dext.history.copyTurnInput", TURN_COPY_INPUT_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addTurnToDext", TURN_ADD_TO_INPUT_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label, sessionId, turnId),
     historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label, sessionId, turnId)
-  ].join("")}</span>`;
+  ], "span");
 }
 
-function turnChangeTarget(command: string, sessionId: string, turnId: string, path: string): string {
-  return `data-history-command="${command}" data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(turnId)}" data-turn-path="${escapeHtml(path)}"`;
-}
-
-/** One row per changed file, with the turn's own reason. Rendered from the record
- * rather than the answer, so every turn that changed files gets one.
- * The live Conversation builds the same table from the same class names. */
 function changedFiles(changes: readonly TurnChange[], sessionId: string | undefined, turnId: string): string {
   if (!sessionId || !changes.length) return "";
-  const rows = changes.map((change) => {
-    const path = escapeHtml(change.path);
-    const label = `Open diff for ${path}`;
-    return `<tr class="output-turn-change">
-      <td class="output-turn-change-path">${changedFileLink(change, path)}</td>
-      <td class="output-turn-change-reason">${escapeHtml(change.reason)}</td>
-      <td class="output-turn-change-diff"><button class="icon-button compact" type="button" title="${label}" aria-label="${label}" ${turnChangeTarget("dext.history.openTurnDiff", sessionId, turnId, change.path)}><i class="codicon codicon-diff"></i></button></td>
-      <td class="output-turn-change-actions"><button class="output-turn-change-add icon-button compact" type="button" title="Add this file's lines to Input" aria-label="Add this file's lines to Input" ${turnChangeTarget("dext.history.addTurnChangeToDext", sessionId, turnId, change.path)}><i class="codicon codicon-comment-add"></i></button></td>
-    </tr>`;
-  }).join("");
-  // Wrapped in .markdown-body so the box, borders and type come from the same
-  // table style the answer's own tables use.
-  return `<div class="markdown-body"><table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th><th>Diff</th><th aria-label="Add to Input"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
-}
-
-function changedFileLink(change: TurnChange, content: string): string {
-  return `<a class="output-turn-change-link" href="#" data-open-file-reference="${escapeHtml(change.path)}" title="${escapeHtml(`${change.path} — ${change.reason}`)}">${content}</a>`;
+  const adapter = htmlUiAdapter;
+  const rows = changes.map(file => renderTurnChangeRow(adapter, file, renderTurnChangeLink(adapter, file, file.path),
+    (kind, icon, label) => IconButton(adapter, icon, label, {
+      class: kind === "diff" ? "icon-button compact" : "output-turn-change-add icon-button compact",
+      "data-history-command": kind === "diff" ? "dext.history.openTurnDiff" : "dext.history.addTurnChangeToDext",
+      "data-session-id": sessionId, "data-turn-id": turnId, "data-turn-path": file.path
+    })));
+  return renderTurnChanges(adapter, rows).html;
 }
 
 /** Link inline file mentions, including paths abbreviated to a unique suffix. */
@@ -122,18 +98,18 @@ function linkChangedPaths(html: string, changes: readonly TurnChange[]): string 
     const hits = changes.filter((change) => change.path === text || change.path.endsWith(`/${text}`));
     if (hits.length !== 1) return span;
     const [change] = hits as [TurnChange];
-    return changedFileLink(change, span);
+    return renderTurnChangeLink(htmlUiAdapter, change, { html: span }).html;
   });
 }
 
-function historySessionActions(session: { id: string; archivedAt?: number }, favorite: boolean): string {
+function historySessionActions(session: { id: string; archivedAt?: number }, favorite: boolean): HtmlFragment {
   const favoriteCommand = favorite ? "dext.history.removeFavorite" : "dext.history.addFavorite";
   const favoriteLabel = favorite ? "Remove from favorites" : "Add to favorites";
   const favoriteIcon = favorite ? "star-full" : "star-empty";
   const archiveCommand = session.archivedAt ? "dext.history.unarchiveConversation" : "dext.history.archiveConversation";
   const archiveLabel = session.archivedAt ? "Restore conversation" : "Archive conversation";
   const archiveIcon = session.archivedAt ? "inbox" : "archive";
-  return [
+  return Toolbar(htmlUiAdapter, "Conversation actions", { class: "history-session-actions" }, [
     historyActionButton("debug-continue", "dext.history.continueConversation", "Continue in Dext", session.id),
     historyActionButton("edit", "dext.history.renameConversation", "Rename conversation", session.id),
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation", session.id),
@@ -142,17 +118,7 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
     historyActionButton(favoriteIcon, favoriteCommand, favoriteLabel, session.id),
     historyActionButton(archiveIcon, archiveCommand, archiveLabel, session.id),
     historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation", session.id)
-  ].join("");
-}
-
-/** Render terminal ANSI SGR sequences as safe, theme-aware HTML. */
-export function highlightTerminal(source: string): string {
-  return terminalSegments(source).map((segment) => {
-    const text = escapeHtml(segment.text);
-    if (!segment.classes.length && segment.color === undefined) return text;
-    const style = segment.color === undefined ? "" : ` style="color:${segment.color}"`;
-    return `<span class="${segment.classes.join(" ")}"${style}>${text}</span>`;
-  }).join("");
+  ], "span");
 }
 
 function referenceIcon(reference: ContextReferenceOccurrence): string {
@@ -163,84 +129,48 @@ function referenceIcon(reference: ContextReferenceOccurrence): string {
 
 /** The prompt keeps readable @path tokens as chips; everything around them is
  * escaped text. The raw source is preserved for copy and history replay. */
-function renderedInputSource(source: string): string {
+function renderedInputSource(source: string): (HtmlFragment | string)[] {
   return inputReferenceDisplayParts(source).map((part) => {
-    if (part.kind === "text") return escapeHtml(part.value);
+    if (part.kind === "text") return part.value;
     const reference = part.reference;
     const label = contextReferenceLabel(reference);
-    const title = escapeHtml(reference.payload);
-    const open = reference.kind === "file" ? ` data-open-file-reference="${title}"` : "";
-    return `<span class="attachment-chip turn-prompt-reference" title="${title}"><button class="attachment-open" type="button" title="Open ${escapeHtml(label)}" aria-label="Open ${escapeHtml(label)}"${open}><i class="codicon codicon-${referenceIcon(reference)}"></i><span class="attachment-label">${escapeHtml(label)}</span></button></span>`;
-  }).join("");
-}
-
-function resultBody(result: DextResult, patchApplication?: RuntimeResponse["patchApplication"]): string {
-  return renderTurnResult({
-    ...htmlUiAdapter,
-    markdown: (text) => ({ html: markdownOutput(text) }),
-    json: (text) => ({ html: jsonOutput(text) }),
-    plan: (path) => ({ html: planLink(path) })
-  }, result, patchApplication).map((node) => node.html).join("");
+    return FileReferenceChip(htmlUiAdapter, fileReferenceChipDescriptor(label, reference.payload), {
+      modifierClass: "turn-prompt-reference", icon: referenceIcon(reference),
+      ...(reference.kind === "file" && { reference: reference.payload })
+    }).chip;
+  });
 }
 
 // History opens the plan document; building it belongs to the live composer.
 function planLink(planPath: string): string {
-  const title = escapeHtml(planPath);
-  const label = escapeHtml(`Plan: ${planPath.split("/").pop() ?? planPath}`);
-  return `<div class="plan-actions"><span class="attachment-chip history-file-reference" title="${title}"><button class="attachment-open" type="button" title="Open ${label}" aria-label="Open ${label}" data-open-file-reference="${title}"><i class="codicon codicon-checklist"></i><span class="attachment-label">${label}</span></button></span></div>`;
+  const label = `Plan: ${planPath.split("/").pop() ?? planPath}`;
+  const { chip } = FileReferenceChip(htmlUiAdapter, fileReferenceChipDescriptor(label, planPath), {
+    modifierClass: "history-file-reference", icon: "checklist", reference: planPath
+  });
+  return htmlUiAdapter.element("div", { class: "plan-actions" }, [chip]).html;
 }
 
-function execution(response: RuntimeResponse): string {
-  const body = resultBody(response.result, response.patchApplication);
-  return body === "" ? "" : `<section class="history-execution execution-result">${body}</section>`;
+function output(entries: readonly WorkflowStepResponse[], decorate: (html: string) => string): string {
+  const linkFiles = (node: HtmlFragment) => ({ html: decorate(node.html) });
+  const rows = renderTurnSteps(htmlUiAdapter, entries, response => {
+    const nodes = renderTurnResult({
+      ...htmlUiAdapter,
+      markdown: text => ({ html: markdownOutput(text) }),
+      json: text => ({ html: jsonOutput(text) }),
+      plan: (path) => ({ html: planLink(path) })
+    }, response.result, response.patchApplication);
+    // A script view remains inert even if it names a changed file.
+    return response.result.kind === "view" ? nodes : nodes.map(linkFiles);
+  }, linkFiles);
+  return rows.map(row => row.html).join("");
 }
 
-function steps(response: InputExecutionResponse): WorkflowStepResponse[] {
-  return response.steps ?? response.executions.map((item) => ({ method: item.method.id, state: "success", response: item }));
-}
-
-function output(response: InputExecutionResponse, decorate: (html: string) => string): string {
-  return steps(response).map((step) => {
-    if (step.quiet) return "";
-    if (step.stream) {
-      return decorate(historyMarkdown(step.stream.text, `markdown-body history-process-output process-output-${step.stream.channel}`).html);
-    }
-    if (step.response) {
-      const html = execution(step.response);
-      return step.response.result.kind === "view" ? html : decorate(html);
-    }
-    const summary = renderTurnDisclosureSummary(htmlUiAdapter, step.method, step.state, "history-meta");
-    const errors = step.error ? [htmlUiAdapter.element("pre", { class: "error" }, [step.error])] : [];
-    return TraceCollapsible(htmlUiAdapter, summary, TraceCollapsibleContent(htmlUiAdapter, errors),
-      { class: "history-disclosure step-result" }).html;
-  }).join("");
-}
-
-function processMessage(text: string): string {
+function processMessage(text: string): HtmlFragment[] {
   return renderTurnMessage({
     ...htmlUiAdapter,
     prose: historyMarkdown,
-    code: (text) => CodeBlock(htmlUiAdapter, [text]),
-  }, presentAgentMessage(text)).map((node) => node.html).join("");
-}
-
-function commandLabel(event: AgentStreamEvent): string {
-  return (event.title ?? event.text.split(/\r?\n/, 1)[0] ?? "Command").slice(0, 180);
-}
-
-function historyTerminal(text: string): HtmlFragment {
-  const highlighted = htmlUiAdapter.markup("code", {}, highlightTerminal(text), []);
-  return CodeBlock(htmlUiAdapter, [highlighted], { class: "terminal-text" });
-}
-
-function commandRow(event: AgentStreamEvent, actions: HtmlFragment[], className = "process-command"): HtmlFragment {
-  const summary = TraceCollapsibleTrigger(htmlUiAdapter, [
-    TraceChevron(htmlUiAdapter),
-    TraceIcon(htmlUiAdapter, "check", { class: "codicon codicon-check agent-trace-glyph" }),
-    TraceTitle(htmlUiAdapter, [commandLabel(event)], { class: "agent-trace-command-label" })
-  ]);
-  return TraceCollapsible(htmlUiAdapter, summary, TraceCollapsibleContent(htmlUiAdapter, [historyTerminal(event.text), ...actions]),
-    { class: `history-disclosure ${className}` });
+    code: (text) => CodeBlock(htmlUiAdapter, [text])
+  }, presentAgentMessage(text));
 }
 
 function isProcessEvent(event: AgentStreamEvent): boolean {
@@ -265,7 +195,9 @@ function processSection(section: TurnRenderModel["process"], record: DextHistory
   if (lazy) {
     if (record.process.some(isProcessEvent)) {
       html += '<span data-history-process-lazy hidden></span>';
-      action = { html: '<button class="copy-button codicon codicon-copy" type="button" data-copy-process title="Copy process" aria-label="Copy process"></button>' };
+      action = Button(htmlUiAdapter, {
+        class: "copy-button codicon codicon-copy", "data-copy-process": true, title: "Copy process", "aria-label": "Copy process"
+      });
     }
   } else {
     const events = processEvents(record.process, record.spillLines);
@@ -277,71 +209,45 @@ function processSection(section: TurnRenderModel["process"], record: DextHistory
 }
 
 function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHistoryRecord, sessionId: string | undefined): string {
-  const rows: HtmlFragment[] = [];
-  const spillButton = (label: string, line?: number) => historySpillButton(record, sessionId, label, line);
-  const actions = (event: HistoryTraceEvent): HtmlFragment[] => event.spillLine === undefined ? [] : [{
-    html: spillButton(event.phase === "tool" ? "Open command output" : "Open full process text", event.spillLine)
-  }];
-  let tools: HistoryTraceEvent[] = [];
-  let groupId: string | undefined;
-  const flushTools = (): void => {
-    const firstTool = tools[0];
-    if (!firstTool) return;
-    // A lone unnamed command already names itself in the group summary, so only
-    // real groups need a nested row per command.
-    const lone = !firstTool.groupLabel && tools.length === 1;
-    const label = firstTool.groupLabel ?? (lone ? commandLabel(firstTool) : `Ran ${tools.length} commands`);
-    const body = lone ? [historyTerminal(firstTool.text), ...actions(firstTool)] : tools.map((event) => commandRow(event, actions(event)));
-    const summary = TraceCollapsibleTrigger(htmlUiAdapter, [
-      TraceChevron(htmlUiAdapter), TraceDescription(htmlUiAdapter, [label])
-    ]);
-    rows.push(TraceCollapsible(htmlUiAdapter, summary,
-      TraceCollapsibleContent(htmlUiAdapter, body, { class: "disclosure-body" }, "div"),
-      { class: "history-disclosure process-event process-command-group" }));
-    tools = [];
-    groupId = undefined;
+  interface Group { commands: HtmlFragment[]; title?: string }
+  const adapter = htmlUiAdapter;
+  const rows: (Group | HtmlFragment)[] = [];
+  const named = new Map<string, Group>();
+  let trailing: Group | undefined;
+  const createGroup = (): Group => {
+    const group: Group = { commands: [] };
+    rows.push(group);
+    return group;
   };
   for (const event of replayEvents) {
+    const spill = historySpillButton(record, sessionId,
+      event.phase === "tool" ? "Open command output" : "Open full process text", event.spillLine);
+    const actions = spill ? [{ html: spill }] : [];
     if (event.phase === "tool") {
-      if (event.solo) {
-        flushTools();
-        rows.push(commandRow(event, actions(event), "process-event process-command-solo"));
-        continue;
-      }
-      if (tools.length && event.groupId !== groupId) flushTools();
-      groupId = event.groupId;
-      tools.push(event);
+      const group = toolGroupFor(event, named, trailing, createGroup);
+      trailing = event.groupId ? undefined : group;
+      const command = renderToolCommand(adapter, event, renderTerminalText(adapter, event.text), actions);
+      if (group) {
+        if (event.groupLabel) group.title = event.groupLabel;
+        group.commands.push(command.disclosure);
+      } else rows.push(command.disclosure);
       continue;
     }
-    flushTools();
-    if (event.phase === "compaction") {
-      rows.push(renderCompaction(htmlUiAdapter, event.text));
-      continue;
+    trailing = undefined;
+    if (event.phase === "compaction") rows.push(renderCompaction(adapter, event.text));
+    else if (/\S/.test(event.text) || spill) {
+      rows.push(renderProcessMessage(adapter, event.phase, processMessage(event.text), actions).row);
     }
-    const messageActions = actions(event);
-    if (!/\S/.test(event.text) && !messageActions.some(action => action.html)) continue;
-    const content = htmlUiAdapter.markup("div", { class: "agent-stream-text" }, processMessage(event.text), []);
-    rows.push(TraceLine(htmlUiAdapter, [content, ...messageActions], { class: "process-message agent-stream-item agent-trace-message", "data-phase": event.phase, role: false }, "section"));
   }
-  flushTools();
-  const filter = replayEvents.some(event => event.phase === "tool") ? renderProcessFilter(htmlUiAdapter).html : "";
-  return rows.length ? filter + Trace(htmlUiAdapter, rows, { class: "process-content", role: false }, "div").html : "";
-}
-
-/** A restored card keeps every choice the question offered, with the picked ones
- * marked, so an answer still reads in the context of its alternatives once the
- * form itself is gone. A field without options keeps its answer as plain text. */
-function answerField(field: AnswerFieldPresentation): string {
-  const head = `<strong>${escapeHtml(field.label)}</strong>`;
-  if (!field.choices.length) return `${head}<p class="agent-input-answer">${escapeHtml(field.answer)}</p>`;
-  const options = field.choices.map((choice) => {
-    const row = presentAnswerChoice(choice);
-    return `<li class="agent-input-choice${choice.selected ? " selected" : ""}${choice.custom ? " custom" : ""}">`
-      + `<i class="codicon codicon-${row.icon}" aria-hidden="true"></i><span>`
-      + `${row.source ? `<small class="agent-input-choice-source">${row.source}</small>` : ""}${escapeHtml(row.label)}`
-      + `${row.description ? `<small>${escapeHtml(row.description)}</small>` : ""}</span></li>`;
-  }).join("");
-  return `${head}<ul class="agent-input-choices">${options}</ul>`;
+  if (!rows.length) return "";
+  // Resolve groups after the final event so later steps can update an earlier named group.
+  const content = rows.map(row => {
+    if ("html" in row) return row;
+    if (!row.title && row.commands.length === 1) return row.commands[0]!;
+    return renderToolGroup(adapter, row.commands, row.title).disclosure;
+  });
+  const filter = replayEvents.some(event => event.phase === "tool") ? renderProcessFilter(adapter).html : "";
+  return filter + renderProcessPanel(adapter, content).html;
 }
 
 function inputHistory(events: readonly AgentStreamEvent[]): string {
@@ -352,23 +258,10 @@ function inputHistory(events: readonly AgentStreamEvent[]): string {
   }
   if (!requests.size) return "";
   const cards = [...requests.values()].map((state) => {
-    if (!("form" in state)) {
-      const questions = state.questions.map((question) => {
-        const answers = state.status === "answered" ? state.answers?.[question.id]?.answers ?? [] : [];
-        const answer = question.isSecret ? "Answer submitted" : answers.join(", ") || (state.status === "answered" ? "Answer submitted" : "No answer submitted");
-        const choices = question.isSecret ? [] : answerChoices(question.options, answers);
-        return `<div class="agent-input-field">${answerField({ label: question.question, answer, choices })}</div>`;
-      }).join("");
-      const summary = renderInteractionSummary(htmlUiAdapter, answeredCardTitle("Question", state.status === "answered"), [{ html: questions }]);
-      return htmlUiAdapter.element("section", { class: "agent-input-card" }, [summary]);
-    }
-    const action = state.form.actions?.find((action) => action.id === state.action);
-    const fields = renderUiFields(htmlUiAdapter, state.form, state.form.fields.map((field) =>
-      field.hidden ? { html: "" } : ({ html: `<div class="agent-input-field">${answerField(presentAnswerField(field, uiFieldAnswer(state.answers, field.id)))}</div>` })));
-    const description = state.form.description ? historyMarkdown(state.form.description, "interaction-description markdown-body").html : "";
-    const title = answeredCardTitle(state.form.title, state.status === "submitted", action?.label);
-    const summary = renderInteractionSummary(htmlUiAdapter, title, [{ html: description }, ...fields]);
-    return htmlUiAdapter.element("section", { class: interactionCardClass(state.form) }, [summary]);
+    const card = "form" in state ? state : agentInputCard(state);
+    const summary = renderInteractionAnswer(htmlUiAdapter, card, source =>
+      historyMarkdown(source, "interaction-description markdown-body"));
+    return htmlUiAdapter.element("section", { class: interactionCardClass(card.form) }, [summary]);
   });
   return renderInteractionHistory(htmlUiAdapter, cards).disclosure.html;
 }
@@ -386,7 +279,6 @@ function dateLabel(timestamp: number): string {
   return `${date.getFullYear()}/${turnTimestamp(date).compact}`;
 }
 
-const TURN_ACTION_HINT = "Right-click for turn actions";
 const SESSION_ACTION_HINT = "Right-click for conversation actions";
 
 /** The prompt a turn is read by: the Plan it ran, or its whole input. */
@@ -409,7 +301,10 @@ export function historyTurnTitle(record: DextHistoryRecord): string {
 
 function historySpillButton(record: DextHistoryRecord, sessionId: string | undefined, label: string, line?: number): string {
   if (!sessionId || !record.spillPath || !Number.isSafeInteger(line)) return "";
-  return `<button type="button" class="turn-spill" data-history-command="dext.history.openSpill" data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(record.id)}" data-spill-line="${line}">${label}</button>`;
+  return Button(htmlUiAdapter, {
+    class: "turn-spill", "data-history-command": "dext.history.openSpill", "data-session-id": sessionId,
+    "data-turn-id": record.id, "data-spill-line": String(line)
+  }, [label]).html;
 }
 
 export function renderHistoryRecord(
@@ -421,39 +316,28 @@ export function renderHistoryRecord(
   const response = lazy ? outlineResponse(record) : readHistoryResponse(record);
   const planExecution = response?.executions.find((item) => item.result.kind === "plan" && item.result.executePlan);
   const executePlan = record.executePlan || !!planExecution;
-  // An executed Plan keeps its own label and hides the instruction it was given.
-  const promptHtml = executePlan ? "" : `<span class="output-turn-prompt">${renderedInputSource(record.input)}</span>`;
-  const modeHtml = executePlan ? "" : renderTurnMode(htmlUiAdapter, presentTurnMode(record.mode)).html;
-  const titleClass = `output-turn-title${record.mode === "code" ? " code-prompt" : ""}`;
-  // An executed Plan hides its prompt, so its Plan name is the row label.
-  const nameHidden = !record.title && !executePlan;
-  const spillButton = (label: string, line?: number) => historySpillButton(record, sessionId, label, line);
   const lines = record.spillLines;
-  const context = sessionId
-    ? ` ${contextAttribute({
-      webviewSection: "turn",
-      sessionId,
-      turnId: record.id,
-      preventDefaultContextMenuItems: true
-    })}`
-    : "";
-  const hint = sessionId ? ` title="${TURN_ACTION_HINT}"` : "";
-  const target = sessionId ? ` data-session-id="${escapeHtml(sessionId)}" data-turn-id="${escapeHtml(record.id)}"` : "";
+  const context = sessionId ? JSON.stringify({
+    webviewSection: "turn", sessionId, turnId: record.id, preventDefaultContextMenuItems: true
+  }) : false;
   const planOutcome = record.planOutcome ?? (planExecution?.result.kind === "plan" ? planExecution.result.planOutcome : undefined);
-  const planStatusHtml = executePlan ? TraceDescription(htmlUiAdapter, [
-    planExecutionLabel(record.process, record.error, planOutcome, acceptance)
-  ], { class: "plan-status" }).html : "";
   const planPath = (record.executePlan ? record.planPath : undefined)
     ?? (planExecution?.result.kind === "plan" ? planExecution.result.planPath : undefined);
   const name = record.title || turnLabel(record, planPath).split(/\r?\n/, 1)[0]!.slice(0, 140);
-  const title = TraceTitle(htmlUiAdapter, [
-    TraceTitle(htmlUiAdapter, [name], { class: "output-turn-title-name", hidden: nameHidden }),
-    { html: promptHtml }
-  ], { class: titleClass });
-  const startedAt = record.timing?.startedAt;
-  const timestamp = dateLabel(startedAt ?? record.createdAt);
-  const timeTitle = (startedAt === undefined ? "Recorded " : "Started ") + timestamp;
-  return `<details class="history-record"${target}${context}${lazy ? ' data-history-turn-lazy="true"' : ""}><summary${hint}>${chevron()}${title.html}${spillButton("Open full input", lines?.input)}${modeHtml}${planStatusHtml}<span title="${timeTitle}" class="history-meta history-record-time">${escapeHtml(timestamp)}</span>${sessionId ? historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines)) : ""}</summary><div class="history-record-body">${lazy ? "" : renderRecordBody(record, sessionId, acceptance, response)}</div></details>`;
+  const { summary } = renderTurnHeader(htmlUiAdapter, {
+    name, renamed: !!record.title, mode: presentTurnMode(record.mode),
+    prompt: executePlan ? undefined : renderedInputSource(record.input),
+    createdAt: record.createdAt, startedAt: record.timing?.startedAt,
+    planStatus: executePlan ? planExecutionLabel(record.process, record.error, planOutcome, acceptance) : undefined,
+    spill: { html: historySpillButton(record, sessionId, "Open full input", lines?.input) },
+    history: sessionId ? { actions: historyTurnActions(sessionId, record.id, Boolean(record.spillPath && !lines)) } : {}
+  });
+  const body = htmlUiAdapter.markup("div", { class: "history-record-body" },
+    lazy ? "" : renderRecordBody(record, sessionId, acceptance, response), []);
+  return Disclosure(htmlUiAdapter, summary, [body], {
+    class: "history-record", "data-session-id": sessionId ?? false, "data-turn-id": sessionId ? record.id : false,
+    "data-vscode-context": context, "data-history-turn-lazy": lazy ? "true" : false
+  }).html;
 }
 
 function renderRecordBody(
@@ -469,11 +353,12 @@ function renderRecordBody(
   const todoHtml = renderAgentTodos(latestAgentTodos(record.process), acceptance) + inputHistory(record.process);
   const changes = sessionId ? turnChanges(record) : [];
   const decorateOutput = (html: string): string => linkChangedPaths(html, changes);
-  const outputHtml = response ? output(response, decorateOutput) : record.error ? "" : decorateOutput(
+  const entries = response && turnSteps(response);
+  const outputHtml = entries ? output(entries, decorateOutput) : record.error ? "" : decorateOutput(
     renderTurnJson(htmlUiAdapter, record.output, { html: copyButton(record.output) })?.html
-      ?? `<pre>${escapeHtml(record.output)}</pre>`);
-  const errorHtml = record.error ? `<pre class="error">${escapeHtml(record.error)}</pre>` : "";
-  const outputCopy = response ? turnOutputCopyText(steps(response), record.error) : record.error || record.output;
+      ?? htmlUiAdapter.element("pre", {}, [record.output]).html);
+  const errorHtml = record.error ? renderTurnError(htmlUiAdapter, record.error).html : "";
+  const outputCopy = entries ? turnOutputCopyText(entries, record.error) : record.error || record.output;
   const processSummary = processSection(turn.process, record, sessionId, lazyProcess);
   const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
     outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
@@ -510,16 +395,14 @@ export function renderHistorySessionBody(session: DextHistorySession, lazyTurns 
   const rows = session.turns.slice(start, end)
     .map((turn, index) => renderHistoryRecord(turn, session.id, start + index === ownerIndex ? acceptance : [], lazyTurns))
     .join("\n");
-  return end < session.turns.length ? rows + `<button type="button" data-history-offset="${end}">Show more turns</button>` : rows;
+  return end < session.turns.length ? rows + Button(htmlUiAdapter, { "data-history-offset": String(end) }, ["Show more turns"]).html : rows;
 }
 
-export function renderHistoryTurnBody(session: DextHistorySession, turnId: string): string | undefined {
-  const record = session.turns.find(turn => turn.id === turnId);
-  if (!record) return undefined;
+export function renderHistoryTurnBody(session: DextHistorySession, record: DextHistoryRecord): string {
   const progress = session.planProgress;
   const acceptance = progress?.acceptance ?? [];
   const owner = acceptance.length && progress?.path ? lastPlanTurnIndex(session.turns, progress.path) : -1;
-  return renderRecordBody(record, session.id, session.turns[owner] === record ? acceptance : [], readHistoryResponse(record), true);
+  return renderRecordBody(record, session.id, session.turns[owner]?.id === record.id ? acceptance : [], readHistoryResponse(record), true);
 }
 
 function lastPlanTurnIndex(turns: readonly DextHistoryRecord[], planPath: string): number {
@@ -544,18 +427,23 @@ export function renderHistorySession(session: DextHistorySession | DextHistorySu
     ...(session.archivedAt ? { dextArchived: true } : {}),
     preventDefaultContextMenuItems: true
   };
-  const star = favorite
-    ? `<i class="history-favorite codicon codicon-star-full" title="Favorite" aria-label="Favorite"></i>`
-    : "";
   const label = view.name ?? conversationTitle(session);
   // shortcut: this row filters on names and prompts only; replies are matched by
   // the host panel, which fills the hits span.
   const prompts = "turns" in session ? session.turns.map(historyTurnLabel) : [session.firstInput ?? ""];
   const searchText = [label, ...prompts].join(" ").toLocaleLowerCase();
-  const summary = DisclosureTrigger(htmlUiAdapter, [{ html:
-    `${chevron()}${star}<span class="history-summary-input${view.name ? " named" : ""}">${escapeHtml(label)}</span><span class="history-meta">${count}</span><span class="history-meta" data-history-search-hits hidden></span><span class="history-meta history-session-time">${escapeHtml(dateLabel(session.createdAt))}</span><span class="history-session-actions">${historySessionActions(session, favorite)}</span>`
-  }], { title: SESSION_ACTION_HINT });
-  return Disclosure(htmlUiAdapter, summary, [{ html: `<div class="history-session-body">${body}</div>` }], {
+  const summary = DisclosureTrigger(htmlUiAdapter, [
+    TraceChevron(htmlUiAdapter),
+    ...(favorite ? [htmlUiAdapter.element("i", {
+      class: "history-favorite codicon codicon-star-full", title: "Favorite", "aria-label": "Favorite"
+    }, [])] : []),
+    TraceTitle(htmlUiAdapter, [label], { class: "history-summary-input" + (view.name ? " named" : "") }),
+    TraceDescription(htmlUiAdapter, [count], { class: "history-meta" }),
+    TraceDescription(htmlUiAdapter, [], { class: "history-meta", "data-history-search-hits": true, hidden: true }),
+    TraceDescription(htmlUiAdapter, [dateLabel(session.createdAt)], { class: "history-meta history-session-time" }),
+    historySessionActions(session, favorite)
+  ], { title: SESSION_ACTION_HINT });
+  return Disclosure(htmlUiAdapter, summary, [htmlUiAdapter.element("div", { class: "history-session-body" }, [{ html: body }])], {
     class: `history-session${favorite ? " favorite" : ""}${session.archivedAt ? " archived" : ""}`,
     "data-history-lazy": view.lazy ? "true" : false,
     "data-history-session-id": view.lazy ? session.id : false,
@@ -574,7 +462,7 @@ interface TurnSections {
 
 function turnSections(record: DextHistoryRecord, index: number): TurnSections {
   const response = readHistoryResponse(record);
-  const answer = response ? turnOutputCopyText(steps(response)) : record.error ? "" : record.output;
+  const answer = response ? turnOutputCopyText(turnSteps(response)) : record.error ? "" : record.output;
   // Providers can also have streamed the final answer as a Process message.
   const trace = processCopyText(processEvents(record.process)
     .filter((event) => event.phase !== "message" || event.text !== answer));

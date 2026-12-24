@@ -37,7 +37,8 @@ describe("conversation protocol", () => {
     expect(types).not.toContain("renameTurn");
     expect(types).toContain("inputNotificationAction");
     expect(types).toContain("setProcessFilter");
-    expect(types).toHaveLength(30);
+    expect(types).toContain("compactFork");
+    expect(types).toHaveLength(31);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -46,6 +47,9 @@ describe("conversation protocol", () => {
       mode: "agent", permission: "workspace-write", profileId: "codex", model: "m", reasoningEffort: "", speed: "", serviceTier: ""
     };
     const accepted = [
+      { type: "compactFork", sessionId: "session", forkMode: "clean" },
+      { type: "compactFork", sessionId: "session", turnId: "turn", forkMode: "choose" },
+      { type: "compactFork", sessionId: "session", turnId: "turn", forkMode: "selective", selectedIds: ["a", "turn"] },
       { type: "setProcessFilter", textOnly: true },
       { type: "resolveMarkdownImage", source: "C:/workspace/screenshot.png" },
       { type: "loadStoredTurn", sessionId: "conversation", turnId: "turn" },

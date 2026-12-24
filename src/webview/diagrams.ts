@@ -1,3 +1,4 @@
+import "../platform/browser/webviewValidation.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
 import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";

@@ -124,9 +124,11 @@ it("opens history diffs from the current turn's start snapshot before using an e
 });
 
 it.each([
-  { command: "dext.history.forkConversation", inputs: ["first prompt", "second prompt"] },
-  { command: "dext.history.forkFromTurn", inputs: ["first prompt"] }
-])("opens the saved branch and retries its selection after a write failure in $command", async ({ command, inputs }) => {
+  { command: "dext.history.forkConversation", inputs: ["first prompt", "second prompt"], forkMode: undefined },
+  { command: "dext.history.forkFromTurn", inputs: ["first prompt"], forkMode: undefined },
+  { command: "dext.history.forkConversation", inputs: ["first prompt", "second prompt"], forkMode: "clean" },
+  { command: "dext.history.forkFromTurn", inputs: ["second prompt"], forkMode: "selective" }
+])("opens the saved $forkMode branch and retries its selection after a write failure in $command", async ({ command, inputs, forkMode }) => {
   const { history, state, preferences } = createConversationHarness();
   const response = { kind: "workflow" as const, executions: [] };
   await history.addSuccess("first prompt", [], response, "source", "agent", "first");
@@ -149,19 +151,20 @@ it.each([
     await activate({ globalStorageUri: uri, extensionUri: uri, globalState: state, workspaceState: state, subscriptions } as unknown as ExtensionContext);
     const sidebar = host.registerWebviewViewProvider.mock.calls[0]?.[1] as DextSidebarProvider;
     const post = vi.spyOn(sidebar as unknown as { post(message: WebviewResponse): Promise<void> }, "post");
-    await host.commands.get(command)!({ sessionId: "source", turnId: "first" });
+    await host.commands.get(command)!({ sessionId: "source", turnId: forkMode ? "second" : "first", forkMode, selectedIds: ["second"] });
 
     const sessions = await history.sessions();
     expect(sessions).toHaveLength(2);
     const fork = sessions.find((session) => session.id !== "source")!;
     expect(fork.turns.map((turn) => turn.input)).toEqual(inputs);
-    expect(fork.forkProviderSessions).toEqual(inputs.length === 1 ? undefined : { codex: "provider-session" });
+    expect(fork.forkSource?.recall).toBe(!!forkMode);
+    expect(fork.forkProviderSessions).toEqual(forkMode || inputs.length === 1 ? undefined : { codex: "provider-session" });
     expect(host.showErrorMessage).not.toHaveBeenCalled();
     expect(host.executeCommand).toHaveBeenCalledWith("dext.sidebar.focus");
     expect(post).toHaveBeenCalledWith(expect.objectContaining({
       type: "activeConversation", activeId: fork.id, selection: defaultSelection
     }));
-    expect(preferences.title(fork.id)).toBe("Source title (fork)");
+    expect(preferences.title(fork.id)).toBe(forkMode ? `Source title (${forkMode} fork)` : "Source title (fork)");
     expect(preferences.conversationSelection(fork.id)).toBeUndefined();
 
     const reloaded = createConversationHarness({

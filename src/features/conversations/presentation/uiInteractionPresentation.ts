@@ -1,8 +1,12 @@
-import type { AgentInputAnswers, AgentInputRequest } from "../../../shared/contracts/types.js";
-import type { UiField, UiFieldAnswer, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { AgentInputAnswers, AgentInputRequest, AgentInputState } from "../../../shared/contracts/types.js";
+import {
+  uiFieldAnswer, type UiField, type UiFieldAnswer, type UiFormDefinition, type UiFormResult, type UiInteractionState
+} from "../../../shared/contracts/uiForm.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { TraceChevron } from "../../../shared/lib/ui/content/traceComponents.js";
-import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
+import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
+import { Trace, TraceChevron, TraceIcon, TraceLine } from "../../../shared/lib/ui/content/traceComponents.js";
+import type { MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 
 /** Older turns also store approvals as inline confirmations. Network-only
  * requests share the title but have no command to show as a shell prompt. */
@@ -34,6 +38,30 @@ export function agentInputForm(request: AgentInputRequest): UiFormDefinition {
       : { id: question.id, type: "input", label: question.question, required: true, secret: question.isSecret === true,
         ...(question.detail ? { description: question.detail } : {}), placeholder: "Type your answer…" }) };
 }
+
+export interface InteractionCard extends Pick<UiInteractionState, "status" | "answers" | "form" | "action"> {
+  agentQuestion?: boolean;
+}
+
+/** Native answers carry option labels and free text together. Keep each reply
+ * separate so the same choices are marked on replay, including older turns. */
+export function agentInputCard(state: AgentInputState): InteractionCard {
+  const form = agentInputForm(state);
+  const status = state.status === "answered" ? "submitted" : state.status === "dismissed" ? "cancelled" : "waiting";
+  const answers: [string, UiFieldAnswer][] = [];
+  if (state.status === "answered") {
+    for (const field of form.fields) {
+      if (field.secret) continue;
+      const values = state.answers?.[field.id]?.answers;
+      if (!values?.length) continue;
+      answers.push([field.id, field.type === "input"
+        ? { type: "input", value: values.join(", ") }
+        : { type: field.type, selected: values }]);
+    }
+  }
+  return { form, status, answers: Object.fromEntries(answers), agentQuestion: true };
+}
+
 /** Multi-select answers keep every selection; single-select answers stay one value
  * so existing Codex and API callers see the same shape they always did. */
 export function agentFormAnswers(result: UiFormResult): AgentInputAnswers | null {
@@ -105,6 +133,42 @@ export function presentAnswerChoice(choice: AnswerChoice): AnswerChoicePresentat
     label: choice.label,
     ...(choice.description ? { description: choice.description } : {})
   };
+}
+
+function renderAnswerChoice<E>(adapter: UiRenderAdapter<E>, choice: AnswerChoice): E {
+  const { element } = adapter;
+  const row = presentAnswerChoice(choice);
+  const text = element("span", {}, [
+    ...(row.source ? [element("small", { class: "agent-input-choice-source" }, [row.source])] : []),
+    row.label,
+    ...(row.description ? [element("small", {}, [row.description])] : [])
+  ]);
+  return TraceLine(adapter, [TraceIcon(adapter, row.icon), text], {
+    class: `agent-input-choice${choice.selected ? " selected" : ""}${choice.custom ? " custom" : ""}`
+  });
+}
+
+function renderAnswerField<E>(adapter: UiRenderAdapter<E>, field: AnswerFieldPresentation): E {
+  const label = adapter.element("strong", {}, [field.label]);
+  const value = field.choices.length
+    ? Trace(adapter, field.choices.map(choice => renderAnswerChoice(adapter, choice)), { class: "agent-input-choices" })
+    : adapter.element("p", { class: "agent-input-answer" }, [field.answer]);
+  return adapter.element("div", { class: "agent-input-field" }, [label, value]);
+}
+
+/** Render a read-only answer in a live turn or History. Native waiting hints
+ * and submit controls belong to the editable question only. */
+export function renderInteractionAnswer<E>(
+  adapter: MarkupAdapter<E>, card: InteractionCard, markdown: (source: string) => E
+): E {
+  const { form, answers, agentQuestion } = card;
+  const action = agentQuestion ? undefined : form.actions?.find(action => action.id === card.action);
+  const title = answeredCardTitle(form.title, card.status === "submitted", action?.label);
+  const fields = renderUiFields(adapter, form, form.fields.map(field => field.hidden
+    ? adapter.element("span", { hidden: true }, [])
+    : renderAnswerField(adapter, presentAnswerField(field, uiFieldAnswer(answers, field.id)))));
+  if (!agentQuestion && form.description) fields.unshift(markdown(form.description));
+  return renderInteractionSummary(adapter, title, fields);
 }
 
 /** Both views word a settled card the same way. */

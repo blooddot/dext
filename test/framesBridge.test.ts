@@ -69,6 +69,18 @@ async function request(endpoint: string, frame: unknown, attempt = 0): Promise<A
   });
 }
 
+it("isolates active history lookups by conversation and expires them when the turn settles", async () => {
+  const started = bridge(async () => ({ durationMs: 0, width: 0, height: 0, frames: [] }));
+  const one = started.history("one", async () => "first");
+  const two = started.history("two", async () => "second");
+  const read = (history: string | undefined) => request(endpointOf(started), { history, name: "list_history", args: {} });
+  expect(await read(one.server.env.DEXT_HISTORY_KEY)).toEqual({ text: "first" });
+  one.dispose();
+  expect(await read(one.server.env.DEXT_HISTORY_KEY)).toEqual({ error: "History is unavailable for this turn." });
+  expect(await read(two.server.env.DEXT_HISTORY_KEY)).toEqual({ text: "second" });
+  two.dispose();
+});
+
 describe("the video frame bridge", () => {
   it("hands the provider a tool process that talks to a private endpoint", () => {
     const started = bridge(async () => ({ durationMs: 0, width: 0, height: 0, frames: [] }));

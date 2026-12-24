@@ -192,6 +192,58 @@ declare module "dext" {
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // When omitted, the task status keeps its original appearance.
   }
 
+  /** Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA. */
+  export interface UiCanvas {
+    type: "Canvas";
+    label: string;
+    width: number;
+    height: number;
+    shapes: UiCanvasShape[];
+  }
+
+  /** Filled circle centered on x and y. */
+  export interface UiCanvasCircle {
+    type: "circle";
+    x: number;
+    y: number;
+    color: string;
+    radius: number;
+  }
+
+  /** Straight line segment. */
+  export interface UiCanvasLine {
+    type: "line";
+    x: number;
+    y: number;
+    color: string;
+    x2: number;
+    y2: number;
+    width?: number;
+  }
+
+  /** Filled rectangle. */
+  export interface UiCanvasRect {
+    type: "rect";
+    x: number;
+    y: number;
+    color: string;
+    width: number;
+    height: number;
+  }
+
+  /** Declarative shape in canvas coordinates. */
+  export type UiCanvasShape = UiCanvasRect | UiCanvasCircle | UiCanvasLine | UiCanvasText;
+
+  /** Text starting at the given baseline. */
+  export interface UiCanvasText {
+    type: "text";
+    x: number;
+    y: number;
+    color: string;
+    text: string;
+    fontSize?: number;
+  }
+
   /** Result returned by ui.checkbox. */
   export interface UiCheckboxResult {
     kind: "ui";
@@ -261,6 +313,13 @@ declare module "dext" {
   /** Spacing between layout children. */
   export type UiGap = "sm" | "md" | "lg";
 
+  /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
+  export interface UiImage {
+    type: "Image";
+    src: string;
+    alt: string;
+  }
+
   /** A horizontal sequence that wraps by default. */
   export interface UiInline {
     type: "Inline";
@@ -277,7 +336,7 @@ declare module "dext" {
   }
 
   /** A display node allowed inside a Stack, Inline or Section. */
-  export type UiLayoutChild = UiStack | UiInline | UiSection | UiEmpty | UiTrace | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiLayoutChild = UiStack | UiInline | UiSection | UiEmpty | UiTrace | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** Read-only Markdown with inert links, images and raw HTML. */
   export interface UiMarkdown {
@@ -286,7 +345,7 @@ declare module "dext" {
   }
 
   /** A read-only display node accepted by ui.render. A tree accepts up to 32 levels, 1000 nodes and 262144 UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1]. */
-  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiStack | UiInline | UiSection | UiEmpty;
+  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiStack | UiInline | UiSection | UiEmpty;
 
   /** A labelled option accepted by a selection field. */
   export interface UiOption {
@@ -381,7 +440,7 @@ declare module "dext" {
   }
 
   /** A read-only node that can appear inside a trace line. */
-  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** The title of a process row. */
   export interface UiTraceTitle {
@@ -389,7 +448,16 @@ declare module "dext" {
     text: string;
   }
 
+  /** Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview. */
+  export interface UiVideo {
+    type: "Video";
+    src: string;
+    label: string;
+  }
+
   export interface UiInput { type: "Input"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
+
+  export interface UiCodeEditor { type: "CodeEditor"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string; language?: string; readOnly?: boolean }
 
   export interface UiTextarea { type: "Textarea"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
 
@@ -403,7 +471,7 @@ declare module "dext" {
 
   export interface UiButton { type: "Button"; label: string; action: string; description?: string; variant?: "primary" | "secondary" | "ghost" | "outline"; requires?: string[] }
 
-  export type UiControl = UiInput | UiTextarea | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
+  export type UiControl = UiInput | UiCodeEditor | UiTextarea | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
 
   export type UiBody = UiControl | Exclude<UiLayoutChild, UiStack | UiInline | UiSection>
     | (Omit<UiStack, "children"> & { children: UiBody[] })
@@ -436,7 +504,7 @@ declare module "dext" {
   export type UiFieldPatch<F extends UiControl> = {
     value?: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string) | null;
     hidden?: boolean; disabled?: boolean; required?: boolean;
-    options?: F extends UiInput | UiTextarea ? never : (string | UiOption)[];
+    options?: F extends UiInput | UiTextarea | UiCodeEditor ? never : (string | UiOption)[];
   };
 
   export type UiFieldUpdates<T> = {
@@ -517,6 +585,14 @@ declare module "dext" {
     Text(props: Omit<UiText, "type">): UiText;
     /** Read-only Markdown with inert links, images and raw HTML. */
     Markdown(props: Omit<UiMarkdown, "type">): UiMarkdown;
+    /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
+    Image(props: Omit<UiImage, "type">): UiImage;
+    /** Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview. */
+    Video(props: Omit<UiVideo, "type">): UiVideo;
+    /** Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA. */
+    Canvas(props: Omit<UiCanvas, "type">): UiCanvas;
+    /** Monaco code field for ui.show and ui.open. Returns literal text. Language defaults to plaintext. */
+    CodeEditor<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiCodeEditor, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiCodeEditor & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Inline code with literal text. */
     Code(props: Omit<UiCode, "type">): UiCode;
     /** Preformatted code with literal text. Script output keeps its copy control disabled. */

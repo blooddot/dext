@@ -147,6 +147,20 @@ describe("API reference catalog", () => {
     expect(top).not.toContain("node:path");
   });
 
+  it("escapes declaration text inside nested reference members and parameter lists", () => {
+    const entry = apiReferenceEntries(catalog())[0]!;
+    const member = entry.reference!.members[1]!.members![0]!;
+    const nested = { ...member, name: 'a"b', params: [{ name: "<x>", text: "<img src=x>" }], returns: "A & B" };
+    const reference = { ...entry.reference!, members: [{ ...entry.reference!.members[1]!, members: [nested] }] };
+
+    const html = renderResourceDefinition({ entry: { ...entry, reference }, content: "", source: entry.source });
+
+    expect(html).toContain('data-resource-member="a&quot;b"');
+    expect(html).toContain("<dt><code>&lt;x&gt;</code></dt><dd>&lt;img src=x&gt;</dd>");
+    expect(html).toContain("A &amp; B");
+    expect(html).not.toContain("<img");
+  });
+
   it("renders every member's own signature and JSDoc on the detail page", () => {
     const entry = apiReferenceEntries(catalog())[0]!;
     const html = renderResourceDefinition({ entry, content: "", source: entry.source });
@@ -334,10 +348,11 @@ describe("API reference catalog", () => {
     expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiLiveControls", "UiLiveHandle", "UiLiveHandlers", "UiSubmission", "UiValues"]));
     const show = (await apis.definition("api:global:ui/show.ts"))!;
     expect(show.entry.apiExample).toContain("ui.show(ui.Dialog(");
-    expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiControl", "UiButton", "UiSurface", "UiShowResult"]));
+    expect(show.entry.apiExample).toContain("ui.Video(");
+    expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiCodeEditor", "UiControl", "UiButton", "UiSurface", "UiShowResult"]));
     const detail = (await apis.definition("api:global:ui/render.ts"))!;
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
-    const displayNames = ["Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
+    const displayNames = ["Image", "Video", "Canvas", "CanvasShape", "CanvasRect", "Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
       "Text", "Markdown", "Code", "CodeBlock", "Separator", "Badge", "Spinner", "Alert"];
     for (const name of [...displayNames.map((node) => `Ui${node}`), "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap"]) {
       expect(html).toContain(`data-resource-member="${name}"`);

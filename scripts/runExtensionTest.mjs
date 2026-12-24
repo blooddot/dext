@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTests } from "@vscode/test-electron";
@@ -17,16 +19,19 @@ if (!useDownloadedBuild && !existsSync(vscodeExecutablePath)) {
   throw new Error("VS Code executable not found. Set VSCODE_EXECUTABLE_PATH to run the host test.");
 }
 
-const options = {
-  // Dext can launch this script from an Electron extension host. The test
-  // executable must start the editor rather than inherit Node-only mode.
-  extensionTestsEnv: { ELECTRON_RUN_AS_NODE: undefined },
-  extensionDevelopmentPath: root,
-  extensionTestsPath: join(root, "dist", "extensionHostTest.js"),
-  launchArgs: [root, "--disable-extensions", "--skip-welcome", "--skip-release-notes"]
-};
-
-await runTests(useDownloadedBuild ? { ...options, version: "stable" } : {
-  ...options,
-  vscodeExecutablePath
-});
+// The host regenerates declarations, edits its project and adds an MCP fixture.
+// Never race the installed extension's watcher in the developer's workspace.
+const workspace = await mkdtemp(join(tmpdir(), "dext-extension-test-"));
+try {
+  await cp(join(root, "package.json"), join(workspace, "package.json"));
+  await cp(join(root, "node_modules", "@types", "node"), join(workspace, ".dext", "node_modules", "@types", "node"), { recursive: true });
+  await runTests({
+    extensionTestsEnv: { ELECTRON_RUN_AS_NODE: undefined },
+    extensionDevelopmentPath: root,
+    extensionTestsPath: join(root, "dist", "extensionHostTest.js"),
+    launchArgs: [workspace, "--disable-extensions", "--skip-welcome", "--skip-release-notes"],
+    ...(useDownloadedBuild ? { version: "stable" } : { vscodeExecutablePath })
+  });
+} finally {
+  await rm(workspace, { recursive: true, force: true, maxRetries: 5 });
+}

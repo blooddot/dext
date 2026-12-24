@@ -255,12 +255,18 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
           '}));',
           'if (result.status === "submitted") {',
           '  await ui.render(ui.Text({ text: result.values.task }));',
-          '}'
+          '}',
+          '',
+          '// Replace these workspace paths with your files.',
+          'await ui.show(ui.Dialog({ title: "Preview", children: [',
+          '  ui.Image({ src: "assets/cover.png", alt: "Cover" }),',
+          '  ui.Video({ src: "assets/demo.mp4", label: "Demo" })',
+          '] }));'
         ].join("\n");
         return { entry: { ...entry, ...(apiTypes?.length ? { apiTypes } : {}), apiExample }, content: "" };
       }
       if (entry.name !== "ui.render") return { entry, content: "" };
-      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name));
+      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name) || name.startsWith("UiCanvas"));
       return {
         entry: {
           ...entry,

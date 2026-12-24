@@ -18,7 +18,21 @@ function customAnswer(field: UiSelectionField, draft: UiFieldAnswer | undefined,
   return { element, value: () => element.value, clear: () => { element.value = ""; } };
 }
 
-export function selectionGroupField(field: UiSelectionField, draft: UiFieldAnswer | undefined, change: () => void, createReferenceField?: CreateReferenceField): FieldControl {
+/** Local lists (MCP tools and conversation turns) can exceed script option limits. */
+export function localCheckboxGroup(field: Omit<UiSelectionField, "type">, change: (values: string[]) => void) {
+  const group = selectionGroupField({ ...field, type: "checkbox" }, undefined, () => {
+    const answer = group.read();
+    if (answer.type === "checkbox") change(answer.selected);
+  });
+  return group;
+}
+
+export function filterSelectionRows(rows: Iterable<HTMLElement>, text: string): void {
+  const query = text.trim().toLowerCase();
+  for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query);
+}
+
+export function selectionGroupField(field: UiSelectionField, draft: UiFieldAnswer | undefined, change: () => void, createReferenceField?: CreateReferenceField): FieldControl & { filter(text: string): void } {
   const adapter = domUiAdapter(document);
   const element = adapter.element("div", { class: "interaction-options" }, []);
   const name = `interaction-group-${++groupId}`;
@@ -46,9 +60,13 @@ export function selectionGroupField(field: UiSelectionField, draft: UiFieldAnswe
     clear.addEventListener("click", () => { for (const input of inputs) input.checked = false; custom?.clear(); change(); });
     element.append(clear);
   }
-  return { element, read: () => ({ type: field.type === "checkbox" ? "checkbox" : "radio",
-    selected: inputs.filter((input) => input.checked).map((input) => input.value),
-    ...(custom?.value().trim() ? { custom: custom.value() } : {}) }),
+  return { element,
+    filter(text) {
+      filterSelectionRows(element.querySelectorAll<HTMLElement>(".interaction-option"), text);
+    },
+    read: () => ({ type: field.type === "checkbox" ? "checkbox" : "radio",
+      selected: inputs.filter((input) => input.checked).map((input) => input.value),
+      ...(custom?.value().trim() ? { custom: custom.value() } : {}) }),
     disable: () => custom?.disable?.(),
     clearSecret: () => { if (field.secret) { custom?.clear(); for (const input of inputs) input.checked = false; } } };
 }

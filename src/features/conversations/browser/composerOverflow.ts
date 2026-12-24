@@ -4,9 +4,7 @@ export function observeComposerOverflow(controls: HTMLElement): void {
   const row = controls.closest<HTMLElement>(".action-row")!;
   const actions = row.querySelector<HTMLElement>(".action-actions")!;
   const extras = controls.querySelector<HTMLElement>(".composer-extras")!;
-  // Permission sits beside Mode, Skills and Rules, so every left-hand menu counts.
-  const leftMenus = [...controls.querySelectorAll<HTMLElement>(".composer-menu")]
-    .filter((menu) => !extras.contains(menu));
+  const inlineControls = [...controls.querySelectorAll<HTMLElement>(":scope > :is(.composer-menu, .problems-status)")];
   const more = controls.querySelector<HTMLButtonElement>(".composer-more")!;
   let pending = false;
 
@@ -15,8 +13,8 @@ export function observeComposerOverflow(controls: HTMLElement): void {
     if (!row.clientWidth) return;
     const gap = parseFloat(getComputedStyle(controls).columnGap) || 0;
     const rowGap = parseFloat(getComputedStyle(row).columnGap) || 0;
-    const menusWidth = (): number => leftMenus.reduce((total, menu) => {
-      const width = menu.getBoundingClientRect().width;
+    const inlineWidth = (): number => inlineControls.reduce((total, control) => {
+      const width = control.getBoundingClientRect().width;
       return width ? total + width + gap : total;
     }, 0);
     const actionWidth = (): number => rowGap + actions.getBoundingClientRect().width;
@@ -29,7 +27,7 @@ export function observeComposerOverflow(controls: HTMLElement): void {
       return measured;
     };
     const fullWidth = (): number =>
-      natural(() => menusWidth() + extras.getBoundingClientRect().width + actionWidth());
+      natural(() => inlineWidth() + extras.getBoundingClientRect().width + actionWidth());
     // A previous icon-only layout hides the labels needed for both measurements.
     controls.classList.remove("is-tight", "skills-compact");
     let required = fullWidth();
@@ -46,7 +44,7 @@ export function observeComposerOverflow(controls: HTMLElement): void {
     // Compact folds Agent and Model into the ... popover. The triggers left on
     // the row drop their text when even that row is too wide.
     // shortcut: icons are the floor, so a ~190px row cannot shrink further.
-    const collapsed = natural(() => menusWidth() + more.offsetWidth + actionWidth());
+    const collapsed = natural(() => inlineWidth() + more.offsetWidth + actionWidth());
     controls.classList.toggle("is-tight", collapsed > row.clientWidth);
   }
 

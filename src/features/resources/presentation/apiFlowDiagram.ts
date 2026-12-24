@@ -1,4 +1,7 @@
 import type { ApiFlow, ApiFlowEntry, ApiFlowFunction, ApiFlowIssue, ApiFlowStep } from "../../workflow/contracts/apiFlow.js";
+import { CodeBlock } from "../../../shared/lib/ui/content/contentComponents.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
+import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { escapeHtml } from "../../../shared/lib/html.js";
 
 /** Entity-escape a Mermaid label so user text cannot become markup. A double quote
@@ -112,9 +115,11 @@ export function renderApiFlow(flow: ApiFlow | undefined, name: string): string {
     + (issues.length
       ? `<div class="resource-api-flow-issues" role="alert"><h3>Function rule issues</h3><ul>${issues.map(renderIssue).join("")}</ul></div>`
       : "")
-    + `<details class="resource-api-flow-source" data-api-flow-source-details><summary>Mermaid source</summary>`
-    + `<pre><code data-api-flow-source>${escapeHtml(renderApiFlowMermaid(flow))}</code></pre></details>`
-    + `<details class="resource-api-flow-functions"><summary>Functions (${flow.functions.length})</summary>`
-    + `<ul class="resource-api-flow-list">${flow.functions.map(renderFunction).join("")}</ul></details>`
+    + Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, ["Mermaid source"]), [
+      CodeBlock(htmlUiAdapter, renderApiFlowMermaid(flow), {}, { "data-api-flow-source": true })
+    ], { class: "resource-api-flow-source", "data-api-flow-source-details": true }).html
+    + Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, [`Functions (${flow.functions.length})`]), [
+      htmlUiAdapter.element("ul", { class: "resource-api-flow-list" }, flow.functions.map(fn => ({ html: renderFunction(fn) })))
+    ], { class: "resource-api-flow-functions" }).html
     + `</figure>`;
 }

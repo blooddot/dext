@@ -2151,11 +2151,13 @@ export class DextApplication {
         prompt
       ].join("\n");
     }
+    const recall = context.historyLookup && metadata.agentSessionId
+      ? this.frames?.history(metadata.agentSessionId, context.historyLookup) : undefined;
     const response = await this.runtime.executeConversation(mode, prompt, {
       ...metadata,
       ...(images.length ? { imagePaths: images } : {}),
       resolveAnswerReferences: text => this.storage.attachmentPrompt(text)
-    }, context);
+    }, context, recall?.server).finally(() => recall?.dispose());
     const save = mode === "plan" && !metadata.executePlan;
     const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash) : response;
     return {

@@ -623,6 +623,20 @@ describe("CLI command resolution", () => {
     for (const plugin of plugins) await expect(readFile(join(plugin, "skills", "review", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("adds history tools and guidance when resuming a compacted Claude conversation", async () => {
+    const request = conversationRequest("next phase", "claude-history");
+    request.profile = { ...request.profile, id: "claude", label: "Claude", provider: "claude" };
+    const runner = new CliAgentRunner(1_000, async (_command, args, input) => {
+      expect(args).toEqual(expect.arrayContaining(["--resume", "native", "mcp__dext_history"]));
+      expect(await readFile(args[args.indexOf("--append-system-prompt-file") + 1]!, "utf8")).toContain("search_history");
+      expect(input).toBe("next phase");
+      return { stdout: JSON.stringify({ type: "result", result: "ok" }), stderr: "", code: 0 };
+    });
+    await runner.runConversation({ ...request, ruleText: "Use search_history", metadata: {
+      ...request.metadata, conversationProviderSessionId: "native", conversationContext: "prior context"
+    }, mcpServers: [{ name: "dext_history", command: process.execPath, args: ["host.js"], env: {} }] });
+  });
+
   it("bootstraps Claude conversations from Dext context", async () => {
     const inputs: string[] = [];
     const request = conversationRequest("continue", "claude-session");

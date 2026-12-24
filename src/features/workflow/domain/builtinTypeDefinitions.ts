@@ -67,6 +67,16 @@ const displayNodeDetails: Record<DisplayNodeName, Omit<BuiltinTypeDefinition, "n
   TraceDescription: { description: "A description for a process row.", fields: [displayText, { ...displayTone, description: 'Defaults to "normal".' }] },
   Text: { description: "A plain-text node.", fields: [displayText, { ...displayTone, description: 'Defaults to "normal".' }] },
   Markdown: { description: "Read-only Markdown with inert links, images and raw HTML.", fields: [{ name: "source", type: "string" }] },
+  Image: { description: "Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments.", fields: [
+    { name: "src", type: "string" }, { name: "alt", type: "string" }
+  ] },
+  Video: { description: "Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview.", fields: [
+    { name: "src", type: "string" }, { name: "label", type: "string" }
+  ] },
+  Canvas: { description: "Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA.", fields: [
+    { name: "label", type: "string" }, { name: "width", type: "number" }, { name: "height", type: "number" },
+    { name: "shapes", type: "list[ui.CanvasShape]" }
+  ] },
   Code: { description: "Inline code with literal text.", fields: [displayText] },
   CodeBlock: { description: "Preformatted code with literal text. Script output keeps its copy control disabled.", fields: [{ name: "code", type: "string" }] },
   Separator: { description: "A thematic break with no additional fields.", fields: [] },
@@ -83,7 +93,23 @@ const displayNodeTypes: BuiltinTypeDefinition[] = UI_VIEW_NODE_TYPES.map((type) 
   fields: [{ name: "type", type: JSON.stringify(type) }, ...displayNodeDetails[type].fields]
 }));
 
+const shapeFields = [{ name: "x", type: "number" }, { name: "y", type: "number" }, { name: "color", type: "string" }];
 const staticTypes: readonly BuiltinTypeDefinition[] = [
+  { name: "ui.CanvasShape", description: "Declarative shape in canvas coordinates.", fields: [],
+    alias: "ui.CanvasRect | ui.CanvasCircle | ui.CanvasLine | ui.CanvasText" },
+  { name: "ui.CanvasRect", description: "Filled rectangle.", fields: [
+    { name: "type", type: '"rect"' }, ...shapeFields, { name: "width", type: "number" }, { name: "height", type: "number" }
+  ] },
+  { name: "ui.CanvasCircle", description: "Filled circle centered on x and y.", fields: [
+    { name: "type", type: '"circle"' }, ...shapeFields, { name: "radius", type: "number" }
+  ] },
+  { name: "ui.CanvasLine", description: "Straight line segment.", fields: [
+    { name: "type", type: '"line"' }, ...shapeFields, { name: "x2", type: "number" }, { name: "y2", type: "number" },
+    { name: "width", type: "number", optional: true }
+  ] },
+  { name: "ui.CanvasText", description: "Text starting at the given baseline.", fields: [
+    { name: "type", type: '"text"' }, ...shapeFields, displayText, { name: "fontSize", type: "number", optional: true }
+  ] },
   { name: "AskResult", description: "Text returned by Ask.", fields: [
     { name: "kind", type: '"ask"' }, { name: "text", type: "string" }
   ] },

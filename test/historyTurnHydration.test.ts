@@ -135,16 +135,12 @@ describe("expanding history while a turn is streaming", () => {
     }] });
     const fragments: unknown[] = [];
     Object.assign(context, {
-      document: {
-        ...context.document,
-        createDocumentFragment: () => ({ append: (...nodes: unknown[]) => fragments.push(...nodes) })
-      },
       copyableText: (text: string) => text,
       planActions: vi.fn(),
       renderResult: (response: { executions: unknown[] }) => {
         const code = main.slice(main.indexOf("function renderExecution("), main.indexOf("function renderResult("));
-        runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-          + "\nrenderExecution(execution);", { ...context, execution: response.executions[0] });
+        fragments.push(...runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+          + "\nrenderExecution(execution);", { ...context, execution: response.executions[0] }) as unknown[]);
       }
     });
     runInNewContext("hydrateOutputTurnOnOpen(event)", context);

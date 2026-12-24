@@ -48,6 +48,14 @@ export function CodeBlock<E>(
   return adapter.element("pre", attributes, typeof code === "string" ? [Code(adapter, code, codeAttributes)] : code);
 }
 
+export function DefinitionList<E>(
+  { element }: UiRenderAdapter<E>, items: readonly { term: Children<E>; description: Children<E> }[],
+  attributes: ComponentAttributes = {}
+): E {
+  return element("dl", attributes, items.map(({ term, description }) =>
+    element("div", {}, [element("dt", {}, term), element("dd", {}, description)])));
+}
+
 export function Separator<E>({ element }: UiRenderAdapter<E>, attributes: ComponentAttributes = {}): E {
   return element("hr", attributes, []);
 }

@@ -1,3 +1,4 @@
+import { domUiAdapter } from "../domUiAdapter.js";
 import { renderMarkdownDiagrams } from "../markdownDiagrams.js";
 import { dextMarkdown } from "../../../shared/lib/markdown.js";
 
@@ -16,9 +17,8 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
 
 /** Task notes and agent reports share the conversation's Markdown typography. */
 export function interactionMarkdown(source: string): HTMLDivElement {
-  const body = document.createElement("div");
-  body.className = "interaction-description markdown-body";
-  body.innerHTML = markdown.render(source);
+  const adapter = domUiAdapter(document);
+  const body = adapter.markup("div", { class: "interaction-description markdown-body" }, markdown.render(source), []) as HTMLDivElement;
   for (const image of body.querySelectorAll("img")) {
     // A form can sit in a dialog or below the fold; lazy loading would then
     // never request the image, so a broken link could not report itself.
@@ -26,9 +26,7 @@ export function interactionMarkdown(source: string): HTMLDivElement {
     // Existing Markdown image links retain their destination. Otherwise the
     // conversation's delegated link handler can open the original attachment.
     if (!image.closest("a")) {
-      const link = document.createElement("a");
-      link.href = image.getAttribute("src")!;
-      link.title = "Open original image";
+      const link = adapter.element("a", { href: image.getAttribute("src")!, title: "Open original image" }, []);
       image.replaceWith(link);
       link.append(image);
     }
@@ -36,9 +34,9 @@ export function interactionMarkdown(source: string): HTMLDivElement {
     const showFallback = (): void => {
       if (failed) return;
       failed = true;
-      const fallback = document.createElement("span");
-      fallback.className = "interaction-image-error";
-      fallback.textContent = `Image unavailable (link may have expired): ${image.alt || "Open original image"}`;
+      const fallback = adapter.element("span", { class: "interaction-image-error" }, [
+        `Image unavailable (link may have expired): ${image.alt || "Open original image"}`
+      ]);
       image.replaceWith(fallback);
     };
     image.addEventListener("error", showFallback, { once: true });

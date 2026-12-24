@@ -1,4 +1,4 @@
-import { monaco } from "./monacoEnvironment.js";
+import { createMonacoEditor, monaco } from "./monacoEnvironment.js";
 import { applyMonacoTheme } from "./monacoTheme.js";
 import { ReferenceProjection, referenceDecorations } from "./monacoReferences.js";
 import type { ClipboardClient } from "./clipboardClient.js";
@@ -64,6 +64,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
   protected readonly disposables: monaco.IDisposable[] = [];
   protected destroyed = false;
   protected dropRevision = 0;
+  private pasteRevision = 0;
   private readonly decorations: monaco.editor.IEditorDecorationsCollection;
   private draftRevision = 0;
   private transforming = false;
@@ -75,9 +76,8 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.model = monaco.editor.createModel(this.projection.encode(source), settings.language ?? "plaintext", uri);
     this.model.setEOL(monaco.editor.EndOfLineSequence.LF);
     // VS Code forwards clipboard commands through execCommand, which needs a textarea.
-    this.view = monaco.editor.create(options.parent, {
-      automaticLayout: true, editContext: false, minimap: { enabled: false }, scrollBeyondLastLine: false,
-      wrappingIndent: "none", glyphMargin: false, folding: false, fixedOverflowWidgets: true,
+    this.view = createMonacoEditor(options.parent, {
+      wrappingIndent: "none", glyphMargin: false, fixedOverflowWidgets: true,
       renderLineHighlight: "none", hideCursorInOverviewRuler: true, wordBasedSuggestions: "off",
       unicodeHighlight: { ambiguousCharacters: false, invisibleCharacters: false, nonBasicASCII: false },
       ...settings, model: this.model
@@ -143,8 +143,9 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     const cut = (event: ClipboardEvent) => { if (copy(event)) this.view.trigger("keyboard", "cut", {}); };
     this.element.addEventListener("copy", copy, capture);
     this.element.addEventListener("cut", cut, capture);
+    this.disposables.push(this.view.onDidBlurEditorText(() => { this.pasteRevision++; }));
     this.element.addEventListener("paste", event => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || !this.view.hasTextFocus()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const item = findVideoItem(event.clipboardData) ?? findImageItem(event.clipboardData);
@@ -156,7 +157,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     }, capture);
     // Claim the shortcut before Monaco or the browser also dispatches a rich paste.
     this.element.addEventListener("keydown", event => {
-      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.key.toLowerCase() !== "v" || this.view.inComposition) return;
+      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.key.toLowerCase() !== "v" || !this.view.hasTextFocus() || this.view.inComposition) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       void this.paste(undefined, true);
@@ -314,6 +315,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
   }
   private async paste(eventText?: string, raw = false): Promise<void> {
     const source = this.editSource, revision = this.dropRevision, selection = this.selection();
+    const paste = ++this.pasteRevision;
     const selections = JSON.stringify(this.view.getSelections());
     let text = eventText;
     try {
@@ -324,7 +326,8 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     } catch (error) {
       if (!this.destroyed) this.options.onError(error);
     }
-    if (this.destroyed || revision !== this.dropRevision || JSON.stringify(this.view.getSelections()) !== selections) return;
+    if (this.destroyed || paste !== this.pasteRevision || !this.view.hasTextFocus()
+      || revision !== this.dropRevision || JSON.stringify(this.view.getSelections()) !== selections) return;
     if (text) this.replaceSelections(text);
   }
   private setFileDragActive(active: boolean): void { this.options.parent.classList.toggle("file-drop-active", active); }

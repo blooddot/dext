@@ -172,7 +172,10 @@ export class PiAgentRunner implements AgentRunner {
     }
     const digest = createHash("sha256");
     if (sandbox) digest.update(JSON.stringify({ sandbox }));
-    digest.update(JSON.stringify([root, request.workspaceTrusted === true, piPermission(request.allowWorkspaceWrite, request.permission, request.workspaceTrusted), command, request.cliArguments ?? [], request.mcpServers ?? [], home, this.pluginPaths(request)]));
+    // History becomes available mid-session. Its rule changes the live process
+    // prompt, but the saved Pi conversation must remain eligible for resume.
+    const servers = request.mcpServers?.filter(server => server.name !== "dext_history") ?? [];
+    digest.update(JSON.stringify([root, request.workspaceTrusted === true, piPermission(request.allowWorkspaceWrite, request.permission, request.workspaceTrusted), command, request.cliArguments ?? [], servers, home, this.pluginPaths(request)]));
     const identity = await stat(command); digest.update(`${identity.size}:${identity.mtimeMs}`);
     for (const file of files) { try { digest.update(file).update(await readFile(file)); } catch { /* Optional Pi configuration or text context. */ } }
     return digest.digest("hex");

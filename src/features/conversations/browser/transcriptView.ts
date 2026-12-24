@@ -18,19 +18,20 @@ import {
   TURN_EDIT_ACTION,
   TURN_FORK_ACTION,
   TURN_RETRY_ACTION,
-  turnTimestamp,
   presentTurn,
   presentTurnMode,
   type TurnRenderModel
 } from "../presentation/turnPresentation.js";
-import { renderProcessFilter, renderTurnMode, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { IconButton } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { openForkMenu } from "./forkMenu.js";
+import type { CompactForkRequest } from "../contracts/protocol.js";
 import { turnMetrics } from "../presentation/turnMetrics.js";
 import type { AgentTokenUsage, TurnTiming } from "../../../shared/contracts/types.js";
 import { TurnTitle } from "./turnTitle.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { TraceChevron, TraceDescription, TraceTitle } from "../../../shared/lib/ui/content/traceComponents.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
+import { Disclosure } from "../../../shared/lib/ui/content/disclosure.js";
 
 export interface OutputTurnElements {
   disclosure: HTMLDetailsElement;
@@ -96,6 +97,7 @@ export interface TranscriptHost {
   openInput(): void;
   retryTurn(sessionId: string, turnId: string): void;
   forkFromTurn(sessionId: string, turnId: string): void;
+  compactFork: (message: CompactForkRequest) => void;
   addTurnToInput(sessionId: string, turnId: string): void;
   copyTurn(sessionId: string, turnId: string): void;
   openSpill(sessionId: string, turnId: string, line?: number): void;
@@ -212,41 +214,19 @@ export class TranscriptView {
         if (turn.disclosure.open) turn.disclosure.open = false;
       }
     }
-    const summary = DisclosureTrigger(adapter, []);
-    const runningIcon = Spinner(adapter, {
-      class: "turn-running codicon codicon-loading codicon-modifier-spin", hidden: true, title: "Dext turn running", role: false
-    }, "Dext turn running");
-    const chevron = TraceChevron(adapter);
-    const time = document.createElement("span");
-    time.className = "output-turn-time";
-    const timestamp = turnTimestamp(new Date(options.startedAt ?? options.createdAt ?? Date.now()));
-    const recorded = options.startedAt === undefined && options.createdAt !== undefined;
-    time.textContent = timestamp.time;
-    time.title = (recorded ? "Recorded " : "Started ") + timestamp.full;
-    const titleName = TraceTitle(adapter, [], { class: "output-turn-title-name" });
-    const title = TraceTitle(adapter, [titleName], { class: "output-turn-title" });
     const sourceLabel = inputReferenceDisplayText(source);
     const defaultTitle = options.executePlan
       ? `Plan: ${options.planPath?.split("/").pop() ?? ""}`.trim() || "Dext turn"
       : sourceLabel.split(/\r?\n/, 1)[0]?.slice(0, 140) || "Dext turn";
-    // The prompt is the row label: one clipped line closed, all of it open. It
-    // never repeats in the body below.
-    let prompt: HTMLSpanElement | undefined;
-    if (!options.executePlan && sourceLabel) {
-      prompt = document.createElement("span");
-      prompt.className = "output-turn-prompt";
-      for (const part of inputReferenceDisplayParts(source)) {
-        prompt.append(part.kind === "ref" ? this.referenceChip(part.reference, turnId, options.sessionId) : document.createTextNode(part.value));
-      }
-      // Code was written by the reader as source, so it keeps the composer's
-      // colors; prose stays prose.
-      if (options.mode === "code") {
-        title.classList.add("code-prompt");
-        if (!lazy) this.host.colorizeSource?.(prompt);
-      }
-      title.append(prompt);
-    }
-    const turnTitle = new TurnTitle(titleName, defaultTitle, options.title, prompt);
+    const header = renderTurnHeader(adapter, {
+      name: options.title || defaultTitle, renamed: !!options.title, mode: presentTurnMode(options.mode),
+      startedAt: options.startedAt, createdAt: options.createdAt, planStatus: options.executePlan ? "Running" : undefined,
+      prompt: options.executePlan || !sourceLabel ? undefined : inputReferenceDisplayParts(source).map(part =>
+        part.kind === "ref" ? this.referenceChip(part.reference, turnId, options.sessionId) : part.value)
+    });
+    const { summary, prompt, planStatus: planExecutionStatus } = header;
+    if (prompt && options.mode === "code" && !lazy) this.host.colorizeSource?.(prompt);
+    const turnTitle = new TurnTitle(header.name, defaultTitle, options.title, prompt);
     const sessionId = options.sessionId ?? this.host.activeSessionId();
     // Scope native actions to this title only, leaving selection menus in the
     // Process and Output bodies intact. Refresh at invocation so cached
@@ -263,12 +243,6 @@ export class TranscriptView {
     };
     updateContext();
     summary.addEventListener("contextmenu", updateContext);
-    // Keep the turn title as the primary row label, matching the history view;
-    // metadata belongs at the trailing edge of the row rather than before it.
-    const planExecutionStatus = TraceDescription(adapter, ["Running"], { class: "plan-status", hidden: !options.executePlan });
-    summary.append(runningIcon, chevron, title,
-      ...(options.executePlan ? [] : [renderTurnMode(adapter, presentTurnMode(options.mode))]),
-      planExecutionStatus, time);
     const spillButton = (label: string, line?: number): HTMLButtonElement => {
       const button = this.actionButton("go-to-file", label, () => {
         if (sessionId) this.host.openSpill(sessionId, turnId, line);
@@ -288,7 +262,7 @@ export class TranscriptView {
       class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
     }) as HTMLDetailsElement;
     let mounted: OutputTurnBody | undefined;
-    const ensureBody = () => mounted ??= this.createBody(disclosure, runningIcon, turnId, sessionId, source, lines, spillButton);
+    const ensureBody = () => mounted ??= this.createBody(disclosure, header.runningIcon!, turnId, sessionId, source, lines, spillButton);
     if (!lazy) ensureBody();
     const turn: OutputTurnElements = {
       disclosure, title: turnTitle, planExecutionStatus, spillButton,
@@ -312,11 +286,7 @@ export class TranscriptView {
   ): OutputTurnBody {
     const { document } = this.host;
     const adapter = domUiAdapter(document);
-    const body = document.createElement("div");
-    body.className = "output-turn-body";
-    const inputActions = document.createElement("span");
-    inputActions.className = "output-turn-actions";
-    inputActions.append(
+    const inputActions = Toolbar(adapter, "Input actions", { class: "output-turn-actions" }, [
       this.actionButton(TURN_EDIT_ACTION.icon, TURN_EDIT_ACTION.label, () => {
         this.host.edit(source);
         this.host.openInput();
@@ -324,7 +294,7 @@ export class TranscriptView {
       this.actionButton(TURN_COPY_INPUT_ACTION.icon, TURN_COPY_INPUT_ACTION.label, () => {
         this.host.copyInput(source);
       })
-    );
+    ], "span");
     // Process and Output fill in as events stream, so their copy payloads are
     // read when clicked instead of being fixed at row creation.
     let readProcessCopy: ((textOnly: boolean) => string) | undefined;
@@ -342,7 +312,7 @@ export class TranscriptView {
     // of a new turn. Its single "Worked" line keeps updating while it runs.
     const process = this.section(presentTurn({}).process);
     process.summary.append(inputActions);
-    const toolbar = adapter.element("div", { class: "process-toolbar" }, [processCopy]);
+    const toolbar = Toolbar(adapter, "Process actions", { class: "process-toolbar" }, [processCopy]);
     process.body.append(toolbar);
     const todos = this.host.createTodos();
     const questions = this.host.createQuestions(turnId, sessionId);
@@ -351,15 +321,14 @@ export class TranscriptView {
       if (lines.process !== undefined) process.body.append(spillButton("Open saved process text", lines.process));
       if (lines.error !== undefined) output.section.append(spillButton("Open full error", lines.error));
     }
-    const changes = this.changesTable();
-    const footer = document.createElement("div");
-    footer.className = "turn-footer";
+    const changes = renderTurnChanges(adapter, []);
     // Keep actions outside the replaceable usage snapshot during streaming.
-    const metrics = document.createElement("div");
-    let activity: HTMLDivElement | undefined;
+    const metrics = adapter.element("div", {}, []);
+    let activity: HTMLElement | undefined;
     let latestTiming: TurnTiming | undefined;
-    footer.append(this.footerActions(sessionId, turnId, outputCopy), metrics);
-    body.append(todos.element, questions.element, process.disclosure, output.section, changes, footer);
+    const footer = adapter.element("div", { class: "turn-footer" }, [this.footerActions(sessionId, turnId, outputCopy), metrics]);
+    const body = adapter.element("div", { class: "output-turn-body" },
+      [todos.element, questions.element, process.disclosure, output.section, changes, footer]);
     disclosure.append(body);
     return {
       setRunning: (running: boolean) => {
@@ -369,8 +338,7 @@ export class TranscriptView {
         footer.hidden = running;
         // Move the same disclosures so streaming updates keep their open state.
         if (running) {
-          activity = document.createElement("div");
-          activity.className = "turn-activity";
+          activity = adapter.element("div", { class: "turn-activity" }, []);
           process.disclosure.replaceWith(activity);
           activity.append(process.disclosure, metrics);
         } else {
@@ -422,15 +390,13 @@ export class TranscriptView {
   }
 
   private footerActions(sessionId: string | undefined, turnId: string, outputCopy: HTMLButtonElement): HTMLElement {
-    const actions = this.host.document.createElement("div");
-    actions.className = "turn-footer-actions";
-    actions.append(
+    return Toolbar(domUiAdapter(this.host.document), "Turn actions", { class: "turn-footer-actions" }, [
       outputCopy,
       this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
         if (sessionId) this.host.retryTurn(sessionId, turnId);
       }, turnId),
-      this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, () => {
-        if (sessionId) this.host.forkFromTurn(sessionId, turnId);
+      this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, button => {
+        if (sessionId) openForkMenu(button, sessionId, turnId, () => this.host.forkFromTurn(sessionId, turnId), this.host.compactFork);
       }, turnId),
       this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, TURN_ADD_TO_INPUT_ACTION.label, () => {
         if (sessionId) this.host.addTurnToInput(sessionId, turnId);
@@ -441,8 +407,7 @@ export class TranscriptView {
       this.actionButton(TURN_DELETE_ACTION.icon, TURN_DELETE_ACTION.label, () => {
         if (sessionId) this.host.deleteTurn(sessionId, turnId);
       }, turnId)
-    );
-    return actions;
+    ]);
   }
 
   private section(section: TurnRenderModel["process"]): {
@@ -469,61 +434,21 @@ export class TranscriptView {
     });
   }
 
-  /** Hidden until [setChanges] fills it, so the row order never shifts.
-   * The .markdown-body wrapper gives it the answer's own table style. */
-  private changesTable(): HTMLElement {
-    const wrapper = this.host.document.createElement("div");
-    wrapper.className = "markdown-body";
-    wrapper.hidden = true;
-    const table = this.host.document.createElement("table");
-    table.className = "output-turn-changes";
-    const head = this.host.document.createElement("thead");
-    const row = this.host.document.createElement("tr");
-    for (const label of ["File", "Change", "Diff"]) {
-      const cell = this.host.document.createElement("th");
-      cell.textContent = label;
-      row.append(cell);
-    }
-    const actions = this.host.document.createElement("th");
-    actions.setAttribute("aria-label", "Add to Input");
-    row.append(actions);
-    head.append(row);
-    table.append(head, this.host.document.createElement("tbody"));
-    wrapper.append(table);
-    return wrapper;
-  }
-
   /** Show the changes and link matching file mentions in the answer. */
   setChanges(turn: OutputTurnElements, sessionId: string | undefined, turnId: string, files: readonly TurnChange[]): void {
     const { output, changes } = turn.ensureBody();
     changes.hidden = files.length === 0;
-    const document = this.host.document;
-    const rows = files.map((file) => {
-      const item = document.createElement("tr");
-      item.className = "output-turn-change";
-      const path = document.createElement("td");
-      path.className = "output-turn-change-path";
-      const link = this.changedFileLink(file, turnId, sessionId);
-      link.textContent = file.path;
-      path.append(link);
-      const text = document.createElement("td");
-      text.className = "output-turn-change-reason";
-      text.textContent = file.reason;
-      const diff = document.createElement("td");
-      diff.className = "output-turn-change-diff";
-      diff.append(this.actionButton("diff", `Open diff for ${file.path}`, () => {
+    const adapter = domUiAdapter(this.host.document);
+    const rows = files.map(file => renderTurnChangeRow(adapter, file, this.changedFileLink(file, turnId, sessionId), (kind, icon, label) => {
+      if (kind === "diff") return this.actionButton(icon, label, () => {
         if (sessionId) this.host.openTurnDiff(sessionId, turnId, file.path);
-      }));
-      const actions = document.createElement("td");
-      actions.className = "output-turn-change-actions";
-      const add = this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, "Add this file's lines to Input", () => {
+      });
+      const add = this.actionButton(icon, label, () => {
         if (sessionId) this.host.addTurnChangeToInput(sessionId, turnId, file.path);
       }, turnId);
       add.classList.add("output-turn-change-add");
-      actions.append(add);
-      item.append(path, text, diff, actions);
-      return item;
-    });
+      return add;
+    }));
     changes.querySelector("tbody")?.replaceChildren(...rows);
     for (const code of output.querySelectorAll("code")) {
       if (code.closest("[data-script-view], a")) continue;
@@ -534,15 +459,12 @@ export class TranscriptView {
       const [file] = hits as [TurnChange];
       const link = this.changedFileLink(file, turnId, sessionId);
       code.replaceWith(link);
-      link.append(code);
+      link.replaceChildren(code);
     }
   }
 
-  private changedFileLink(file: TurnChange, turnId: string, sessionId?: string): HTMLAnchorElement {
-    const link = this.host.document.createElement("a");
-    link.href = "#";
-    link.className = "output-turn-change-link";
-    link.title = `${file.path} — ${file.reason}`;
+  private changedFileLink(file: TurnChange, turnId: string, sessionId?: string): HTMLElement {
+    const link = renderTurnChangeLink(domUiAdapter(this.host.document), file, file.path);
     link.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -556,23 +478,16 @@ export class TranscriptView {
     return this.host.isExecuting() && (turnId === undefined || turnId === this.host.activeTurnId());
   }
 
-  private actionButton(icon: string, label: string, activate: () => void, disableForTurn?: string): HTMLButtonElement {
-    const button = this.host.document.createElement("button");
-    button.type = "button";
-    button.className = "output-turn-action icon-button compact";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    if (disableForTurn !== undefined) {
-      button.disabled = this.turnActionsDisabled(disableForTurn);
-      button.dataset.disableWhileRunning = "true";
-    }
-    const glyph = this.host.document.createElement("i");
-    glyph.className = `codicon codicon-${icon}`;
-    button.append(glyph);
+  private actionButton(icon: string, label: string, activate: (button: HTMLButtonElement) => void, disableForTurn?: string): HTMLButtonElement {
+    const button = IconButton(domUiAdapter(this.host.document), icon, label, {
+      class: "output-turn-action icon-button compact",
+      disabled: disableForTurn !== undefined && this.turnActionsDisabled(disableForTurn),
+      "data-disable-while-running": disableForTurn !== undefined ? "true" : false
+    }) as HTMLButtonElement;
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      activate();
+      activate(button);
     });
     return button;
   }

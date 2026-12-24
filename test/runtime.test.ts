@@ -141,7 +141,12 @@ describe("Dext runtime", () => {
         ] },
         { type: "Section", title: "Summary", children: [] },
         { type: "Inline", children: [] },
-        { type: "Empty", text: "No pending checks" }
+        { type: "Empty", text: "No pending checks" },
+        { type: "Image", src: "cover.png", alt: "Cover" },
+        { type: "Video", src: "demo.mp4", label: "Demo" },
+        { type: "Canvas", label: "Timeline", width: 100, height: 30, shapes: [
+          { type: "line", color: "#1084ff", x: 0, y: 4, x2: 100, y2: 4 }
+        ] }
       ];
       expect(nodes.map((node) => node.type).sort()).toEqual([...UI_VIEW_NODE_TYPES].sort());
       await expect(runtime.execute(call(nodes))).resolves.toMatchObject({ result: { kind: "view", nodes } });
@@ -1631,6 +1636,19 @@ describe("Dext runtime", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("scopes history instructions and tools to the enabled conversation request", async () => {
+    const { runtime } = setup();
+    selectFakeAgent(runtime);
+    const runner = vi.fn<(request: AgentConversationRequest) => Promise<string>>(async () => "reply");
+    runtime.setAgentRunner({ run: async () => ({ kind: "ask", text: "unused" }), runConversation: runner });
+    const server = { name: "dext_history", command: "node", args: [], env: {} };
+    await runtime.executeConversation("ask", "continue", {}, {}, server);
+    await runtime.executeConversation("ask", "other", {}, {});
+    expect(runner.mock.calls[0]?.[0]).toMatchObject({ mcpServers: [server], ruleText: expect.stringContaining("search_history") });
+    expect(runner.mock.calls[1]?.[0].mcpServers).toBeUndefined();
+    expect(runner.mock.calls[1]?.[0].ruleText).toBeUndefined();
   });
 
   it("keeps host tools available alongside native Skills", async () => {

@@ -17,6 +17,7 @@ function surface<T extends UiSurface["type"]>(type: T) {
 export const ui = {
   Stack: component("Stack"), Inline: component("Inline"), Section: component("Section"),
   Empty: component("Empty"), Text: component("Text"), Markdown: component("Markdown"),
+  Image: component("Image"), Video: component("Video"), Canvas: component("Canvas"), CodeEditor: component("CodeEditor"),
   Code: component("Code"), CodeBlock: component("CodeBlock"), Separator: () => ({ type: "Separator" } as const),
   Badge: component("Badge"), Spinner: component("Spinner"), Alert: component("Alert"),
   Trace: component("Trace"), TraceLine: component("TraceLine"), TraceIcon: component("TraceIcon"),

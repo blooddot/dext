@@ -147,6 +147,8 @@ await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
     `the picked option is the only marked row, got ${JSON.stringify(rows)}`);
   assert.ok(rows[1].label.startsWith('按任务生成 TC 用例骨架 md'), `every option keeps its label, got ${JSON.stringify(rows)}`);
   assert.ok(rows[0].label.includes('只生成 test/README.md 占位说明（推荐）'), `every option is rendered, got ${JSON.stringify(rows)}`);
+  assert.equal(await evaluate(`document.querySelector('.agent-input-history .agent-input-card:last-child .interaction-description')`), null,
+    'a submitted question has no waiting prompt');
   console.log('PASS a settled question keeps its options and marks the answer');
 
   // A reply that names no option is shown as its own choice, so it cannot be

@@ -58,6 +58,34 @@ function plainTerminalClass(line: string): string | undefined {
   return undefined;
 }
 
+/** Non-TTY Git and search results still have recognizable columns. Keep the
+ * file name or matching text neutral even when it contains words like "error". */
+function appendPlainLine(segments: TerminalSegment[], line: string): void {
+  if (!line) return;
+  const status = /^(?:[MTADRCU][ MTADRCU]| [MTADRCU]|\?\?|!!) (?=\S)/.exec(line);
+  if (status) {
+    const flags = line.slice(0, 2);
+    if (flags === "!!") segments.push({ text: flags, classes: ["ansi-dim"] });
+    else if (flags.startsWith(" ") || /U|^(?:AA|DD|\?\?)$/.test(flags)) segments.push({ text: flags, classes: ["ansi-red"] });
+    else if (flags.endsWith(" ")) segments.push({ text: flags, classes: ["ansi-green"] });
+    else {
+      // git status --short reports the index and working tree independently.
+      segments.push({ text: flags[0]!, classes: ["ansi-green"] }, { text: flags[1]!, classes: ["ansi-red"] });
+    }
+    segments.push({ text: line.slice(2), classes: [] });
+    return;
+  }
+  const match = /^(?!\d+:\d\d:\d\d\b)(?:((?:[A-Za-z]:)?[^:]+):)?(\d+)(?=:)/.exec(line);
+  if (match) {
+    if (match[1]) segments.push({ text: match[1] + ":", classes: ["ansi-magenta"] });
+    segments.push({ text: match[2]!, classes: ["ansi-green"] });
+    segments.push({ text: line.slice(match[0].length), classes: [] });
+    return;
+  }
+  const className = plainTerminalClass(line);
+  segments.push({ text: line, classes: className ? [className] : [] });
+}
+
 /** Progress tools redraw a line with a bare carriage return. Resolve that
  * redraw before the text reaches a <pre>, which cannot emulate a terminal
  * cursor. */
@@ -83,8 +111,7 @@ export function terminalSegments(source: string): TerminalSegment[] {
   if (!content.includes(ESCAPE)) {
     const lines = content.split("\n");
     lines.forEach((line, index) => {
-      const className = plainTerminalClass(line);
-      append(line, className ? new Set([className]) : undefined, undefined);
+      appendPlainLine(segments, line);
       if (index < lines.length - 1) append("\n", undefined, undefined);
     });
     return segments;

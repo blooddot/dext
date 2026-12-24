@@ -1,5 +1,5 @@
 import type { UiLiveHandle, UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
-import { openLiveRequest } from "./liveUiRequest.js";
+import { openLiveRequest } from "../../../shared/lib/ui/liveUiRequest.js";
 import { randomBytes } from "node:crypto";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { validateUiFormResult, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
@@ -15,8 +15,8 @@ export class UiInteractionBroker {
     publish: (state: UiInteractionState) => void): UiLiveHandle {
     const requestId = randomBytes(12).toString("hex");
     const key = JSON.stringify([sessionId, turnId, requestId]);
-    const request = openLiveRequest({ sessionId, turnId, requestId, form: structuredClone(form), status: "waiting" },
-      handlers, signal, publish, () => this.pending.delete(key));
+    const request = openLiveRequest({ form: structuredClone(form), status: "waiting" },
+      handlers, signal, state => publish({ sessionId, turnId, requestId, ...state }), () => this.pending.delete(key));
     this.pending.set(key, { sessionId, turnId, respond: request.respond, abort: request.abort });
     try { request.start(); }
     catch (error) { this.pending.delete(key); throw error; }

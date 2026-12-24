@@ -15,18 +15,36 @@ export interface SidebarHistorySession extends DextHistorySession { previewCount
 
 export const markdownImageRequestSchema = z.object({
   type: z.literal("resolveMarkdownImage"),
+  video: z.literal(true).optional(),
   source: z.string().min(1).max(8192)
 });
 export type MarkdownImageRequest = z.infer<typeof markdownImageRequestSchema>;
 export interface MarkdownImageResponse {
   type: "markdownImage";
+  video?: true;
   source: string;
   uri?: string;
 }
 
 export const processFilterRequestSchema = z.object({ type: z.literal("setProcessFilter"), textOnly: z.boolean() });
 
+export const compactForkRequestSchema = z.object({
+  type: z.literal("compactFork"),
+  sessionId: z.string().min(1),
+  turnId: z.string().min(1).optional(),
+  forkMode: z.enum(["clean", "selective", "choose"]),
+  selectedIds: z.array(z.string().min(1)).min(1).optional()
+}).strict();
+export type CompactForkRequest = z.infer<typeof compactForkRequestSchema>;
+export interface ForkChoices {
+  type: "forkChoices";
+  sessionId: string;
+  turnId: string;
+  turns: { id: string; input: string; answer: string; chars: number }[];
+}
+
 const conversationSchemaList = [
+  compactForkRequestSchema,
   processFilterRequestSchema,
   markdownImageRequestSchema,
   z.object({ type: z.literal("inputNotificationAction"), id: z.string().min(1), open: z.boolean() }),
@@ -144,6 +162,7 @@ export type LiveAgentEvent = AgentStreamEvent & { previewLimit?: number };
 
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
+  | ForkChoices
   | MarkdownImageResponse
   | { type: "processFilter"; textOnly: boolean }
   | { type: "inputNotifications"; ids: string[] }

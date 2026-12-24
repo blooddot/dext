@@ -1,9 +1,8 @@
-import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
-import type { UiField, UiFormChange, UiFormAnswers, UiFormDefinition, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { agentInputForm, agentFormAnswers, answeredCardTitle, interactionCardClass, presentAnswerChoice, presentAnswerField, renderInteractionHistory, type AnswerChoice } from "../presentation/uiInteractionPresentation.js";
-import { uiFieldAnswer } from "../../../shared/contracts/uiForm.js";
-import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
+import type { UiFormChange, UiFormAnswers, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import {
+  agentFormAnswers, agentInputCard, interactionCardClass, renderInteractionAnswer, renderInteractionHistory, type InteractionCard
+} from "../presentation/uiInteractionPresentation.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
@@ -15,47 +14,32 @@ export interface InteractionDraftStore {
   get(key: string): UiFormAnswers | undefined;
   set(key: string, draft: UiFormAnswers): void;
 }
-interface Card {
-  id: string; status: string; form: UiFormDefinition; answers?: UiFormAnswers; action?: string | undefined;
+interface Card extends InteractionCard {
+  id: string;
   element: HTMLElement; control?: InteractionForm; dialog?: InteractionDialog;
   live?: UiInteractionState;
   send: (result: UiFormResult) => void;
 }
 /** API requests and native Agent questions share controls, with separate answer adapters. */
 export class AgentInputView {
-  readonly element = document.createElement("section");
+  private readonly adapter = domUiAdapter(document);
+  readonly element = this.adapter.element("section", {
+    class: "agent-inputs", hidden: true, "aria-label": "Questions and interactions"
+  }, []);
   private running = false;
   private readonly cards = new Map<string, Card>();
   private history?: ReturnType<typeof renderInteractionHistory<HTMLElement>>;
   private readonly drafts = new Map<string, UiFormAnswers>();
   constructor(private readonly respond: (requestId: string, answers: AgentInputAnswers | null) => void,
     private readonly respondUi: (state: UiInteractionState, result: UiFormResult | UiFormChange) => void = () => {},
-    private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly createReferenceField?: CreateReferenceField) {
-    this.element.className = "agent-inputs"; this.element.hidden = true;
-    this.element.setAttribute("aria-label", "Questions and interactions");
-  }
+    private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly createReferenceField?: CreateReferenceField) {}
   /** Returns whether this state newly put an answerable card on screen. The
    * caller uses that to bring a request the reader has never seen into view;
    * a repeated state is not new, so a reader who deliberately scrolled away is
    * not dragged back on every replayed event. */
   update(state: AgentInputState): boolean {
-    const form = agentInputForm(state);
-    const answers: UiFormAnswers = {};
-    for (const question of state.questions) {
-      if (question.isSecret) continue;
-      const values = state.answers?.[question.id]?.answers;
-      if (!values?.length) continue;
-      if (!question.options.length) { answers[question.id] = { type: "input", value: values[0]! }; continue; }
-      // An Agent answer is a flat list of labels, so a value that names an option
-      // is a picked option and anything else is the reply the reader typed. The
-      // split is what lets the settled card mark the right row.
-      const labels = question.options.map((option) => option.label);
-      const typed = values.filter((value) => !labels.includes(value));
-      answers[question.id] = { type: question.multiSelect ? "checkbox" : "radio",
-        selected: values.filter((value) => labels.includes(value)), ...(typed.length ? { custom: typed.join(", ") } : {}) };
-    }
-    return this.put({ id: `agent:${state.id}`, status: state.status === "answered" ? "submitted" : state.status === "dismissed" ? "cancelled" : "waiting", form, answers,
-      element: document.createElement("section"), send: (result) => this.respond(state.id, agentFormAnswers(result)) });
+    return this.put({ id: `agent:${state.id}`, ...agentInputCard(state),
+      element: this.adapter.element("section", {}, []), send: (result) => this.respond(state.id, agentFormAnswers(result)) });
   }
   updateUi(state: UiInteractionState): boolean {
     const id = `ui:${state.requestId}`;
@@ -77,7 +61,7 @@ export class AgentInputView {
       this.store?.set(key, {});
     }
     return this.put({ id, ...(state.revision === undefined ? {} : { live: state }), status: state.status, form: state.form, action: state.action, ...(state.answers ? { answers: state.answers } : {}),
-      element: document.createElement("section"), send: (result) => this.respondUi(state, result) });
+      element: this.adapter.element("section", {}, []), send: (result) => this.respondUi(state, result) });
   }
   private put(card: Card): boolean {
     const previous = this.cards.get(card.id);
@@ -121,7 +105,7 @@ export class AgentInputView {
         if (card.live) return; // Only the host settles an in-flight action or cancellation.
         const answers = { ...result.answers };
         for (const field of card.form.fields) if (field.secret) delete answers[field.id];
-        this.put({ ...card, status: result.status, answers, action: result.action, element: document.createElement("section") });
+        this.put({ ...card, status: result.status, answers, action: result.action, element: this.adapter.element("section", {}, []) });
       }, draft, save, this.createReferenceField);
       if (card.live) {
         form.onAction = result => {
@@ -159,11 +143,7 @@ export class AgentInputView {
       return;
     }
     card.element.onkeydown = null;
-    const action = card.form.actions.find((action) => action.id === card.action);
-    const title = answeredCardTitle(card.form.title, card.status === "submitted", action?.label);
-    const fields = renderUiFields(adapter, card.form, card.form.fields.map(field => field.hidden ? adapter.element("span", { hidden: true }, []) : this.field(card, field)));
-    if (card.form.description) fields.unshift(interactionMarkdown(card.form.description));
-    card.element.append(renderInteractionSummary(adapter, title, fields));
+    card.element.append(renderInteractionAnswer(adapter, card, interactionMarkdown));
     // Keep the same disclosures open as more replies arrive. Parallel requests
     // can finish out of order, so insert each reply in its original position.
     this.history ??= renderInteractionHistory(adapter, []);
@@ -180,41 +160,5 @@ export class AgentInputView {
     count.textContent = String(body.childElementCount);
     if (!body.childElementCount) disclosure.remove();
     else if (!disclosure.parentElement) this.element.prepend(disclosure);
-  }
-  /** A settled card keeps every choice the question offered and marks the picked
-   * ones, so the answer still reads against its alternatives once the form is
-   * gone. Fields without options keep their answer as plain text. */
-  private field(card: Card, field: UiField): HTMLElement {
-    const fieldBody = document.createElement("div"); fieldBody.className = "agent-input-field";
-    const presented = presentAnswerField(field, uiFieldAnswer(card.answers, field.id));
-    const label = document.createElement("strong"); label.textContent = presented.label; fieldBody.append(label);
-    if (!presented.choices.length) {
-      const value = document.createElement("p"); value.className = "agent-input-answer"; value.textContent = presented.answer;
-      fieldBody.append(value);
-      return fieldBody;
-    }
-    const list = document.createElement("ul"); list.className = "agent-input-choices";
-    for (const choice of presented.choices) list.append(this.choice(choice));
-    fieldBody.append(list);
-    return fieldBody;
-  }
-  private choice(choice: AnswerChoice): HTMLElement {
-    const presented = presentAnswerChoice(choice);
-    const item = document.createElement("li");
-    item.className = `agent-input-choice${choice.selected ? " selected" : ""}${choice.custom ? " custom" : ""}`;
-    const mark = document.createElement("i");
-    mark.className = `codicon codicon-${presented.icon}`; mark.setAttribute("aria-hidden", "true");
-    const text = document.createElement("span");
-    if (presented.source) {
-      const source = document.createElement("small"); source.className = "agent-input-choice-source"; source.textContent = presented.source;
-      text.append(source);
-    }
-    text.append(presented.label);
-    if (presented.description) {
-      const description = document.createElement("small"); description.textContent = presented.description;
-      text.append(description);
-    }
-    item.append(mark, text);
-    return item;
   }
 }

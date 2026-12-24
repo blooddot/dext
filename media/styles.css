@@ -822,8 +822,7 @@ main {
   contain-intrinsic-block-size: auto 30px;
 }
 
-.history-session > summary,
-.history-disclosure > summary {
+.history-session > summary {
   min-height: 30px;
   padding: 2px 4px;
   display: flex;
@@ -847,8 +846,7 @@ main {
   position: relative;
 }
 
-.history-session > summary:hover,
-.history-disclosure > summary:hover {
+.history-session > summary:hover {
   background: var(--vscode-list-hoverBackground);
 }
 
@@ -1054,64 +1052,11 @@ main {
    Chromium may shrink the section to its min-content width and wrap CJK text
    one glyph per line. */
 .history-record-body .agent-stream-item,
-.history-record-body .process-message,
 .history-record-body .agent-stream-text {
   width: 100%;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-}
-
-.history-disclosure {
-  margin: 2px 0;
-  /* Keep nested, scrollable code blocks inside their disclosure row.  Without
-     an explicit clipping context Chromium can briefly paint a scrolled
-     <pre> over the following summary while nested details are expanded. */
-  overflow: hidden;
-}
-
-.history-disclosure > .disclosure-body {
-  margin-left: 16px;
-}
-
-.history-view .disclosure-body {
-  padding: 2px 0 6px;
-}
-
-.history-execution > .history-disclosure {
-  margin: 4px 0;
-}
-/* Process rows are a timeline, not a stack of cards. */
-.history-disclosure.process-event {
-  border: 0;
-  background: transparent;
-}
-.history-disclosure.process-event > summary {
-  min-height: 22px;
-  padding: 2px 0;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-}
-
-.process-group > .disclosure-body {
-  padding-left: 16px;
-}
-
-.process-text {
-  padding: 4px;
-  color: var(--vscode-foreground);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-/* Process prose is rendered as Markdown. Let block elements determine the
-   vertical rhythm instead of preserving every source newline as a log line. */
-.history-view .process-text.markdown-body {
-  padding: 4px;
-  line-height: 1.55;
 }
 
 .conversation-tabs.dragging-tabs,
@@ -1138,71 +1083,17 @@ main {
 .conversation-tab.drop-before::before { left: 0; }
 .conversation-tab.drop-after::after { right: 0; }
 
-.process-result {
-  padding: 5px 4px 7px;
-  color: var(--vscode-foreground);
-}
-
-.process-result-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 3px;
-}
-
-.process-result-title {
-  font-weight: 600;
-}
-
-.process-result-meta {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-}
-
-.process-result-text,
-.process-result-detail {
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.process-result-text.markdown-body {
-  line-height: 1.6;
-}
-
-.process-result-detail {
-  white-space: pre-wrap;
-}
-
-.process-result-detail-meta,
 .agent-result-detail-meta {
   margin-right: 6px;
   color: var(--vscode-descriptionForeground);
   font-size: 12px;
 }
 
-.process-result-detail {
-  margin-top: 3px;
-  padding-left: 12px;
-  color: var(--vscode-descriptionForeground);
-}
-
-.process-result-detail.error {
-  color: var(--vscode-errorForeground);
-}
-
-.process-result-detail.warning {
-  color: var(--vscode-editorWarning-foreground);
-}
-
-.history-view .error {
-  color: var(--vscode-errorForeground);
-}
-
 .result-state {
   color: var(--vscode-descriptionForeground);
 }
 
-.history-view pre:not(:where(.markdown-body pre)) {
+.history-view pre:not(:where(.markdown-body pre, .agent-trace-command-body, .error-output)) {
   max-height: 420px;
   margin: 0;
   padding: 6px 8px;
@@ -1214,10 +1105,6 @@ main {
   font: 12px/1.45 var(--vscode-editor-font-family);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.terminal-text {
-  color: var(--vscode-terminal-foreground, var(--vscode-editor-foreground));
 }
 
 .history-view .copy-button {
@@ -1232,7 +1119,6 @@ main {
   opacity: 0;
 }
 
-.history-disclosure > summary:hover .copy-button,
 .history-view .copy-button:focus-visible {
   opacity: 1;
 }
@@ -1761,7 +1647,7 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
 }
 .queued-row .icon-button { width: 22px; height: 22px; color: var(--vscode-descriptionForeground); }
 .queued-row .icon-button:hover { color: var(--vscode-foreground); }
-.queued-row .icon-button:is(.codicon-trash, .codicon-clear-all):hover:not(:disabled) { color: var(--vscode-errorForeground); }
+.queued-row .icon-button[data-destructive]:hover:not(:disabled) { color: var(--vscode-errorForeground); }
 .queued-steer .codicon-reply { transform: scaleX(-1); }
 .queued-tools { display: inline-flex; opacity: 0; }
 .queued-message:hover .queued-tools,
@@ -1811,6 +1697,22 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   overflow: hidden;
 }
 
+.image-attachment-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.image-attachment-preview:focus-visible,
+.image-attachment-remove:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
 .image-attachment img {
   width: 100%;
   height: 100%;
@@ -1836,6 +1738,10 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+}
+
+.image-attachment-remove > .codicon {
+  font-size: 12px;
 }
 
 .image-attachment-remove:hover {
@@ -2301,7 +2207,7 @@ body.image-page {
   font-variant-numeric: tabular-nums;
 }
 
-.execution-result.has-next {
+.turn-output-body > .execution-result:has(+ :is(.execution-result, .fan-out)) {
   margin-bottom: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--vscode-widget-border);
@@ -2313,7 +2219,7 @@ body.image-page {
 .fan-out {
   margin-bottom: 10px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -2387,19 +2293,23 @@ body.image-page {
   overflow: visible;
 }
 
+/* Diagnostics stay before Agent/Model or their compact trigger in Code mode. */
+.problems-status,
+.problems-status.hidden ~ .composer-more,
+.problems-status.hidden ~ .composer-extras {
+  margin-left: auto;
+}
+
 .composer-extras {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
 }
 
 .composer-more {
   display: none;
   flex: 0 0 auto;
-  /* Only shown in the compact row, where the right-aligned extras are hidden. */
-  margin-left: auto;
   color: var(--vscode-descriptionForeground);
 }
 
@@ -2688,6 +2598,31 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
   background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
   box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
 }
+
+.fork-menu.composer-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+}
+
+.fork-options {
+  overflow: auto;
+  max-height: 45vh;
+  overflow-wrap: anywhere;
+}
+
+.fork-options .interaction-option[hidden] { display: none; }
+.fork-options .interaction-option small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.interaction-fullscreen .fork-options { max-height: none; }
+.interaction-fullscreen .fork-options .interaction-option small { display: block; }
 
 .composer-menu:last-child .composer-popover {
   left: auto;
@@ -3234,7 +3169,8 @@ details:not([open]) > :not(summary) {
 
 /* A squeezed trigger reports the width it was squeezed to, so measure every
    menu at its natural width instead. */
-.composer-controls.measure-extras .composer-menu {
+.composer-controls.measure-extras .composer-menu,
+.composer-controls.measure-extras .problems-status {
   flex-shrink: 0;
 }
 
@@ -4197,11 +4133,10 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-messag
 .process-toolbar > .output-copy[hidden],
 .turn-footer-actions > .output-copy[hidden] { display: none; }
 body[data-process-text-only] [data-turn-section="process"] {
-  & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command),
-  & .process-content > :is(.process-command-group, .process-command-solo) { display: none; }
+  & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command) { display: none; }
   &:has(.process-filter):not(:has(.agent-trace-message:not([hidden]), .agent-trace-compaction)) {
     & .process-toolbar > .output-copy, & .turn-section-actions > .copy-button { display: none; }
-    & :is(.agent-stream-panel, .process-content)::before {
+    & .agent-stream-panel::before {
       content: "No text to show";
       display: block;
       padding-block: 6px;
@@ -4312,39 +4247,6 @@ pre {
 
 .agent-stream-panel {
   padding: 2px 0 8px;
-}.agent-trace-group > summary,
-.agent-trace-event > summary {
-  color: var(--vscode-descriptionForeground);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}.agent-trace-group > summary::-webkit-details-marker,
-.agent-stream-item > summary::-webkit-details-marker {
-  display: none;
-}.agent-trace-group > summary:hover,
-.agent-trace-event > summary:hover {
-  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
-}
-
-.agent-trace-group {
-  margin: 2px 0;
-}
-
-.agent-trace-group > summary {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 26px;
-  padding: 3px 4px;
-  border-radius: 4px;
-}
-
-.agent-trace-group-body {
-  padding-left: 16px;
-}
-
-.agent-trace-event {
-  margin: 2px 0;
 }
 
 .agent-trace-message {
@@ -4378,14 +4280,19 @@ pre {
   --trace-icon-color: var(--vscode-charts-yellow, #cca700);
 }
 
-[data-turn-section="process"] .agent-trace-glyph,
-.history-view .process-command-group > summary > .disclosure-chevron {
+[data-turn-section="process"] .agent-trace-glyph {
   color: var(--vscode-charts-green, #52a879);
 }
 
 /* The body holds rendered Markdown, so it follows the UI font and lets the
  * block margins space paragraphs; pre-wrap would double every blank line. */
 .agent-trace-message > .agent-stream-text {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: transparent !important;
+  border: 0;
   margin: 0;
   padding: 0;
   color: var(--vscode-foreground);
@@ -4396,28 +4303,19 @@ pre {
   overflow-wrap: anywhere;
 }
 
-.agent-trace-event > summary {
-  min-height: 26px;
-  padding: 3px 4px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 4px;
-}.agent-trace-event > .agent-stream-text {
-  margin-left: 16px;
-}
-
 .agent-trace-tool-body {
   padding: 0 0 4px 14px;
 }
 
 .agent-trace-command {
   position: relative;
+  overflow: hidden;
   margin: 2px 0;
 }
 
 .agent-stream-item.agent-trace-tool > summary,
 .agent-trace-command > summary {
+  user-select: none;
   min-height: 22px;
   display: flex;
   align-items: center;
@@ -4431,6 +4329,7 @@ pre {
   font-size: 12px;
 }
 
+.agent-trace-tool > summary::-webkit-details-marker,
 .agent-trace-command > summary::-webkit-details-marker {
   display: none;
 }
@@ -4440,8 +4339,7 @@ pre {
   background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
 }
 
-/* Command labels are single-line so a long shell invocation truncates instead of
- * pushing the chevron out of view. The tool name is mono, the row is prose. */
+/* Keep collapsed commands compact and leave room for the chevron. */
 .agent-stream-summary-label,
 .agent-trace-command-label {
   flex: 0 1 auto;
@@ -4451,6 +4349,17 @@ pre {
   white-space: nowrap;
   font-family: var(--vscode-editor-font-family);
   font-size: 11px;
+}
+
+.agent-trace-command[open] > summary {
+  align-items: flex-start;
+  & > .agent-trace-command-label {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    user-select: text;
+  }
+  & > * { line-height: 18px; }
 }
 
 .agent-trace-glyph {
@@ -4480,7 +4389,6 @@ pre {
   border: 0;
   border-radius: 0;
   background: transparent !important;
-  color: var(--vscode-descriptionForeground);
   font-size: 12px;
   white-space: pre-wrap;
 }
@@ -4518,60 +4426,6 @@ pre {
   color: var(--turn-markdown-accent, currentColor);
   font-size: 13px;
   line-height: 18px;
-}
-
-.agent-stream-item.agent-stream-message {
-  color: var(--vscode-foreground);
-}
-
-.agent-stream-item.agent-stream-reasoning {
-  color: var(--vscode-foreground);
-}
-
-.agent-stream-item > summary {
-  padding: 6px 8px;
-  color: var(--vscode-descriptionForeground);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}
-
-.agent-stream-item > summary:hover {
-  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
-}
-
-.agent-progress {
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
-}
-
-.agent-stream-item.agent-stream-reasoning summary {
-  padding: 6px 8px;
-  color: var(--vscode-descriptionForeground);
-  cursor: pointer;
-  user-select: none;
-}
-
-.agent-stream-text {
-  margin: 0;
-  padding: 6px 8px;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  color: inherit;
-  background: transparent !important;
-  border: 0;
-  font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size, 12px);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.agent-stream-result {
-  font-family: var(--vscode-font-family);
-  font-size: 14px;
 }
 
 .agent-result-heading {
@@ -4617,10 +4471,10 @@ pre {
 
 .agent-result-detail.warning {
   color: var(--vscode-editorWarning-foreground);
-}.agent-result-reference,
-.agent-result-section,
-.history-disclosure.process-reference,
-.history-disclosure.process-section {
+}
+
+.agent-result-reference,
+.agent-result-section {
   margin: 6px 0 2px;
   overflow: hidden;
   border: 1px solid var(--vscode-widget-border);

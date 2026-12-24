@@ -1,9 +1,10 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHmac } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import { MAX_CAPTURED_FRAMES, type VideoFrameCapture } from "../../conversations/contracts/videoFrames.js";
 import type { AgentMcpServer } from "../contracts/agent.js";
+import type { HistoryLookup } from "../../conversations/domain/historyRecall.js";
 import { bridgeSocketPath } from "./bridgeSocket.js";
 
 /** One request is a path and a dozen numbers; one answer carries a dozen stills. */
@@ -19,6 +20,21 @@ export class FramesBridge {
   private readonly server: Server;
   private readonly sockets = new Set<Socket>();
   private disposed = false;
+  private readonly secret = randomBytes(32);
+  private readonly histories = new Map<string, HistoryLookup>();
+
+  /** Warm providers can keep their MCP process between turns. Its capability
+   * stays stable but only resolves while this conversation is executing. */
+  history(sessionId: string, lookup: HistoryLookup) {
+    const key = createHmac("sha256", this.secret).update(sessionId).digest("hex");
+    this.histories.set(key, lookup);
+    const server: AgentMcpServer = {
+      ...this.mcpServer, name: "dext_history", env: { ...this.mcpServer.env, DEXT_HISTORY_KEY: key }
+    };
+    return { server, dispose: () => {
+      if (this.histories.get(key) === lookup) this.histories.delete(key);
+    } };
+  }
 
   /** What a provider is told to launch. The endpoint travels through the
    * environment so no shell ever has to quote it. */
@@ -54,11 +70,25 @@ export class FramesBridge {
         if (buffer.length > MAX_REQUEST_BYTES) socket.destroy();
         return;
       }
-      let request: { path?: unknown; times?: unknown };
+      if (end > MAX_REQUEST_BYTES) { socket.destroy(); return; }
+      let request: { path?: unknown; times?: unknown; history?: unknown; name?: unknown; args?: unknown };
       try {
         request = JSON.parse(buffer.slice(0, end)) as typeof request;
       } catch {
         socket.destroy();
+        return;
+      }
+      if (!request || typeof request !== "object") { socket.destroy(); return; }
+      if (typeof request.history === "string") {
+        const lookup = this.histories.get(request.history);
+        if (!lookup || typeof request.name !== "string") {
+          this.reply(socket, { error: "History is unavailable for this turn." });
+          return;
+        }
+        void lookup(request.name, request.args).then(
+          text => this.reply(socket, { text }),
+          (failure: unknown) => this.reply(socket, { error: failure instanceof Error ? failure.message : String(failure) })
+        );
         return;
       }
       const path = typeof request.path === "string" ? request.path.trim() : "";
@@ -83,6 +113,7 @@ export class FramesBridge {
     if (this.disposed) return;
     this.disposed = true;
     for (const socket of this.sockets) socket.destroy();
+    this.histories.clear();
     this.sockets.clear();
     this.server.close();
     // A named pipe disappears with its server; a socket file does not.

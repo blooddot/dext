@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { conversationMarkdown, conversationTitle, highlightTerminal, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
+import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 import type { RuntimeResponse } from "../src/shared/contracts/types.js";
 import { parseUiForm, type UiFormDefinition } from "../src/shared/contracts/uiForm.js";
@@ -31,7 +31,7 @@ describe("Dext history rendering", () => {
       renderHistorySession(session, { lazy: true });
       expect(renderHistorySessionBody(session, true)).toContain("Question");
       expect(parse.mock.calls.some(([value]) => value === output)).toBe(false);
-      expect(renderHistoryTurnBody(session, "turn")).toContain("Deferred answer");
+      expect(renderHistoryTurnBody(session, turn)).toContain("Deferred answer");
       expect(parse.mock.calls.some(([value]) => value === output)).toBe(true);
     } finally {
       parse.mockRestore();
@@ -120,7 +120,7 @@ describe("Dext history rendering", () => {
       id: "view", createdAt: 1, input: "show", output: JSON.stringify(response), process: [], changedFiles: ["src/view.ts"]
     };
     const html = renderHistoryRecord(record, "session");
-    const display = html.slice(html.indexOf("data-script-view"), html.indexOf("history-process-output"));
+    const display = html.slice(html.indexOf("data-script-view"), html.indexOf("process-output"));
     expect(display).toContain("remote name local name <code>src/view.ts</code>");
     expect(display).toContain('title="Copy" disabled');
     expect(display).not.toMatch(/<a\b|href=|data-copy=|file:\/\/|example\.com/);
@@ -133,7 +133,7 @@ describe("Dext history rendering", () => {
     expect(historyTurnMarkdown(record)).not.toContain("https://example.com/private");
     const failed = { ...record, error: "Stopped <after> displays" };
     const failedHtml = renderHistoryRecord(failed, "session");
-    expect(failedHtml).toMatch(/data-script-view[^]*Display #1[^]*data-script-view[^]*Display #2[^]*<pre class="error">Stopped &lt;after&gt; displays/);
+    expect(failedHtml).toMatch(/data-script-view[^]*Display #1[^]*data-script-view[^]*Display #2[^]*<pre role="alert" class="error-output">Stopped &lt;after&gt; displays/);
     expect(historyTurnMarkdown(failed)).toMatch(/### Output\n\nDisplay #1[^]*Between displays[^]*Display #2[^]*### Error\n\nStopped <after> displays/);
   });
   it("restores JSON from old raw output and serialized workflows without changing copied source", () => {
@@ -271,6 +271,23 @@ describe("Dext history rendering", () => {
     expect(html).not.toContain("Second, ");
     expect(choiceRows(html)).toEqual([["", "blank"], ["selected", "check"]]);
   });
+  it("replays each native custom answer separately and omits waiting hints and secret options", () => {
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Input", output: "Done", process: [
+      { phase: "input", text: "", userInput: {
+        id: "request", status: "answered", blocking: true,
+        questions: [
+          { id: "q", header: "", question: "Which?", multiSelect: true, options: [{ label: "First", description: "" }] },
+          { id: "token", header: "", question: "Token", isSecret: true, options: [{ label: "private-option", description: "" }] }
+        ],
+        answers: { q: { answers: ["First", "<second>", "third"] }, token: { answers: ["private-value"] } }
+      } }
+    ] });
+
+    expect(choiceRows(html)).toEqual([["selected", "check"], ["selected custom", "check"], ["selected custom", "check"]]);
+    expect(html).toContain("&lt;second&gt;");
+    expect(html).toContain("Answer hidden");
+    expect(html).not.toMatch(/private-option|private-value|Waiting for your answer/);
+  });
   it("keeps an input answer as text and a secret answer hidden", () => {
     const form: UiFormDefinition = { title: "Question", description: "", submit_label: "Submit", cancel_label: "Skip", show_cancel: true, presentation: "inline",
       actions: [{ id: "submit", label: "Submit", primary: true, requires: [] }], fields: [
@@ -385,7 +402,7 @@ describe("Dext history rendering", () => {
     // The table closes the body, after the turn's timeline and output.
     expect(html).toContain('<table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th><th>Diff</th><th aria-label="Add to Input"></th></tr></thead><tbody>');
     // Each row offers its changed lines as an Input reference.
-    expect(html).toContain('<td class="output-turn-change-actions"><button class="output-turn-change-add icon-button compact" type="button" title="Add this file\'s lines to Input"');
+    expect(html).toMatch(/<td class="output-turn-change-actions"><button[^>]*title="Add this file&#39;s lines to Input"[^>]*class="output-turn-change-add icon-button compact"/);
     expect(html).toContain('data-history-command="dext.history.addTurnChangeToDext"');
     expect(html.indexOf('class="output-turn-changes"')).toBeGreaterThan(html.indexOf('data-turn-section="process"'));
     // No table for a turn without changed files, and no reason leaks into the copied text.
@@ -429,7 +446,10 @@ describe("Dext history rendering", () => {
 
   it("renders ANSI terminal colors and strips cursor control sequences", () => {
     const red = String.fromCharCode(27) + "[31mred" + String.fromCharCode(27) + "[0m";
-    const html = highlightTerminal(`before\r${red}\nnext`);
+    const html = processBody(renderHistoryRecord({
+      id: "turn", input: "", output: "", createdAt: 1,
+      process: [{ phase: "tool", title: "Run", text: `before\r${red}\nnext` }]
+    }));
     expect(html).toContain('<span class="ansi-red">red</span>');
     // A carriage return rewrites the current terminal line, so the prefix is
     // replaced by the colored output.
@@ -439,7 +459,10 @@ describe("Dext history rendering", () => {
   });
 
   it("adds fallback emphasis when a non-TTY command emits plain output", () => {
-    const html = highlightTerminal("RUN v4.1.10\nTest Files  1 passed (1)\nerror: failed");
+    const html = processBody(renderHistoryRecord({
+      id: "turn", input: "", output: "", createdAt: 1,
+      process: [{ phase: "tool", title: "Run", text: "RUN v4.1.10\nTest Files  1 passed (1)\nerror: failed" }]
+    }));
     expect(html).toContain('<span class="ansi-bright-blue">RUN v4.1.10</span>');
     expect(html).toContain('<span class="ansi-green">Test Files  1 passed (1)</span>');
     expect(html).toContain('<span class="ansi-red">error: failed</span>');
@@ -463,7 +486,7 @@ describe("Dext history rendering", () => {
       }
     };
     const html = renderHistoryRecord(record);
-    expect(html).not.toContain('<section class="history-execution execution-result"></section>');
+    expect(html).not.toContain('<section class="execution-result"></section>');
     expect(html).not.toContain('class="ansi-green"');
     expect(html).not.toContain('terminal-stderr');
   });
@@ -499,7 +522,7 @@ describe("Dext history rendering", () => {
     const html = renderHistoryRecord(record);
     expect(html).not.toContain("judged");
     expect(historyTurnMarkdown(record)).not.toContain("judged");
-    expect(html).not.toContain('<section class="history-execution execution-result">');
+    expect(html).not.toContain('<section class="execution-result">');
   });
 
   it("renders structured output instead of a raw workflow JSON block", () => {
@@ -520,7 +543,7 @@ describe("Dext history rendering", () => {
       }
     };
     const html = renderHistoryRecord(record);
-    expect(html).toContain("history-execution");
+    expect(html).toContain('class="execution-result"');
     expect(html).toContain("Consider context");
     expect(html).toContain("hello");
     expect(html).not.toContain('&quot;kind&quot;: &quot;workflow&quot;');
@@ -712,7 +735,7 @@ describe("Dext history rendering", () => {
     };
 
     const html = renderHistoryRecord(record);
-    expect(html).toContain('class="process-message agent-stream-item agent-trace-message"');
+    expect(html).toContain('class="agent-stream-item agent-trace-message"');
     expect(html).toContain("I will inspect the selected implementation first.");
     expect(html).not.toContain("data-process-view");
   });
@@ -774,8 +797,9 @@ describe("Dext history rendering", () => {
     expect(html).toContain("git status");
     expect(html).not.toContain("Ran 1 command");
     expect(historyTurnMarkdown(record).match(/git status/g)).toHaveLength(1);
-    expect(html).toContain('class="process-message agent-stream-item agent-trace-message"');
-    expect(html).toMatch(/class="history-disclosure process-event(?: process-command-group)?"/);
+    expect(html).toContain('class="agent-stream-item agent-trace-message"');
+    expect(html).toContain('<details class="agent-trace-command">');
+    expect(html).not.toContain('class="agent-trace-tool-body"');
   });
 
   it("copies command titles with their output and keeps commands with no output", () => {
@@ -812,6 +836,27 @@ describe("Dext history rendering", () => {
     expect(markdown).toContain("### Error\n\nStopped");
   });
 
+  it("rejoins a named tool group across messages without absorbing a solo step", () => {
+    const record: DextHistoryRecord = {
+      id: "interleaved", createdAt: 1, input: "", output: "",
+      process: [
+        { phase: "tool", groupId: "g", groupLabel: "Initial", title: "Alpha", text: "one" },
+        { phase: "message", text: "Inspecting the screenshot" },
+        { phase: "tool", solo: true, groupId: "g", toolKind: "image", title: "Screenshot", text: "image" },
+        { phase: "tool", groupId: "g", groupLabel: "Checks <2>", title: "Beta", text: "two" }
+      ]
+    };
+
+    const body = processBody(renderHistoryRecord(record));
+
+    expect(body.match(/class="agent-trace-tool-body"/g)).toHaveLength(1);
+    expect(body.match(/class="agent-trace-command"/g)).toHaveLength(3);
+    expect(body).toContain("Checks &lt;2&gt;");
+    expect(body).not.toContain("Initial");
+    expect(body).toContain("codicon-file-media");
+    expect(body).toMatch(/Alpha[\s\S]*Beta[\s\S]*Inspecting the screenshot[\s\S]*Screenshot/);
+  });
+
   it("groups consecutive commands without moving them across process messages", () => {
     const record: DextHistoryRecord = {
       id: "grouped-process-commands",
@@ -830,7 +875,7 @@ describe("Dext history rendering", () => {
     const html = renderHistoryRecord(record);
     const body = processBody(html);
     expect(html).toContain("Ran 2 commands");
-    expect(html).toContain('class="history-disclosure process-event process-command-group"');
+    expect(html).toContain('class="agent-trace-tool-body"');
     expect(body.indexOf("Inspect the current implementation")).toBeLessThan(body.indexOf("Ran 2 commands"));
     expect(body.indexOf("Ran 2 commands")).toBeLessThan(body.indexOf("Apply the smallest change"));
     expect(body.indexOf("Apply the smallest change")).toBeLessThan(body.indexOf("npm test"));
@@ -867,7 +912,7 @@ describe("Dext history rendering", () => {
     expect(html).toContain("已编辑 1 个文件 · 运行了 1 条命令");
     expect(html).not.toContain("Ran 2 commands");
     // The standalone step keeps its own row rather than joining a group.
-    expect(html).toContain('class="history-disclosure process-event process-command-solo"');
+    expect(html).toContain('class="agent-trace-command"');
     expect(body.indexOf("运行了 2 条命令")).toBeLessThan(body.indexOf("已查看 shot.png"));
     expect(body.indexOf("已查看 shot.png")).toBeLessThan(body.indexOf("Applying the fix"));
     expect(body.indexOf("Applying the fix")).toBeLessThan(body.indexOf("npm test"));
@@ -1264,10 +1309,10 @@ it("renders process output steps as Markdown rather than as API cards", () => {
       ]
     }
   });
-  expect(html).toContain('<div class="markdown-body history-process-output process-output-stdout"><p>x</p>');
-  expect(html).toContain('<div class="markdown-body history-process-output process-output-stderr"><p>&lt;boom&gt;</p>');
+  expect(html).toContain('<div class="markdown-body process-output process-output-stdout" data-channel="stdout"><p>x</p>');
+  expect(html).toContain('<div class="markdown-body process-output process-output-stderr" data-channel="stderr"><p>&lt;boom&gt;</p>');
   // A stream step never renders the disclosure an API step without a response gets.
   expect(html).not.toContain("<span>stdout</span>");
-  expect(html).toContain('<section class="history-execution execution-result">');
+  expect(html).toContain('<section class="execution-result">');
 });
 

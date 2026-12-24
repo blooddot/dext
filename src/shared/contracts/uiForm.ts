@@ -28,6 +28,7 @@ export interface UiSelectionField extends UiFieldBase {
   secret?: boolean | undefined;
 }
 export interface UiInputField extends UiFieldBase {
+  editor?: { language: string; readOnly: boolean };
   type: "input"; default?: string | undefined; placeholder?: string | undefined; multiline?: boolean | undefined;
   secret?: boolean | undefined;
   /** The standalone input API accepts and preserves empty strings. */

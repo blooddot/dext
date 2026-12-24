@@ -47,7 +47,7 @@ COMPONENT_TYPES.set("UiFieldErrors", `export type UiFieldErrors<T> = keyof UiVal
 COMPONENT_TYPES.set("UiFieldPatch", `export type UiFieldPatch<F extends UiControl> = {
   value?: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string) | null;
   hidden?: boolean; disabled?: boolean; required?: boolean;
-  options?: F extends UiInput | UiTextarea ? never : (string | UiOption)[];
+  options?: F extends UiInput | UiTextarea | UiCodeEditor ? never : (string | UiOption)[];
 };`);
 COMPONENT_TYPES.set("UiFieldUpdates", `export type UiFieldUpdates<T> = {
   [F in UiFields<T> as F["name"]]?: UiFieldPatch<F>;
@@ -103,7 +103,9 @@ export function componentMembers(): string[] {
     if (layouts.includes(name)) {
       return `  ${name}<const C extends UiBody[]>(props: Omit<Ui${name}, "type" | "children"> & { children: C }): Omit<Ui${name}, "children"> & { children: C };`;
     }
-    const description = builtinTypeDefinition(`ui.${name}`)?.description ?? `Create ${name} for ui.show.`;
+    const description = name === "CodeEditor"
+      ? "Monaco code field for ui.show and ui.open. Returns literal text. Language defaults to plaintext."
+      : builtinTypeDefinition(`ui.${name}`)?.description ?? `Create ${name} for ui.show.`;
     const signature = controls.includes(`Ui${name}`)
       ? `<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<Ui${name}, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): Ui${name} & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> }`
       : `(props: Omit<Ui${name}, "type">): Ui${name}`;

@@ -21,6 +21,7 @@ import { showMultiFileDiff, type DiffFile } from "./platform/vscode/multiFileDif
 import { DiffComments } from "./platform/vscode/diffComments.js";
 import { TurnSnapshots } from "./platform/vscode/turnSnapshots.js";
 import type { DextHistoryRecord, DextHistorySession } from "./features/conversations/contracts/history.js";
+import { forkCandidates, needsHistory } from "./features/conversations/domain/conversationFork.js";
 import { DEFAULT_HISTORY_LIMITS } from "./features/conversations/contracts/history.js";
 import { openFileHistoryStore } from "./features/conversations/host/historyFileState.js";
 import { renderEditorTabHtml } from "./platform/editor-tabs/editorTabHtml.js";
@@ -418,6 +419,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // The History and sidebar webviews pass the right-clicked element's context
   // object.
   interface ConversationContext {
+    forkMode?: "clean" | "selective";
+    selectedIds?: string[];
     line?: number;
     sessionId?: string;
     turnId?: string;
@@ -453,18 +456,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return undefined;
     }
   };
-  const forkConversation = async (source: DextHistorySession, turns: readonly DextHistoryRecord[], exact = false): Promise<void> => {
+  const forkConversation = async (source: DextHistorySession, turns: readonly DextHistoryRecord[], exact = false, options?: ConversationContext): Promise<void> => {
     const selection = defaultConversationSelection(application.agents.currentSelection());
     // A session ID alone always branches at the live tip. Never use it for a
     // historical cut, including when an old record has no provider position.
     const boundary = turns.at(-1)?.providerTurn;
     const sessions = boundary ? { [boundary.provider]: boundary.sessionId }
       : exact ? undefined : source.providerSessions;
-    const forked = await history.fork(turns, sessions, sessions ? source.providerInstructionBaselines : undefined);
+    const mode = options?.forkMode ?? "native";
+    const ids = new Set(options?.selectedIds);
+    const chosen = mode === "selective" ? turns.filter(turn => ids.has(turn.id)) : turns;
+    if (!chosen.length || (mode === "selective" && chosen.length !== ids.size)) throw new Error("Selected conversation turns are no longer available.");
+    const forked = await history.fork(chosen, sessions, sessions ? source.providerInstructionBaselines : undefined, {
+      sessionId: source.id, turnId: turns.at(-1)!.id, mode, recall: mode !== "native" || needsHistory(source, turns)
+    });
     // A fork of a conversation the user took the trouble to name would be hard
     // to recognize under a name derived from its first message.
     const name = preferences.title(source.id);
-    if (name) await preferences.setTitle(forked.id, `${name} (fork)`);
+    if (name) await preferences.setTitle(forked.id, `${name} (${mode === "native" ? "fork" : mode + " fork"})`);
     await sidebar.openConversation(forked, selection);
     await focusSidebar();
     sidebar.showChat();
@@ -593,15 +602,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("dext.history.forkConversation", (context?: ConversationContext) =>
       reportCommandError(async () => {
         const session = await historySession(context);
-        return forkConversation(session, session.turns);
+        return forkConversation(session, session.turns, false, context);
       })
     ),
     vscode.commands.registerCommand("dext.history.forkFromTurn", (context?: ConversationContext) =>
       reportCommandError(async () => {
         const session = await historySession(context);
-        const index = session.turns.findIndex((turn) => turn.id === context?.turnId);
-        if (index === -1) throw new Error("Conversation turn not found.");
-        return forkConversation(session, session.turns.slice(0, index + 1), true);
+        if (!context?.turnId) throw new Error("Conversation turn not found.");
+        return forkConversation(session, forkCandidates(session, context.turnId), true, context);
       })
     ),
     vscode.commands.registerCommand("dext.history.renameConversation", (context?: ConversationContext) =>

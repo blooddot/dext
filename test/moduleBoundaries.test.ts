@@ -23,6 +23,32 @@ const {
 
 const flags = (sources: Record<string, string>, text: string) => checkModuleBoundaries(sources).join("\n").includes(text);
 
+describe("shared UI construction", () => {
+  it.each([
+    ['document.createElement("button")', "button"],
+    ['adapter.element("input", {}, [])', "input"],
+    ['el("details", {}, [])', "details"],
+    ['const html = `<section>${name}<summary>more</summary></section>`', "summary"],
+    ['new Image()', "img"],
+    ['document.createElementNS(ns, "video")', "video"],
+    ['document.createElement("canvas")', "canvas"],
+    ['monaco.editor.create(parent, {})', "monaco.editor.create"]
+  ])("reports the control and line for %s in a feature", (source, tag) => {
+    const file = "src/features/example/browser/view.ts";
+    expect(checkModuleBoundaries({ [file]: "\n" + source })).toContain(
+      `${file}: line 2: use the shared UI component for ${tag}`);
+  });
+
+  it("allows control implementations, shared calls, selectors and layout", () => {
+    expect(checkModuleBoundaries({
+      "src/platform/browser/ui/media.ts": 'document.createElement("video")',
+      "src/shared/lib/ui/content/disclosure.ts": 'element("details", {}, children)',
+      "src/webview/monacoEnvironment.ts": "monaco.editor.create(parent, {})",
+      "src/features/example/browser/view.ts": 'adapter.element("div", {}, [Button(adapter)]); root.querySelector("button")'
+    })).toEqual([]);
+  });
+});
+
 describe("layer boundaries", () => {
   it("allows the registered pure type edges and normal cross-feature contracts", () => {
     expect(checkModuleBoundaries({

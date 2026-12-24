@@ -42,6 +42,7 @@ for (const required of [
   "media/appearance.css",
   "dist/webview/main.css",
   "dist/webview/main.js",
+  "dist/webview/history.js",
   "dist/webview/apiFlow.js",
   "dist/webview/mermaid.js",
   "dist/webview/diagrams.js",

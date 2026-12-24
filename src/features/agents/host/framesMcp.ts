@@ -1,3 +1,4 @@
+import { HISTORY_TOOLS, type HistoryLookup } from "../../conversations/domain/historyRecall.js";
 import { createConnection } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import { FRAMES_TOOL, MAX_CAPTURED_FRAMES, type VideoFrameCapture } from "../../conversations/contracts/videoFrames.js";
@@ -30,8 +31,8 @@ const INPUT_SCHEMA = {
   additionalProperties: false
 } as const;
 
-/** One JSON-RPC frame in, one out: the whole of this tool's MCP surface. */
-export async function framesResponse(message: unknown, capture: CaptureFrames): Promise<unknown> {
+/** Each child serves only the tools Dext registered for this invocation. */
+export async function framesResponse(message: unknown, capture: CaptureFrames, history?: HistoryLookup): Promise<unknown> {
   const record = message as Record<string, unknown> | undefined;
   // A notification, or an answer to something this process never asked, is silence.
   if (typeof record?.method !== "string" || !("id" in record)) return undefined;
@@ -42,14 +43,25 @@ export async function framesResponse(message: unknown, capture: CaptureFrames): 
     case "initialize": {
       const params = record.params as { protocolVersion?: unknown } | undefined;
       const protocolVersion = typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-03-26";
-      return reply({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "dext_frames", version: "1.0.0" } });
+      return reply({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: history ? "dext_history" : "dext_frames", version: "1.0.0" } });
     }
     case "ping":
       return reply({});
     case "tools/list":
+      if (history) return reply({ tools: HISTORY_TOOLS });
       return reply({ tools: [{ name: FRAMES_TOOL, description: DESCRIPTION, inputSchema: INPUT_SCHEMA }] });
     case "tools/call": {
       const params = record.params as { name?: unknown; arguments?: { path?: unknown; times?: unknown } } | undefined;
+      if (history) {
+        const tool = HISTORY_TOOLS.find(candidate => candidate.name === params?.name);
+        if (!tool) return fail(-32602, "Unknown history tool.");
+        try {
+          const text = await history(tool.name, params?.arguments);
+          return reply({ content: [{ type: "text", text }] });
+        } catch (error) {
+          return reply({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true });
+        }
+      }
       if (params?.name !== FRAMES_TOOL) return fail(-32602, `Unknown tool '${String(params?.name)}'.`);
       const path = typeof params.arguments?.path === "string" ? params.arguments.path.trim() : "";
       if (!path) return fail(-32602, "A video path is required.");
@@ -91,7 +103,9 @@ function frameContent(path: string, captured: VideoFrameCapture): unknown[] {
 
 /** The host answers over its own private pipe; there is no other channel from a
  * provider's child process to a Webview. */
-function bridgeCapture(endpoint: string, path: string, timesSeconds: readonly number[]): Promise<VideoFrameCapture> {
+interface BridgeAnswer { capture?: VideoFrameCapture; text?: string; error?: string }
+
+function bridgeRequest(endpoint: string, request: object): Promise<BridgeAnswer> {
   return new Promise((resolve, reject) => {
     const socket = createConnection(endpoint);
     const decoder = new StringDecoder("utf8");
@@ -105,30 +119,39 @@ function bridgeCapture(endpoint: string, path: string, timesSeconds: readonly nu
       action();
     };
     const timer = setTimeout(
-      () => finish(() => reject(new Error("Dext did not answer the frame request in time."))),
+      () => finish(() => reject(new Error("Dext did not answer the tool request in time."))),
       CAPTURE_TIMEOUT_MS
     );
-    socket.on("connect", () => socket.write(`${JSON.stringify({ path, times: timesSeconds })}\n`));
+    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => {
       buffer += decoder.write(chunk);
       const end = buffer.indexOf("\n");
       if (end < 0) return;
-      let answer: { capture?: VideoFrameCapture; error?: string };
+      let answer: BridgeAnswer;
       try {
         answer = JSON.parse(buffer.slice(0, end)) as typeof answer;
       } catch {
-        finish(() => reject(new Error("Dext sent a frame answer that could not be read.")));
+        finish(() => reject(new Error("Dext sent a tool answer that could not be read.")));
         return;
       }
-      finish(() => answer.capture
-        ? resolve(answer.capture)
-        : reject(new Error(answer.error ?? "Dext could not capture the frames.")));
+      finish(() => answer.error ? reject(new Error(answer.error)) : resolve(answer));
     });
-    socket.on("error", (failure) => finish(() => reject(new Error(`Dext is not reachable for video frames: ${failure.message}`))));
+    socket.on("error", (failure) => finish(() => reject(new Error(`Dext is not reachable: ${failure.message}`))));
   });
 }
 
 function main(endpoint: string): void {
+  const key = process.env.DEXT_HISTORY_KEY;
+  const history: HistoryLookup | undefined = key ? async (name, args) => {
+    const result = await bridgeRequest(endpoint, { history: key, name, args });
+    if (typeof result.text !== "string") throw new Error("Missing history response.");
+    return result.text;
+  } : undefined;
+  const capture: CaptureFrames = async (path, times) => {
+    const result = await bridgeRequest(endpoint, { path, times });
+    if (!result.capture) throw new Error("Missing frame response.");
+    return result.capture;
+  };
   const decoder = new StringDecoder("utf8");
   let buffer = "";
   process.stdin.on("data", (chunk: Buffer) => {
@@ -143,7 +166,7 @@ function main(endpoint: string): void {
       } catch {
         continue;
       }
-      void framesResponse(message, (path, times) => bridgeCapture(endpoint, path, times)).then((response) => {
+      void framesResponse(message, capture, history).then((response) => {
         if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
       });
     }

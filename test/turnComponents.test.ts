@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { defaultTreeAdapter, html, parseFragment, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { renderTurnResult, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMessage, renderTurnJson } from "../src/features/conversations/presentation/turnComponents.js";
+import { renderTurnSteps, renderTurnHeader, renderTurnResult, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMessage, renderTurnJson } from "../src/features/conversations/presentation/turnComponents.js";
+import {
+  renderProcessMessage, renderProcessPanel, renderProcessProgress, renderTerminalText, renderToolCommand, renderToolGroup
+} from "../src/features/conversations/presentation/processComponents.js";
 import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
 import { domUiAdapter } from "../src/platform/browser/domUiAdapter.js";
 import { Badge, Spinner } from "../src/shared/lib/ui/feedback/feedbackComponents.js";
@@ -218,6 +221,72 @@ describe("shared view primitives", () => {
 });
 
 describe("shared turn rendering", () => {
+  it.each(["agent", "code", "plan"] as const)("keeps %s header content identical across live and static renderers", mode => {
+    const render = <E>(adapter: MarkupAdapter<E>) => renderTurnHeader(adapter, {
+      name: "Build <&>", renamed: mode === "code", prompt: ["Review <file>"], mode: presentTurnMode(mode),
+      createdAt: 1000, startedAt: undefined, planStatus: mode === "plan" ? "Running" : undefined
+    }).summary;
+    const html = render(htmlUiAdapter).html;
+    const dom = render(domUiAdapter(parsedDocument()));
+
+    expect(comparableStructure(html)).toEqual([serializeOuter(dom as unknown as ParsedElement)]);
+    expect(html).toMatch(/turn-running.*disclosure-chevron.*output-turn-title.*output-turn-time/);
+    expect(html).toContain("Build &lt;&amp;&gt;");
+    expect(html.includes('class="output-turn-title-name" hidden')).toBe(mode === "agent");
+    expect(html.includes("Review &lt;file&gt;")).toBe(mode !== "plan");
+    expect(html.includes('class="turn-mode"')).toBe(mode !== "plan");
+    expect(html.includes("code-prompt")).toBe(mode === "code");
+  });
+
+  it("keeps branch numbering, hidden steps, stream escaping and failure order in both output renderers", () => {
+    const render = <E>(adapter: MarkupAdapter<E>) => renderTurnSteps(adapter, [
+      { method: "one", state: "success", branch: 0, stream: { channel: "stdout", text: "first" } },
+      { method: "two", state: "success", branch: 1, quiet: true },
+      { method: "three", state: "success", branch: 2, stream: { channel: "stderr", text: "<img>" } },
+      { method: "boundary", state: "success", quiet: true },
+      { method: "four", state: "success", branch: 0 },
+      { method: "last", state: "failed", assignment: "result", error: "stopped <now>" }
+    ], () => [], stream => stream);
+    const markup = render(htmlUiAdapter).map(row => row.html).join("");
+    const dom = render(domUiAdapter(parsedDocument()));
+
+    expect(comparableStructure(markup)).toEqual(dom.map(row => serializeOuter(row as unknown as ParsedElement)));
+    expect(markup.match(/class="fan-out"/g)).toHaveLength(2);
+    expect([...markup.matchAll(/data-branch="(\d+)"/g)].map(match => match[1])).toEqual(["1", "3", "1"]);
+    expect(markup).toMatch(/first[^]*&lt;img&gt;[^]*four[^]*failed \| result[^]*stopped &lt;now&gt;/);
+    expect(markup).not.toMatch(/two|boundary/);
+  });
+
+  it.each([
+    [0, 0, "Thinking"],
+    [1, 0, "Thinking · Edited 1 file"],
+    [0, 1, "Thinking · Ran 1 command"],
+    [2, 3, "Thinking · Edited 2 files · Ran 3 commands"]
+  ] as const)("keeps the active summary readable for %i edits and %i commands", (files, commands, expected) => {
+    const content = renderProcessProgress(htmlUiAdapter, "Thinking", files, commands);
+    expect(htmlUiAdapter.element("span", {}, content).html.replace(/<[^>]+>/g, "")).toBe(expected);
+  });
+
+  it("renders identical process rows, tool glyphs and colored output in the sidebar and History", () => {
+    const render = <E>(adapter: MarkupAdapter<E>) => {
+      const event = { phase: "tool" as const, toolKind: "mcp" as const, title: "<Lookup>", text: "\x1b[31mred & hot\x1b[0m\x1b[38;2;10;20;30mrgb" };
+      const command = renderToolCommand(adapter, event, renderTerminalText(adapter, event.text));
+      return renderProcessPanel(adapter, [
+        renderProcessMessage(adapter, "reasoning", [adapter.element("p", {}, ["Inspect"])]).row,
+        renderToolGroup(adapter, [command.disclosure], "Tools & checks").disclosure
+      ]);
+    };
+
+    const markup = render(htmlUiAdapter).html;
+    const dom = render(domUiAdapter(parsedDocument()));
+
+    expect(comparableStructure(markup)).toEqual([serializeOuter(dom as unknown as ParsedElement)]);
+    expect(markup).toContain("codicon-plug");
+    expect(markup).toContain('style="color:rgb(10, 20, 30)"');
+    expect(markup).toContain("&lt;Lookup&gt;");
+    expect(markup).toContain('<span class="ansi-red">red &amp; hot</span>');
+  });
+
   it("escapes model text and gives only Process an elapsed-time field", () => {
     const model = presentTurn({ durationMs: 1000 });
     const mode = renderTurnMode(htmlUiAdapter, presentTurnMode("agent"));

@@ -1,9 +1,7 @@
-export interface FileReferenceChipDescriptor {
-  label: string;
-  title: string;
-  openLabel: string;
-  removeLabel: string;
-}
+import { FileReferenceChip, type FileReferenceChipDescriptor } from "../../shared/lib/ui/content/fileReferenceChip.js";
+import { domUiAdapter } from "./domUiAdapter.js";
+
+export { fileReferenceChipDescriptor, type FileReferenceChipDescriptor } from "../../shared/lib/ui/content/fileReferenceChip.js";
 
 export interface FileReferenceChipOptions extends FileReferenceChipDescriptor {
   document: Document;
@@ -14,42 +12,10 @@ export interface FileReferenceChipOptions extends FileReferenceChipDescriptor {
   suppressPointerDown?: boolean;
 }
 
-export function fileReferenceChipDescriptor(label: string, title: string): FileReferenceChipDescriptor {
-  return {
-    label,
-    title,
-    openLabel: `Open ${label}`,
-    removeLabel: `Remove ${label}`
-  };
-}
-
 export function createFileReferenceChip(options: FileReferenceChipOptions): HTMLElement {
-  const chip = options.document.createElement("span");
-  chip.className = `attachment-chip${options.modifierClass ? ` ${options.modifierClass}` : ""}`;
-  chip.title = options.title;
-
-  const open = options.document.createElement("button");
-  open.type = "button";
-  open.className = "attachment-open";
-  open.title = options.openLabel;
-  open.setAttribute("aria-label", options.openLabel);
-  const icon = options.document.createElement("i");
-  icon.className = `codicon codicon-${options.icon ?? "file"}`;
-  const label = options.document.createElement("span");
-  label.className = "attachment-label";
-  label.textContent = options.label;
-  open.append(icon, label);
-
-  const remove = options.document.createElement("button");
-  remove.type = "button";
-  remove.className = "attachment-remove";
-  remove.title = options.removeLabel;
-  remove.setAttribute("aria-label", options.removeLabel);
-  const close = options.document.createElement("i");
-  close.className = "codicon codicon-close";
-  remove.append(close);
-  chip.append(open);
-  if (options.onRemove) chip.append(remove);
+  const { chip, open, remove } = FileReferenceChip(domUiAdapter(options.document), options, {
+    ...options, removable: !!options.onRemove
+  });
 
   if (options.suppressPointerDown) {
     for (const eventName of ["pointerdown", "mousedown"] as const) {
@@ -66,7 +32,7 @@ export function createFileReferenceChip(options: FileReferenceChipOptions): HTML
       options.onOpen?.();
     });
   }
-  if (options.onRemove) {
+  if (remove) {
     remove.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();

@@ -1,3 +1,4 @@
+import { removeHistoryRows } from "../domain/conversationFork.js";
 import { randomBytes } from "node:crypto";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
@@ -565,7 +566,7 @@ export class ConversationController {
     if (!session || index === -1) throw new Error("Conversation turn not found.");
     const removed = await this.history.removeTurn(sessionId, turnId, session.providerSessions);
     if (!removed) throw new Error("Conversation turn not found.");
-    session.turns.splice(index, 1);
+    removeHistoryRows(session, index, 1);
     session.updatedAt = session.turns.at(-1)?.createdAt ?? session.createdAt;
     if (session.turns.length) session.createdAt = session.turns[0]!.createdAt;
     // Deletion only edits Dext history. Keep the provider session bindings and

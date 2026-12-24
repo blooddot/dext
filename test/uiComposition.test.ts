@@ -6,7 +6,7 @@ import { patchUiFields, resetUiFields, uiChangeEvent } from "../src/shared/lib/u
 import { UI_LIMITS, validateUiAnswers } from "../src/shared/contracts/uiForm.js";
 import { interactionUi, selectionReviewUi } from "../src/shared/lib/ui/interactionUi.js";
 import { ui } from "../src/shared/lib/ui/uiComponents.js";
-import { renderUiFields } from "../src/shared/lib/ui/uiViewPresentation.js";
+import { renderUiFields, uiViewText } from "../src/shared/lib/ui/uiViewPresentation.js";
 import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 
@@ -136,4 +136,39 @@ it.each<[Record<string, UiFieldPatch>, string]>([
 ])("rejects an invalid field patch %j without changing any other field", (patch, reason) => {
   expect(() => patchUiFields({ form: linked }, { note: { hidden: false }, ...patch }, 1)).toThrow(reason);
   expect(linked.fields[2]?.hidden).toBe(true);
+});
+
+it("replays local media and canvas as inert descriptions and submits only literal code", async () => {
+  const nodes = [
+    ui.Image({ src: "assets/shot 1.png", alt: "Before" }),
+    ui.Video({ src: "@.dext-global/attachments/demo.mp4", label: "Clip" }),
+    ui.Canvas({ label: "Plot", width: 80, height: 60, shapes: [
+      { type: "text", text: '<img src="x">', color: "#112233", x: 0, y: 10 }
+    ] })
+  ];
+  const code = ui.CodeEditor({ name: "source", label: "Source", language: "typescript", defaultValue: "@src/a.ts" });
+  const dialog = ui.Dialog({ title, children: [...nodes, code] });
+  const form = composeUiForm(dialog);
+  const html = renderUiFields(htmlUiAdapter, form, [{ html: "code" }])[0]!.html;
+  expect(form.fields).toMatchObject([{ id: "source", type: "input", editor: { language: "typescript", readOnly: false } }]);
+  expect(html).toContain('data-source="assets/shot 1.png"');
+  expect(html).toContain('data-kind="Video"');
+  expect(html).not.toContain("<img");
+  expect(uiViewText({ kind: "view", nodes })).toBe("Before\n\nClip\n\nPlot");
+  const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted",
+    answers: { source: { type: "input", value: "中文@src/a.ts" } } }) });
+  expect((await host.show(dialog)).values).toEqual({ source: "中文@src/a.ts" });
+});
+
+it.each([
+  ui.Image({ src: "../outside.png", alt: "Outside" }),
+  ui.Video({ src: "https://example.org/video.mp4", label: "External" }),
+  ui.Image({ src: "file.svg", alt: "Unsupported" }),
+  ui.Canvas({ label: "Too many shapes", width: 512, height: 8, shapes: Array.from({ length: 513 },
+    (_, x) => ({ type: "circle" as const, color: "#1084ff", x, y: 4, radius: 2 })) }),
+  ui.Canvas({ label: "Large", width: 2049, height: 1, shapes: [] }),
+  ui.Canvas({ label: "Invalid", width: 10, height: 10, shapes: [{ type: "circle", color: "red", radius: 1, x: 2, y: 2 }] })
+])("rejects invalid $type in both render and show", node => {
+  expect(uiRenderArgumentsSchema.safeParse({ nodes: [node] }).success).toBe(false);
+  expect(uiShowSchema.safeParse(ui.Dialog({ title, children: [node] })).success).toBe(false);
 });

@@ -1,3 +1,6 @@
+import { createImage } from "../platform/browser/ui/media.js";
+import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
+import { Button, IconButton } from "../shared/lib/ui/input/nativeControls.js";
 import type { DraftAttachment } from "../features/conversations/browser/composerController.js";
 
 export interface ImageAttachmentHost {
@@ -26,33 +29,19 @@ export class ImageAttachments {
     if (this.chips.has(relativePath)) return;
     // A video has no still to show without decoding it, so its chip is its name.
     const video = VIDEO_PATH.test(relativePath);
-    const chip = document.createElement("div");
-    chip.className = video ? "image-attachment image-attachment-video" : "image-attachment";
-    const preview: HTMLElement = document.createElement(video ? "div" : "img");
-    if (video) {
-      preview.className = "image-attachment-name";
-      preview.textContent = name;
-    } else {
-      (preview as HTMLImageElement).src = webviewUri;
-      (preview as HTMLImageElement).alt = name;
-    }
-    // A dropped video is copied in, not referenced, so the chip says where it lives.
-    preview.title = video ? `Open ${name} (copied into Dext's attachments folder)` : `Open ${name}`;
-    preview.setAttribute("role", "button");
-    preview.tabIndex = 0;
-    // The chip opens the same editor tab as an @ reference to this attachment.
-    const openPreview = (): void => this.host.post({ type: "openFileReference", reference: relativePath });
-    preview.addEventListener("click", openPreview);
-    preview.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      openPreview();
-    });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "image-attachment-remove";
-    remove.setAttribute("aria-label", `Remove ${name}`);
-    remove.textContent = "\u00d7";
+    const adapter = domUiAdapter(this.host.bar.ownerDocument);
+    const label = `Open ${name}`;
+    const preview = Button(adapter, {
+      class: "image-attachment-preview", "aria-label": label,
+      title: video ? `${label} (copied into Dext's attachments folder)` : label
+    }, [video
+      ? adapter.element("span", { class: "image-attachment-name" }, [name])
+      : createImage(name, this.host.bar.ownerDocument, webviewUri)]);
+    preview.addEventListener("click", () => this.host.post({ type: "openFileReference", reference: relativePath }));
+    const remove = IconButton(adapter, "close", `Remove ${name}`, { class: "image-attachment-remove" });
+    const chip = adapter.element("div", {
+      class: video ? "image-attachment image-attachment-video" : "image-attachment"
+    }, [preview, remove]);
     remove.addEventListener("click", () => {
       chip.remove();
       this.chips.delete(relativePath);
@@ -61,7 +50,6 @@ export class ImageAttachments {
       this.host.removeReference(relativePath);
       this.host.post({ type: "deleteImageAttachment", relativePath });
     });
-    chip.append(preview, remove);
     this.host.bar.append(chip);
     this.host.bar.classList.remove("hidden");
     this.chips.set(relativePath, chip);

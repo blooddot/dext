@@ -1,4 +1,4 @@
-import type { UiFieldAnswer } from "../../../shared/contracts/uiForm.js";
+import type { UiFieldAnswer, UiInputField } from "../../../shared/contracts/uiForm.js";
 import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
 import { domUiAdapter } from "../domUiAdapter.js";
 import { Field, Input, Textarea } from "../../../shared/lib/ui/input/formComponents.js";
@@ -21,7 +21,13 @@ export interface InteractionReferenceField {
   disable(): void;
 }
 
+/** The sidebar supplies Monaco. Static history and other Webviews keep their lightweight renderer. */
+export type CodeEditorFactory = (field: UiInputField, initial: string, change: () => void) => FieldControl;
+export let createCodeEditor: CodeEditorFactory | undefined;
+export function registerCodeEditor(create: CodeEditorFactory): void { createCodeEditor = create; }
+
 export interface FieldControl {
+  setText?(text: string): void;
   element: HTMLElement;
   read(): UiFieldAnswer;
   clearSecret(): void;

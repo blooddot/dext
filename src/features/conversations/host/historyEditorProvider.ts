@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type HistorySearchTurn } from "../contracts/history.js";
+import { TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type HistorySearchTurn, type HistorySearchHit } from "../contracts/history.js";
 import type { ConversationPreferences } from "../contracts/preferences.js";
-import { markdownImageRequestSchema, processFilterRequestSchema } from "../contracts/protocol.js";
+import { CleanForkDisplay, handleCompactFork } from "./compactFork.js";
+import { compactForkRequestSchema, markdownImageRequestSchema, processFilterRequestSchema } from "../contracts/protocol.js";
 import { orderHistorySessions } from "../domain/conversationOrder.js";
 import {
   historyProcessCopyText, historyTokenStyles, renderHistoryProcessBody, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody
@@ -21,14 +22,13 @@ import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 const HISTORY_SEARCH_CACHE_ENTRIES = 256;
 const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
 
-interface SearchHit { turnId: string; number: number; snippet: string }
-
 export class DextHistoryPanel implements vscode.Disposable {
   static readonly viewType = "dext.history";
   private panel: vscode.WebviewPanel | undefined;
   private readonly searchTexts = new Map<string, { version: string; texts: HistorySearchTurn[]; chars: number }>();
   private searchCacheChars = 0;
   private bodyRevision = 0;
+  private readonly forkDisplay = new CleanForkDisplay();
   private bodySession: { id: string; read: ReturnType<ConversationHistoryStore["session"]> } | undefined;
   private searchRevision = 0;
   private pendingSearch: string | undefined;
@@ -78,11 +78,19 @@ export class DextHistoryPanel implements vscode.Disposable {
     });
     this.panel.webview.onDidReceiveMessage((raw: unknown) => {
       const message = raw as { offset?: number; type?: string; theme?: string; text?: string; reference?: string; command?: string; line?: number; sessionId?: string; turnId?: string; path?: string; query?: string };
+      if (message.type === "compactFork") {
+        const parsed = compactForkRequestSchema.safeParse(raw);
+        const panel = this.panel;
+        if (parsed.success && panel) void handleCompactFork(this.history, parsed.data, result => {
+          void panel.webview.postMessage(result);
+        }).catch((error: unknown) => vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)));
+        return;
+      }
       if (message.type === "resolveMarkdownImage") {
         const request = markdownImageRequestSchema.safeParse(raw);
         const webview = this.panel?.webview;
         if (request.success && webview) {
-          void resolveMarkdownImage(request.data.source, this.storage, webview).then(result => webview.postMessage(result));
+          void resolveMarkdownImage(request.data.source, this.storage, webview, request.data.video).then(result => webview.postMessage(result));
         }
         return;
       }
@@ -198,8 +206,10 @@ export class DextHistoryPanel implements vscode.Disposable {
     if (revision !== this.bodyRevision) return;
     if (!session && this.bodySession === pending) this.bodySession = undefined;
     const turnId = request?.turnId;
+    const stored = request && session?.turns.find(turn => turn.id === turnId);
+    const record = session && stored && await this.forkDisplay.turn(this.history, session, stored);
+    if (revision !== this.bodyRevision) return;
     if (request && request.type !== "loadHistoryTurn") {
-      const record = session?.turns.find(turn => turn.id === turnId);
       if (request.type === "copyHistoryProcess") {
         const text = record && historyProcessCopyText(record, textOnly);
         if (!text) {
@@ -228,7 +238,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       });
       return;
     }
-    const html = session && renderHistoryTurnBody(session, turnId);
+    const html = session && record && renderHistoryTurnBody(session, record);
     await this.panel?.webview.postMessage({
       type: "historyTurnBody", sessionId, turnId, html
     });
@@ -261,16 +271,16 @@ export class DextHistoryPanel implements vscode.Disposable {
     }
   }
 
-  private async collectSearchMatches(query: string, revision: number): Promise<Record<string, SearchHit[]>> {
+  private async collectSearchMatches(query: string, revision: number): Promise<Record<string, HistorySearchHit[]>> {
     const needle = query.trim().toLocaleLowerCase();
-    const matches: Record<string, SearchHit[]> = {};
+    const matches: Record<string, HistorySearchHit[]> = {};
     if (needle.length < 2) return matches;
     const summaries = this.history.summaries(true).filter(({ turnCount }) => turnCount > 0);
     // Older workspaces may have multi-megabyte turns to index on first use.
     for (const { id, updatedAt, turnCount, contentVersion } of summaries) {
       if (revision !== this.searchRevision) break;
       const texts = await this.searchTextsFor(id, contentVersion ?? `${updatedAt}:${turnCount}`, revision);
-      const hits: SearchHit[] = [];
+      const hits: HistorySearchHit[] = [];
       texts.forEach(({ id: turnId, content }, index) => {
         const offset = content.toLocaleLowerCase().indexOf(needle);
         if (offset < 0) return;
@@ -341,6 +351,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     const codicons = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "codicons", "codicon.css"));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "styles.css"));
     const appearanceStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "appearance.css"));
+    const historyScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "history.js"));
     const appearanceScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "appearance.js"));
     const markdownStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "markdown", "github-markdown.css"));
     // Diagrams come from the shared bundles, loaded only when a turn has one.
@@ -358,7 +369,7 @@ export class DextHistoryPanel implements vscode.Disposable {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; connect-src ${webview.cspSource}; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
   <meta name="dext-script-nonce" content="${nonce}">
   <meta name="dext-mermaid" content="${mermaid.toString()}">
   <link rel="stylesheet" href="${codicons.toString()}">
@@ -371,6 +382,7 @@ export class DextHistoryPanel implements vscode.Disposable {
 </head>
 <body class="history-panel" data-dext-theme="${this.appearance?.current ?? "auto"}"${this.preferences.processTextOnly() ? " data-process-text-only" : ""}>
   ${content.html}
+  <script nonce="${nonce}" src="${historyScript.toString()}"></script>
   <script nonce="${nonce}" src="${diagrams.toString()}"></script>
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
   <script nonce="${nonce}">
@@ -435,41 +447,13 @@ export class DextHistoryPanel implements vscode.Disposable {
       const list = row.querySelector(':scope > .history-hits') || row.nextElementSibling;
       if (list?.classList.contains('history-hits')) list.remove();
       if (!hits.length) return;
-      const results = document.createElement('div');
-      results.className = 'history-hits';
+      const results = window.dextHistoryMatches(hits, needle, turnId => {
+        destination = { row, turnId, query: needle };
+        row.open = true;
+        revealHit(row);
+      });
       if (row.open) row.querySelector('.history-session-body').before(results);
       else row.after(results);
-      let count = 0;
-      const more = document.createElement('button');
-      more.textContent = 'Show more matches';
-      const append = () => {
-        more.remove();
-        for (const hit of hits.slice(count, count + 5)) {
-          const button = document.createElement('button');
-          button.className = 'history-hit';
-          const label = document.createElement('strong');
-          label.textContent = 'Turn ' + hit.number;
-          const snippet = document.createElement('span');
-          const index = hit.snippet.toLocaleLowerCase().indexOf(needle);
-          if (index >= 0) {
-            const mark = document.createElement('mark');
-            mark.textContent = hit.snippet.slice(index, index + needle.length);
-            snippet.append(hit.snippet.slice(0, index), mark, hit.snippet.slice(index + needle.length));
-          } else snippet.textContent = hit.snippet;
-          button.append(label, snippet);
-          button.title = hit.snippet;
-          button.onclick = () => {
-            destination = { row, turnId: hit.turnId, query: needle };
-            row.open = true;
-            revealHit(row);
-          };
-          results.append(button);
-          count++;
-        }
-        if (count < hits.length) results.append(more);
-      };
-      more.onclick = append;
-      append();
     };
     const filterSessions = () => {
       destination = undefined;
@@ -579,6 +563,11 @@ export class DextHistoryPanel implements vscode.Disposable {
       if (historyAction) {
         event.preventDefault();
         event.stopPropagation();
+        const command = historyAction.dataset.historyCommand;
+        if (command === 'dext.history.forkFromTurn' || command === 'dext.history.forkConversation') {
+          window.dextHistoryFork(historyAction, vscode);
+          return;
+        }
         vscode.postMessage({
           type: 'historyCommand',
           command: historyAction.dataset.historyCommand || '',
@@ -669,6 +658,10 @@ export class DextHistoryPanel implements vscode.Disposable {
     }
     window.addEventListener('message', (event) => {
       const message = event.data;
+      if (message?.type === 'forkChoices') {
+        window.dextSelectFork(message, vscode);
+        return;
+      }
       if (message?.type === 'historyIndex' && typeof message.html === 'string') {
         refreshIndex(message);
         return;

@@ -15,6 +15,8 @@ const search = { searchable: z.boolean().optional(), placeholder: text.optional(
 
 export const uiControls = [
   z.strictObject({ type: z.literal("Input"), ...input }),
+  z.strictObject({ type: z.literal("CodeEditor"), ...input, language: z.string().regex(/^[\w.+-]{1,48}$/).optional(),
+    readOnly: z.boolean().optional() }),
   z.strictObject({ type: z.literal("Textarea"), ...input }),
   z.strictObject({ type: z.literal("Select"), ...single, ...search }),
   z.strictObject({ type: z.literal("MultiSelect"), ...multi, ...search }),
@@ -83,7 +85,7 @@ export function composeUiForm(value: unknown): UiFormDefinition {
         default: typeof defaultValue === "string" ? [defaultValue] : defaultValue,
         ...(type === "select" ? { multiple: node.type === "MultiSelect", placeholder: "placeholder" in node ? node.placeholder : undefined } : {}) });
     } else {
-      fields.push({ ...common, type: "input", default: defaultValue, multiline: node.type === "Textarea", placeholder: node.placeholder });
+      fields.push({ ...common, type: "input", default: defaultValue, multiline: node.type !== "Input", placeholder: node.placeholder });
     }
     return { type: "Field", name: id };
   }
@@ -105,6 +107,9 @@ export function composeUiForm(value: unknown): UiFormDefinition {
   });
   for (const field of form.fields) {
     const control = controls.get(field.id)!;
+    if (field.type === "input" && control.type === "CodeEditor") {
+      field.editor = { language: control.language ?? "plaintext", readOnly: control.readOnly ?? false };
+    }
     if (control.hidden) field.hidden = true;
     if (control.disabled) field.disabled = true;
     if (field.type === "select" && "searchable" in control && control.searchable !== undefined) field.searchable = control.searchable;

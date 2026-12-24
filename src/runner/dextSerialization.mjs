@@ -92,8 +92,11 @@ export function toDextJson(value, label = "value", path = "", { plain = false, i
       case "array": {
         if (seen.has(current)) throw new Error(`${label} contains a circular reference at ${describe(currentPath)}.`);
         if (plain) {
-          // Options and default values in interactive controls are data, not components.
-          if (!interaction || /(?:^|\.)(children|footer)$/.test(currentPath)) nodeCount += current.length;
+          // Count only component lists. Canvas shapes, options and values still
+          // consume bytes and must pass their own schemas.
+          if ((!interaction && currentPath === "nodes") || /(?:^|\.)(children|footer)$/.test(currentPath)) {
+            nodeCount += current.length;
+          }
           if (nodeCount > limits.uiRenderMaxNodes) throw new Error(`UI tree exceeds ${limits.uiRenderMaxNodes} nodes.`);
           chargeBytes(2 + Math.max(0, current.length - 1));
           if (Object.getPrototypeOf(current) !== Array.prototype || Reflect.ownKeys(current).length !== current.length + 1) {

@@ -22,7 +22,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     ({input:rect('#input-section'),editor:rect('#code-editor'),attachments:rect('#attachment-bar'),actions:rect('.action-row'),body:rect('#input-body'),shellBottom:rect('.app-shell').bottom,
       overflow:document.documentElement.scrollHeight>document.documentElement.clientHeight,
       triggersFit:(()=>{const send=document.getElementById('run').getBoundingClientRect().left;
-        const rects=[...document.querySelectorAll('#composer-controls .composer-control, #composer-more, #composer-collapse')]
+        const rects=[...document.querySelectorAll('#composer-controls .composer-control, #problems, #composer-more, #composer-collapse')]
           .filter(el=>el.getClientRects().length).map(el=>el.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
         return rects.every((rect,index)=>rect.right<=send&&(!index||rect.left>=rects[index-1].right));})(),
       sendVisible:(()=>{const el=document.getElementById('run'),r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.bottom-2));})()})
@@ -90,6 +90,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#mode-menu [role=menuitemradio]')].map(item=>[
     item.textContent.trim(),item.getAttribute('aria-checked')
   ])`), [['Agent','false'],['Ask','false'],['Plan','true'],['Code','false']]);
+  const rightPositions = () => evaluate(`['agent-control','model-control','composer-collapse','run']
+    .map(id=>document.getElementById(id).getBoundingClientRect().left)`);
+  const planPositions = await rightPositions();
   for (const [index, mode, label] of [[3, 'code', 'Run'], [2, 'plan', 'Send']]) {
     await evaluate(`document.querySelectorAll('#mode-menu [role=menuitemradio]')[${index}].click()`);
     assert.equal(await evaluate(`sent.findLast(message=>message.type==='agentSelection')?.selection.mode`), mode);
@@ -97,7 +100,22 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     assert.equal(await evaluate(`document.querySelector('#input-section').dataset.mode`), mode);
     assert.equal(await evaluate(`document.querySelector('#run').getAttribute('aria-label')`), label);
     assert.equal(await evaluate(`document.querySelector('#rules-menu-shell').hidden`), mode === 'code');
-    if (mode === 'code') await evaluate(`document.getElementById('mode-control').click()`);
+    assert.deepEqual(await rightPositions(), planPositions, `${mode}: switching modes keeps the right controls in place`);
+    if (mode === 'code') {
+      for (const [width, next] of [[320, 'composer-more'], [940, 'agent-control']]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+        assert.equal(await evaluate(`(async () => {
+          const trigger=document.getElementById('${next}');
+          const deadline=performance.now()+3000;
+          while (!trigger.getClientRects().length && performance.now()<deadline)
+            await new Promise(resolve=>requestAnimationFrame(resolve));
+          const status=document.getElementById('problems').getBoundingClientRect();
+          return status.width>0 && status.right<=trigger.getBoundingClientRect().left;
+        })()`), true, `${width}px: Code diagnostics remain visible before ${next}`);
+        fits(await bounds(), `Code at ${width}px`);
+      }
+      await evaluate(`document.getElementById('mode-control').click()`);
+    }
   }
   const before = await bounds();
   assert.equal(await evaluate(`document.getElementById('skills-menu-shell').hidden`), false, 'Skills is a primary composer control');
@@ -194,6 +212,13 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   await settle();
   const after = await bounds();
   fits(after, 'Plan with image');
+  const opened = () => evaluate(`sent.filter(m=>m.type==='openFileReference'&&m.reference==='.dext-global/attachments/layout.png').length`);
+  const beforeOpen = await opened();
+  await evaluate(`document.querySelector('.image-attachment-preview').focus()`);
+  await key('Enter', 13);
+  assert.equal(await opened(), beforeOpen + 1, 'Enter opens the image exactly once');
+  await key(' ', 32);
+  assert.equal(await opened(), beforeOpen + 2, 'Space opens the image exactly once');
   assert.ok(after.input.height > before.input.height + 40, 'attachment expands Input upward');
   assert.equal(after.editor.height, before.editor.height, 'sufficient space preserves editor height');
   for (const width of [940, 320]) {
@@ -217,6 +242,14 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   await evaluate(`document.querySelector('.image-attachment-remove').click()`);
   await settle();
   assert.equal((await bounds()).input.height, before.input.height, 'removing final attachment restores Input height');
+  assert.equal(await opened(), beforeOpen + 2, 'removing the image does not open it');
+  await evaluate(`host({type:'imageAttachment',relativePath:'.dext-global/attachments/layout.mp4',name:'layout.mp4',webviewUri:'data:,'})`);
+  assert.equal(await evaluate(`document.querySelector('.image-attachment-video .image-attachment-preview').textContent`), 'layout.mp4');
+  await click('.image-attachment-video .image-attachment-preview');
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='openFileReference').reference`), '.dext-global/attachments/layout.mp4');
+  await click('.image-attachment-video .image-attachment-remove');
+  assert.equal(await evaluate(`sent.findLast(m=>m.type==='deleteImageAttachment').relativePath`), '.dext-global/attachments/layout.mp4');
+  console.log('PASS image keyboard activation and independent video preview and removal');
   await evaluate(`host({type:'planContext',status:'new'})`);
   // Annotating the same picture again must edit the block the tab already wrote
   // instead of stacking a second copy, in this session and after a restart.
@@ -461,7 +494,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     await toggleSteer(false);
   };
   await assertSteerFits('Queue without attachment');
-  assert.equal(await evaluate(`!!document.querySelector('.queued-tools [title="Withdraw queued message"].codicon-trash')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('.queued-tools [title="Withdraw queued message"][data-destructive] > .codicon-trash[aria-hidden=true]')`), true);
   await toggleSteer(true);
   const visibleActions = () => evaluate(`[...document.querySelectorAll('.queued-message')].map(row=>
     [...row.querySelectorAll('button')].filter(button=>button.checkVisibility({opacityProperty:true})).length)`);

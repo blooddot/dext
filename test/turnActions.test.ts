@@ -57,6 +57,32 @@ function sidebarFixture(options: {
 }
 
 describe("shared History and Conversation actions", () => {
+  it("loads original Thinking into an opened Clean Fork row without changing the saved or active turn", async () => {
+    const timing = { agentMs: 300, toolMs: 20, waitingMs: 0, localMs: 0 };
+    const thinking = [{ phase: "message" as const, text: "Checking the plan" }, { phase: "tool" as const, text: "tool output" }];
+    const parent: DextHistorySession = { id: "original", createdAt: 1, updatedAt: 2, turns: [{
+      id: "a", createdAt: 1, input: "question", output: "answer", timing,
+      process: [...thinking, { phase: "input", text: "old question" }, { phase: "todo", text: "old tasks" }]
+    }] };
+    const history = new DextHistoryStore(new MemoryHistoryBackend({ sessions: [parent] }));
+    const { sidebar, messages, internals } = sidebarFixture({ history });
+    const fork = await history.fork(parent.turns, undefined, undefined, { mode: "clean", recall: true, sessionId: parent.id, turnId: "a" });
+    const copy = fork.turns[0]!;
+    await sidebar.openConversation(fork);
+    const request = { type: "loadStoredTurn", sessionId: fork.id, turnId: copy.id };
+    vi.spyOn(history, "session").mockRejectedValueOnce(new Error("Source temporarily unavailable"));
+    await internals.receive(request);
+    expect(messages).toContainEqual({ type: "storedTurn", sessionId: fork.id, turn: copy });
+    await internals.receive(request);
+
+    expect(messages).toContainEqual({ type: "storedTurn", sessionId: fork.id, turn: { ...copy, process: thinking, timing } });
+    expect(copy.process).toEqual([]);
+    expect((await history.session(fork.id))!.turns).toEqual([copy]);
+    await history.remove(parent.id);
+    await internals.receive(request);
+    expect(messages.at(-1)).toEqual({ type: "storedTurn", sessionId: fork.id, turn: copy });
+  });
+
   it("sends previews for old turns and delivers their full content when opened", async () => {
     const { sidebar, messages, internals } = sidebarFixture({ history: new DextHistoryStore(new MemoryHistoryBackend()) });
     const turns = Array.from({ length: 100 }, (_, i) => ({

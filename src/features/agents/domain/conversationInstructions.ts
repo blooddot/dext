@@ -1,9 +1,11 @@
+import type { HistoryLookup } from "../../conversations/domain/historyRecall.js";
 import { outputLanguageInstruction, type ResolvedOutputLanguage } from "./outputLanguage.js";
 import type { NativeConversationBaseline } from "../../../shared/contracts/conversationInstructions.js";
 
 /** Marks a normal conversation. Omission of the snapshot lets the runtime
  * capture it at entry, while null records an explicitly unresolved setting. */
 export interface ConversationTurnContext {
+  historyLookup?: HistoryLookup;
   outputSchema?: object;
   outputLanguage?: ResolvedOutputLanguage | null;
 }

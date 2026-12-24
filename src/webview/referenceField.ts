@@ -1,3 +1,4 @@
+import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { monaco } from "./monacoEnvironment.js";
 import { ReferenceEditor, type ReferenceEditorOptions } from "./referenceEditor.js";
 import { referenceInsertion } from "../platform/browser/fileDrop.js";
@@ -9,8 +10,9 @@ export class ReferenceField extends ReferenceEditor implements InteractionRefere
     services: Omit<ReferenceEditorOptions, "parent">,
     private readonly field: InteractionReferenceFieldOptions
   ) {
-    const parent = document.createElement("div");
-    parent.className = "interaction-reference-field" + (field.multiline ? "" : " interaction-reference-line");
+    const parent = domUiAdapter(document).element("div", {
+      class: "interaction-reference-field" + (field.multiline ? "" : " interaction-reference-line")
+    }, []);
     super({ ...services, parent }, {
       ariaLabel: field.ariaLabel, ...(field.placeholder ? { placeholder: field.placeholder } : {}),
       wordWrap: field.multiline ? "on" : "off", lineNumbers: "off", lineDecorationsWidth: 10,

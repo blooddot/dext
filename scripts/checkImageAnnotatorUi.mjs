@@ -388,5 +388,24 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
     [duringInput, videoMessages.length - before, videoMessages.at(-1).frames[1].marks[0].note]
   }`);
   assert.deepEqual(closingNote, [0, 1, '置灰'], 'closing flushes the latest note on the other frame once');
+  assert.equal(await evaluate('revokedUrls.length'), 3, 'closing releases the decoded video once');
   console.log('PASS video undo and redo restore annotations across frames and keep the playback position');
+
+  // Close while the decoder owns a blob but has not produced metadata yet.
+  await evaluate(`window.videoMessages=[];window.supplyVideo=undefined;`);
+  await evaluate(await readFile('dist/webview/videoAnnotator.js', 'utf8'));
+  await evaluate(`{
+    const video = document.querySelector('.video-annotator-video');
+    Object.defineProperty(video, 'src', { set(url) {
+      window.pendingBlob = url;
+      window.dispatchEvent(new Event('pagehide'));
+    } });
+    supplyVideo(new Response(new Uint8Array([0]), {headers:{'Content-Type':'video/mp4'}}));
+  }`);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (await evaluate('revokedUrls.length > 3')) break;
+    await settle();
+  }
+  assert.deepEqual(await evaluate('[revokedUrls.length, revokedUrls.at(-1) === window.pendingBlob, videoMessages]'), [4, true, []]);
+  console.log('PASS closing before video metadata releases the blob once without requesting conversion');
 }, false);

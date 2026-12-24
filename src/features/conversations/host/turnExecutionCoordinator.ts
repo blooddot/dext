@@ -35,7 +35,8 @@ import type {
   TurnInteractionPort,
   TurnNotifier
 } from "../contracts/execution.js";
-import { readHistoryResponse } from "../domain/historyResponse.js";
+import { HISTORY_CONTEXT_LIMIT, historySection, needsHistory } from "../domain/conversationFork.js";
+import { historyLookup } from "../domain/historyRecall.js";
 import type { AgentEventStream } from "./agentEventStream.js";
 import type { InteractionController } from "./interactionController.js";
 import type { PlanController, PlanRunContext } from "./planController.js";
@@ -77,14 +78,11 @@ function conversationContext(turns: readonly DextHistoryRecord[]): string | unde
   // Keep the branch point (the most recent turns) when the stored history is
   // larger than a provider's practical prompt window.
   for (const turn of [...turns].reverse()) {
-    const responseText = readHistoryResponse(turn)?.executions
-      .map((execution) => execution.result.kind === "ask" || execution.result.kind === "plan" || execution.result.kind === "skill" || execution.result.kind === "agent" || execution.result.kind === "template"
-        ? execution.result.text
-        : JSON.stringify(execution.result))
-      .filter(Boolean)
-      .join("\n") || turn.output || (turn.error ? `[error] ${turn.error}` : "");
-    const section = `User: ${turn.input}\nAssistant: ${responseText}`;
-    if (length + section.length > 120_000) break;
+    const section = historySection(turn);
+    if (length + section.length > HISTORY_CONTEXT_LIMIT) {
+      if (!sections.length) sections.push(section.slice(0, HISTORY_CONTEXT_LIMIT));
+      break;
+    }
     sections.unshift(section);
     length += section.length;
   }
@@ -388,6 +386,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       }
       clock.enter("context");
       const priorConversation = conversationContext(session.turns);
+      let recall = useConversationResources && needsHistory(session);
       clock.enter("other");
       // The turn this one follows decides whether the provider session still
       // holds Skill instructions that the current empty scope must withdraw.
@@ -430,6 +429,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         } } : {}),
         onAgentEvent: (event: AgentStreamEvent) => {
           clock.observe(event);
+          if (event.phase === "compaction" && event.done && event.compactionResult) recall = true;
           planRun?.observe(event);
           const scoped = planRun ? { ...event, id: `plan-round-${planRun.rounds}:${event.id ?? "stream"}` } : event;
           const updates = todoProgress ? todoProgress.consume(scoped) : [event];
@@ -536,7 +536,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           } else {
             response = mode === "code"
               ? await this.options.host.executeInput(roundSource, roundMetadata)
-              : await this.options.host.executeConversation(mode, roundSource, roundMetadata, conversationTurn);
+              : await this.options.host.executeConversation(mode, roundSource, roundMetadata, recall
+                ? { ...conversationTurn, historyLookup: historyLookup(this.options.history, session) }
+                : conversationTurn);
           }
         } finally {
           clock.agent(false);

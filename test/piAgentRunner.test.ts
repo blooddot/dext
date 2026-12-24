@@ -99,6 +99,22 @@ describe("Pi conversation runner", () => {
     expect(launches[2]).not.toContain("--skill");
     expect(log.filter((item) => item.command === "prompt").map((item) => item.message)).toEqual(["first", "second", "/skill:review third", "fourth"]);
   });
+  it("enables history on a warm Pi session without losing the saved conversation", async () => {
+    const h = await setup([], true);
+    let stored = "";
+    await h.runner.runConversation(h.request("first", {
+      metadata: { agentSessionId: "chat", onAgentSessionId: (_provider, id) => { stored = id; } }
+    }));
+    const mcpServers = [{ name: "dext_history", command: process.execPath, args: ["host.js"], env: {} }];
+    const result = await h.runner.runConversation(h.request("next", {
+      metadata: { agentSessionId: "chat", conversationProviderSessionId: stored, conversationContext: "old answer" },
+      ruleText: "Use search_history", mcpServers
+    }));
+    expect(result).toBe("next");
+    const launch = (await h.log()).filter(entry => entry.startup).at(-1)?.startup;
+    expect(launch).toContain(decodePiSession(stored).path);
+    expect(String(launch)).toContain("mcp__dext_dext_history__*");
+  });
   it("uses the current preference when restarting the same persisted session", async () => {
     const h = await setup([], true);
     vi.stubEnv("PI_CODING_AGENT_DIR", h.root);

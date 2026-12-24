@@ -1,4 +1,5 @@
 import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
+import { Input } from "../../../shared/lib/ui/input/formComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { interactionOptionDescription, type FieldControl } from "./interactionControls.js";
 import { domUiAdapter } from "../domUiAdapter.js";
@@ -20,10 +21,10 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
     "aria-label": field.label, "aria-multiselectable": field.multiple ? "true" : false
   }, []);
   const options: HTMLButtonElement[] = [];
-  const search = (field.searchable ?? field.options.length > SEARCH_THRESHOLD) ? adapter.element("input", {
+  const search = (field.searchable ?? field.options.length > SEARCH_THRESHOLD) ? Input(adapter, {
     type: "search", placeholder: "Search options…", "aria-label": `Search ${field.label}`, "aria-controls": id,
     autocomplete: "off", tabindex: "-1"
-  }, []) as HTMLInputElement : undefined;
+  }) as HTMLInputElement : undefined;
   const empty = adapter.element("div", { role: "status", hidden: true }, ["No matching options"]);
   if (search) {
     popup.append(search);

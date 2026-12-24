@@ -274,7 +274,10 @@ function sidebarFor(resource?: ResourceSession) {
     discoverMcpTools: vi.fn(),
     createMcpManifest: vi.fn()
   };
-  const sidebar = Object.create(DextSidebarProvider.prototype) as { receive(raw: unknown): Promise<void> };
+  const sidebar = Object.create(DextSidebarProvider.prototype) as {
+    receive(raw: unknown): Promise<void>;
+    html(webview: { cspSource: string; asWebviewUri(uri: unknown): unknown }): string;
+  };
   Object.assign(sidebar, {
     application,
     extensionUri: {},
@@ -293,6 +296,39 @@ function sidebarFor(resource?: ResourceSession) {
 }
 
 describe("sidebar Webview baselines", () => {
+  it("connects each composer control to its menu and labels the target and collapse buttons", () => {
+    const { sidebar } = sidebarFor();
+    const html = sidebar.html({ cspSource: "test:", asWebviewUri: uri => uri });
+    const elements = new Map<string, ParsedElement>();
+    function collect(parent: DefaultTreeAdapterTypes.ParentNode): void {
+      for (const element of childElements(parent)) {
+        const id = attribute(element, "id");
+        if (id) elements.set(id, element);
+        collect(element);
+      }
+    }
+    collect(parseFragment(html));
+
+    for (const name of ["mode", "skills", "rules", "permission", "agent", "model"]) {
+      const button = elements.get(name + "-control")!;
+      expect(button.tagName).toBe("button");
+      expect(attribute(button, "aria-controls")).toBe(name + "-menu");
+      expect(attribute(elements.get(name + "-menu")!, "role")).toBe("menu");
+      expect(childElements(button)).toContain(elements.get(name + "-control-value"));
+    }
+    expect(attribute(elements.get("mode-control-icon")!, "aria-hidden")).toBe("true");
+    expect(attribute(elements.get("model-submenu")!, "role")).toBe("menu");
+    for (const kind of ["plan", "resource"]) {
+      const group = elements.get(kind + "-target")!.parentNode as ParsedElement;
+      expect(attribute(group, "class")).toBe("plan-target-group");
+      expect(attribute(elements.get(kind + "-choose")!, "aria-label")).toBe("Select a " + kind);
+    }
+    const collapse = elements.get("composer-collapse")!;
+    expect(attribute(collapse, "aria-controls")).toBe("input-shell");
+    expect(attribute(collapse, "title")).toBe("Collapse input");
+    expect(attribute(collapse, "type")).toBe("button");
+  });
+
   it("delegates native selection, editor, diff, clipboard and output calls to the host", async () => {
     const { sidebar, post } = sidebarFor();
     const setActivePlan = vi.fn();

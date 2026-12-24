@@ -1,8 +1,8 @@
 import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { selectionGroupField } from "./selectionGroupField.js";
+import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
-import { interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
+import { createCodeEditor, interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
 import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
@@ -162,10 +162,12 @@ export class InteractionForm {
         const valid = new Set(field.options.map(item => item.value));
         answer = { ...answer, selected: answer.selected.filter(item => valid.has(item)) };
       }
-      if (field.type === "input") {
+      if (field.type === "input" && field.editor && !field.secret && createCodeEditor) {
+        control = createCodeEditor(field, answer?.type === "input" ? answer.value : field.default ?? "", changed);
+      } else if (field.type === "input") {
         const initial = answer?.type === "input" ? answer.value : field.default ?? "";
         // A secret never leaves the native control, so it cannot be projected.
-        const reference = field.secret ? undefined : createReferenceField?.({
+        const reference = field.secret || field.editor ? undefined : createReferenceField?.({
           value: initial, ...(field.placeholder ? { placeholder: field.placeholder } : {}),
           ariaLabel: field.label, required: field.required, multiline: Boolean(field.multiline), onChange: changed
         });
@@ -175,7 +177,7 @@ export class InteractionForm {
         } else {
           const multiline = Boolean(field.multiline && !field.secret);
           const input = interactionTextInput(field.label, initial, field.placeholder ?? "", {
-            type: !multiline && (field.secret ? "password" : "text"), "aria-required": String(field.required)
+            readonly: field.editor?.readOnly ?? false, type: !multiline && (field.secret ? "password" : "text"), "aria-required": String(field.required)
           }, multiline);
           input.addEventListener("input", changed);
           control = { element: input, read: () => ({ type: "input", value: input.value }), clearSecret: () => { if (field.secret) input.value = ""; } };
@@ -195,8 +197,7 @@ export class InteractionForm {
         const empty = element("p", { role: "status", hidden: true }, ["No matching options"]);
         const rows = [...list.querySelectorAll<HTMLElement>(".interaction-option")];
         search.addEventListener("input", () => {
-          const query = search.value.trim().toLowerCase();
-          for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query);
+          filterSelectionRows(rows, search.value);
           for (const group of list.querySelectorAll("fieldset")) group.hidden = !group.querySelector(".interaction-option:not([hidden])");
           empty.hidden = rows.some((row) => !row.hidden);
           list.scrollTop = 0;
@@ -279,7 +280,8 @@ export class InteractionForm {
       // A visibility or availability change needs no editor reconstruction.
       const sameOptions = field.type === "input" || (prior.type !== "input" && JSON.stringify(prior.options) === JSON.stringify(field.options));
       const nativeText = control.element instanceof HTMLInputElement || control.element instanceof HTMLTextAreaElement ? control.element : undefined;
-      if (prior.required === field.required && sameOptions && (!explicit || nativeText)) {
+      if (prior.required === field.required && sameOptions && (!explicit || nativeText || control.setText)) {
+        if (explicit && answer.type === "input") control.setText?.(answer.value);
         if (answer.type === "input" && nativeText && nativeText.value !== answer.value) nativeText.value = answer.value;
         if (field.hidden || field.disabled) control.clearSecret();
         old.hidden = !!field.hidden;
@@ -354,6 +356,9 @@ export class InteractionForm {
     this.suspend();
   }
   suspend(): void {
+    for (const video of this.element.querySelectorAll("dext-ui-media video")) {
+      if (video instanceof HTMLVideoElement) video.pause();
+    }
     for (const control of this.controls.values()) control.clearSecret();
     this.refresh();
   }

@@ -1,18 +1,20 @@
-import { fieldControls, patchUiFields, resetUiFields, uiChangeEvent } from "../../../shared/lib/ui/liveFields.js";
-import type { UiChangeEvent } from "../../../shared/contracts/uiLive.js";
-import { uiShowResult, type UiShowResult } from "../../../shared/contracts/uiComposition.js";
-import { validateUiFormResult, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import { updateUiAction, uiFieldErrors, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
-import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
+import { fieldControls, patchUiFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
+import type { UiChangeEvent } from "../../contracts/uiLive.js";
+import { uiShowResult, type UiShowResult } from "../../contracts/uiComposition.js";
+import { validateUiFormResult, type UiFormResult, type UiInteractionState } from "../../contracts/uiForm.js";
+import { updateUiAction, uiFieldErrors, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../../contracts/uiLive.js";
+import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
+
+type LiveState = Omit<UiInteractionState, "sessionId" | "turnId" | "requestId">;
 
 /** Revisions belong to one request. Only the host can commit answers or change
  * the action definitions. Intermediate answers never enter the event log. */
 export function openLiveRequest(
-  initial: UiInteractionState, handlers: UiLiveHandlers, signal: AbortSignal | undefined,
-  publish: (state: UiInteractionState) => void, release: () => void
+  initial: LiveState, handlers: UiLiveHandlers, signal: AbortSignal | undefined,
+  publish: (state: LiveState) => void, release: () => void
 ) {
   if (signal?.aborted) throw new ExecutionCancelledError();
-  let state = { ...initial, revision: 0, ...(handlers.onChange && { watchChanges: true }) };
+  let state: LiveState & { revision: number } = { ...initial, revision: 0, ...(handlers.onChange && { watchChanges: true }) };
   let active = true;
   let resolve!: (value: UiShowResult | undefined) => void;
   let reject!: (error: unknown) => void;
@@ -23,13 +25,17 @@ export function openLiveRequest(
     active = false;
     release();
     signal?.removeEventListener("abort", abort);
-    const terminal: UiInteractionState = {
+    const terminal: typeof state = {
       ...initial, form: state.form, revision: state.revision + 1, status: result?.status ?? "closed",
       ...(result ? { answers: result.answers, action: result.action } : {})
     };
     try {
       publish(terminal);
-      if (result?.status === "cancelled") handlers.onCancel?.();
+      if (result?.status === "cancelled") {
+        const answer = uiShowResult(state.form, result);
+        void Promise.resolve(handlers.onCancel?.()).then(() => resolve(answer), reject);
+        return;
+      }
       if (error) reject(error);
       else resolve(result ? uiShowResult(state.form, result) : undefined);
     } catch (cause) {
@@ -66,9 +72,10 @@ export function openLiveRequest(
       advance({ busy: true, ...("status" in result && { fieldErrors: undefined }) });
       if (!active) return;
       if ("name" in result) {
-        await handlers.onChange?.(result, handle);
+        const pending = handlers.onChange?.(result, handle);
+        if (pending) await pending;
       } else {
-        const outcome = await handlers.onAction(uiShowResult(state.form, result), handle);
+        const outcome = handlers.onAction ? await handlers.onAction(uiShowResult(state.form, result), handle) : "submit";
         if (outcome === "submit" && updates === state.fieldUpdates && !Object.keys(state.fieldErrors?.messages ?? {}).length) {
           finish(result);
           return;

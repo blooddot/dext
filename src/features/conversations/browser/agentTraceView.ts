@@ -1,13 +1,12 @@
-import type { AgentStreamEvent, AgentToolKind, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import type { AgentStreamEvent, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import type { LiveAgentEvent } from "../contracts/protocol.js";
 import { TRUNCATION_MARKER, truncateMiddle } from "../domain/truncation.js";
 import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
 import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
-import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
+import { Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
-  Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceDescription, TraceIcon, TraceLine, TraceTitle
-} from "../../../shared/lib/ui/content/traceComponents.js";
+  commandCountLabel, commandLabel, renderProcessMessage, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
+} from "../presentation/processComponents.js";
 import { renderMarkdownDiagrams } from "../../../platform/browser/markdownDiagrams.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 
@@ -40,13 +39,12 @@ function streamText(previous: string, event: LiveAgentEvent): string {
 export interface AgentToolCommand {
   body: HTMLElement;
   code: HTMLElement;
-  label: string;
   summaryLabel: HTMLElement;
   group?: AgentToolGroup;
 }
 
 export interface AgentToolGroup {
-  disclosure: HTMLDetailsElement;
+  disclosure: HTMLElement;
   label: HTMLElement;
   body: HTMLElement;
   commands: AgentToolCommand[];
@@ -60,7 +58,6 @@ export interface AgentTraceHost {
    * leaves it plain. */
   colorizeCode?(root: HTMLElement): void;
   codeBlock(text: string): HTMLElement;
-  terminal(text: string): DocumentFragment;
   /** The Process timeline the trace is currently painted into. */
   panel(): HTMLElement;
   updateProgress(label?: string): void;
@@ -218,11 +215,12 @@ export class AgentTraceView {
       for (const path of event.files ?? []) this.editedUris.add(path);
       if (commands !== this.commandIds.size || files !== this.editedUris.size) this.host.updateProgress();
       let command = event.id ? this.toolItems.get(event.id) : undefined;
-      if (command) {
-        this.group = event.groupId || event.solo ? undefined : trailingGroup(command.group);
-        if (command.group && event.groupLabel) command.group.labelText = event.groupLabel;
-      } else {
-        const group = this.groupFor(event, trailingGroup, panel);
+      // Updating an older command must not break the latest run or reopen an old group.
+      if (!command) {
+        const previous = event.groupId && this.toolGroups.get(event.groupId);
+        if (event.groupId && previous && !previous.disclosure.isConnected) this.toolGroups.delete(event.groupId);
+        const group = toolGroupFor(event, this.toolGroups, trailingGroup(this.group), () => this.createToolGroup(panel));
+        this.group = event.groupId ? undefined : group;
         command = this.createToolCommand(event, group?.body ?? panel, group);
         if (event.id) this.toolItems.set(event.id, command);
       }
@@ -245,11 +243,14 @@ export class AgentTraceView {
         this.markPending(command.code);
       }
       if (spillButton) command.body.after(spillButton);
-      if (event.title !== undefined && command.label !== event.title) {
-        command.label = event.title;
-        command.summaryLabel.textContent = command.label;
+      if (event.title !== undefined) {
+        const label = commandLabel(event);
+        if (command.summaryLabel.textContent !== label) command.summaryLabel.textContent = label;
       }
-      if (command.group) this.updateGroupLabel(command.group);
+      if (command.group) {
+        if (event.groupLabel) command.group.labelText = event.groupLabel;
+        this.updateGroupLabel(command.group);
+      }
       this.host.revealResult();
       return;
     }
@@ -297,110 +298,34 @@ export class AgentTraceView {
   }
 
   private createEventItem(event: AgentStreamEvent): HTMLElement {
-    const adapter = domUiAdapter(this.host.document);
-    const body = adapter.element("div", { class: "agent-stream-text" }, []);
+    const { row, body } = renderProcessMessage(domUiAdapter(this.host.document), event.phase);
     this.bodies.set(body, { kind: "message", raw: "", final: false });
-    return TraceLine(adapter, [body], {
-      class: "agent-stream-item agent-trace-message", "data-phase": event.phase, role: false
-    }, "section");
-  }
-
-  private toolLabel(event: AgentStreamEvent): string {
-    return (event.title ?? event.text.split(/\r?\n/, 1)[0] ?? "Command").slice(0, 180);
+    return row;
   }
 
   private updateGroupLabel(group: AgentToolGroup): void {
-    const count = group.commands.length;
-    const label = group.labelText || `Ran ${count} command${count === 1 ? "" : "s"}`;
+    const label = group.labelText || commandCountLabel(group.commands.length);
     if (group.label.textContent !== label) group.label.textContent = label;
   }
 
-  private toolGlyph(kind: AgentToolKind = "command"): HTMLElement {
-    const glyphs: Record<AgentToolKind, string> = {
-      command: "terminal",
-      file: "diff",
-      image: "file-media",
-      mcp: "plug",
-      web: "globe",
-      step: "circle-small-filled"
-    };
-    const icon = glyphs[kind];
-    return TraceIcon(domUiAdapter(this.host.document), icon, { class: `agent-trace-glyph codicon codicon-${icon}` });
-  }
-
   private createToolGroup(parent: HTMLElement): AgentToolGroup {
-    const adapter = domUiAdapter(this.host.document);
-    const label = TraceDescription(adapter, [], { class: "agent-stream-summary-label" });
-    const summary = TraceCollapsibleTrigger(adapter, [this.toolGlyph(), label, TraceChevron(adapter)]);
-    // Command disclosures keep their native semantics as direct children.
-    const body = Trace(adapter, [], { class: "agent-trace-tool-body", role: false }, "div");
-    const content = TraceCollapsibleContent(adapter, [body]);
-    const disclosure = TraceCollapsible(adapter, summary, content, {
-      class: "agent-stream-item agent-trace-event agent-trace-tool"
-    }) as HTMLDetailsElement;
+    const { disclosure, label, body } = renderToolGroup(domUiAdapter(this.host.document), []);
     parent.append(disclosure);
     return { disclosure, label, body, commands: [] };
   }
 
-  private createToolCommand(
-    event: AgentStreamEvent,
-    container: HTMLElement,
-    group?: AgentToolGroup
-  ): AgentToolCommand {
-    const adapter = domUiAdapter(this.host.document);
-    const label = this.toolLabel(event);
-    const summaryLabel = TraceTitle(adapter, [label], { class: "agent-trace-command-label" });
-    const summary = TraceCollapsibleTrigger(adapter, [this.toolGlyph(event.toolKind), summaryLabel, TraceChevron(adapter)]);
-    const body = CodeBlock(adapter, "", { class: "terminal-output agent-trace-command-body" });
-    const code = body.querySelector("code") ?? body;
+  private createToolCommand(event: AgentStreamEvent, container: HTMLElement, group?: AgentToolGroup): AgentToolCommand {
+    // Streamed output stays deferred until its disclosure is visible.
+    const { disclosure, body, code, summaryLabel } = renderToolCommand(domUiAdapter(this.host.document), event, []);
     this.bodies.set(code, { kind: "command", raw: "", ansi: false, completeLength: 0, lastCompleteNode: null });
-    const content = TraceCollapsibleContent(adapter, [body], { class: "agent-trace-command-content" }, "div");
-    const command = TraceCollapsible(adapter, summary, content, { class: "agent-trace-command" });
-    container.append(command);
-    const item: AgentToolCommand = {
-      body,
-      code,
-      label,
-      summaryLabel,
-      ...(group ? { group } : {})
-    };
-    if (group) {
-      group.commands.push(item);
-      this.updateGroupLabel(group);
-    }
+    container.append(disclosure);
+    const item = { body, code, summaryLabel, ...(group ? { group } : {}) };
+    group?.commands.push(item);
     return item;
-  }
-
-  /**
-   * Agents that report their own step grouping get reproduced exactly, including
-   * steps they chose to show on their own row. Agents that only stream a flat list
-   * of tool calls keep the older behaviour of folding consecutive calls together.
-   */
-  private groupFor(
-    event: AgentStreamEvent,
-    trailingGroup: (group: AgentToolGroup | undefined) => AgentToolGroup | undefined,
-    parent: HTMLElement
-  ): AgentToolGroup | undefined {
-    if (event.solo) {
-      this.group = undefined;
-      return undefined;
-    }
-    if (event.groupId) {
-      this.group = undefined;
-      const existing = this.toolGroups.get(event.groupId);
-      const group = existing?.disclosure.isConnected ? existing : this.createToolGroup(parent);
-      if (event.groupLabel) group.labelText = event.groupLabel;
-      this.toolGroups.set(event.groupId, group);
-      return group;
-    }
-    const group = trailingGroup(this.group) ?? this.createToolGroup(parent);
-    this.group = group;
-    return group;
   }
 
   private renderMessageItem(body: HTMLElement, state: MessageBody): void {
     const presentation = presentAgentMessage(state.raw);
-    body.classList.toggle("agent-stream-result", presentation.structured);
     const adapter = domUiAdapter(this.host.document);
     body.replaceChildren(...renderTurnMessage({
       ...adapter,
@@ -419,10 +344,18 @@ export class AgentTraceView {
     }, presentation));
   }
 
+  private terminalFragment(text: string): DocumentFragment {
+    const { document } = this.host;
+    const fragment = document.createDocumentFragment();
+    // Large logs can exceed the argument limit of append(...nodes).
+    for (const part of renderTerminalText(domUiAdapter(document), text)) fragment.append(part);
+    return fragment;
+  }
+
   private renderCommandBody(code: HTMLElement, state: CommandBody): void {
     if (state.ansi) {
       // SGR state can cross newlines and an escape sequence can span chunks.
-      code.replaceChildren(this.host.terminal(state.raw));
+      code.replaceChildren(this.terminalFragment(state.raw));
       return;
     }
     // A bare CR can redraw the unfinished line; complete plain lines are stable.
@@ -434,11 +367,11 @@ export class AgentTraceView {
     const end = state.previewLimit === undefined ? tail.lastIndexOf("\n") + 1
       : marker < 0 ? 0 : Math.max(0, marker + TRUNCATION_MARKER.length - state.completeLength);
     if (end) {
-      code.append(this.host.terminal(tail.slice(0, end)));
+      code.append(this.terminalFragment(tail.slice(0, end)));
       state.completeLength += end;
       state.lastCompleteNode = code.lastChild;
     }
-    if (end < tail.length) code.append(this.host.terminal(tail.slice(end)));
+    if (end < tail.length) code.append(this.terminalFragment(tail.slice(end)));
   }
 
   private markPending(item: HTMLElement): void {

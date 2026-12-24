@@ -463,3 +463,28 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
 .interaction-select > button:first-child { position: relative; min-width: 0; flex: 1; padding-right: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .interaction-select > button:first-child::after { content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-70%) rotate(45deg); }
 .interaction-select > button[aria-expanded=true]::after { transform: translateY(-25%) rotate(225deg); }
+
+dext-ui-media, dext-ui-canvas {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--vscode-descriptionForeground);
+}
+dext-ui-media > :is(img, video), dext-ui-canvas > canvas {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 6px;
+}
+dext-ui-media > video { width: 100%; background: #000; }
+.interaction-code-editor {
+  min-width: 0;
+  height: clamp(9rem, 32vh, 22rem);
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 5px;
+  overflow: hidden;
+}
+.interaction-code-editor:focus-within { border-color: var(--vscode-focusBorder); }

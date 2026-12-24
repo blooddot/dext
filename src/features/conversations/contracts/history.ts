@@ -48,6 +48,7 @@ export interface HistorySpillPart {
 }
 
 export interface DextHistoryRecord {
+  sourceTurnId?: string;
   /** Completed provider boundary for an exact branch, independent of Dext's row ID. */
   providerTurn?: { provider: string; sessionId: string; id: string };
   id: string;
@@ -90,7 +91,17 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 export type TurnRecordContext = TurnPlanContext
   & Pick<DextHistoryRecord, "skills" | "rules" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">;
 
+export interface ForkSource {
+  sessionId: string;
+  turnId: string;
+  mode: "native" | "clean" | "selective";
+  recall: boolean;
+}
+
 export interface DextHistorySession {
+  /** Remains set if the turn that reported compaction was deleted or trimmed. */
+  priorCompaction?: true;
+  forkSource?: ForkSource;
   id: string;
   createdAt: number;
   updatedAt: number;
@@ -124,6 +135,8 @@ export type ResourceSessionRef = Pick<ResourceSession, "type" | "scope" | "saved
 /** One conversation's metadata. Listing, tabs and titles read only this, so
  * rendering History never parses a conversation body. */
 export interface DextHistorySummary {
+  priorCompaction?: true;
+  forkSource?: ForkSource;
   id: string;
   createdAt: number;
   updatedAt: number;
@@ -166,6 +179,7 @@ export function recordProviderSession(
 }
 
 export interface HistorySearchTurn { id: string; content: string }
+export interface HistorySearchHit { turnId: string; number: number; snippet: string }
 
 /** The two-tier persistence the store sits on: an index of summaries that is
  * loaded whole, and one body per conversation that is read on demand. */
@@ -207,6 +221,8 @@ export function historySummaryOf(session: DextHistorySession): DextHistorySummar
     ...(session.planStatus !== undefined ? { planStatus: session.planStatus } : {}),
     ...(session.planProgress ? { planProgress: session.planProgress } : {}),
     ...(session.providerSessions ? { providerSessions: session.providerSessions } : {}),
+    ...(session.priorCompaction ? { priorCompaction: true as const } : {}),
+    ...(session.forkSource ? { forkSource: session.forkSource } : {}),
     ...(session.forkBoundary ? { forkBoundary: session.forkBoundary } : {}),
     ...(session.forkProviderSessions ? { forkProviderSessions: session.forkProviderSessions } : {}),
     ...(session.providerInstructionBaselines ? { providerInstructionBaselines: session.providerInstructionBaselines } : {}),
@@ -228,6 +244,8 @@ export function historySessionOf(summary: DextHistorySummary, turns: readonly De
     ...(summary.planStatus !== undefined ? { planStatus: summary.planStatus } : {}),
     ...(summary.planProgress ? { planProgress: summary.planProgress } : {}),
     ...(summary.providerSessions ? { providerSessions: summary.providerSessions } : {}),
+    ...(summary.priorCompaction ? { priorCompaction: true as const } : {}),
+    ...(summary.forkSource ? { forkSource: summary.forkSource } : {}),
     ...(summary.forkBoundary ? { forkBoundary: summary.forkBoundary } : {}),
     ...(summary.forkProviderSessions ? { forkProviderSessions: summary.forkProviderSessions } : {}),
     ...(summary.providerInstructionBaselines ? { providerInstructionBaselines: summary.providerInstructionBaselines } : {}),
@@ -258,7 +276,8 @@ export interface ConversationHistoryStore {
   fork(
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
-    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
+    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>,
+    source?: ForkSource
   ): Promise<DextHistorySession>;
   setProviderSession(sessionId: string, provider: string, providerSessionId: string, baseline?: NativeConversationBaseline): Promise<void>;
   /** Where this turn's truncated text was spilled, if it was. */

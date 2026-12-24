@@ -210,10 +210,45 @@ export function checkRemovedModuleReferences(sources, removed = removedModulePat
 }
 
 /** Type-only edges are recorded separately: they cannot load a host implementation. */
-export function importsOf(file, source) {
+const controlOwners = new Map([
+  ["src/shared/lib/ui/input/nativeControls.ts", ["button", "input", "label"]],
+  ["src/shared/lib/ui/input/formComponents.ts", ["form", "fieldset", "input", "textarea", "select", "option"]],
+  ["src/shared/lib/ui/overlay/dialog.ts", ["dialog"]],
+  ["src/shared/lib/ui/content/disclosure.ts", ["details", "summary"]],
+  ["src/platform/browser/ui/media.ts", ["img", "video", "canvas"]],
+  ["src/webview/monacoEnvironment.ts", ["monaco.editor.create"]]
+]);
+const protectedControls = new Set([...controlOwners.values()].flat());
+
+// Inspect literal construction sites during the existing import walk. Selectors,
+// type names and feature-specific layout elements stay outside this check.
+function checkUiConstruction(file, node, add) {
+  const check = tag => {
+    if (protectedControls.has(tag) && !controlOwners.get(file)?.includes(tag)) {
+      const { line } = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+      add(`line ${line + 1}: use the shared UI component for ${tag}`);
+    }
+  };
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "";
+    if (name === "create" && callee.getText() === "monaco.editor.create") check("monaco.editor.create");
+    if (["createElement", "createElementNS", "element", "el", "markup"].includes(name)) {
+      const tag = node.arguments[name === "createElementNS" ? 1 : 0];
+      if (tag && ts.isStringLiteralLike(tag)) check(tag.text.toLowerCase());
+    }
+  } else if (ts.isNewExpression(node) && ["Image", "window.Image"].includes(node.expression.getText())) {
+    check("img");
+  } else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+    for (const match of node.text.matchAll(/<([a-zA-Z]+)(?=[\s/>]|$)/g)) check(match[1].toLowerCase());
+  }
+}
+
+export function importsOf(file, source, inspect) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const edges = [];
   function visit(node) {
+    inspect?.(node);
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
       const clause = ts.isImportDeclaration(node) ? node.importClause : node;
       const bindings = ts.isImportDeclaration(node) ? clause?.namedBindings : node.exportClause;
@@ -307,7 +342,9 @@ export function checkModuleBoundaries(sources) {
   const graph = new Map();
   const violations = new Set();
   for (const [file, source] of files) {
-    const edges = importsOf(file, source).map(edge => {
+    const add = message => violations.add(`${file}: ${message}`);
+    const inspect = file.startsWith("src/") ? node => checkUiConstruction(file, node, add) : undefined;
+    const edges = importsOf(file, source, inspect).map(edge => {
       if (!edge.specifier.startsWith(".")) return { ...edge, to: edge.specifier };
       const raw = path.posix.normalize(path.posix.join(path.posix.dirname(file), edge.specifier));
       const to = [raw.replace(/\.js$/, ".ts"), `${raw}.ts`, `${raw}/index.ts`, raw].find(candidate => files.has(candidate)) ?? raw;
@@ -315,7 +352,6 @@ export function checkModuleBoundaries(sources) {
     });
     graph.set(file, edges.filter(edge => !edge.typeOnly));
     if (!file.startsWith("src/")) continue;
-    const add = message => violations.add(`${file}: ${message}`);
 
     // Root layout: one entry point, no resurrected top-level modules.
     if (/^src\/[^/]+\.ts$/.test(file) && file !== "src/extension.ts") add("the src root may only contain extension.ts");

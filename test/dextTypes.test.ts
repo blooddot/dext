@@ -162,6 +162,12 @@ describe("generated Dext TypeScript surface", () => {
     expect(declaration).not.toContain("ViewResult");
     await writeFile(join(directory, "api", "view.ts"), [
       'import { ui, type UiGap, type UiNode, type UiSection } from "dext";',
+      'const snippet = ui.CodeEditor({ name: "source", label: "Code", language: "javascript" });',
+      'const media = ui.Dialog({ title: "Preview", children: [ui.Image({ src: "demo.png", alt: "Demo" }), ui.Video({ src: "clip.mp4", label: "Clip" }), snippet] });',
+      'const edited = await ui.show(media); if (edited.status === "submitted") edited.values.source.toUpperCase();',
+      'await ui.render(ui.Canvas({ label: "Plot", width: 200, height: 50, shapes: [{ type: "rect", x: 0, y: 0, width: 1, height: 1, color: "#112233" }] }));',
+      '// @ts-expect-error CodeEditor requires an interactive surface',
+      'await ui.render(snippet);',
       'const nodes: UiNode[] = [{ type: "Trace", children: [{ type: "TraceLine", children: [{ type: "Trace", children: [] }] }] }];',
       'await ui.render(ui.Stack({ children: [ui.Text({ text: "Report" }), ui.Separator()] }));',
       'const scope = ui.Select({ name: "scope", label: "Scope", options: ["Project"] });',

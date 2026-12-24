@@ -59,6 +59,17 @@ beforeEach(async () => {
 });
 
 describe("History turn action routing", () => {
+  it("loads fork previews from history and forwards the selected ids at the saved boundary", async () => {
+    const request = { type: "compactFork", sessionId: "session-1", turnId: "turn-1" };
+    state.receive!({ ...request, forkMode: "choose" });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith(expect.objectContaining({
+      type: "forkChoices", turnId: "turn-1", turns: [expect.objectContaining({ id: "turn-1", input: "question" })]
+    })));
+    const selected = { ...request, forkMode: "selective", selectedIds: ["turn-1"] };
+    state.receive!(selected);
+    expect(state.execute).toHaveBeenCalledWith("dext.history.forkFromTurn", selected);
+  });
+
   it("pages a long session and includes a searched turn beyond the next page", async () => {
     const turns = Array.from({ length: 160 }, (_, i) => ({ id: String(i), input: "prompt " + i, createdAt: i, process: [], output: "answer" }));
     const read = vi.spyOn(history, "session").mockResolvedValue({ id: "long", createdAt: 0, updatedAt: 159, turns });
@@ -141,6 +152,30 @@ describe("History turn action routing", () => {
     expect(state.execute).toHaveBeenCalledExactlyOnceWith("dext.history.renameConversation", { sessionId: "session-1" });
   });
 
+  it("shows and copies the original Thinking in History after two Clean Forks", async () => {
+    await history.addSuccess("next", [{ phase: "message", text: "Original progress" }],
+      { kind: "workflow", executions: [] }, "session-1", "ask", "turn-2");
+    let session = (await history.session("session-1"))!;
+    for (let i = 0; i < 2; i++) {
+      session = await history.fork(session.turns, undefined, undefined, {
+        mode: "clean", recall: true, sessionId: session.id, turnId: session.turns.at(-1)!.id
+      });
+    }
+    const target = { sessionId: session.id, turnId: session.turns.at(-1)!.id };
+    const reads = vi.spyOn(history, "session");
+    state.receive?.({ type: "loadHistoryTurn", ...target });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historyTurnBody", ...target, html: expect.stringContaining("data-history-process-lazy")
+    }));
+    state.receive?.({ type: "loadHistoryProcess", ...target });
+    await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
+      type: "historyProcessBody", ...target, html: expect.stringContaining("Original progress")
+    }));
+    state.receive?.({ type: "copyHistoryProcess", ...target });
+    await vi.waitFor(() => expect(state.writeText).toHaveBeenCalledWith("Original progress"));
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
+
   it("copies a folded trace and renders its rows only on a separate process request", async () => {
     await history.addSuccess("question", [
       { phase: "message", id: "m", text: "Working" },
@@ -168,7 +203,7 @@ describe("History turn action routing", () => {
     await vi.waitFor(() => expect(state.post).toHaveBeenCalledWith({
       type: "historyProcessBody", ...target, html: expect.stringContaining("Working on it")
     }));
-    expect(state.post).toHaveBeenLastCalledWith(expect.objectContaining({ html: expect.stringContaining("process-command-solo") }));
+    expect(state.post).toHaveBeenLastCalledWith(expect.objectContaining({ html: expect.stringContaining('class="agent-trace-command"') }));
     expect(reads).toHaveBeenCalledTimes(1);
   });
 
@@ -333,7 +368,7 @@ describe("History turn action routing", () => {
     const windowListeners = new Map<string, (event: unknown) => void>();
     const posted: unknown[] = [];
     const record = { dataset: { turnId: "b" }, open: false, querySelector: () => null, scrollIntoView: vi.fn() };
-    const buttons: { onclick?: () => void }[] = [];
+    let selectHit: (turnId: string) => void;
     const row = (text: string, id: string) => {
       const hits = { hidden: true, textContent: "" };
       return {
@@ -360,14 +395,13 @@ describe("History turn action routing", () => {
         querySelector: (selector: string) => selector === "[data-history-search]" ? input
           : selector === "[data-history-search-empty]" ? empty : null,
         createTreeWalker: () => ({ nextNode: () => false }),
-        createElement: (tag: string) => {
-          const element: { append: unknown; remove: unknown; onclick?: () => void } = { append: vi.fn(), remove: vi.fn() };
-          if (tag === "button") buttons.push(element);
-          return element;
-        },
         querySelectorAll: (selector: string) => selector === "[data-history-search-text]" ? rows : []
       },
       window: {
+        dextHistoryMatches: (_hits: unknown, _query: string, select: (turnId: string) => void) => {
+          selectHit = select;
+          return {};
+        },
         addEventListener: (type: string, callback: (event: unknown) => void) => windowListeners.set(type, callback),
         setTimeout: (callback: () => void) => { debounced = callback; return 1; },
         clearTimeout: () => undefined
@@ -387,7 +421,7 @@ describe("History turn action routing", () => {
     expect(rows.map((item) => item.hidden)).toEqual([false, false]);
     expect(rows[1]!.hits.hidden).toBe(false);
     expect(rows[1]!.hits.textContent).toBe("3 turns");
-    buttons[1]!.onclick!();
+    selectHit!("b");
     expect(rows[1]!.open).toBe(true);
     expect(record.open).toBe(true);
     expect(record.scrollIntoView).toHaveBeenCalledWith({ block: "center" });

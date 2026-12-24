@@ -1,19 +1,24 @@
+import "../platform/browser/webviewValidation.js";
 import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
 import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";
+import { Alert } from "../shared/lib/ui/feedback/feedbackComponents.js";
+import { Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
+import { IconButton } from "../shared/lib/ui/input/nativeControls.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
 import { prepareHistoryTrace } from "../features/conversations/domain/agentTraceReplay.js";
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
-import { renderTurnDisclosureSummary, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
+import { renderTurnError, renderTurnSteps, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../shared/lib/ui/content/contentComponents.js";
+import { selectForkTurns } from "../features/conversations/browser/forkMenu.js";
 import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
-import { TraceCollapsible, TraceCollapsibleContent, TraceIcon, TraceTitle } from "../shared/lib/ui/content/traceComponents.js";
+import { TraceIcon, TraceTitle } from "../shared/lib/ui/content/traceComponents.js";
 import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 import {
   presentTurn,
-  turnOutputCopyText,
+  turnOutputCopyText, turnSteps,
   turnUsage, updateTurnTokenUsage
 } from "../features/conversations/presentation/turnPresentation.js";
 import { RESOURCE_DIRECTORIES, RESOURCE_ICONS, RESOURCE_LABELS, type ResourceKind, type ResourceScope, type ResourceSession } from "../features/resources/contracts/resourceSession.js";
@@ -25,13 +30,10 @@ import type {
   InputExecutionResponse,
   PlanAcceptanceItem,
   PlanExecutionOutcome,
-  RuntimeResponse,
-  WorkflowStepResponse
+  RuntimeResponse
 } from "../shared/contracts/types.js";
 import type { UiFormAnswers } from "../shared/contracts/uiForm.js";
 import { MAX_PASTED_VIDEO_BYTES } from "../shared/lib/attachmentStore.js";
-import { markdownCodeCopy } from "../shared/lib/markdownCopy.js";
-import { dextMarkdown } from "../shared/lib/markdown.js";
 import { ClipboardClient } from "./clipboardClient.js";
 import { DextCodeEditor } from "./codeEditor.js";
 import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, isFileDrag } from "../platform/browser/fileDrop.js";
@@ -68,7 +70,7 @@ import {
   groupSkills, selectionLabel
 } from "../features/conversations/browser/skillSelection.js";
 import { planExecutionLabel } from "../features/conversations/presentation/agentTodoPresentation.js";
-import { terminalSegments } from "../features/conversations/presentation/terminalText.js";
+import { renderProcessPanel, renderProcessProgress } from "../features/conversations/presentation/processComponents.js";
 import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js";
 import { outputExternalLink, outputLinkReference } from "../features/workspace/domain/outputLink.js";
 import {
@@ -76,6 +78,8 @@ import {
 } from "../features/workspace/domain/fileReference.js";
 import { createFileReferenceChip, fileReferenceChipDescriptor } from "../platform/browser/fileReferenceChip.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
+import { createMonacoField } from "./codeEditorField.js";
+import { registerCodeEditor } from "../platform/browser/ui/interactionControls.js";
 import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 import { registerSlashCommandProvider } from "./monacoSlashCommands.js";
 
@@ -103,6 +107,7 @@ function element<T extends HTMLElement>(id: string): T {
 // this bundle still owns the single acquireVsCodeApi() call.
 const apiWindow = window as typeof window & { __dextApi?: VsCodeApi };
 const vscode = apiWindow.__dextApi ?? (apiWindow.__dextApi = acquireVsCodeApi());
+registerCodeEditor(createMonacoField);
 registerMarkdownImages(vscode);
 
 const elements = {
@@ -195,44 +200,13 @@ const planLabelStates = new WeakMap<OutputTurnElements, {
 let turnAnchorId: string | undefined;
 /** Codicons has no double-chevron glyph, so the transcript ends stack two: the
  * pair marks "all the way", one chevron is a single turn. */
-function jumpGlyph(direction: "up" | "down"): HTMLElement[] {
-  return [0, 1].map(() => {
-    const icon = document.createElement("i");
-    icon.className = `codicon codicon-chevron-${direction}`;
-    icon.setAttribute("aria-hidden", "true");
-    return icon;
-  });
-}
-const jumpToLatest = document.createElement("button");
-jumpToLatest.type = "button";
-jumpToLatest.className = "stream-jump-latest";
-jumpToLatest.append(...jumpGlyph("down"));
-jumpToLatest.setAttribute("aria-label", "Jump to latest output");
-jumpToLatest.title = "Jump to latest output";
-const jumpToTop = document.createElement("button");
-jumpToTop.type = "button";
-jumpToTop.className = "stream-jump-top";
-jumpToTop.append(...jumpGlyph("up"));
-jumpToTop.setAttribute("aria-label", "Jump to top");
-jumpToTop.title = "Jump to top";
-const jumpToPrevTurn = document.createElement("button");
-jumpToPrevTurn.type = "button";
-jumpToPrevTurn.className = "stream-jump-prev-turn";
-const jumpToPrevTurnIcon = document.createElement("i");
-jumpToPrevTurnIcon.className = "codicon codicon-chevron-up";
-jumpToPrevTurnIcon.setAttribute("aria-hidden", "true");
-jumpToPrevTurn.append(jumpToPrevTurnIcon);
-jumpToPrevTurn.setAttribute("aria-label", "Jump to previous turn");
-jumpToPrevTurn.title = "Jump to previous turn";
-const jumpToNextTurn = document.createElement("button");
-jumpToNextTurn.type = "button";
-jumpToNextTurn.className = "stream-jump-next-turn";
-const jumpToNextTurnIcon = document.createElement("i");
-jumpToNextTurnIcon.className = "codicon codicon-chevron-down";
-jumpToNextTurnIcon.setAttribute("aria-hidden", "true");
-jumpToNextTurn.append(jumpToNextTurnIcon);
-jumpToNextTurn.setAttribute("aria-label", "Jump to next turn");
-jumpToNextTurn.title = "Jump to next turn";
+const jumpAdapter = domUiAdapter(document);
+const jumpToLatest = IconButton(jumpAdapter, "chevron-down", "Jump to latest output",
+  { class: "stream-jump-latest" }, [TraceIcon(jumpAdapter, "chevron-down")]);
+const jumpToTop = IconButton(jumpAdapter, "chevron-up", "Jump to top",
+  { class: "stream-jump-top" }, [TraceIcon(jumpAdapter, "chevron-up")]);
+const jumpToPrevTurn = IconButton(jumpAdapter, "chevron-up", "Jump to previous turn", { class: "stream-jump-prev-turn" });
+const jumpToNextTurn = IconButton(jumpAdapter, "chevron-down", "Jump to next turn", { class: "stream-jump-next-turn" });
 const scroll = new OutputScrollController({
   viewport: { body: elements.resultBody, section: elements.resultSection },
   conversation: { activeId: () => browser.activeId, renderedId: () => browser.renderedId },
@@ -403,6 +377,7 @@ const transcript = new TranscriptView({
   edit: (source) => composer().setValue(source),
   openInput: () => composer().focus(),
   retryTurn: (sessionId, turnId) => vscode.postMessage({ type: "retryTurn", sessionId, turnId }),
+  compactFork: message => vscode.postMessage(message),
   forkFromTurn: (sessionId, turnId) => vscode.postMessage({ type: "forkFromTurn", sessionId, turnId }),
   addTurnToInput: (sessionId, turnId) => vscode.postMessage({ type: "addTurnToDext", sessionId, turnId }),
   copyTurn: (sessionId, turnId) => vscode.postMessage({ type: "copyTurn", sessionId, turnId }),
@@ -429,7 +404,6 @@ const trace = new AgentTraceView({
   document,
   colorizeCode: (root) => colorizeCodeBlocks(root),
   codeBlock: (text) => codeBlock(text),
-  terminal: (text) => terminalText(text),
   panel: () => agentStreamPanel(),
   updateProgress: (label) => updateAgentProgress(label),
   revealResult: () => elements.resultSection.classList.remove("hidden"),
@@ -539,9 +513,6 @@ function restoreCachedAgentRenders(cached: CachedConversationViewState): void {
   }
   cached.pendingAgentItems = [];
 }
-
-const markdown = dextMarkdown();
-markdown.use(markdownCodeCopy);
 
 let editor: DextCodeEditor | undefined;
 function composerSource(): string {
@@ -793,18 +764,12 @@ function steerDraft(): void {
 }
 
 function queuedSteerButton(sessionId: string, index: number): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button queued-steer";
   const busy = queuedTurns.steeringIndex(sessionId) === index;
-  button.title = busy ? "Sending instruction…" : "Steer the running turn";
-  button.setAttribute("aria-label", button.title);
-  button.disabled = queuedTurns.pending(sessionId) || !activeTurnId || sendingInstructions.has(activeTurnId);
-  button.setAttribute("aria-busy", String(busy));
-  const icon = document.createElement("i");
-  icon.className = busy ? "codicon codicon-loading codicon-modifier-spin" : "codicon codicon-reply";
-  icon.setAttribute("aria-hidden", "true");
-  button.append(icon);
+  const button = IconButton(domUiAdapter(document), busy ? "loading codicon-modifier-spin" : "reply",
+    busy ? "Sending instruction…" : "Steer the running turn", {
+      class: "icon-button queued-steer", "aria-busy": String(busy),
+      disabled: queuedTurns.pending(sessionId) || !activeTurnId || sendingInstructions.has(activeTurnId)
+    }) as HTMLButtonElement;
   button.onclick = () => {
     if (!activeTurnId || !canSteer() || sendingInstructions.has(activeTurnId)) return;
     const turn = queuedTurns.steer(sessionId, index, activeTurnId);
@@ -838,22 +803,19 @@ function renderQueuedTurn(): void {
     persistQueuedTurns();
     renderQueuedTurn();
   };
+  const adapter = domUiAdapter(document);
+  const pending = queuedTurns.pending(id);
   const action = (label: string, icon: string, click: () => void): HTMLButtonElement => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "icon-button codicon codicon-" + icon;
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.disabled = queuedTurns.pending(id);
+    const button = IconButton(adapter, icon, label, {
+      class: "icon-button", disabled: pending, "data-destructive": icon === "trash" || icon === "clear-all"
+    }) as HTMLButtonElement;
     button.onclick = click;
     return button;
   };
-  const header = document.createElement("div");
-  header.className = "queued-row";
-  const title = document.createElement("span");
-  title.className = "queued-turn-label";
-  title.textContent = (queuedTurns.isPaused(id) ? "Queue paused" : "Queued") + " · " + list.length;
-  header.append(title);
+  const title = adapter.element("span", { class: "queued-turn-label" }, [
+    (queuedTurns.isPaused(id) ? "Queue paused" : "Queued") + " · " + list.length
+  ]);
+  const header = Toolbar(adapter, "Queue controls", { class: "queued-row" }, [title]);
   if (queuedTurns.isPaused(id)) {
     header.append(action("Resume queue", "play", () => {
       queueErrors.delete(id);
@@ -869,22 +831,14 @@ function renderQueuedTurn(): void {
   }));
   panel.replaceChildren(header);
   const error = queueErrors.get(id);
-  if (error) {
-    const reason = document.createElement("div");
-    reason.textContent = error;
-    reason.className = "queued-error";
-    panel.append(reason);
-  }
+  if (error) panel.append(Alert(adapter, error, { class: "queued-error" }, "div"));
   let dragged = -1;
   list.forEach((turn, index) => {
-    const row = document.createElement("div");
-    row.className = "queued-row queued-message";
-    row.draggable = list.length > 1 && !queuedTurns.pending(id);
+    const row = adapter.element("div", {
+      class: "queued-row queued-message", draggable: String(list.length > 1 && !pending)
+    }, []);
     if (list.length > 1) {
-      const grip = document.createElement("span");
-      grip.className = "queued-grip";
-      grip.title = "Drag to reorder";
-      row.append(grip);
+      row.append(adapter.element("span", { class: "queued-grip", title: "Drag to reorder", "aria-hidden": "true" }, []));
     }
     row.ondragstart = event => {
       dragged = index;
@@ -899,13 +853,12 @@ function renderQueuedTurn(): void {
       queuedTurns.move(id, dragged, index);
       refresh();
     };
-    const label = document.createElement("span");
-    label.className = "queued-turn-label";
-    label.append(...inputReferenceDisplayParts(turn.source).map(queuedTurnPreview));
-    label.title = [turn.mode, turn.queuedAgent?.profileId, turn.queuedAgent?.model, turn.source].filter(Boolean).join(" · ");
+    const label = adapter.element("span", {
+      class: "queued-turn-label",
+      title: [turn.mode, turn.queuedAgent?.profileId, turn.queuedAgent?.model, turn.source].filter(Boolean).join(" · ")
+    }, inputReferenceDisplayParts(turn.source).map(queuedTurnPreview));
     row.append(label);
-    const tools = document.createElement("span");
-    tools.className = "queued-tools";
+    const tools = Toolbar(adapter, `Queued message ${index + 1} actions`, { class: "queued-tools" }, [], "span");
     if (canSteer() && turn.mode !== "code" && !turn.resourceSource) tools.append(queuedSteerButton(id, index));
     tools.append(action("Edit queued message", "edit", () => {
       title.textContent = "Editing queued message";
@@ -944,8 +897,8 @@ function renderQueuedTurn(): void {
 
 /** The queued preview names a reference the way the turn's own prompt chip does,
  * not as the @path it is stored as. */
-function queuedTurnPreview(part: InputReferenceDisplayPart): Node {
-  if (part.kind === "text") return document.createTextNode(part.value.replace(/\s+/g, " "));
+function queuedTurnPreview(part: InputReferenceDisplayPart): HTMLElement | string {
+  if (part.kind === "text") return part.value.replace(/\s+/g, " ");
   const { reference } = part;
   return createFileReferenceChip({
     document,
@@ -1123,9 +1076,7 @@ function renderResourceControls(): void {
   for (const [index, button] of Array.from(elements.permissionMenu.querySelectorAll("button")).entries()) {
     const path = resourceDirectory(scopes[index]!, resource.type);
     button.title = path;
-    const detail = document.createElement("small");
-    detail.className = "resource-directory";
-    detail.textContent = path;
+    const detail = domUiAdapter(document).element("small", { class: "resource-directory" }, [path]);
     button.querySelector("span")?.append(detail);
   }
 }
@@ -1531,17 +1482,12 @@ function renderModelChoices(
   menu.dataset.modelMenuView = "choices";
   menu.hidden = false;
   positionModelSubmenu();
-  const heading = document.createElement("div");
-  heading.className = "composer-menu-submenu-heading";
-  heading.textContent = title;
-  menu.append(heading);
+  const adapter = domUiAdapter(document);
+  menu.append(adapter.element("div", { class: "composer-menu-submenu-heading" }, [title]));
   let priorGroup: string | undefined;
   for (const { value, label, group } of items) {
     if (group && group !== priorGroup) {
-      const heading = document.createElement("div");
-      heading.className = "composer-model-group-heading";
-      heading.textContent = group;
-      menu.append(heading);
+      menu.append(adapter.element("div", { class: "composer-model-group-heading" }, [group]));
     }
     priorGroup = group;
     menu.append(composerMenuChoice(label, value === selected, "menuitemradio", {}, (event) => {
@@ -1770,14 +1716,8 @@ function copyButton(text: string): HTMLButtonElement {
 
 /** Streaming sections resolve their payload at click time. */
 function copyButtonFrom(read: () => string, format: "text" | "output" = "text"): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button compact output-copy";
-  button.title = "Copy";
-  button.setAttribute("aria-label", "Copy");
-  const icon = document.createElement("i");
-  icon.className = "codicon codicon-copy";
-  button.append(icon);
+  const button = IconButton(domUiAdapter(document), "copy", "Copy", { class: "icon-button compact output-copy" }) as HTMLButtonElement;
+  const icon = button.querySelector("i")!;
   const copy = async () => {
     const text = read();
     const rich = format === "output" && await writeOutputClipboard(text);
@@ -1794,32 +1734,14 @@ function copyButtonFrom(read: () => string, format: "text" | "output" = "text"):
 }
 
 function codeBlock(content: string): HTMLElement {
-  const wrapper = document.createElement("div");
-  wrapper.className = "output-copyable";
-  wrapper.append(CodeBlock(domUiAdapter(document), content), copyButton(content));
-  return wrapper;
+  const adapter = domUiAdapter(document);
+  return adapter.element("div", { class: "output-copyable" }, [CodeBlock(adapter, content), copyButton(content)]);
 }
 
 function jsonOutput(content: string): HTMLElement {
   return renderTurnJson(domUiAdapter(document), content, copyButton(content)) ?? copyableText(content);
 }
 
-
-function terminalText(content: string): DocumentFragment {
-  const fragment = document.createDocumentFragment();
-  for (const segment of terminalSegments(content)) {
-    if (!segment.classes.length && segment.color === undefined) {
-      fragment.append(document.createTextNode(segment.text));
-      continue;
-    }
-    const span = document.createElement("span");
-    span.className = segment.classes.join(" ");
-    if (segment.color !== undefined) span.style.color = segment.color;
-    span.textContent = segment.text;
-    fragment.append(span);
-  }
-  return fragment;
-}
 
 function copyableText(content: string): HTMLElement {
   const adapter = domUiAdapter(document);
@@ -1837,72 +1759,25 @@ function syncTurnActions(): void {
 }
 
 
-function renderExecution(response: RuntimeResponse): DocumentFragment {
-  const fragment = document.createDocumentFragment();
-  fragment.append(...renderTurnResult({
+function renderExecution(response: RuntimeResponse): HTMLElement[] {
+  return renderTurnResult({
     ...domUiAdapter(document),
     markdown: copyableText,
     json: jsonOutput,
     plan: (planPath) => planActions(document, planPath, (reference) => vscode.postMessage({ type: "openFileReference", reference }))
-  }, response.result, response.patchApplication));
-  return fragment;
+  }, response.result, response.patchApplication);
 }
 
 function renderResult(response: InputExecutionResponse, error?: string): void {
   const target = transcript.active?.ensureBody().output ?? elements.result;
-  target.replaceChildren();
-  const entries: WorkflowStepResponse[] = response.steps ?? response.executions.map((execution) => ({
-    method: execution.method.id,
-    state: "success" as const,
-    response: execution
-  }));
+  const entries = turnSteps(response);
   trace.renderFileChanges(entries);
-  // Comprehension branches ran at the same time, so they are laid out beside one
-  // another instead of pretending they were a sequence.
-  let fanOut: HTMLElement | undefined;
-  for (const [index, step] of entries.entries()) {
-    // No `echo: true` — the call keeps its own result out of Output.
-    if (step.quiet) {
-      if (step.branch === undefined) fanOut = undefined;
-      continue;
-    }
-    const item = document.createElement("section");
-    item.className = "execution-result";
-    if (step.response) item.append(renderExecution(step.response));
-    else if (step.stream) {
-      // Process output is not an API call, so it gets no card of its own.
-      const output = document.createElement("div");
-      output.className = `markdown-body process-output process-output-${step.stream.channel}`;
-      output.dataset.channel = step.stream.channel;
-      output.innerHTML = markdown.render(step.stream.text);
-      renderMarkdownDiagrams(output);
-      colorizeCodeBlocks(output);
-      item.append(output);
-    } else {
-      const adapter = domUiAdapter(document);
-      const summary = renderTurnDisclosureSummary(adapter,
-        step.method,
-        `${step.state}${step.assignment ? ` | ${step.assignment}` : ""}`
-      );
-      const errors = step.error ? [adapter.element("pre", { class: "error-output" }, [String(step.error)])] : [];
-      item.append(TraceCollapsible(adapter, summary, TraceCollapsibleContent(adapter, errors),
-        { class: "execution-disclosure step-disclosure" }));
-    }
-    if (step.branch === undefined) {
-      fanOut = undefined;
-      if (item.childNodes.length > 0) target.append(item);
-      if (index < entries.length - 1) item.classList.add("has-next");
-      continue;
-    }
-    if (!fanOut) {
-      fanOut = document.createElement("div");
-      fanOut.className = "fan-out";
-      target.append(fanOut);
-    }
-    item.classList.add("fan-out-branch");
-    item.dataset.branch = String(step.branch + 1);
-    fanOut.append(item);
-  }
+  const rows = renderTurnSteps(domUiAdapter(document), entries, renderExecution, output => {
+    renderMarkdownDiagrams(output);
+    colorizeCodeBlocks(output);
+    return output;
+  });
+  target.replaceChildren(...rows);
   transcript.active?.ensureBody().setOutputCopy?.(turnOutputCopyText(entries, error));
   elements.resultSection.classList.remove("hidden");
 }
@@ -1926,10 +1801,7 @@ function renderOutputError(message: unknown, response?: InputExecutionResponse):
     target.replaceChildren();
     transcript.active?.ensureBody().setOutputCopy?.(text);
   }
-  const summary = document.createElement("pre");
-  summary.className = "error-output";
-  summary.textContent = text;
-  target.append(summary);
+  target.append(renderTurnError(domUiAdapter(document), text));
   elements.resultSection.classList.remove("hidden");
 }
 
@@ -1995,8 +1867,7 @@ function scrollResultToBottom(): void {
 
 function agentStreamPanel(): HTMLElement {
   if (agentStream?.isConnected) return agentStream;
-  const panel = document.createElement("section");
-  panel.className = "agent-stream-panel";
+  const panel = renderProcessPanel(domUiAdapter(document));
   (transcript.active?.ensureBody().process ?? elements.result).append(panel);
   agentStream = panel;
   return panel;
@@ -2006,18 +1877,9 @@ function updateAgentProgress(label?: string): void {
   if (!agentProgress || label === agentProgress.label) return;
   const { element } = agentProgress;
   if (label) agentProgress.label = label;
-  const files = trace.editedFileCount();
-  const commands = trace.commandCount();
-  element.replaceChildren(agentProgress.label);
-  for (const text of [
-    files && `Edited ${files} file${files === 1 ? "" : "s"}`,
-    commands && `Ran ${commands} command${commands === 1 ? "" : "s"}`
-  ]) {
-    if (!text) continue;
-    const count = document.createElement("span");
-    count.textContent = ` · ${text}`;
-    element.append(count);
-  }
+  element.replaceChildren(...renderProcessProgress(
+    domUiAdapter(document), agentProgress.label, trace.editedFileCount(), trace.commandCount()
+  ));
 }
 
 function startAgentProgress(): void {
@@ -2298,7 +2160,8 @@ function createStoredTurn(session: SidebarHistorySession, index: number, parent?
   }, parent);
   // Closed history rows need their final status before deferred hydration.
   if (record.executePlan && turn.planExecutionStatus) setPlanLabel(turn, session.id, record.process, record.error, record.planOutcome);
-  if (index < (session.previewCount ?? 0) && !record.executePlan) {
+  const cleanCopy = session.forkSource?.mode === "clean" && record.sourceTurnId;
+  if (cleanCopy || (index < (session.previewCount ?? 0) && !record.executePlan)) {
     turn.hydrate = () => {
       turn.disclosure.dataset.awaitingStoredTurn = "true";
       vscode.postMessage({ type: "loadStoredTurn", sessionId: session.id, turnId: record.id });
@@ -3010,6 +2873,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     else resourcePending.delete(message.sessionId);
     if (message.sessionId === browser.activeId && sidebarState) renderAgentControls(sidebarState);
   }
+  if (message.type === "forkChoices") selectForkTurns(message, request => vscode.postMessage(request));
   if (message.type === "mcpAssistant") mcp.open();
   if (message.type === "mcpProgress") mcp.progress(message.requestId, message.event);
   if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools);

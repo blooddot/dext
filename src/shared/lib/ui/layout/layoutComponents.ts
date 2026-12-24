@@ -32,7 +32,7 @@ export function Section<E>(
 }
 
 export function Toolbar<E>(
-  { element }: UiRenderAdapter<E>, label: string, attributes: ComponentAttributes, children: Children<E>, tag: "div" | "header" = "div"
+  { element }: UiRenderAdapter<E>, label: string, attributes: ComponentAttributes, children: Children<E>, tag: "div" | "header" | "span" = "div"
 ): E {
   return element(tag, { role: "group", "aria-label": label, ...attributes }, children);
 }

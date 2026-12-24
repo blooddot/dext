@@ -304,7 +304,11 @@ try {
   assert.equal(await evaluate(`window.tabState.resourceId`), openRender.id);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
-  assert.equal(await evaluate(`document.querySelectorAll('.resource-api-type-index a').length`), 21);
+  const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
+  assert.equal(new Set(typeLinks).size, 29);
+  for (const name of ['UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
+    assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
+  }
   const [width, viewport] = await evaluate(`[document.documentElement.scrollWidth, innerWidth]`);
   assert.ok(width <= viewport, `the ui.render detail is ${width}px wide in a ${viewport}px editor tab`);
   await evaluate(`document.querySelector('a[href="#ui-type-UiInline"]').focus()`);

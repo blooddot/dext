@@ -37,6 +37,22 @@ afterEach(async () => {
 });
 
 describe("Harness runner", () => {
+  it("resumes the existing Harness conversation with history tools when recall becomes active", async () => {
+    vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
+    vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });
+    const resume = vi.spyOn(HarnessConnection.prototype, "resumeSession");
+    const active = runner();
+    let saved = "";
+    await active.runConversation({ ...request(), metadata: { agentSessionId: "chat", onAgentSessionId: (_, id) => { saved = id; } } });
+    const mcpServers = [{ name: "dext_history", command: process.execPath, args: ["host.js"], env: {} }];
+    const result = await active.runConversation({
+      ...request("continue"), mcpServers, ruleText: "Use search_history",
+      metadata: { agentSessionId: "chat", conversationProviderSessionId: saved, conversationContext: "do not replay" }
+    });
+    expect(result).toBe("continue");
+    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ sessionId: decodeHarnessSession(saved).id, mcpServers: acpMcpServers(mcpServers) }));
+  });
+
   it("updates the native language on change and recovers the binding after a refused resume or a fork", async () => {
     vi.spyOn(presets, "harnessNativePersona").mockReturnValue(fixture);
     vi.spyOn(presets, "harnessInstallation").mockReturnValue({ command: process.execPath, prefixArgs: [], entry: fixture, acpModule: fixture });

@@ -593,6 +593,28 @@ try {
   });
   assert.equal(await evaluate("document.activeElement.id"), "previous");
   assert.equal(await evaluate("!document.querySelector('dialog.interaction-dialog') && replies.length === localReplies"), true);
+  // Local and hosted views share submission, cancellation and busy rules.
+  await evaluate(`{
+    const ui=InteractionUI.dialogUi;
+    window.confirmView=ui.Dialog({title:"Confirm",children:[ui.Text({text:"Continue?"})]});
+    window.awaitClosed=handle=>Promise.race([handle.closed,new Promise((_,fail)=>setTimeout(()=>fail(new Error("Dialog did not close")),3000))]);
+    window.actions=0;
+    window.liveDialog=ui.open(confirmView,{onAction:async()=>{actions++;await new Promise(done=>window.releaseAction=done);return "submit";}});
+    window.submitLocal=liveDialog.element.querySelector(".interaction-primary");
+    submitLocal.click();submitLocal.click();
+  }`);
+  assert.deepEqual(await evaluate("[actions,submitLocal.disabled,liveDialog.element.open]"),[1,true,true]);
+  assert.equal(await evaluate("releaseAction();awaitClosed(liveDialog).then(result=>result.status)"),"submitted");
+  assert.equal(await evaluate(`{
+    window.cancelled=false;
+    const handle=InteractionUI.dialogUi.open(confirmView,{onCancel:async()=>{await Promise.resolve();cancelled=true;}});
+    handle.element.querySelector('[aria-label="Close interaction"]').click();
+    awaitClosed(handle).then(result=>cancelled && result.status==="cancelled");
+  }`),true);
+  assert.equal(await evaluate(`{
+    const handle=InteractionUI.dialogUi.open(confirmView,{onCancel:()=>{throw new Error("unexpected cancellation")}});
+    handle.close();awaitClosed(handle).then(result=>result===undefined);
+  }`),true);
   // Exercise the same managed dialog as the sidebar, with deterministic host replies.
   await evaluate(`window.mcpPosts=[];window.mcp=new InteractionUI.McpAssistantView({
     post:message=>mcpPosts.push(message),beforeOpen:()=>{}

@@ -44,6 +44,7 @@ const contexts = await Promise.all([
   esbuild.context({
     entryPoints: {
       main: "src/webview/main.ts",
+      history: "src/webview/history.ts",
       // The image-annotator editor tab is its own document; it shares the built
       // `main.css` but none of the composer bundle.
       imageAnnotator: "src/features/conversations/browser/imageAnnotatorPage.ts",

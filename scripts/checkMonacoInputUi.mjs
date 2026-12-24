@@ -24,7 +24,11 @@ await runLabChecks(async ({evaluate,key,settle,send,artifacts}) => {
     const offset=await evaluate('lab.refs()[0].'+side);
     await send('Input.imeSetComposition',{text:'zhongwen',selectionStart:8,selectionEnd:8});
     await send('Input.imeSetComposition',{text:'中文',selectionStart:2,selectionEnd:2});await send('Input.insertText',{text:'中文'});await settle();
-    assert.equal(await evaluate('lab.source()'),source.slice(0,offset)+'中文'+source.slice(offset));
+    // Editing offsets refer to raw text. Serialization protects the adjacent reference with a space.
+    assert.equal(await evaluate('lab.projection.decode(lab.model.getValue())'),source.slice(0,offset)+'中文'+source.slice(offset));
+    // The explicit #L range already terminates the reference on its right.
+    const insertion=side==='sourceFrom'?'中文 ':'中文';
+    assert.equal(await evaluate('lab.source()'),source.slice(0,offset)+insertion+source.slice(offset));
   }
   // Browser mouse selection in both directions crosses complete source references.
   await evaluate('lab.reset('+JSON.stringify(source)+')');

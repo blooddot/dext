@@ -12,6 +12,9 @@ await runLabChecks(async ({ evaluate, key, settle }) => {
     await key('v',86,2);await settle();
     assert.equal(await evaluate('lab.source()'),text,'find paste must not change the document');
     assert.equal(await evaluate("document.querySelector('.find-widget .find-part .input').value"),'second');
+    await evaluate("document.querySelector('.find-widget .find-part .input').select()");
+    await key('V',86,10);await settle();
+    assert.equal(await evaluate('lab.source()'),text,'plain paste must also stay in Find');
     await evaluate("document.querySelector('.find-widget .find-part .input').select()");await key('c',67,2);
     assert.equal(await evaluate('navigator.clipboard.readText()'),'second');
     await key('x',88,2);await settle();

@@ -40,11 +40,11 @@ if (result.status === "submitted") {
 - [侧栏](../src/webview/main.ts)用 [dialogUi](../src/platform/browser/ui/dialogUi.ts) 确认丢弃未发送消息或资源草稿。标题等用户内容通过 `ui.Text` 显示为纯文本。结果只交给本地调用者，不进入会话记录。
 - [浏览器控件](../src/platform/browser/ui/)负责表单校验反馈、选择、键盘操作、全屏和焦点。会话可以注入带引用的编辑器，本地弹窗默认使用原生输入框。
 - [Skill 导入](../src/app/application.ts)通过 `ui.show(ui.Form(...))` 组合多组 `ui.CheckboxGroup`。每组最多 200 项，跨组统一计数和筛选。宿主按标识补充长描述、来源路径和跳过原因，返回值只包含选中的标识。
-- [MCP Assistant](../src/webview/mcpAssistantView.ts)在 Webview 内使用 `ui.open(ui.Dialog(...))`。弹窗复用表单字段与操作按钮，生成和工具发现期间保持编辑状态。文档输入独立遵循 MCP 消息的 80,000 字符限制。工具选择复用复选框组控件。配置变更后需要重新发现工具，旧请求的回执不会覆盖新结果。
+- [MCP Assistant](../src/webview/mcpAssistantView.ts)在 Webview 内使用 `ui.open(ui.Dialog(...))`。弹窗复用表单字段与操作按钮，生成和工具发现期间保持编辑状态。文档输入独立遵循 MCP 消息的 80,000 字符限制。工具选择与会话分支选择复用本地复选框组，配置预览使用 ui.CodeEditor 编辑 JSON。配置变更后需要重新发现工具，旧请求的回执不会覆盖新结果。
 
 ## 组件目录
 
-下表列出本阶段可直接通过 `ui` 调用的 26 个组件。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
+下表列出本阶段可直接通过 `ui` 调用的 30 个组件。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
 
 | 组件 | 可用位置和约束 |
 | --- | --- |
@@ -52,6 +52,9 @@ if (result.status === "submitted") {
 | Text、Markdown、Code、CodeBlock、Separator | 展示文字、只读 Markdown、行内代码、代码块及分隔线。Separator 无参数 |
 | Badge、Alert、Spinner、Empty | 状态、提示、加载和空状态。Spinner 需要 label，Empty 需要可见 text |
 | Trace、TraceLine、TraceIcon、TraceTitle、TraceDescription | 交互正文用 Trace 包裹 TraceLine。行内可以继续嵌套 Trace、展示内容和行部件。只读根仍允许旧的独立行和行部件 |
+| Image、Video | 只读输出或交互正文。用 src 指向本地文件，图片用 alt，视频用 label |
+| Canvas | 只读输出或交互正文。用 label 描述图形，按 shapes 顺序绘制 |
+| CodeEditor | Form 或 Dialog 中的 Monaco 多行文本字段。支持 language、readOnly、defaultValue |
 | Input、Textarea | 交互正文中的单行与多行字符串，可设置 placeholder 和 defaultValue |
 | Select、MultiSelect | 单选返回 string，多选返回 string[]。searchable 显式开关搜索，省略时超过 10 项开启。支持 placeholder |
 | RadioGroup、CheckboxGroup | 单选组返回 string，复选组返回 string[] |
@@ -63,12 +66,35 @@ if (result.status === "submitted") {
 | 范围 | 计划补齐或开放 |
 | --- | --- |
 | 布局与容器 | Grid、Box、Flex、Spacer、Card、Panel、ScrollArea、Collapse、Accordion |
-| 内容与基础 | Heading、Paragraph、Link、IconButton、ButtonGroup、Icon、Image、Avatar |
+| 内容与基础 | Heading、Paragraph、Link、IconButton、ButtonGroup、Icon、Avatar |
 | 输入与表单 | NumberInput、PasswordInput、SearchInput、Radio、Checkbox、Switch、Slider、Field、FieldGroup、Label、FieldError、FormActions |
 | 数据展示 | List、ListItem、Table、Tree、KeyValue、Tag |
 | 导航 | Tabs、Menu、Dropdown、Toolbar、Breadcrumb、Pagination |
 | 反馈与浮层 | Toast、Progress、Skeleton、Result、Drawer、Popover、Tooltip、ContextMenu |
 | Dext 专用展示 | Diff、FileLink、FileTree、TerminalOutput、Thinking |
+
+## 媒体预览与代码编辑
+
+在工作区放入示例素材后，可直接运行下面的脚本。替换路径即可使用自己的图片和视频。只展示一个文件时，可以去掉另一个组件。
+
+~~~ts
+import { ui } from "dext";
+
+await ui.show(ui.Dialog({
+  title: "预览",
+  children: [
+    ui.Image({ src: "assets/cover.png", alt: "封面" }),
+    ui.Video({ src: "assets/demo.mp4", label: "演示视频" })
+  ],
+  footer: [ui.Button({ action: "done", label: "完成" })]
+}));
+~~~
+
+- 媒体使用工作区内的路径或 Dext 附件引用，例如 .dext-global/attachments/demo.mp4。宿主只在受信任工作区解析文件，检查实际路径归属、文件类型与后缀。远程 URL、数据 URL 和目录穿越均不支持。历史保存文件引用，文件移走后显示不可用提示。
+- 图片支持 PNG、JPEG、GIF、WebP、BMP。视频接受 MP4、WebM、OGV，实际播放取决于当前 Webview 解码器，优先使用 H.264 MP4。视频提供原生播放、进度和音量控件，默认暂停。显示后会读取整个文件，适合短片。关闭或移除组件时释放媒体资源。
+- Canvas 的 width 和 height 各为 1 到 2048 像素，每张最多 512 个图形。ui.render 和 ui.show 都将每张画布计为一个组件。图形计入请求字节数，不占用额外组件名额。左上角是原点，颜色写成 #RRGGBB 或 #RRGGBBAA。rect 使用左上角和宽高，circle 使用圆心和半径，line 使用起点和终点，text 使用基线起点。绘图数据可回放，脚本不能传入绘图函数。
+- CodeEditor 返回普通字符串，沿用表单 20,000 字符限制。language 默认为 plaintext，高亮取决于已注册的语言。readOnly 仍提交值，disabled 和 hidden 会省略值。使用 setValues 更新正文，使用 reset 恢复初始值。代码内容按原文处理，组件不会执行代码或把路径变成引用。
+- 三个展示组件也可以直接交给 ui.render。编辑器需要表单或弹窗。可运行的[完整示例](./examples/ui-media-dialog.ts)包含四个组件和提交结果处理。
 
 ## 交互规则
 
@@ -124,7 +150,7 @@ if (result?.status === "submitted") {
 - 错误显示在对应控件下方，首条提示会滚动到可见区域。提交按钮暂时禁用，用户仍可取消。编辑任一字段会清除该字段的错误，其他字段保留。校验等待期间已修改的字段会忽略旧结果。每次操作独立校验，回调设置了错误后即使返回 `"submit"` 也会保留表单。临时错误不会写入历史。
 - `view.closed` 在提交或用户取消时返回与 `ui.show` 相同的结果。用户取消时会先等待可选的 `onCancel()`，取消结果不包含草稿。主动调用 `await view.close()` 时，`view.closed` 返回 `undefined`，不会触发 `onCancel`。回调异常会让 `view.closed` 拒绝。停止运行时宿主直接清理界面。
 - 回调留在脚本进程中。宿主内部的 `interactionUi.open` 使用相同组件和动作语义，可同步取得句柄和更新控件。[脚本通信](../src/runner/dextLiveViews.ts)按运行、视图和动作匹配回执。
-- [宿主请求](../src/features/conversations/host/liveUiRequest.ts)按会话、回合、请求和版本匹配提交。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
+- [共享交互逻辑](../src/shared/lib/ui/liveUiRequest.ts)统一处理按钮锁定、异步回调、字段更新、校验和关闭结果。浏览器本地弹窗同步创建句柄，工作流通过进程消息异步取得句柄。两者都可以等待 view.closed。会话[请求代理](../src/features/conversations/host/uiInteractionBroker.ts)负责匹配会话、回合和请求。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
 - Skill 导入超过 10 项时，在支持持续交互的会话里提供 `Preview selection`。它显示上次预览时的选中项，包括当前筛选隐藏的项。修改选择后可以刷新预览。只有 `Continue import` 会继续导入，最终以这次提交的选择为准。
 - MCP Assistant 在浏览器内使用相同的按钮更新和状态提示。它直接处理本地事件，通过 MCP 请求标识匹配生成与保存回执。
 
@@ -154,4 +180,4 @@ if (result?.status === "submitted") {
 | ui.input、ui.select、ui.radio、ui.checkbox、ui.confirm、ui.alert | 保留原有快捷方法及其结果。组合时使用大写构建器，逐个字段迁移 id 到 name、default 到 defaultValue |
 | 旧历史与 Agent 表单 | 无 layout 时按原字段顺序渲染，保留旧答案、秘密字段和宿主专用行为 |
 
-后续迁移 Conversation、Composer、Resources、History 与各类工具栏时，业务层只提供内容、数据和动作。Monaco 和媒体画布保留平台适配。每次增加公共组件需覆盖类型提示、运行时校验、主题、键盘、窄栏、取消和回放中适用的行为。新增脚本能力从共享组件定义进入声明与参考页。
+Conversation、Composer、Resources 和 History 通过共享部件构建界面。Monaco、视频解码和画布由浏览器适配器管理。每次增加公共组件需覆盖类型提示、运行时校验、主题、键盘、窄栏、取消和回放中适用的行为。新增脚本能力从共享组件定义进入声明与参考页。

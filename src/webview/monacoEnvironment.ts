@@ -32,3 +32,11 @@ import "monaco-editor/editor/common/services/treeViewsDndService.js";
 
 export { monaco };
 export { initializeMonacoWorkers } from "./monacoWorkers.js";
+
+export function createMonacoEditor(parent: HTMLElement, options: monaco.editor.IStandaloneEditorConstructionOptions): monaco.editor.IStandaloneCodeEditor {
+  return monaco.editor.create(parent, {
+    // Keep the textarea input path for Webview clipboard and IME events.
+    automaticLayout: true, editContext: false, minimap: { enabled: false },
+    scrollBeyondLastLine: false, folding: false, ...options
+  });
+}

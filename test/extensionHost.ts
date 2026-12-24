@@ -47,12 +47,6 @@ async function runHostChecks(): Promise<void> {
   assert.equal(extension.isActive, true, "Dext extension activates.");
   await autoApplyPatchHostTest();
   await resourcePaintHostTest(extension.extensionUri);
-  // The Monaco Webview check asserts a clean CSP and fails on this checkout with
-  // "script-src eval" (reproduced on VS Code 1.132.0 and 1.138.0 with a webview
-  // bundle byte-identical to the committed build config). It runs first, so it
-  // would otherwise hide every later host assertion. CI does not set this, so
-  // the default behavior on a working machine is unchanged.
-  if (process.env.DEXT_SKIP_MONACO_CSP !== "1") await monacoWebviewHostTest(extension.extensionUri, await composerTypesForTest());
 
   assert.deepEqual(vscode.workspace.getConfiguration("dext").inspect<string[]>("agentCli")?.defaultValue, ["codex", "claude", "deepseek-harness", "pi"]);
   const commands = await vscode.commands.getCommands(true);
@@ -94,13 +88,19 @@ async function runHostChecks(): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   assert.ok(folder, "Extension Host test opens a workspace folder.");
   const file = vscode.Uri.joinPath(folder.uri, "package.json");
+  // A locked desktop may let Chromium report focus and a successful write
+  // while the OS exposes no formats. Probe the host independently of Dext.
   const originalClipboard = await vscode.env.clipboard.readText();
-  await vscode.env.clipboard.writeText("__dext_clipboard_probe__");
-  const clipboardBaseline = await vscode.env.clipboard.readText() === "__dext_clipboard_probe__";
+  const probe = `__dext_clipboard_probe_${randomUUID()}__`;
+  await vscode.env.clipboard.writeText(probe);
+  const clipboardBaseline = await vscode.env.clipboard.readText() === probe;
   if (!clipboardBaseline) {
-    console.warn("VS Code Extension Host clipboard baseline is unavailable; OS clipboard assertion is skipped.");
+    console.warn("VS Code Extension Host clipboard baseline is unavailable. OS clipboard assertions are skipped.");
   }
   await vscode.env.clipboard.writeText(originalClipboard);
+  if (process.env.DEXT_SKIP_MONACO_CSP !== "1") {
+    await monacoWebviewHostTest(extension.extensionUri, await composerTypesForTest(), clipboardBaseline);
+  }
   const document = await vscode.workspace.openTextDocument(file);
   const editor = await vscode.window.showTextDocument(document);
   const copiedText = document.getText(new vscode.Range(0, 0, 0, 1));
@@ -556,7 +556,8 @@ async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
 }
 
 /** Run the production component with real VS Code resource URLs, CSP and workers. */
-async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknown): Promise<void> {  const require = createRequire(join(extensionUri.fsPath, "package.json"));
+async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknown, clipboardBaseline: boolean): Promise<void> {
+  const require = createRequire(join(extensionUri.fsPath, "package.json"));
   const esbuild = require("esbuild") as typeof Esbuild;
   const directory = await mkdtemp(join(tmpdir(), "dext-monaco-host-"));
   const workspace = vscode.workspace.workspaceFolders![0]!.uri;
@@ -571,6 +572,12 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
   try {
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
     await vscode.workspace.fs.writeFile(screenshot, pixel);
+    // One second of solid blue, 16 x 16 H.264 MP4. Playback needs no network or external decoder.
+    const clip = vscode.Uri.joinPath(workspace, ".dext", "api", hostTypesDirectory, "clip.mp4");
+    await vscode.workspace.fs.writeFile(clip, Buffer.from("AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM2bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmF0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHZbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAKABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABhG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAURzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAK/+EAFmdCwArZHsBEAAADAAQAAAMAKDxImSABAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAHwAAAAAAAAABhzdHRzAAAAAAAAAAEAAAAFAAAIAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAFAAAAAQAAAChzdHN6AAAAAAAAAAAAAAAFAAAAGAAAAAoAAAAKAAAACQAAAAkAAAAUc3RjbwAAAAAAAAABAAADZgAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuMS4xMDIAAAAIZnJlZQAAAEZtZGF0AAAAFGWIhAR8RigADEjHAAFtaOAAIfOAAAAABkGaOAj6gAAAAAZBmlQCPqAAAAAFQZpgEPUAAAAFQZqAP9Q=", "base64"));
+    assert.ok((await resolveMarkdownImage(clip.fsPath, storage, panel.webview, true)).uri);
+    assert.equal((await resolveMarkdownImage(clip.fsPath, storage, panel.webview)).uri, undefined);
+    assert.equal((await resolveMarkdownImage(screenshot.fsPath, storage, panel.webview, true)).uri, undefined);
     const source = screenshot.fsPath.replaceAll("\\", "/");
     const localImage = dextMarkdown().render("![Preview](<" + source + ">)");
     const outside = join(directory, "outside.png");
@@ -581,8 +588,12 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
     // The editor owns this temporary directory. Keep the esbuild child
     // in memory so it need not write outside the workspace.
     const bundle = await esbuild.build({ write: false, absWorkingDir: extensionUri.fsPath, stdin: { resolveDir: extensionUri.fsPath, contents: `
+      import './src/platform/browser/webviewValidation.ts';
       import { DextCodeEditor } from './src/webview/codeEditor.ts';
       import { writeOutputClipboard } from './src/features/conversations/browser/outputClipboard.ts';
+      import { dialogUi as ui } from './src/platform/browser/ui/dialogUi.ts';
+      import { registerCodeEditor } from './src/platform/browser/ui/interactionControls.ts';
+      import { createMonacoField } from './src/webview/codeEditorField.ts';
       import { registerMarkdownImages } from './src/platform/browser/markdownImages.ts';
       import { monaco } from './src/webview/monacoEnvironment.ts';
       import * as composerTypescript from 'monaco-editor/languages/features/typescript/register.js';
@@ -648,7 +659,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         // covered deterministically by test/codeEditorPaste.test.ts, so the Webview only
         // exercises it when this machine's clipboard is actually usable in a test window.
         let previousClipboard=[];
-        let clipboardUsable=document.hasFocus();
+        let clipboardUsable=${clipboardBaseline} && document.hasFocus();
         if(clipboardUsable){
           try {
             // An item the OS exposes with no Web-representable type cannot be read back
@@ -668,6 +679,8 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
             const answer='| 日期 | 提交 |\\n|---|---|\\n| 2025 | abc |';
             check(await writeOutputClipboard(answer),'Webview can write a rich answer');
             const [copied]=await navigator.clipboard.read();
+            check(copied?.types.includes('text/plain')&&copied.types.includes('text/html'),
+              'Expected plain and HTML clipboard formats, got '+JSON.stringify(copied?.types));
             const plain=await (await copied.getType('text/plain')).text();
             const rich=await (await copied.getType('text/html')).text();
             const table=new DOMParser().parseFromString(rich,'text/html').querySelector('table');
@@ -822,11 +835,62 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         check(importModel.getLanguageId()==='plaintext','chat mode is plain text: '+importModel.getLanguageId());
         editor.setMode('code');
         check(importModel.getLanguageId()==='typescript','code mode is TypeScript: '+importModel.getLanguageId());
-        editor.setValue('');
+        // Give the marker a real range. Monaco paints decorations on a later frame,
+        // which can be throttled when the host window is in the background.
+        editor.setValue('123;');
+        const markerRoot=editor.view.getDomNode();
+        const rendered=new Promise((resolve,reject)=>{
+          const observer=new MutationObserver(()=>{
+            const marker=markerRoot.querySelector('.squiggly-error');
+            if(!marker)return;
+            observer.disconnect();clearTimeout(timer);resolve(marker);
+          });
+          const timer=setTimeout(()=>{
+            observer.disconnect();reject(new Error('Monaco did not paint the diagnostic marker'));
+          },5000);
+          observer.observe(markerRoot,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+        });
         monaco.editor.setModelMarkers(editor.view.getModel(),'host-test',[{severity:monaco.MarkerSeverity.Error,message:'Host diagnostic',startLineNumber:1,startColumn:1,endLineNumber:1,endColumn:4}]);
-        await new Promise(r=>setTimeout(r,200));
-        const squiggle=document.querySelector('.monaco-editor .squiggly-error');
-        check(squiggle&&getComputedStyle(squiggle).backgroundImage.includes('data:image/svg+xml'),'native diagnostic image renders under Webview CSP');
+        const squiggle=await rendered;
+        check(getComputedStyle(squiggle).backgroundImage.includes('data:image/svg+xml'),'native diagnostic image renders under Webview CSP');
+        registerCodeEditor(createMonacoField);
+        const models = monaco.editor.getModels().length;
+        const dialog = ui.open(ui.Dialog({title:"Preview",children:[
+          ui.Image({src:${JSON.stringify(source)},alt:"Pixel"}),
+          ui.Video({src:${JSON.stringify(clip.fsPath)},label:"Preview clip"}),
+          ui.Canvas({width:24,height:16,label:"Plot",shapes:[{type:"rect",x:0,y:0,width:24,height:16,color:"#0088ff"}]}),
+          ui.CodeEditor({name:"snippet",label:"Source",language:"javascript",defaultValue:"const before = true;"})
+        ]}), {onAction:async () => "submit"});
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const until = async (check, message) => {
+          const deadline = Date.now()+6000;
+          while(!check()) {
+            if(Date.now()>deadline)throw new Error(message+" "+dialog.element.innerText.slice(0,200));
+            await frame();
+          }
+        };
+        const find = selector => dialog.element.querySelector(selector);
+        await until(()=>find("dext-ui-media img")?.naturalWidth===1,"Image failed");
+        find("dext-ui-media[data-kind=Video]").scrollIntoView({block:"center"});
+        await until(()=>find("video")?.readyState>=1,"Video metadata failed, support: " +
+          ["video/webm; codecs=vp8","video/mp4; codecs=avc1.42E01E"].map(type=>document.createElement("video").canPlayType(type)).join(","));
+        const video = find("video");
+        check(video.controls && video.paused && video.videoWidth===16,"Media controls and no autoplay");
+        video.muted=true;
+        await video.play();
+        await until(()=>video.currentTime>0,"Video playback failed");
+        find("dext-ui-canvas").scrollIntoView({block:"center"});
+        await until(()=>find("dext-ui-canvas canvas"),"Canvas failed");
+        check(find("dext-ui-canvas canvas").getContext("2d").getImageData(2,2,1,1).data[2]===255,"Canvas pixels");
+        const field = monaco.editor.getEditors().find(item=>dialog.element.contains(item.getDomNode()));
+        check(field?.getValue()==="const before = true;","Monaco field initialized");
+        dialog.setValues({snippet:"updated"});
+        check(field.getValue()==="updated","Monaco update in place");
+        field.setValue("中文@src/a.ts");
+        find(".interaction-primary").click();
+        const answer = await dialog.closed;
+        check(answer?.values.snippet==="中文@src/a.ts" && !dialog.element.isConnected,"Literal code submitted");
+        check(video.paused && monaco.editor.getModels().length===models,"Media and editor released");
         editor.destroy();vscode.postMessage({passed:true,workerReplies,clipboardUsable});
       })().catch(error=>vscode.postMessage({error:String(error.stack||error)}));
     ` }, bundle: true, outdir: directory, entryNames: "check", format: "iife", platform: "browser", loader: { ".ttf": "file" }, logLevel: "silent" });
@@ -837,23 +901,23 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
       const listener = panel.webview.onDidReceiveMessage((message: { passed?: boolean; error?: string; clipboardUsable?: boolean }) => {
         const request = markdownImageRequestSchema.safeParse(message);
         if (request.success) {
-          void resolveMarkdownImage(request.data.source, storage, panel.webview).then(result => panel.webview.postMessage(result));
+          void resolveMarkdownImage(request.data.source, storage, panel.webview, request.data.video).then(result => panel.webview.postMessage(result));
           return;
         }
         if (message.passed || message.error) { clearTimeout(timer); listener.dispose(); resolve(message); }
       });
     });
     panel.webview.html = `<!doctype html><html><head>
-      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} https: data:; script-src 'nonce-monaco-test'; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource}; connect-src ${panel.webview.cspSource}; worker-src blob:;">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; img-src ${panel.webview.cspSource} https: data:; script-src 'nonce-monaco-test'; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource}; connect-src ${panel.webview.cspSource}; worker-src blob:;">
       <meta name="dext-editor-worker" content="${asset(vscode.Uri.joinPath(extensionUri, "dist", "webview", "editor.worker.js"))}">
       <link rel="stylesheet" href="${asset(vscode.Uri.file(join(directory, "check.css")))}"></head>
       <body><div id="preview">${localImage}</div><div id="editor" class="code-editor" style="width:320px;height:280px"></div><script nonce="monaco-test" src="${asset(vscode.Uri.file(join(directory, "check.js")))}"></script></body></html>`;
     const outcome = await result;
     assert.equal(outcome.error, undefined, outcome.error);
     assert.equal(outcome.passed, true, "Monaco runs inside an actual VS Code Webview");
-    // The composer's TypeScript behavior is asserted above either way; only the two
-    // clipboard-driven paste checks need a focused Webview, so the run says when it skipped.
-    console.log(`Monaco Webview verification passed (clipboard paste checks ${outcome.clipboardUsable === false ? "skipped: the Webview had no focus" : "ran"}).`);
+    const clipboard = !clipboardBaseline ? "skipped: OS clipboard unavailable"
+      : outcome.clipboardUsable === false ? "skipped: Webview clipboard unavailable" : "ran";
+    console.log(`Monaco Webview verification passed (clipboard paste checks ${clipboard}).`);
     panel.dispose();
   } finally {
     panel.dispose();

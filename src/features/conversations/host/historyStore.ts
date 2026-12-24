@@ -14,12 +14,14 @@ import {
   type DextHistorySession,
   type DextHistorySummary,
   type HistoryBackend,
+  type ForkSource,
   type HistorySearchTurn,
   type HistorySpillPart,
   type SpillSource,
   type PlanStatus,
   type TurnRecordContext
 } from "../contracts/history.js";
+import { cleanForkTurn, removeHistoryRows } from "../domain/conversationFork.js";
 import { truncateMiddle } from "../domain/truncation.js";
 
 function bounded(value: string, limit: number, spill: HistorySpillPart[], source: SpillSource): string {
@@ -221,7 +223,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
       if (providerSessions && Object.keys(providerSessions).length) {
         session.providerSessions = { ...session.providerSessions, ...providerSessions };
       }
-      session.turns.splice(index, 1);
+      removeHistoryRows(session, index, 1);
       if (!session.resource && !session.turns.length && !Object.keys(session.providerSessions ?? {}).length
         && !Object.keys(session.forkProviderSessions ?? {}).length) {
         await this.backend.remove(sessionId);
@@ -241,24 +243,28 @@ export class DextHistoryStore implements ConversationHistoryStore {
   async fork(
     turns: readonly DextHistoryRecord[],
     providerSessions?: Readonly<Record<string, string>>,
-    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>
+    providerInstructionBaselines?: Readonly<Record<string, ProviderInstructionBaseline>>,
+    source?: ForkSource
   ): Promise<DextHistorySession> {
     return this.mutate(async () => {
       const createdAt = Date.now();
-      const boundary = turns.at(-1)?.providerTurn;
+      const compact = source && source.mode !== "native";
+      const boundary = compact ? undefined : turns.at(-1)?.providerTurn;
       const session: DextHistorySession = {
+        ...(source ? { forkSource: source } : {}),
         ...(boundary && providerSessions?.[boundary.provider] === boundary.sessionId ? { forkBoundary: { ...boundary } } : {}),
         id: `fork-${createdAt}-${Math.random().toString(36).slice(2, 8)}`,
         createdAt,
         updatedAt: createdAt,
         turns: turns.map((turn, index) => ({
-          ...turn,
+          ...(compact ? cleanForkTurn(turn) : turn),
+          ...(source ? { sourceTurnId: turn.id } : {}),
           id: `${createdAt}-${index}-${Math.random().toString(36).slice(2, 8)}`
         })),
-        ...(providerSessions && Object.keys(providerSessions).length
+        ...(!compact && providerSessions && Object.keys(providerSessions).length
           ? { forkProviderSessions: { ...providerSessions } }
           : {}),
-        ...(providerInstructionBaselines && Object.keys(providerInstructionBaselines).length
+        ...(!compact && providerInstructionBaselines && Object.keys(providerInstructionBaselines).length
           ? { providerInstructionBaselines: { ...providerInstructionBaselines } } : {})
       };
       await this.backend.writeTurns(session);
@@ -367,7 +373,8 @@ export class DextHistoryStore implements ConversationHistoryStore {
         continue;
       }
       const drop = Math.min(session.turns.length, total - maxTurns);
-      const turns = session.turns.slice(drop);
+      removeHistoryRows(session, 0, drop);
+      const turns = session.turns;
       total -= drop;
       if (!turns.length) await this.backend.remove(summary.id);
       else await this.backend.writeTurns({ ...session, turns, createdAt: turns[0]!.createdAt });

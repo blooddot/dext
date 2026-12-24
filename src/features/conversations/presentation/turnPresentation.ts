@@ -1,5 +1,5 @@
 import { formatDuration } from "../../../shared/lib/duration.js";
-import type { AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, TurnTiming, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import type { InputExecutionResponse, AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, TurnTiming, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { uiResultText } from "./uiInteractionPresentation.js";
 import { uiViewText } from "../../../shared/lib/ui/uiViewPresentation.js";
 
@@ -108,6 +108,11 @@ export function resultCopyText(result: DextResult, application?: ApplyResult): s
   if (result.kind === "ui") return uiResultText(result);
   const declared = typeof (result as { kind?: unknown }).kind === "string";
   return declared ? JSON.stringify(result, null, 2) : "";
+}
+
+/** Older saved workflows contain executions without a step list. */
+export function turnSteps(response: InputExecutionResponse): WorkflowStepResponse[] {
+  return response.steps ?? response.executions.map(item => ({ method: item.method.id, state: "success", response: item }));
 }
 
 /** Keep console streams and API results in the same order as visible Output. */

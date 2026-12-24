@@ -25,7 +25,9 @@ const response = { kind: 'workflow', executions: [execution({ kind: 'ask', text:
   execution({ kind: 'ask', text: '{invalid JSON}' })] };
 const usageEvents = [{ phase: 'status', text: '', usage: { totalTokens: 900 } },
   { phase: 'status', text: '', usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 234 } }];
-const commandEvent = { phase: 'tool', id: 'three', solo: true, text: command };
+const commandEvent = { phase: 'tool', id: 'three', solo: true, toolKind: 'command',
+  title: 'pwsh -NoProfile -Command "rg -n ' + 'long-pattern'.repeat(20) + ' src\ngit status --short"',
+  text: '223:- matching text\n M src/error.ts\n' + command };
 const timing = { agentMs: 18300, toolMs: 0, waitingMs: 0, localMs: 0 };
 const compactedTiming = { ...timing, startupMs: 1000, compactions: { timed: 1, ms: 2300,
   completed: [{ before: 947, after: 112, window: 1000 }] } };
@@ -256,7 +258,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     {phase:'tool',id:'one',groupId:'tools',groupLabel:'Tools',title:'First',text:'start'},
     {phase:'tool',id:'two',groupId:'tools',title:'Second',text:'other'},
     {phase:'message',id:'one',text:'Following the group',done:true},
-    ${JSON.stringify(commandEvent)}
+    ${JSON.stringify({ phase: 'tool', id: commandEvent.id, solo: true, text: command })}
   ]});`);
   await settle();
   const commandState = await evaluate(`(() => {
@@ -271,6 +273,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       standalone:document.querySelectorAll('.agent-stream-panel > .agent-trace-command').length};
   })()`);
   assert.deepEqual(commandState, { title: 'Tools', grouped: 2, standalone: 1 });
+  const solo = '.agent-stream-panel > .agent-trace-command';
+  const label = solo + ' .agent-trace-command-label';
+  assert.equal(await evaluate(`document.querySelector('${label}').textContent`), command.slice(0, 180),
+    'A titleless event uses a short preview of its output');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:${JSON.stringify({ ...commandEvent, replace: true })}})`);
   assert.equal(await checkUsage('live commands'), 'Thinking · Ran 3 commands');
   assert.ok(await evaluate(`progressShimmer && progressShimmer === ${progressLabel}.getAnimations()[0]`),
     'Updating counts preserves the current progress shimmer');
@@ -310,8 +317,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     ...[...document.querySelectorAll('.agent-stream-panel > details')].map(row=>row.offsetHeight)]`), ['true',0,0]);
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'read',toolKind:'file',text:'Read one.ts'}})`);
   assert.equal(await checkUsage('read and repeated command output'), 'Thinking · Ran 3 commands');
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'two',groupId:'tools',text:' + late'}})`);
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts'],text:'Edit'}})`);
   assert.equal(await checkUsage('first edit'), 'Thinking · Edited 1 file · Ran 3 commands');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.agent-trace-tool')].map(group =>
+    [...group.querySelectorAll('.agent-trace-command-label')].map(label => label.textContent))`),
+    [['First', 'Second'], ['Read one.ts', 'Edit']], 'a late update preserves the following group');
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'edit',toolKind:'file',files:['one.ts','two.ts'],text:'Done',done:true}});
     host({type:'agentEvent',sessionId:'active',event:{phase:'status',text:'Checking'}})`);
   assert.equal(await checkUsage('status retains counts'), 'Checking · Edited 2 files · Ran 3 commands');
@@ -375,7 +386,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     const completed = await evaluate(`document.querySelector('${processSummary}').textContent`);
     await click(processSummary);
     await click('.process-toolbar > [title="Copy process"]');
-    assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`)).includes(command));
+    assert.ok((await evaluate(`messages.findLast(m=>m.type==='clipboardWrite')?.text`)).includes(commandEvent.title + '\n' + commandEvent.text));
     assert.equal(await evaluate(`document.querySelector('${processSummary}').textContent`), completed);
     await click(processSummary);
     await click('.turn-footer-actions [title="Copy turn as Markdown"]');
@@ -386,6 +397,25 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='deleteTurn')`), {type:'deleteTurn',sessionId:'active',turnId:'t1'});
   };
   await checkTurnActions();
+  const forkTrigger = '.turn-footer-actions [title="Fork from this turn"]';
+  await click(forkTrigger);
+  await click('.fork-menu:popover-open > button:nth-child(2)');
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='compactFork')`),
+    {type:'compactFork',forkMode:'clean',sessionId:'active',turnId:'t1'});
+  await click(forkTrigger);
+  await click('.fork-menu:popover-open > button:nth-child(3)');
+  assert.equal(await evaluate(`messages.at(-1).forkMode`), 'choose');
+  await evaluate(`host({type:'forkChoices',sessionId:'active',turnId:'t1',turns:[
+    {id:'a',input:'First',answer:'Alpha',chars:120}, {id:'b',input:'Second',answer:'Beta',chars:80},
+    {id:'t1',input:'Third',answer:'Gamma',chars:30}]})`);
+  await settle();
+  assert.equal(await evaluate(`document.querySelector('dialog[open] .interaction-primary').disabled`), true);
+  await click('.fork-options label:nth-child(3)');
+  await click('.fork-options label:first-child');
+  assert.match(await evaluate(`document.querySelector('dialog[open] .interaction-feedback').textContent`), /2 \/ 3 selected.*150/);
+  await click('dialog[open] .interaction-primary');
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='compactFork')`),
+    {type:'compactFork',forkMode:'selective',sessionId:'active',turnId:'t1',selectedIds:['a','t1']});
   const displayed = await evaluate(`document.querySelector('pre.json-output-text > code').textContent`);
   assert.deepEqual(JSON.parse(displayed), JSON.parse(raw));
   assert.equal(await evaluate(`document.querySelectorAll('.json-output strong,.json-output img').length`), 0);
@@ -401,13 +431,30 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`document.querySelector('.json-disclosure').open`), false);
   await click('.json-disclosure > summary');
   assert.equal(await evaluate(`document.querySelector('[data-turn-section=output]').textContent.includes('EncodedCommand')`), false, 'terminal API results stay out of Output');
-  const solo = '.agent-stream-panel > .agent-trace-command';
   await click(processSummary);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${label}')).whiteSpace`), 'nowrap');
   await click(`${solo} > summary`);
   assert.equal(await evaluate(`document.querySelector('${solo}').open`), true);
-  assert.equal(await evaluate(`document.querySelector('${solo} code').textContent`), command);
-  assert.ok((await evaluate(`document.querySelector('${solo} summary').textContent`)).length <= 180);
+  const checkCommand = async () => {
+    assert.equal(await evaluate(`document.querySelector('${label}').textContent`), commandEvent.title);
+    assert.equal(await evaluate(`document.querySelector('${solo} code').textContent`), commandEvent.text);
+    assert.deepEqual(await evaluate(`(() => {
+      const code = document.querySelector('${solo} code');
+      const colors = [code, ...code.querySelectorAll('span')].map(el=>getComputedStyle(el).color);
+      return [[...code.querySelectorAll('span')].map(el=>el.textContent), new Set(colors).size];
+    })()`), [['223', ' M'], 3]);
+  };
+  await checkCommand();
 
+  const commandAppearance = () => evaluate(`(() => {
+    const row = document.querySelector('${solo}');
+    const summary = getComputedStyle(row.querySelector('summary'));
+    const output = getComputedStyle(row.querySelector('pre'));
+    return [summary.fontSize, summary.minHeight, output.maxHeight, output.overflowY, output.whiteSpace, output.borderTopWidth,
+      output.padding, output.fontSize, output.lineHeight, output.color];
+  })()`);
+  const sidebarAppearance = await commandAppearance();
+  assert.deepEqual(sidebarAppearance.slice(3, 6), ['auto', 'pre-wrap', '0px']);
   const checkWidths = async (selector) => {
     for (const width of [760, 480, 320]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -415,6 +462,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       const sizes = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map(el=>({name:el.className||el.id,width:el.clientWidth,scroll:el.scrollWidth}))`);
       assert.ok(sizes.length > 0);
       assert.ok(sizes.every(s=>s.scroll<=s.width+1), `${width}px overflow: ${JSON.stringify(sizes)}`);
+      assert.equal(await evaluate(`(() => {
+        const el = document.querySelector('${label}');
+        return el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) &&
+          el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+      })()`), true, 'Expanded command wraps without clipping at ' + width);
     }
   };
   await checkWidths('#result-body,.process-toolbar,.process-filter,.json-output,.agent-trace-command,.turn-footer,.turn-end-time');
@@ -451,6 +503,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate("messages.findLast(m=>m.type==='clipboardWrite').text"), 'Historical trace');
   await evaluate("host({type:'processFilter',textOnly:false})");
   await click('.agent-trace-command > summary');
+  await checkCommand();
   await click('.agent-trace-command [title="Open command output"]');
   assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='openSpillFile')`),
     { type: 'openSpillFile', sessionId: 'active', turnId: 't1', line: 17 });
@@ -459,6 +512,22 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`document.querySelector('.json-output-text').textContent`), displayed);
   await click('.json-output .output-copy');
   assert.equal(await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`), raw);
+
+  const cleanCopy = { ...record, id: 'clean-row', sourceTurnId: 't1', process: [] };
+  const cleanSession = { id: 'active', createdAt: 1, updatedAt: 3, turns: [cleanCopy],
+    forkSource: { mode: 'clean', sessionId: 'prior', turnId: 't1', recall: true } };
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:${JSON.stringify(cleanSession)}})`);
+  await settle();
+  assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='loadStoredTurn')"),
+    { type: 'loadStoredTurn', sessionId: 'active', turnId: 'clean-row' });
+  await evaluate(`host({type:'storedTurn',sessionId:'active',turn:${JSON.stringify({ ...cleanCopy, process: record.process, timing: finalTiming })}})`);
+  await settle();
+  assert.equal(await evaluate("document.querySelector('.json-output-text').textContent"), displayed);
+  assert.equal(await evaluate("document.querySelector('[data-turn-section=process]').open"), false);
+  await click(processSummary);
+  assert.ok(await evaluate("document.querySelector('[data-turn-section=process]').textContent.includes('Historical trace')"));
+  assert.ok(await evaluate("!!document.querySelector('.agent-trace-command')"));
+  console.log('PASS Clean Fork loads saved Thinking for the opened row');
 
   const planPath = 'plans/build.plan.md';
   const acceptance = { id: 'accept-abc', text: '**Review** the output', checked: false };
@@ -662,6 +731,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const historyScriptStart = historyProvider.indexOf('<script nonce="${nonce}">') + '<script nonce="${nonce}">'.length;
   const historyScript = historyProvider.slice(historyScriptStart, historyProvider.indexOf('</script>', historyScriptStart));
   await evaluate(`document.body.innerHTML='<section class="history-view"><div class="history-content" id="history-fixture"></div></section>';`);
+  await evaluate(await readFile('dist/webview/history.js', 'utf8'));
+  assert.deepEqual(await evaluate(`(() => {
+    const hits = Array.from({length:6}, (_,i)=>({number:i+1, turnId:'t'+i, snippet:'<img> Match '+i}));
+    let selected;
+    const list = window.dextHistoryMatches(hits, 'match', id=>selected=id);
+    const count = () => list.querySelectorAll('.history-hit').length;
+    const first = count();
+    list.lastElementChild.click();
+    list.lastElementChild.click();
+    return [first,count(),list.querySelector('mark').textContent,!!list.querySelector('img'),selected];
+  })()`), [5,6,'Match',false,'t5'], 'History search paginates and highlights literal snippets');
   await evaluate(`(()=>{${historyScript}})()`);
   const session = renderHistorySession({ id: 's1', createdAt: 1, updatedAt: 2, turns: [record] });
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(session)}`);
@@ -688,7 +768,20 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await key('Tab', 9);
   assert.equal(await evaluate(`document.activeElement.dataset.historyCommand`), 'dext.history.copyTurnInput');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.history-turn-actions')).opacity`), '1');
-  console.log('PASS History toolbars on hover, keyboard focus and turn expansion and collapse');
+  await click('.history-turn-actions [data-history-command="dext.history.forkFromTurn"]');
+  await click('.fork-menu:popover-open > button:first-child');
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='historyCommand')`),
+    {type:'historyCommand',command:'dext.history.forkFromTurn',sessionId:'s1',turnId:record.id});
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...await evaluate(`{
+    const rect = document.querySelector('${sessionRow}').getBoundingClientRect();
+    ({x:rect.left+8, y:rect.top+rect.height/2})
+  }`)});
+  await settle();
+  await click('.history-session-actions [data-history-command="dext.history.forkConversation"]');
+  await click('.fork-menu:popover-open > button:nth-child(2)');
+  assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='compactFork')`),
+    {type:'compactFork',forkMode:'clean',sessionId:'s1'});
+  console.log('PASS History fork menu, hover, keyboard focus and turn expansion and collapse');
   for (const saved of [{ ...record, timing: finalTiming }, record, { ...record, output: raw }]) {
     const html = renderHistoryRecord(JSON.parse(JSON.stringify(saved)));
     await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(html)};
@@ -705,15 +798,16 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     assert.equal(await evaluate(`document.querySelector('pre.json-output-text > code').textContent`), displayed);
     await click('.json-output [data-copy]');
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='copy').text`), raw, 'history HTML parsing preserves CRLF copy payload');
-    assert.equal(await evaluate(`document.querySelector('.process-command-solo pre > code').textContent`), command);
+    await checkCommand();
+    assert.deepEqual(await commandAppearance(), sidebarAppearance, 'History and Conversation use the same command styles');
     await click(textView);
-    assert.equal(await evaluate(`document.querySelector('.process-command-solo').offsetHeight`), 0);
-    assert.ok((await evaluate(`getComputedStyle(document.querySelector('.history-record .process-message .agent-stream-text'),'::before').content`)).includes('\uea6b'),
+    assert.equal(await evaluate(`document.querySelector('.agent-stream-panel > .agent-trace-command').offsetHeight`), 0);
+    assert.ok((await evaluate(`getComputedStyle(document.querySelector('.history-record .agent-trace-message .agent-stream-text'),'::before').content`)).includes('\uea6b'),
       'history prose retains its comment icon when commands are hidden');
     await evaluate(`document.querySelector('[data-turn-section="process"] > summary [data-copy]').click()`);
     assert.equal(await evaluate(`messages.findLast(m=>m.type==='copy').text`), 'Historical trace');
     await click(allView);
-    await checkWidths('.history-content,.json-output,.process-command-solo');
+    await checkWidths('.history-content,.json-output,.agent-stream-panel > .agent-trace-command');
   }
   console.log('PASS Conversation re-open and History replay including legacy raw JSON, exact CRLF copy and narrow layout');
 
@@ -751,7 +845,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`window.recordRow=sessionRow.querySelector('.history-record')`);
   await settle();
   assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='loadHistoryTurn')`), {type:'loadHistoryTurn',sessionId:'lazy',turnId:'t1'});
-  await evaluate(`host({type:'historyTurnBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryTurnBody(history, 't1'))}})`);
+  await evaluate(`host({type:'historyTurnBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryTurnBody(history, record))}})`);
   assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(recordRow.querySelector('[data-diagram-state=ready] svg'))resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, 'History renders the requested turn and its Mermaid diagram');
   assert.equal(await evaluate(`sessionRow.querySelectorAll('[data-turn-section=output]').length`), 1);
   assert.equal(await evaluate(`document.activeElement===recordRow.querySelector('summary') && CSS.highlights.get('history-hit').size>0`), true, 'search reveals and highlights a reply after both lazy loads');
@@ -772,11 +866,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate("messages.filter(m=>m.type==='loadHistoryProcess').length"), 2);
   await evaluate(`host({type:'processFilter',textOnly:true});
     host({type:'historyProcessBody',sessionId:'lazy',turnId:'t1',html:${JSON.stringify(renderHistoryProcessBody(record, history.id))}})`);
-  assert.deepEqual(await evaluate(`[traceRow.querySelector('${textView}').ariaPressed,traceRow.querySelector('.process-command-solo').offsetHeight]`), ['true',0]);
+  assert.deepEqual(await evaluate(`[traceRow.querySelector('${textView}').ariaPressed,traceRow.querySelector('.agent-stream-panel > .agent-trace-command').offsetHeight]`), ['true',0]);
   await click(allView);
-  assert.ok(await evaluate(`traceRow.querySelector('.process-command-solo').offsetHeight`));
+  assert.ok(await evaluate(`traceRow.querySelector('.agent-stream-panel > .agent-trace-command').offsetHeight`));
   assert.equal(await evaluate("traceRow.textContent.includes('Historical trace')"), true);
-  assert.equal(await evaluate("traceRow.querySelector('.process-command-solo .terminal-text').textContent"), command);
+  assert.equal(await evaluate("traceRow.querySelector('.agent-stream-panel > .agent-trace-command .agent-trace-command-body').textContent"), commandEvent.text);
   await evaluate("traceRow.open=false");
   await settle();
   await evaluate("traceRow.open=true");

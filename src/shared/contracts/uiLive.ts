@@ -38,9 +38,9 @@ export interface UiLiveHandle extends UiLiveControls {
 
 export interface UiLiveHandlers {
   /** Return "submit" to commit just this event. Other actions keep the view open. */
-  onAction(event: UiShowResult, view: UiLiveControls): void | "submit" | Promise<void | "submit">;
+  onAction?(event: UiShowResult, view: UiLiveControls): void | "submit" | Promise<void | "submit">;
   onChange?(event: UiChangeEvent, view: UiLiveControls): void | Promise<void>;
-  onCancel?(): void;
+  onCancel?(): void | Promise<void>;
 }
 
 /** Mutable controls and callbacks stay local. A published definition is a snapshot. */

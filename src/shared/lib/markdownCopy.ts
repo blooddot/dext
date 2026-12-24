@@ -1,3 +1,6 @@
+import { htmlUiAdapter } from "./ui/htmlUiAdapter.js";
+import { Toolbar } from "./ui/layout/layoutComponents.js";
+import { Button } from "./ui/input/nativeControls.js";
 import type MarkdownIt from "markdown-it";
 
 /** Keep copy controls outside pre so they stay put when long code lines scroll. */
@@ -8,8 +11,15 @@ export function markdownCodeCopy(markdown: MarkdownIt): void {
     markdown.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
       const token = tokens[index]!;
       const language = token.info.trim().split(/\s+/, 1)[0] || "text";
-      const escape = (value: string): string => markdown.utils.escapeHtml(value);
-      return `<div class="markdown-code-block"><div class="markdown-code-toolbar"><span>${escape(language)}</span><button class="markdown-code-copy codicon codicon-copy" type="button" data-copy="${escape(token.content)}" title="Copy code" aria-label="Copy code"></button></div>${render(tokens, index, options, env, renderer)}</div>`;
+      const copy = Button(htmlUiAdapter, {
+        class: "markdown-code-copy codicon codicon-copy", "data-copy": token.content, title: "Copy code", "aria-label": "Copy code"
+      });
+      const toolbar = Toolbar(htmlUiAdapter, "Code actions", { class: "markdown-code-toolbar" }, [
+        htmlUiAdapter.element("span", {}, [language]), copy
+      ]);
+      return htmlUiAdapter.element("div", { class: "markdown-code-block" }, [
+        toolbar, { html: render(tokens, index, options, env, renderer) }
+      ]).html;
     };
   }
 }

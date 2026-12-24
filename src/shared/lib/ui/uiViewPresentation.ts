@@ -56,6 +56,15 @@ function renderTree<E>(adapter: MarkupAdapter<E>, nodes: (UiNode | UiSlot)[], fi
         return adapter.element("span", { "data-ui-tone": node.tone ?? false }, [Text(node.text)]);
       case "Markdown":
         return Markdown(adapter, node.source, { trustedLinks: false });
+      case "Image":
+      case "Video": {
+        const label = node.type === "Image" ? node.alt : node.label;
+        return adapter.element("dext-ui-media", {
+          "data-source": node.src, "data-kind": node.type, "aria-label": label
+        }, [label]);
+      }
+      case "Canvas":
+        return adapter.element("dext-ui-canvas", { "data-drawing": JSON.stringify(node), role: "img", "aria-label": node.label }, [node.label]);
       case "Code":
         return Code(adapter, node.text, { "data-ui": "code" });
       case "CodeBlock":
@@ -94,6 +103,9 @@ export function uiViewText(payload: unknown): string {
       case "Section": return [node.title, node.description, ...node.children.map(text)].filter(Boolean).join("\n");
       case "Markdown": return inertMarkdownText(node.source);
       case "CodeBlock": return node.code;
+      case "Image": return node.alt;
+      case "Video":
+      case "Canvas":
       case "Spinner": return node.label;
       case "Separator":
       case "TraceIcon": return "";

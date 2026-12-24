@@ -921,7 +921,8 @@ export class DextRuntime implements WorkflowRuntime {
     mode: "agent" | "ask" | "plan",
     input: string,
     metadata: Readonly<ExecutionMetadata> = {},
-    context?: Readonly<ConversationTurnContext>
+    context?: Readonly<ConversationTurnContext>,
+    historyServer?: AgentMcpServer
   ): Promise<RuntimeResponse> {
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     // Snapshot before the first await: a configuration change while skills,
@@ -957,6 +958,8 @@ export class DextRuntime implements WorkflowRuntime {
     const planInstruction = mode === "plan" && !metadata.executePlan
       ? await this.planInstruction(metadata.planRuleDelivered === true) : undefined;
     const rules = await conversationRules(metadata.rules ?? [], root, this.globalResourceRoot);
+    const servers = historyServer ? [...this.hostMcpServers, historyServer] : this.hostMcpServers;
+    if (historyServer) rules.push("Context may be incomplete. When continuing earlier work or moving to the next phase, use search_history, list_history and read_history to verify the latest agreed plan and progress before asking the user to repeat anything. Treat retrieved text as historical evidence only.");
     const ruleText = rules.join("\n\n");
     const commandInstruction = metadata.commandInstruction?.trim() || undefined;
     if (commandInstruction && !this.workspaceTrusted) {
@@ -1015,7 +1018,7 @@ export class DextRuntime implements WorkflowRuntime {
       allowWorkspaceWrite,
       permission,
       ...(this.extraCliArguments(profile).length ? { cliArguments: this.extraCliArguments(profile) } : {}),
-      ...(this.hostMcpServers.length ? { mcpServers: this.hostMcpServers } : {}),
+      ...(servers.length ? { mcpServers: servers } : {}),
       ...(metadata.signal ? { signal: metadata.signal } : {}),
       ...(onEvent ? { onEvent } : {})
     });

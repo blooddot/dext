@@ -262,6 +262,25 @@ describe("Dext kernel host", () => {
     if (status === "submitted") expect(JSON.stringify(response.executions[1]?.result)).toContain("Example · project · 单元测试");
   });
 
+  it("sends media descriptions through the kernel and returns only the edited source", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const source = await readFile("docs/examples/ui-media-dialog.ts", "utf8");
+    const response = await kernel.runSource(source, { execution: { ui: {
+      form: async form => {
+        expect(form.layout?.map(node => node.type)).toEqual(["Image", "Video", "Canvas", "Field"]);
+        expect(form.fields).toMatchObject([{ id: "config", editor: { language: "javascript" } }]);
+        return { kind: "ui", type: "form", status: "submitted", action: "confirm",
+          answers: { config: { type: "input", value: "const start = 6;" } } };
+      }
+    } } });
+    expect(response.executions.map(item => item.result)).toEqual([
+      { kind: "ui", type: "show", status: "submitted", action: "confirm", values: { config: "const start = 6;" } },
+      { kind: "view", nodes: [{ type: "CodeBlock", code: "const start = 6;" }] }
+    ]);
+  });
+
   it("renders through the real host without an interaction handler and refuses JSON coercion", { timeout: 30000 }, async () => {
     const root = await workspace();
     const runtime = builtinRuntime(root);
@@ -450,6 +469,25 @@ describe("Dext kernel host", () => {
     expect(view?.kind === "view" && JSON.stringify(view.nodes).match(/"type":/g)).toHaveLength(32);
   });
 
+  it("renders two full canvases without charging their shapes against the component limit", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const result = await kernel.runSource([
+      'import { ui } from "dext";',
+      'const shapes = Array.from({ length: 512 }, (_, x) => ({ type: "circle", color: "#1084ff", x, y: 4, radius: 2 }));',
+      'const plot = ui.Canvas({ label: "Sample", width: 512, height: 8, shapes });',
+      'await ui.render(ui.Stack({ children: [plot, plot] }));'
+    ].join("\n"));
+    const view = result.executions[0]?.result;
+    expect(view).toMatchObject({ kind: "view", nodes: [{ type: "Stack", children: [
+      { type: "Canvas" }, { type: "Canvas" }
+    ] }] });
+    const stack = view?.kind === "view" && view.nodes[0];
+    if (!stack || stack.type !== "Stack") throw new Error("Missing stack");
+    expect(stack.children.map(child => child.type === "Canvas" && child.shapes.length)).toEqual([512, 512]);
+  });
+
   it("bounds ui.render node counts and JSON bytes before dispatch", { timeout: 30000 }, async () => {
     const root = await workspace();
     const runtime = builtinRuntime(root);
@@ -506,7 +544,7 @@ describe("Dext kernel host", () => {
         type: "executionFailed", sessionId: session.id, response: record.response
       }));
       const html = renderHistoryRecord(record, session.id);
-      expect(html).toMatch(/data-script-view[^]*First display[^]*Between displays \(stdout\)[^]*Between displays \(stderr\)[^]*data-script-view[^]*Second display[^]*<pre class="error">[^]*Script stopped &lt;here&gt;/);
+      expect(html).toMatch(/data-script-view[^]*First display[^]*Between displays \(stdout\)[^]*Between displays \(stderr\)[^]*data-script-view[^]*Second display[^]*<pre role="alert" class="error-output">[^]*Script stopped &lt;here&gt;/);
     } finally {
       h.dispose();
     }
@@ -551,7 +589,7 @@ describe("Dext kernel host", () => {
       }));
       await reopened.seed([saved]);
       const restored = reopened.controller.active().turns[0]!;
-      expect(renderHistoryRecord(restored, session.id)).toMatch(/data-script-view[^]*Display before Stop[^]*<pre class="error">[^]*Execution was cancelled\./);
+      expect(renderHistoryRecord(restored, session.id)).toMatch(/data-script-view[^]*Display before Stop[^]*<pre role="alert" class="error-output">[^]*Execution was cancelled\./);
     } finally {
       reopened.dispose();
       h.dispose();

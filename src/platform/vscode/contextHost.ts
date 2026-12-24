@@ -10,18 +10,20 @@ import type { DextStorage } from "./dextStorage.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 
-/** A click may open an external file, but embedded images load automatically.
- * Only give the current Webview access to images under its own resource roots. */
+const VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".ogv"]);
+
+/** A click may open an external file, but embedded media load automatically.
+ * Only give the current Webview access to media under its own resource roots. */
 export async function resolveMarkdownImage(
-  source: string, storage: DextStorage, webview: vscode.Webview
+  source: string, storage: DextStorage, webview: vscode.Webview, video = false
 ): Promise<MarkdownImageResponse> {
-  const response: MarkdownImageResponse = { type: "markdownImage", source };
+  const response: MarkdownImageResponse = { type: "markdownImage", source, ...(video && { video: true }) };
   try {
     const reference = outputLinkReference(source);
     if (!reference || !vscode.workspace.isTrusted) return response;
     const uri = storage.uriForReference("attachments", reference) ?? workspaceFileUri(reference)?.uri;
     if (!uri || uri.authority || !["file", "vscode-userdata"].includes(uri.scheme)
-      || !IMAGE_EXTENSIONS.has(extname(uri.fsPath).toLowerCase())) return response;
+      || !(video ? VIDEO_EXTENSIONS : IMAGE_EXTENSIONS).has(extname(uri.fsPath).toLowerCase())) return response;
     const global = storage.directory("attachments", "global");
     const root = insideRoot(global.fsPath, uri.fsPath) ? global : vscode.workspace.getWorkspaceFolder(uri)?.uri;
     if (!root || !insideRoot(root.fsPath, uri.fsPath) || !await insideRealRoot(root.fsPath, uri.fsPath)) return response;

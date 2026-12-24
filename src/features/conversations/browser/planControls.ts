@@ -1,3 +1,7 @@
+import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { TraceIcon } from "../../../shared/lib/ui/content/traceComponents.js";
+
 export type PlanStatus = "new" | "active" | "running" | "completed" | "failed";
 
 export interface PlanToolbarElements {
@@ -95,18 +99,11 @@ export function planActions(
   planPath: string,
   open: (reference: string) => void
 ): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "plan-actions";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "plan-action";
-  const glyph = document.createElement("i");
-  glyph.className = "codicon codicon-checklist";
-  const label = document.createElement("span");
-  label.textContent = `Plan: ${planPath.split("/").pop() ?? planPath}`;
-  button.title = `Open ${planPath}`;
-  button.append(glyph, label);
+  const adapter = domUiAdapter(document);
+  const label = `Plan: ${planPath.split("/").pop() ?? planPath}`;
+  const button = Button(adapter, { class: "plan-action", title: `Open ${planPath}` }, [
+    TraceIcon(adapter, "checklist"), adapter.element("span", {}, [label])
+  ]);
   button.addEventListener("click", () => open(planPath));
-  row.append(button);
-  return row;
+  return adapter.element("div", { class: "plan-actions" }, [button]);
 }

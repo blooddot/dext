@@ -165,9 +165,9 @@ describe("resource documents", () => {
     const document = buildResourceList({ kind: "api", scope: "project", entries: [] });
     expect(renderResourceList(document)).not.toContain("openResourceDirectory");
     const html = renderResourceList(document, { openResourceDirectory: true });
-    expect(html).toContain('data-resource-command="dext.openResourceDirectory"');
-    expect(html).toContain('title="Open project resources folder"');
-    expect(html).toContain('title="Open project resources folder" aria-label="Open project resources folder">');
+    const button = html.match(/<button\b[^>]*data-resource-command="dext\.openResourceDirectory"[^>]*>/)?.[0];
+    expect(button).toContain('title="Open project resources folder"');
+    expect(button).toContain('aria-label="Open project resources folder"');
   });
 
   it("files MCP tool APIs under the MCP category", () => {

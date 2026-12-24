@@ -1,17 +1,92 @@
-import type { ApplyResult, DextResult } from "../../../shared/contracts/types.js";
-import { patchApplicationText, resultCopyText, type TurnModePresentation, type TurnRenderModel } from "./turnPresentation.js";
+import { renderProcessProgress } from "./processComponents.js";
+import type { TurnChange } from "../domain/turnDiff.js";
+import type { ApplyResult, DextResult, RuntimeResponse, WorkflowStepResponse } from "../../../shared/contracts/types.js";
+import { turnTimestamp, TURN_ADD_TO_INPUT_ACTION, patchApplicationText, resultCopyText, type TurnModePresentation, type TurnRenderModel } from "./turnPresentation.js";
 import type { AgentMessagePresentation } from "./agentMessagePresentation.js";
 import { formatJsonOutput } from "../../../shared/lib/jsonOutput.js";
 import { renderUiView } from "../../../shared/lib/ui/uiViewPresentation.js";
-import type { MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
-import { CodeBlock, Text } from "../../../shared/lib/ui/content/contentComponents.js";
+import type { Children, MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+import { CodeBlock, Markdown, Text } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Alert, Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle
 } from "../../../shared/lib/ui/content/traceComponents.js";
+
+interface TurnHeader<E> {
+  name: string;
+  renamed: boolean;
+  prompt: Children<E> | undefined;
+  mode: TurnModePresentation;
+  startedAt: number | undefined;
+  createdAt: number | undefined;
+  planStatus: string | undefined;
+  spill?: E;
+  history?: { actions?: E };
+}
+
+/** A prompt remains selectable after a rename. Executed Plans show only their name and status. */
+export function renderTurnHeader<E>(adapter: UiRenderAdapter<E>, row: TurnHeader<E>) {
+  const history = row.history;
+  const plan = row.planStatus !== undefined;
+  const prompt = !plan && row.prompt ? TraceTitle(adapter, row.prompt, { class: "output-turn-prompt" }) : undefined;
+  const name = TraceTitle(adapter, [row.name], { class: "output-turn-title-name", hidden: !row.renamed && !!prompt });
+  const title = TraceTitle(adapter, prompt ? [name, prompt] : [name], {
+    class: "output-turn-title" + (prompt && row.mode.value === "code" ? " code-prompt" : "")
+  });
+  const date = new Date(row.startedAt ?? row.createdAt ?? Date.now());
+  const stamp = turnTimestamp(date);
+  const full = history ? `${date.getFullYear()}/${stamp.compact}` : stamp.full;
+  const recorded = row.startedAt === undefined && row.createdAt !== undefined;
+  const time = TraceDescription(adapter, [history ? full : stamp.time], {
+    title: (recorded ? "Recorded " : "Started ") + full,
+    class: history ? "history-meta history-record-time" : "output-turn-time"
+  });
+  const runningIcon = history ? undefined : Spinner(adapter, {
+    class: "turn-running codicon codicon-loading codicon-modifier-spin", hidden: true, title: "Dext turn running", role: false
+  }, "Dext turn running");
+  const planStatus = TraceDescription(adapter, [row.planStatus ?? "Running"], { class: "plan-status", hidden: !plan });
+  const summary = DisclosureTrigger(adapter, [
+    ...(runningIcon ? [runningIcon] : []), TraceChevron(adapter), title,
+    ...(row.spill ? [row.spill] : []),
+    ...(plan ? [] : [renderTurnMode(adapter, row.mode)]),
+    ...(plan || !history ? [planStatus] : []), time,
+    ...(history?.actions ? [history.actions] : [])
+  ], { title: history?.actions ? "Right-click for turn actions" : false });
+  return { summary, name, prompt, runningIcon, planStatus };
+}
+
+/** Live turns mount an empty table before the change list arrives. */
+export function renderTurnChanges<E>({ element }: UiRenderAdapter<E>, rows: readonly E[]): E {
+  const headings = ["File", "Change", "Diff"].map(label => element("th", {}, [label]));
+  headings.push(element("th", { "aria-label": "Add to Input" }, []));
+  const table = element("table", { class: "output-turn-changes" }, [
+    element("thead", {}, [element("tr", {}, headings)]), element("tbody", {}, rows)
+  ]);
+  return element("div", { class: "markdown-body", hidden: !rows.length }, [table]);
+}
+
+export function renderTurnChangeLink<E>(
+  { element }: UiRenderAdapter<E>, file: TurnChange, content: E | string
+): E {
+  return element("a", {
+    class: "output-turn-change-link", href: "#", "data-open-file-reference": file.path, title: `${file.path} — ${file.reason}`
+  }, [content]);
+}
+
+export function renderTurnChangeRow<E>(
+  { element }: UiRenderAdapter<E>, file: TurnChange, link: E,
+  action: (kind: "diff" | "add", icon: string, label: string) => E
+): E {
+  const cell = (name: string, content: E | string) => element("td", { class: "output-turn-change-" + name }, [content]);
+  return element("tr", { class: "output-turn-change" }, [
+    cell("path", link), cell("reason", file.reason),
+    cell("diff", action("diff", "diff", "Open diff for " + file.path)),
+    cell("actions", action("add", TURN_ADD_TO_INPUT_ACTION.icon, "Add this file's lines to Input"))
+  ]);
+}
 
 export function renderCompaction<E>(adapter: UiRenderAdapter<E>, text: string): E {
   return TraceLine(adapter, [TraceIcon(adapter, "fold"), TraceDescription(adapter, [text])],
@@ -32,7 +107,7 @@ export function renderTurnSection<E>(
   open = false, action?: E
 ): { disclosure: E; body: E; meta: E; summary: E } {
   const el = adapter.element;
-  const meta = TraceDescription(adapter, [process.detail ?? ""], { class: "turn-section-meta disclosure-meta" });
+  const meta = TraceDescription(adapter, renderProcessProgress(adapter, process.detail ?? ""), { class: "turn-section-meta disclosure-meta" });
   const summary = TraceCollapsibleTrigger(adapter, [
     TraceChevron(adapter),
     meta,
@@ -84,6 +159,53 @@ export function renderTurnDisclosureSummary<E>(
   return TraceCollapsibleTrigger(adapter, [
     TraceChevron(adapter), TraceTitle(adapter, [label]), TraceDescription(adapter, [detail], { class: detailClass })
   ]);
+}
+
+export function renderTurnError<E>(adapter: UiRenderAdapter<E>, text: string): E {
+  return Alert(adapter, text, { class: "error-output" }, "pre");
+}
+
+/** Sequential steps retain output order. Concurrent branches share one grid, including
+ * branches without visible results so that the branch numbers remain meaningful. */
+export function renderTurnSteps<E>(
+  adapter: MarkupAdapter<E>, steps: readonly WorkflowStepResponse[],
+  execution: (response: RuntimeResponse) => E[], prepareStream: (output: E) => E
+): E[] {
+  const rows: E[] = [];
+  let branches: E[] = [];
+  const flush = () => {
+    if (!branches.length) return;
+    rows.push(adapter.element("div", { class: "fan-out" }, branches));
+    branches = [];
+  };
+  for (const step of steps) {
+    if (step.branch === undefined) flush();
+    if (step.quiet) continue;
+    let content: E[];
+    if (step.stream) {
+      const { channel, text } = step.stream;
+      content = [prepareStream(Markdown(adapter, text, {
+        trustedLinks: true, copyCode: true,
+        attributes: { class: `markdown-body process-output process-output-${channel}`, "data-channel": channel }
+      }))];
+    } else if (step.response) {
+      content = execution(step.response);
+    } else {
+      const detail = step.state + (step.assignment ? " | " + step.assignment : "");
+      const summary = renderTurnDisclosureSummary(adapter, step.method, detail);
+      const errors = step.error ? [renderTurnError(adapter, String(step.error))] : [];
+      content = [Disclosure(adapter, summary, errors, { class: "execution-disclosure step-disclosure" })];
+    }
+    if (step.branch !== undefined) {
+      branches.push(adapter.element("section", {
+        class: "execution-result fan-out-branch", "data-branch": String(step.branch + 1)
+      }, content));
+    } else if (content.length) {
+      rows.push(adapter.element("section", { class: "execution-result" }, content));
+    }
+  }
+  flush();
+  return rows;
 }
 
 export interface TurnResultAdapter<E> extends MarkupAdapter<E> {

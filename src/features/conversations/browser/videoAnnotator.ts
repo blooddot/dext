@@ -1,3 +1,5 @@
+import { captureFrame, CodecError, createVideo, loadLocalVideo } from "../../../platform/browser/ui/media.js";
+import { annotationMarks, annotationRow, place } from "./annotationComponents.js";
 import {
   boxFromPoints, displayToImage, imageBoxToDisplay,
   type DisplayRect, type ImageMark, type ImagePoint
@@ -8,8 +10,8 @@ import {
 } from "./videoAnnotation.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { AnnotationHistory } from "./annotationHistory.js";
-import { Alert, Badge, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Input, Textarea } from "../../../shared/lib/ui/input/formComponents.js";
+import { Alert, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Input } from "../../../shared/lib/ui/input/formComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
 
@@ -28,13 +30,8 @@ export interface VideoAnnotatorOptions {
   transcode?(): Promise<string>;
 }
 
-/** The player refused the video itself, as opposed to the page failing to read it. */
-class CodecError extends Error {}
-
 /** Below this pointer travel a press is a click, not a hand-drawn box. */
 const DRAG_THRESHOLD = 4;
-const POINT_SIZE = 18;
-const BADGE_HEIGHT = 22;
 /** Long edges and quality: a marked frame is read closely, the frames around it
  * only have to show what changed. */
 const MARK_EDGE = 768;
@@ -46,13 +43,6 @@ const DEFAULT_FRAME_MS = 1000 / 30;
 /** Same red as the overlay's marks, so a still reads like the paused page did. */
 const MARK_COLOR = "#ff3b30";
 
-const place = (element: HTMLElement, left: number, top: number, width: number, height: number): void => {
-  element.style.left = `${left}px`;
-  element.style.top = `${top}px`;
-  element.style.width = `${Math.max(width, 0)}px`;
-  element.style.height = `${Math.max(height, 0)}px`;
-};
-
 /** Annotation page for one video attachment: the player is the editor, and each
  * paused moment keeps its own marks. */
 export class VideoAnnotator {
@@ -61,17 +51,16 @@ export class VideoAnnotator {
   private readonly lifecycle = new AbortController();
   private readonly history = new AnnotationHistory(() => this.save());
   private readonly resize = new ResizeObserver(() => this.renderMarks());
-  private objectUrl: string | undefined;
-  private readonly video = document.createElement("video");
-  private readonly stage = document.createElement("div");
-  private readonly layers = document.createElement("div");
-  private readonly preview = document.createElement("div");
-  private readonly list = document.createElement("div");
+  private readonly video = createVideo();
+  private readonly stage = this.adapter.element("div", { class: "video-annotator-stage" }, []);
+  private readonly layers = this.adapter.element("div", { class: "image-annotator-layers" }, []);
+  private readonly preview = this.adapter.element("div", { class: "image-annotator-box" }, []);
+  private readonly list = this.adapter.element("div", { class: "image-annotator-list" }, []);
   private readonly error = Alert(this.adapter, "", { class: "image-annotator-error", hidden: true }, "div");
   private readonly play = Button(this.adapter, { class: "video-annotator-play" }) as HTMLButtonElement;
   private readonly timeline = Input(this.adapter, { type: "range", min: "0", step: "1", value: "0", class: "video-annotator-timeline",
     "aria-label": "Playback position" }) as HTMLInputElement;
-  private readonly timecode = document.createElement("span");
+  private readonly timecode = this.adapter.element("span", { class: "video-annotator-timecode" }, []);
   private readonly done = Button(this.adapter, { disabled: true }, ["Insert annotations"]) as HTMLButtonElement;
   private readonly progress = this.adapter.element("span", { class: "video-annotator-progress", role: "status" }, []);
   /** Marks per frame, keyed by the millisecond the player reported. */
@@ -89,20 +78,13 @@ export class VideoAnnotator {
   private converted = false;
 
   constructor(private readonly options: VideoAnnotatorOptions) {
-    this.element = document.createElement("div");
-    this.element.className = "video-annotator";
+    this.element = this.adapter.element("div", { class: "video-annotator" }, []);
 
     this.video.className = "video-annotator-video";
-    this.video.controls = false;
-    this.video.preload = "auto";
-    this.stage.className = "video-annotator-stage";
-    this.layers.className = "image-annotator-layers";
-    this.preview.className = "image-annotator-box";
     this.preview.hidden = true;
     this.layers.append(this.preview);
     this.stage.append(this.video, this.layers);
 
-    this.list.className = "image-annotator-list";
 
     for (const frame of options.frames ?? []) this.frames.set(frame.timeMs, [...frame.marks]);
 
@@ -129,17 +111,7 @@ export class VideoAnnotator {
   dispose(): void {
     this.lifecycle.abort();
     this.resize.disconnect();
-    this.releaseSource();
     this.element.remove();
-  }
-
-  private releaseSource(): void {
-    if (!this.objectUrl) return;
-    this.video.pause();
-    this.video.removeAttribute("src");
-    this.video.load();
-    URL.revokeObjectURL(this.objectUrl);
-    this.objectUrl = undefined;
   }
 
   private async load(source = this.options.source): Promise<void> {
@@ -147,32 +119,7 @@ export class VideoAnnotator {
     try {
       signal.throwIfAborted();
       if (!source) throw new Error("This attachment file is missing.");
-      // Playing the bytes from a `blob:` keeps the canvas same-origin: a
-      // `vscode-webview:` source would taint it and `toDataURL` would throw.
-      // shortcut: the whole file lands in webview memory before playback, so a
-      // 100 MB video costs that much; stream it and capture on Insert if that hurts.
-      const response = await fetch(source, { signal });
-      if (!response.ok) throw new Error(`The video could not be read (${response.status}).`);
-      const bytes = await response.blob();
-      signal.throwIfAborted();
-      this.objectUrl = URL.createObjectURL(bytes);
-      let abort: (() => void) | undefined;
-      try {
-        await new Promise<void>((resolve, reject) => {
-          abort = () => reject(new DOMException("This operation was aborted", "AbortError"));
-          signal.addEventListener("abort", abort, { once: true });
-          this.video.onloadedmetadata = () => resolve();
-          // Chromium distinguishes a decoder or codec error from a missing file.
-          this.video.onerror = () => {
-            const detail = this.video.error?.message;
-            reject(new CodecError(`This video's codec cannot be decoded in the editor${detail ? ` (${detail})` : ""}.`));
-          };
-          this.video.src = this.objectUrl!;
-        });
-      } finally {
-        this.video.onloadedmetadata = this.video.onerror = null;
-        if (abort) signal.removeEventListener("abort", abort);
-      }
+      await loadLocalVideo(this.video, source, signal);
       signal.throwIfAborted();
       this.natural = { width: this.video.videoWidth, height: this.video.videoHeight };
       this.timeline.max = String(Math.max(1, Math.round(this.durationMs())));
@@ -184,7 +131,6 @@ export class VideoAnnotator {
       this.renderTransport();
     } catch (failure) {
       if (signal.aborted) return;
-      this.releaseSource();
       if (!(failure instanceof CodecError) || !this.options.transcode || this.converted) {
         this.showError(failure);
         return;
@@ -212,14 +158,11 @@ export class VideoAnnotator {
   private transport(): HTMLElement {
     this.play.addEventListener("click", () => { void this.togglePlay(); });
     this.timeline.addEventListener("input", () => { void this.seekMs(Number(this.timeline.value)); });
-    this.timecode.className = "video-annotator-timecode";
     return Toolbar(this.adapter, "Video playback", { class: "video-annotator-transport" }, [this.play, this.timeline, this.timecode]);
   }
 
   private actions(): HTMLElement {
-    const hint = document.createElement("span");
-    hint.className = "video-annotator-hint";
-    hint.textContent = "\u2190 \u2192 1 second\nShift+\u2190 \u2192 1 frame";
+    const hint = this.adapter.element("span", { class: "video-annotator-hint" }, ["\u2190 \u2192 1 second\nShift+\u2190 \u2192 1 frame"]);
     this.done.addEventListener("click", () => { void this.insert(); });
     return Toolbar(this.adapter, "Annotation actions", { class: "ui-dialog-actions" }, [hint, this.progress, this.done]);
   }
@@ -414,26 +357,7 @@ export class VideoAnnotator {
 
   private renderMarks(): void {
     const display = this.natural.width ? this.displayRect() : undefined;
-    const nodes = this.marks.map((mark, index) => {
-      const node = document.createElement("div");
-      node.className = `image-annotator-mark image-annotator-${mark.kind}`;
-      node.dataset.index = String(index);
-      const badge = document.createElement("span");
-      badge.className = "image-annotator-index";
-      badge.textContent = String(index + 1);
-      node.append(badge);
-      if (display) {
-        if (mark.kind === "region") {
-          const rect = imageBoxToDisplay(display, this.natural, mark.box);
-          place(node, rect.left, rect.top, rect.width, rect.height);
-          node.classList.toggle("image-annotator-badge-inside", rect.top < BADGE_HEIGHT);
-        } else {
-          const rect = imageBoxToDisplay(display, this.natural, { ...mark.point, width: 0, height: 0 });
-          place(node, rect.left - POINT_SIZE / 2, rect.top - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
-        }
-      }
-      return node;
-    });
+    const nodes = annotationMarks(this.adapter, this.marks, display, this.natural);
     this.layers.replaceChildren(this.preview, ...nodes);
   }
 
@@ -441,10 +365,8 @@ export class VideoAnnotator {
    * is what made a marked moment feel lost after a frame step. */
   private renderRows(): void {
     const groups = this.savedFrames();
-    const head = document.createElement("div");
-    head.className = "image-annotator-list-head";
     const total = groups.reduce((sum, group) => sum + group.marks.length, 0);
-    head.textContent = `Annotations (${total})`;
+    const head = this.adapter.element("div", { class: "image-annotator-list-head" }, [`Annotations (${total})`]);
     const hint = Empty(this.adapter, "Pause the video, then drag on the picture to add a note. Each moment keeps its own notes.",
       { class: "image-annotator-list-hint" }, "div");
     const nodes = groups.map((group) => this.frameGroup(group));
@@ -453,8 +375,7 @@ export class VideoAnnotator {
 
   /** One moment's header plus its rows; the header is the way back to it. */
   private frameGroup(group: FrameMarks): HTMLElement {
-    const box = document.createElement("div");
-    box.className = "video-annotator-frame-group";
+    const box = this.adapter.element("div", { class: "video-annotator-frame-group" }, []);
     const header = Button(this.adapter, { class: "video-annotator-frame", title: "Go to this frame" }, [
       `${formatTimecode(group.timeMs)} (${group.marks.length})`
     ]);
@@ -465,16 +386,7 @@ export class VideoAnnotator {
   }
 
   private row(group: FrameMarks, mark: ImageMark, index: number): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "image-annotator-row";
-    const badge = Badge(this.adapter, String(index + 1), { class: "image-annotator-index" });
-    const label = document.createElement("span");
-    label.className = "image-annotator-row-label";
-    label.textContent = mark.kind === "region"
-      ? `${mark.box.width}\u00d7${mark.box.height} at ${mark.box.x},${mark.box.y}`
-      : `point ${mark.point.x},${mark.point.y}`;
-    const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What happens here?",
-      "aria-label": `${formatTimecode(group.timeMs)} annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
+    const { row, note, remove } = annotationRow(this.adapter, mark, index, formatTimecode(group.timeMs));
     this.history.bindNote(note, mark);
     // Only the current frame's marks are on the picture, so only they can light up.
     if (group.timeMs === this.key) {
@@ -483,13 +395,11 @@ export class VideoAnnotator {
       row.addEventListener("pointerenter", () => this.highlight(index, true));
       row.addEventListener("pointerleave", () => this.highlight(index, false));
     }
-    const remove = Button(this.adapter, { class: "image-annotator-remove", "aria-label": `Remove annotation ${index + 1}` }, ["\u00d7"]);
     remove.addEventListener("click", () => {
       this.editMark(group.timeMs, index);
       const inputs = this.list.querySelectorAll<HTMLTextAreaElement>(".image-annotator-row textarea");
       inputs[Math.min(index, inputs.length - 1)]?.focus();
     });
-    row.append(badge, label, remove, note);
     return row;
   }
 
@@ -536,23 +446,7 @@ export class VideoAnnotator {
   }
 
   private snapshot(longEdge: number, quality: number, marks: readonly ImageMark[] = []): string {
-    const scale = Math.min(1, longEdge / Math.max(this.natural.width, this.natural.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(this.natural.width * scale));
-    canvas.height = Math.max(1, Math.round(this.natural.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("The video frame could not be captured in this editor.");
-    context.drawImage(this.video, 0, 0, canvas.width, canvas.height);
-    this.paintMarks(context, scale, marks);
-    let url: string;
-    try {
-      url = canvas.toDataURL("image/jpeg", quality);
-    } catch {
-      // A `vscode-webview:` source taints the canvas; only the blob path can be read.
-      throw new Error("This editor cannot capture the video's frames, so the notes cannot be sent with pictures.");
-    }
-    // The host stores raw base64, the same shape a pasted image arrives in.
-    return url.slice(url.indexOf(",") + 1);
+    return captureFrame(this.video, longEdge, quality, (context, scale) => this.paintMarks(context, scale, marks));
   }
 
   /** The notes' boxes burned into the still: coordinates alone leave the reader

@@ -299,6 +299,7 @@ try {
     host({type:'executing',sessionId:'resource',turnId:generation,value:false});
     mcpDialog.querySelector('[value=write]').click();mcpSubmit.click();
     window.create=sent.at(-1);`);
+  assert.equal(await evaluate("!!mcpDialog.querySelector('.interaction-code-editor .monaco-editor')"), true);
   assert.deepEqual(await evaluate("[create.type,create.scope,create.selectedTools]"), ["createMcp","project",["read"]]);
   await evaluate(`host({type:'error',mcpRequestId:create.requestId,message:'Please retry'});`);
   assert.equal(await evaluate("mcpDialog.textContent.includes('Please retry') && !mcpSubmit.disabled"), true);

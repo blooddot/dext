@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentStreamEvent, AgentWakeReport, ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
 import { conversation, createConversationHarness, defaultSelection } from "./conversationHarness.js";
+import { compactionEvent } from "../src/features/agents/domain/contextCompaction.js";
 import { CodexTurnUsage, codexConversationEvent } from "../src/features/agents/domain/codexConversationEvents.js";
 
 function deferred() {
@@ -13,6 +14,24 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it.each(["completed", "failed", "cancelled"] as const)("after compaction %s, only a completed boundary enables lookup on the next turn", async status => {
+    const h = createConversationHarness({
+      executeConversation: async (_mode, input, metadata) => {
+        if (input === "plan") metadata.onAgentEvent?.(compactionEvent("compaction", status));
+        return { kind: "workflow" as const, executions: [] };
+      }
+    });
+    await h.seed([conversation("phases")]);
+    await h.coordinator.execute(h.controller.active(), "agent", "plan");
+    await h.coordinator.execute(h.controller.active(), "agent", "next phase");
+    expect(h.executeConversation.mock.calls[0]?.[3].historyLookup).toBeUndefined();
+    const lookup = h.executeConversation.mock.lastCall?.[3].historyLookup;
+    if (status === "completed") {
+      expect(lookup).toBeTypeOf("function");
+      expect(await lookup!("search_history", { query: "plan" })).toContain("plan");
+    } else expect(lookup).toBeUndefined();
+  });
+
   it("streams compaction time and persists a delayed Codex usage pair without charging extra time", async () => {
     vi.useFakeTimers();
     try {

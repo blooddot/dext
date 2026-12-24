@@ -1,11 +1,12 @@
+import { createImage, loadImage, scaledCanvas } from "../../../platform/browser/ui/media.js";
+import { annotationMarks, annotationRow, place } from "./annotationComponents.js";
 import {
   boxFromPoints, clampZoom, composeAnnotationText, detectBlocks, displayToImage, fitScale, imageBoxToDisplay,
   keepAnchor, pickBlock, type DisplayRect, type ImageBox, type ImageMark, type ImagePoint
 } from "./imageAnnotation.js";
 import { AnnotationHistory } from "./annotationHistory.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Alert, Badge, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Textarea } from "../../../shared/lib/ui/input/formComponents.js";
+import { Alert, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
 
@@ -25,20 +26,7 @@ export interface ImageAnnotatorOptions {
 const SCAN_MAX_EDGE = 720;
 /** Below this pointer travel a press is a click, not a hand-drawn box. */
 const DRAG_THRESHOLD = 4;
-/** A point mark is a dot you can click, not a pixel marker. */
-const POINT_SIZE = 18;
-/** Drop for the number chip outside the box: it needs this much room above. */
-const BADGE_HEIGHT = 22;
 const ZOOM_STEP = 1.25;
-
-const place = (
-  element: HTMLElement, left: number, top: number, width: number, height: number
-): void => {
-  element.style.left = `${left}px`;
-  element.style.top = `${top}px`;
-  element.style.width = `${Math.max(width, 0)}px`;
-  element.style.height = `${Math.max(height, 0)}px`;
-};
 
 /** Annotation page for one attachment: hover selects a flat UI block, a drag
  * draws an arbitrary box, a tap on flat space drops a point. */
@@ -47,16 +35,16 @@ export class ImageAnnotator {
   private readonly adapter = domUiAdapter(document);
   private readonly lifecycle = new AbortController();
   private readonly history = new AnnotationHistory(() => this.options.onMarks?.([...this.marks]));
-  private readonly image = document.createElement("img");
-  private readonly stage = document.createElement("div");
-  private readonly layers = document.createElement("div");
-  private readonly hover = document.createElement("div");
-  private readonly preview = document.createElement("div");
-  private readonly list = document.createElement("div");
+  private readonly image = createImage("");
+  private readonly stage = this.adapter.element("div", { class: "image-annotator-stage" }, []);
+  private readonly layers = this.adapter.element("div", { class: "image-annotator-layers" }, []);
+  private readonly hover = this.adapter.element("div", { class: "image-annotator-hover" }, []);
+  private readonly preview = this.adapter.element("div", { class: "image-annotator-box" }, []);
+  private readonly list = this.adapter.element("div", { class: "image-annotator-list" }, []);
   private readonly error = Alert(this.adapter, "", { class: "image-annotator-error", hidden: true }, "div");
   private readonly done = Button(this.adapter, { disabled: true }, ["Insert annotations"]) as HTMLButtonElement;
-  private readonly zoomLabel = document.createElement("span");
-  private readonly sizeLabel = document.createElement("span");
+  private readonly zoomLabel = this.adapter.element("span", { class: "image-annotator-zoom" }, []);
+  private readonly sizeLabel = this.adapter.element("span", { class: "image-annotator-size" }, []);
   private readonly toggle = Button(this.adapter, { class: "image-annotator-toggle", title: "Show or hide the marks on the picture" });
   private readonly resize = new ResizeObserver(() => {
     if (this.fit && this.natural.width) this.setZoom(this.fitScaleNow(), true);
@@ -75,25 +63,16 @@ export class ImageAnnotator {
   private drag: { from: ImagePoint; client: ImagePoint; pointerId: number } | undefined;
 
   constructor(private readonly options: ImageAnnotatorOptions) {
-    this.element = document.createElement("div");
-    this.element.className = "image-annotator";
+    this.element = this.adapter.element("div", { class: "image-annotator" }, []);
 
     this.image.className = "image-annotator-image";
-    this.image.alt = "";
-    this.stage.className = "image-annotator-stage";
-    this.hover.className = "image-annotator-hover";
-    this.preview.className = "image-annotator-box";
     this.hover.hidden = true;
     this.preview.hidden = true;
-    this.layers.className = "image-annotator-layers";
     this.layers.append(this.hover, this.preview);
     this.stage.append(this.image, this.layers);
 
-    this.list.className = "image-annotator-list";
     const actions = Toolbar(this.adapter, "Annotation actions", { class: "ui-dialog-actions" }, [this.done]);
     this.done.addEventListener("click", () => this.insert());
-    this.zoomLabel.className = "image-annotator-zoom";
-    this.sizeLabel.className = "image-annotator-size";
     this.toggle.addEventListener("click", () => this.setPlain(!this.plain));
     this.setPlain(false);
     this.element.append(this.stage, this.tools(), this.error, this.list, actions);
@@ -112,8 +91,6 @@ export class ImageAnnotator {
   dispose(): void {
     this.lifecycle.abort();
     this.resize.disconnect();
-    this.image.onload = this.image.onerror = null;
-    this.image.removeAttribute("src");
     this.element.remove();
   }
 
@@ -197,17 +174,9 @@ export class ImageAnnotator {
 
   private async load(): Promise<void> {
     const { signal } = this.lifecycle;
-    let abort: (() => void) | undefined;
     try {
       const url = await this.options.loadImage();
-      signal.throwIfAborted();
-      await new Promise<void>((resolve, reject) => {
-        abort = () => reject(new DOMException("This operation was aborted", "AbortError"));
-        signal.addEventListener("abort", abort, { once: true });
-        this.image.onload = () => resolve();
-        this.image.onerror = () => reject(new Error("The attachment image could not be decoded."));
-        this.image.src = url;
-      });
+      await loadImage(this.image, url, signal);
       signal.throwIfAborted();
       this.natural = { width: this.image.naturalWidth, height: this.image.naturalHeight };
       this.sizeLabel.textContent = `${this.natural.width} \u00d7 ${this.natural.height}`;
@@ -219,18 +188,12 @@ export class ImageAnnotator {
       if (signal.aborted) return;
       this.error.textContent = error instanceof Error ? error.message : String(error);
       this.error.hidden = false;
-    } finally {
-      this.image.onload = this.image.onerror = null;
-      if (abort) signal.removeEventListener("abort", abort);
     }
   }
 
   private scanBlocks(): ImageBox[] {
     const { width, height } = this.natural;
-    const scale = Math.min(1, SCAN_MAX_EDGE / Math.max(width, height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    const { canvas } = scaledCanvas(width, height, SCAN_MAX_EDGE);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) return [];
     context.drawImage(this.image, 0, 0, canvas.width, canvas.height);
@@ -240,9 +203,11 @@ export class ImageAnnotator {
     } catch {
       // A tainted canvas only means "no hover select"; drawing boxes still works.
       return [];
+    } finally {
+      canvas.width = 0;
     }
-    const scaleX = width / canvas.width;
-    const scaleY = height / canvas.height;
+    const scaleX = width / pixels.width;
+    const scaleY = height / pixels.height;
     return detectBlocks(pixels).map((block) => ({
       x: Math.floor(block.x * scaleX),
       y: Math.floor(block.y * scaleY),
@@ -355,64 +320,27 @@ export class ImageAnnotator {
 
   private renderMarks(): void {
     const display = this.natural.width ? this.displayRect() : undefined;
-    const nodes = this.marks.map((mark, index) => {
-      const node = document.createElement("div");
-      node.className = `image-annotator-mark image-annotator-${mark.kind}`;
-      node.dataset.index = String(index);
-      const badge = document.createElement("span");
-      badge.className = "image-annotator-index";
-      badge.textContent = String(index + 1);
-      node.append(badge);
-      if (display) {
-        if (mark.kind === "region") {
-          const rect = imageBoxToDisplay(display, this.natural, mark.box);
-          place(node, rect.left, rect.top, rect.width, rect.height);
-          // The number normally sits above the box; near the top edge it moves inside.
-          node.classList.toggle("image-annotator-badge-inside", rect.top < BADGE_HEIGHT);
-        } else {
-          // A point has no box of its own: center a fixed dot on the pixel.
-          const rect = imageBoxToDisplay(display, this.natural, { ...mark.point, width: 0, height: 0 });
-          place(node, rect.left - POINT_SIZE / 2, rect.top - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
-        }
-      }
-      return node;
-    });
+    const nodes = annotationMarks(this.adapter, this.marks, display, this.natural);
     this.layers.replaceChildren(this.hover, this.preview, ...nodes);
   }
 
   private renderRows(): void {
-    const head = document.createElement("div");
-    head.className = "image-annotator-list-head";
-    head.textContent = `Annotations (${this.marks.length})`;
+    const head = this.adapter.element("div", { class: "image-annotator-list-head" }, [`Annotations (${this.marks.length})`]);
     // An empty pane still names itself and says how to fill it, so the column
     // reserved beside the picture does not read as a gap.
     const hint = Empty(this.adapter, "Drag on the picture to add a note.", { class: "image-annotator-list-hint" }, "div");
     const rows = this.marks.map((mark, index) => {
-      const row = document.createElement("div");
-      row.className = "image-annotator-row";
-      // The same chip the picture draws, so a row and its box read as one item.
-      const badge = Badge(this.adapter, String(index + 1), { class: "image-annotator-index" });
-      const label = document.createElement("span");
-      label.className = "image-annotator-row-label";
-      label.textContent = mark.kind === "region"
-        ? `${mark.box.width}\u00d7${mark.box.height} at ${mark.box.x},${mark.box.y}`
-        : `point ${mark.point.x},${mark.point.y}`;
-      // A note is often more than one line: a textarea takes Shift+Enter, and
-      // `field-sizing: content` in the stylesheet grows it with the text.
-      const note = Textarea(this.adapter, { class: "ui-dialog-input", rows: "1", placeholder: "What changes here?",
-        "aria-label": `Annotation ${index + 1} note` }, mark.note) as HTMLTextAreaElement;
+      const { row, note, remove } = annotationRow(this.adapter, mark, index);
       this.history.bindNote(note, mark);
       note.addEventListener("focus", () => this.highlight(index, true));
       note.addEventListener("blur", () => this.highlight(index, false));
       row.addEventListener("pointerenter", () => this.highlight(index, true));
       row.addEventListener("pointerleave", () => this.highlight(index, false));
-      const remove = Button(this.adapter, { class: "image-annotator-remove", "aria-label": `Remove annotation ${index + 1}` }, ["\u00d7"]);
       remove.addEventListener("click", () => {
         this.editMark(index);
         // Deleting must not drop the keyboard on the floor.
         this.focusNote(Math.min(index, this.marks.length - 1));
       });
-      row.append(badge, label, remove, note);
       return row;
     });
     this.list.replaceChildren(head, ...(rows.length ? rows : [hint]));

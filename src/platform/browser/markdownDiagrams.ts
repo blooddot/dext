@@ -1,3 +1,5 @@
+import { domUiAdapter } from "./domUiAdapter.js";
+import { Disclosure, DisclosureTrigger } from "../../shared/lib/ui/content/disclosure.js";
 import type { DextMermaidRenderer } from "./mermaidRenderer.js";
 
 const MERMAID_META = 'meta[name="dext-mermaid"]';
@@ -58,23 +60,14 @@ export function renderMarkdownDiagrams(root: HTMLElement): void {
     if (code.closest("[data-script-view]")) continue;
     const pre = code.parentElement!;
     const source = code.textContent ?? "";
-    const diagram = document.createElement("div");
-    diagram.className = "markdown-diagram";
-    const preview = document.createElement("div");
-    preview.className = "markdown-diagram-preview";
-    preview.setAttribute("aria-label", "Mermaid diagram");
-    const status = document.createElement("p");
-    status.className = "markdown-diagram-status";
-    status.setAttribute("role", "status");
-    status.textContent = "Rendering diagram…";
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Mermaid source";
-    details.open = true;
-    details.append(summary);
+    const adapter = domUiAdapter(root.ownerDocument);
+    const preview = adapter.element("div", { class: "markdown-diagram-preview", "aria-label": "Mermaid diagram" }, []);
+    const status = adapter.element("p", { class: "markdown-diagram-status", role: "status" }, ["Rendering diagram…"]);
+    const summary = DisclosureTrigger(adapter, ["Mermaid source"]);
+    const details = Disclosure(adapter, summary, [], { open: true }) as HTMLDetailsElement;
+    const diagram = adapter.element("div", { class: "markdown-diagram" }, [status, preview, details]);
     pre.replaceWith(diagram);
     details.append(pre);
-    diagram.append(status, preview, details);
 
     void (async () => {
       try {

@@ -1,5 +1,6 @@
 import type { AgentTokenUsage, AgentToolKind, TurnTiming } from "../../../shared/contracts/types.js";
 import { formatDuration } from "../../../shared/lib/duration.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 import { formatCompactionChange } from "../../agents/domain/contextCompaction.js";
 import { formatTurnTokenUsage, turnDurationMs, turnTimestamp, turnTokenTotal } from "./turnPresentation.js";
@@ -88,12 +89,11 @@ function timePanel<E>(adapter: UiRenderAdapter<E>, timing: TurnTiming, duration:
     const value = shortDuration(ms) + " · " + percentage(ms, duration);
     const content = [el("span", {}, [label]), el("strong", {}, [value])];
     if (!rows.length) return el("div", { class: "metric-row metric-category " + kind }, content);
-    return el("details", { class: "metric-category " + kind, "data-metric": kind }, [
-      el("summary", { class: "metric-row" }, [
-        ...content, el("i", { class: "codicon codicon-chevron-right", "aria-hidden": "true" }, [])
-      ]),
-      el("div", { class: "metric-details" }, rows)
-    ]);
+    const trigger = DisclosureTrigger(adapter, [
+      ...content, el("i", { class: "codicon codicon-chevron-right", "aria-hidden": "true" }, [])
+    ], { class: "metric-row" });
+    return Disclosure(adapter, trigger, [el("div", { class: "metric-details" }, rows)],
+      { class: "metric-category " + kind, "data-metric": kind });
   });
   return el("section", { class: "metric-panel" }, [
     el("h4", {}, ["Time breakdown", el("span", {}, [shortDuration(duration)])]),
@@ -166,8 +166,6 @@ export function turnMetrics<E>(adapter: UiRenderAdapter<E>, usage?: AgentTokenUs
   }
   // An instant turn can have a timestamp without any details to expand.
   if (!panels.length) return summary;
-  return [el("details", { class: "turn-metrics" }, [
-    el("summary", { title: "Turn details" }, summary),
-    el("div", { class: "metric-panels" }, panels)
-  ])];
+  const trigger = DisclosureTrigger(adapter, summary, { title: "Turn details" });
+  return [Disclosure(adapter, trigger, [el("div", { class: "metric-panels" }, panels)], { class: "turn-metrics" })];
 }

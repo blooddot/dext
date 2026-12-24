@@ -18,6 +18,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, artifacts }) => {
     host({type:'conversations',sessions:[{id:'active',title:'Jump',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});`);
   await settle();
 
+  // The two endpoints have double chevrons, while a single chevron moves one turn.
+  assert.deepEqual(await evaluate(`["top","prev-turn","next-turn","latest"].map(name=>{
+    const button=document.querySelector(".stream-jump-"+name);
+    return [button.getAttribute("aria-label"), ...Array.from(button.querySelectorAll("i[aria-hidden=true]"),icon=>icon.className)];
+  })`), [
+    ["Jump to top", "codicon codicon-chevron-up", "codicon codicon-chevron-up"],
+    ["Jump to previous turn", "codicon codicon-chevron-up"],
+    ["Jump to next turn", "codicon codicon-chevron-down"],
+    ["Jump to latest output", "codicon codicon-chevron-down", "codicon codicon-chevron-down"]
+  ]);
+
   // A long answer, so #result-body owns a real vertical scrollbar.
   await evaluate(`document.getElementById('result').innerHTML='<div class="output-turn-body"><div class="turn-output" style="height:1400px">tall output</div></div>'`);
   await settle();
