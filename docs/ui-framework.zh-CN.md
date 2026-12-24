@@ -8,7 +8,7 @@ Dext 的只读输出、单次交互和持续交互共用组件契约。Dext 内�
 
 执行命令 `dext.viewResources`，在顶部导航选择 **UI Kit**。Project、Global 和 Dext 只在 **Resources** 页切换资源范围。切回 Resources 会回到离开前的列表或详情。在同一个窗口内切回 UI Kit，当前示例的编辑内容仍会保留。
 
-点击左侧分类名或聚焦后按 Enter 可以展开、折叠分类。输入组件名（如 `ui.Progress`）或类别（如 `Layout`）可以筛选 8 组共 60 个组件。搜索时自动展开匹配的分类，清空搜索后恢复原来的折叠状态。
+点击左侧分类名或聚焦后按 Enter 可以展开、折叠分类。输入组件名（如 `ui.Progress`）或类别（如 `Layout`）可以筛选 8 组共 61 个组件。搜索时自动展开匹配的分类，清空搜索后恢复原来的折叠状态。
 
 1. 选中 `Progress`，在 **TypeScript** 编辑区把 `value: 64` 改为 `value: 82`，观察进度条变化。也可以直接修改 `Grid` 的列数、卡片标题或增删子组件。输入有误时保留上次有效预览，暂停复制与插入。点击 **Reset** 恢复当前组件的默认代码和预览。
 2. 切换到 `Button`、`Table` 或 `Dialog` 体验交互。预览区显示最近一次事件或操作，输入的答案不会写入示例。切换组件会清除当前修改。
@@ -89,7 +89,7 @@ const answer = await ui.confirm({
 
 ## 组件目录
 
-`ui` 提供 60 个组件构建器和 10 个方法。下表列出全部构建器。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
+`ui` 提供 61 个组件构建器和 10 个方法。下表列出全部构建器。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
 
 | 组件 | 可用位置和约束 |
 | --- | --- |
@@ -99,6 +99,7 @@ const answer = await ui.confirm({
 | List、Tree | List 每个直接子项占一行，ordered 可开启编号。Tree 用 title 定义分支，可递归嵌套，open 默认 false |
 | KeyValue、Pagination | KeyValue 展示 label 与字符串、数字或布尔值。Pagination 需要 label，按直接子项分页，pageSize 取 1 到 500，默认 10。一次创建所有子项，切页保留输入 |
 | Popover、Drawer | 按 label 创建触发按钮，children 作为浮层或侧边抽屉内容。可点击外部或按 Esc 收起。隐藏页面和收起面板里的字段仍参与表单校验 |
+| Loading | 用 `ui.Loading({ label: "正在加载会话…" })` 在内容区居中显示等待提示。label 必须包含可见文字。数据就绪或加载失败时，由调用方换成完整内容或错误提示。行内提示可用 Spinner |
 | Toast、Skeleton | Toast 在当前输出位置显示可关闭的 text，支持 tone，保留到手动关闭。Skeleton 用 label 说明加载内容，lines 取 1 到 12，默认 3 |
 | Diff、FileTree、TerminalOutput | 都需要 label。Diff 用 patch 展示最多 4096 行统一差异文本。默认 `mode: "inline"` 按补丁顺序逐行显示。`mode: "side-by-side"` 将旧版放在左列、新版放在右列，按变更块对齐。FileTree 用 paths 展示最多 500 条相对路径，最多 32 层，共 2048 个路径段。TerminalOutput 用 text 展示纯文本日志。FileTree 可用 selectable 选择路径。三个组件均不会读文件、执行命令或应用补丁 |
 | NumberInput、SearchInput | 数字输入返回 number，支持 min、max、step 和 defaultValue，省略 step 时允许小数，指定时以 min 或 0 为基准。搜索框返回字符串，业务可在 onChange 里筛选。setValues 传 null 可清空 |

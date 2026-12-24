@@ -394,6 +394,7 @@ it.each([
   { type: "ScrollArea", label: title, maxHeight: 0, children: [] },
   { type: "Pagination", label: title, pageSize: 0, children: [] },
   { type: "Skeleton", label: title, lines: 13 },
+  { type: "Loading", label: " " },
   { type: "FileTree", label: title, paths: ["../a"] },
   { type: "FileTree", label: title, paths: ["a/".repeat(32) + "b"] },
   { type: "Diff", label: title, patch: "\n".repeat(4096) },
@@ -407,6 +408,14 @@ it.each([
 ])("rejects malformed $type in both read-only and interactive layouts", node => {
   expect(uiRenderArgumentsSchema.safeParse({ nodes: [node] }).success).toBe(false);
   expect(uiShowSchema.safeParse({ type: "Dialog", title, children: [node] }).success).toBe(false);
+});
+
+it("renders an accessible Loading placeholder and preserves its label in text exports", () => {
+  const payload = { kind: "view", nodes: [ui.Loading({ label: "Loading <rows>…" })] };
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+  expect(html).toContain('data-ui="loading" role="status"');
+  expect(html).toContain("Loading &lt;rows&gt;…");
+  expect(uiViewText(payload)).toBe("Loading <rows>…");
 });
 
 it("aligns split patch rows across hunks and files while preserving the original text for export", () => {

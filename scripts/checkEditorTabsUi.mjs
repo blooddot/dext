@@ -362,8 +362,8 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 55);
-  for (const name of ['UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
+  assert.equal(new Set(typeLinks).size, 56);
+  for (const name of ['UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
     'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiTooltip',
     'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
@@ -420,7 +420,7 @@ try {
   await evaluate(`window.pick=name=>Array.from(document.querySelectorAll('.gallery-list button')).find(b=>b.textContent===name).click();
     window.edit=(selector,value)=>{const field=document.querySelector(selector);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
     window.act=action=>document.querySelector('[data-gallery-action='+action+']').click();`);
-  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button').length`), 60);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button').length`), 61);
   const focusEditor = () => evaluate(`document.querySelector('.gallery-code textarea.inputarea').focus()`);
   const ctrl = process.platform === 'darwin' ? 4 : 2;
   async function editExample(text) {
@@ -456,6 +456,8 @@ try {
   assert.equal(await evaluate(`act('reset'); act('copy'); messages.at(-1).code`), original);
   assert.equal(await evaluate(`document.querySelector('.gallery-error').textContent`), '');
   assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /64/);
+  await evaluate("pick('Loading')");
+  assert.equal(await evaluate(`document.querySelector('.gallery-preview [data-ui="loading"][role="status"]').textContent`), 'Loading conversations…');
   for (const [example, labels] of [['Button', ['Run build']], ['Toolbar', ['Refresh', 'Save']]]) {
     await evaluate(`pick(${JSON.stringify(example)})`);
     const buttons = await evaluate(`Array.from(document.querySelectorAll('.gallery-preview [data-ui-body] button'), button => {

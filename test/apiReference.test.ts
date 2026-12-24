@@ -367,7 +367,7 @@ describe("API reference catalog", () => {
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
     const displayNames = ["Grid", "Box", "Card", "ScrollArea", "Tree", "List", "Pagination", "KeyValue", "Popover", "Drawer",
       "Toast", "Skeleton", "Diff", "FileTree", "TerminalOutput", "Flex", "FlexItem", "Toolbar", "Disclosure", "Tabs", "Tab", "Table", "Progress", "Tooltip", "Image", "Video", "Canvas", "CanvasShape", "CanvasRect", "Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
-      "Text", "Markdown", "Code", "CodeBlock", "Separator", "Badge", "Spinner", "Alert"];
+      "Text", "Markdown", "Code", "CodeBlock", "Separator", "Badge", "Spinner", "Loading", "Alert"];
     for (const name of [...displayNames.map((node) => `Ui${node}`), "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap"]) {
       expect(html).toContain(`data-resource-member="${name}"`);
       expect(html).toContain(`href="#ui-type-${name}"`);

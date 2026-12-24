@@ -521,7 +521,7 @@ declare module "dext" {
   }
 
   /** A display node allowed inside a layout container. */
-  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** Each direct child forms one list item. */
   export interface UiList {
@@ -529,6 +529,13 @@ declare module "dext" {
     id?: string;
     ordered?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Centered loading state for a content area. Replace it with the result or an error when ready. */
+  export interface UiLoading {
+    type: "Loading";
+    id?: string;
+    label: string;
   }
 
   /** Read-only Markdown with inert links, images and raw HTML. */
@@ -584,7 +591,7 @@ declare module "dext" {
   }
 
   /** A read-only display node accepted by ui.render. A tree accepts up to 32 levels, 1000 nodes and 262144 UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1]. */
-  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty;
+  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty;
 
   /** A numeric field with optional bounds and step. */
   export interface UiNumberInput {
@@ -953,7 +960,7 @@ declare module "dext" {
   }
 
   /** A read-only node that can appear inside a trace line. */
-  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** The title of a process row. */
   export interface UiTraceTitle {
@@ -1181,6 +1188,8 @@ declare module "dext" {
     Pagination<const C extends UiBody[], const I extends string = never>(props: Omit<UiPagination, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPagination, "children"> & { children: C; id?: NoInfer<I> };
     /** Dismissible status message. */
     Toast<const I extends string = never>(props: Omit<UiToast, "type" | "id"> & { id?: I }): UiToast & { id?: NoInfer<I> };
+    /** Centered loading state for a content area. Replace it with the result or an error when ready. */
+    Loading<const I extends string = never>(props: Omit<UiLoading, "type" | "id"> & { id?: I }): UiLoading & { id?: NoInfer<I> };
     /** Open contextual content from a labelled button. */
     Popover<const C extends UiBody[], const I extends string = never>(props: Omit<UiPopover, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPopover, "children"> & { children: C; id?: NoInfer<I> };
     /** Open a side panel from a labelled button. */

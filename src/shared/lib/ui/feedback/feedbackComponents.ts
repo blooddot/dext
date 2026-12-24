@@ -3,8 +3,22 @@ import { Button } from "../input/nativeControls.js";
 import type { ComponentAttributes, UiRenderAdapter } from "../renderAdapter.js";
 
 /** Only the adapter supplies native attributes. A serialized node cannot override them. */
-export function renderFeedback<E>({ element }: UiRenderAdapter<E>, node: Extract<UiNode, { type: "Badge" | "Empty" }>,
+export function renderFeedback<E>({ element }: UiRenderAdapter<E>, node: Extract<UiNode, { type: "Badge" | "Empty" | "Loading" }>,
   attributes: ComponentAttributes = {}, emptyTag: "p" | "div" = "p"): E {
+  if (node.type === "Loading") {
+    // This can be the only visible content before the Webview receives CSS or icon fonts.
+    return element("div", {
+      "data-ui": "loading", role: "status",
+      style: "display:flex;align-items:center;justify-content:center;gap:10px;padding:24px;color:var(--vscode-descriptionForeground,currentColor)",
+      ...attributes
+    }, [
+      element("span", {
+        "aria-hidden": "true",
+        style: "flex:none;box-sizing:content-box;width:1em;height:1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%"
+      }, []),
+      node.label
+    ]);
+  }
   if (node.type === "Empty") return element(emptyTag, { "data-ui": "empty", ...attributes }, [node.text]);
   return element("span", {
     "data-ui": "badge", "data-status": node.status ?? false, "data-ui-tone": node.tone ?? false, ...attributes

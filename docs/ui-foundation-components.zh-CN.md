@@ -56,6 +56,7 @@
 | 输入 · NumberInput、SearchInput、PasswordInput | 工作流表单 | 数值范围、搜索关键词、仅提交时返回的密码 | D，原生输入，宿主复验和脱敏 | 公开 |
 | 数据 · List、Tree、KeyValue、Pagination | 结构化报告 | 有序列表、可嵌套分支、键值与分页 | H/D，原生披露与本地翻页 | 公开 |
 | 覆盖层 · Popover、Drawer | 工作流辅助说明与侧边面板 | label 和 children | H/D，原生 popover，可按 Esc 关闭 | 公开 |
+| 反馈 · Loading | 内容区居中的加载提示 | H/D，使用可见 label 和 status 语义，首屏无需等待图标字体 | `ui.Loading` |
 | 反馈 · Toast、Skeleton | 提示和加载占位 | 文字、色调与行数 | H/D，状态可被读屏软件识别 | 公开 |
 | 输出 · Diff、FileTree、TerminalOutput | 工作流只读预览 | 统一差异、可选择的相对路径和日志文本 | H/D，转义内容，不执行命令 | 公开 |
 

@@ -58,6 +58,27 @@ beforeEach(async () => {
   await panel.showInActiveEditor();
 });
 
+it("shows only Loading until History can mount the search and sessions together", () => {
+  const template = /<template id="history-initial">([\s\S]*?)<\/template>/.exec(state.html)!;
+  expect(template[1]).toContain("data-history-search");
+  expect(template[1]).toContain('data-history-session-id="session-1"');
+  const initial = state.html.slice(0, template.index);
+  expect(initial).toContain('data-ui="loading" role="status"');
+  expect(initial).not.toContain("data-history-search");
+
+  const replaceWith = vi.fn();
+  const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(state.html)![1]!;
+  runInNewContext(script, {
+    acquireVsCodeApi: () => ({}), window: { addEventListener: vi.fn() },
+    document: {
+      addEventListener: vi.fn(),
+      querySelector: (selector: string) => selector === "#history-initial" ? { content: template[1] }
+        : selector === 'body > [data-ui="loading"]' ? { replaceWith } : null
+    }
+  });
+  expect(replaceWith).toHaveBeenCalledExactlyOnceWith(template[1]);
+});
+
 describe("History turn action routing", () => {
   it("loads fork previews from history and forwards the selected ids at the saved boundary", async () => {
     const request = { type: "compactFork", sessionId: "session-1", turnId: "turn-1" };

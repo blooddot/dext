@@ -366,6 +366,9 @@ export class DextHistoryPanel implements vscode.Disposable {
       htmlUiAdapter.markup("div", { class: "history-content" }, this.sessionIndex(), []),
       renderFeedback(htmlUiAdapter, ui.Empty({ text: "No conversations match your search." }), { class: "history-empty", "data-history-search-empty": true, hidden: true }, "div")
     ], { tag: "section", attributes: { class: "history-view", "aria-label": "Dext History", "data-gap": false } });
+    // VS Code may reveal the frame before linked styles arrive. Keep the entire
+    // index inert until the blocking stylesheets and scripts have settled.
+    const loading = renderFeedback(htmlUiAdapter, ui.Loading({ label: "Loading conversations…" }));
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -374,6 +377,13 @@ export class DextHistoryPanel implements vscode.Disposable {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; connect-src ${webview.cspSource}; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
   <meta name="dext-script-nonce" content="${nonce}">
   <meta name="dext-mermaid" content="${mermaid.toString()}">
+  <style>
+    body > [data-ui="loading"] { position: fixed; inset: 0; font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
+    @keyframes history-loading { to { transform: rotate(1turn); } }
+    @media (prefers-reduced-motion: no-preference) {
+      body:not(.vscode-reduce-motion) > [data-ui="loading"] > span { animation: history-loading 900ms linear infinite; }
+    }
+  </style>
   <link rel="stylesheet" href="${codicons.toString()}">
   <link rel="stylesheet" href="${markdownStyle.toString()}">
   <link rel="stylesheet" href="${style.toString()}">
@@ -383,10 +393,12 @@ export class DextHistoryPanel implements vscode.Disposable {
   <title>Dext History</title>
 </head>
 <body class="history-panel" data-dext-theme="${this.appearance?.current ?? "auto"}"${this.preferences.processTextOnly() ? " data-process-text-only" : ""}>
-  ${content.html}
-  <script nonce="${nonce}" src="${historyScript.toString()}"></script>
+  ${loading.html}
+  <template id="history-initial">${content.html}</template>
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
+  <script nonce="${nonce}" src="${historyScript.toString()}"></script>
   <script nonce="${nonce}">
+    document.querySelector('body > [data-ui="loading"]')?.replaceWith(document.querySelector('#history-initial').content);
     const vscode = window.__dextApi || (window.__dextApi = acquireVsCodeApi());
     window.dextRegisterMarkdownImages?.(vscode);
     const renderDiagrams = (root) => window.dextRenderDiagrams?.(root);

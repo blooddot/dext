@@ -176,6 +176,7 @@ p { overflow-wrap: anywhere; }
 
 /* Resources · UI Kit */
 [data-ui-gallery] { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 30px; align-items: start; }
+[data-ui-gallery] > [data-ui="loading"] { grid-column: 1 / -1; }
 [data-ui-gallery] > aside { min-width: 0; position: sticky; top: 16px; }
 [data-ui-gallery] > aside input {
   width: 100%;

@@ -647,6 +647,12 @@ dext-ui-toast:not([hidden]) {
   border: 1px solid var(--dext-ui-edge); border-inline-start: 3px solid currentColor; border-radius: var(--dext-ui-radius);
   background: var(--dext-ui-selection); box-shadow: var(--dext-ui-shadow);
 }
+@keyframes dext-ui-loading { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.vscode-reduce-motion) :is([data-ui-gallery], [data-ui-body], .output-turn:has(> summary > .turn-running:not([hidden]))) [data-ui="loading"] > span {
+    animation: dext-ui-loading 900ms linear infinite;
+  }
+}
 [data-ui="skeleton"] {
   display: grid; gap: 8px; padding-block: 4px;
   & span { height: .9em; border-radius: 4px; background: var(--dext-ui-choice-highlight); }

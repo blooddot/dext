@@ -75,6 +75,7 @@ const examples = {
   Badge: ui.Badge({ text: "Passed", status: "completed", tone: "info" }),
   Progress: ui.Progress({ label: "Build progress", value: 64, max: 100 }),
   Spinner: ui.Spinner({ label: "Checking dependencies" }),
+  Loading: ui.Loading({ label: "Loading conversations…" }),
   Alert: ui.Alert({ text: "Two checks need attention.", tone: "warning" }),
   Empty: ui.Empty({ text: "No matching projects" }),
   Tooltip: ui.Tooltip({ label: "Build time", text: "Excludes time in the queue" }),
@@ -104,7 +105,7 @@ export const categories = {
   Navigation: ["Toolbar", "Tabs", "Tab", "Disclosure", "Menu", "Pagination", "Popover", "Drawer"],
   Inputs: ["Button", "Input", "Textarea", "SearchInput", "NumberInput", "PasswordInput", "Switch", "Slider", "Select", "MultiSelect", "RadioGroup", "CheckboxGroup", "Form", "Dialog"],
   Content: ["Text", "Markdown", "Code", "CodeBlock", "KeyValue", "List", "Table", "Tree"],
-  Feedback: ["Badge", "Progress", "Spinner", "Alert", "Empty", "Tooltip", "Toast", "Skeleton"],
+  Feedback: ["Badge", "Progress", "Spinner", "Loading", "Alert", "Empty", "Tooltip", "Toast", "Skeleton"],
   Media: ["Image", "Video", "Canvas"],
   Developer: ["Editor", "Diff", "FileTree", "TerminalOutput"],
   Process: ["Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription"]

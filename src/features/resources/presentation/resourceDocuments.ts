@@ -139,7 +139,9 @@ function renderResourceNavigation(options: ResourcePanelOptions, page: "list" | 
 export function renderGalleryPage(options: ResourcePanelOptions): string {
   return htmlUiAdapter.element("div", { class: "resource-definition gallery-page" }, [
     { html: renderResourceNavigation(options, "gallery") },
-    htmlUiAdapter.element("div", { "data-ui-gallery": true }, ["Loading components…"])
+    htmlUiAdapter.element("div", { "data-ui-gallery": true }, [
+      renderFeedback(htmlUiAdapter, ui.Loading({ label: "Loading components…" }))
+    ])
   ]).html;
 }
 

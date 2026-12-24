@@ -93,6 +93,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
           title: node.title, description: node.description, level: sectionLevel, attributes: { "data-card": node.type === "Card" }
         });
       }
+      case "Loading":
       case "Empty":
       case "Badge":
         return renderFeedback(adapter, node);
@@ -150,6 +151,7 @@ export function uiViewText(payload: unknown): string {
       case "Tooltip": return node.label + ": " + node.text;
       case "FileTree": return [node.label, ...node.paths].join("\n");
       case "KeyValue": return node.label + ": " + String(node.value);
+      case "Loading":
       case "Skeleton": return node.label;
       case "Diff": return node.label + "\n" + node.patch;
       case "TerminalOutput": return node.label + "\n" + node.text;

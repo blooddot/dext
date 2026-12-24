@@ -151,6 +151,7 @@ describe("Dext runtime", () => {
         { type: "Drawer", label: "Side", children: [leaf] },
         { type: "Popover", label: "Popup", children: [leaf] },
         { type: "Toast", text: "Success" },
+        { type: "Loading", label: "Loading conversations…" },
         { type: "Skeleton", label: "Loading" },
         { type: "KeyValue", label: "Count", value: 0 },
         { type: "FileTree", label: "Source", paths: ["a/b.ts"] },

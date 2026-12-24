@@ -18,6 +18,7 @@ export const UI_COMPONENTS = {
   KeyValue: "One labelled value.",
   Pagination: "Page through children locally, 1–500 per page (default 10).",
   Toast: "Dismissible status message.",
+  Loading: "Centered loading state for a content area. Replace it with the result or an error when ready.",
   Popover: "Open contextual content from a labelled button.",
   Drawer: "Open a side panel from a labelled button.",
   Skeleton: "Loading placeholder with 1–12 lines (default 3).",

@@ -18,7 +18,7 @@
 
 ## 2. 组件与适配器
 
-[![全部 60 个公开构建器、共享组件和专用能力](./images/dext-ui-components.svg)](./images/dext-ui-components.svg)
+[![全部 61 个公开构建器、共享组件和专用能力](./images/dext-ui-components.svg)](./images/dext-ui-components.svg)
 
 [uiComponents.ts](../src/shared/lib/ui/uiComponents.ts) 定义 44 个展示与布局构建器（含 Tabs 专用的 Tab）和 16 个交互构建器。见[自适应网格与检查报告](./examples/ui-grid-dialog.ts)和[弹窗示例](./examples/ui-flex-dialog.ts)。[uiView.ts](../src/shared/contracts/uiView.ts) 定义只读展示树，[uiComposition.ts](../src/shared/contracts/uiComposition.ts) 将表单正文中的具名控件提取为字段，原位置保留插槽。实时控件和历史答案因此能沿用同一份布局。
 
@@ -72,7 +72,7 @@
 | [Conversation](../src/features/conversations/browser/transcriptView.ts) | Tab、Toolbar、Button、Menu、Trace、Markdown、CodeBlock | 按会话标识复用标签，延迟加载回合正文，增量合并和复制过程记录，处理分支与重试 |
 | [Composer](../src/webview/main.ts) | Editor、Toolbar、Menu、Button | 维护草稿、光标、引用和附件，决定可执行的命令和权限 |
 | [Resources](../src/features/resources/presentation/resourceDocuments.ts) | Toolbar、SearchInput、图标按钮、Menu 和 API 参数 Table | 资源来源、路径、命令授权与编辑器导航 |
-| [History](../src/features/conversations/host/historyEditorProvider.ts) | 搜索栏、操作按钮和反馈组件 | 组合宿主命中与本地筛选，按需加载回合。相同查询的命中内容不变时保留已展开的列表和焦点 |
+| [History](../src/features/conversations/host/historyEditorProvider.ts) | 搜索栏、操作按钮和反馈组件 | 首屏用 Loading 占位，样式和脚本就绪后一次显示搜索框和列表。组合宿主命中与本地筛选，按需加载回合。相同查询的命中内容不变时保留已展开的列表和焦点 |
 | [Configure Agent](../src/webview/agentSettings.ts) | Dialog、Select、Input、字段联动和错误反馈 | 仅宿主发起设置请求并保存当前配置。侧栏不可用时回退到原生选择和输入框，取消不会触发回退 |
 | [MCP Assistant](../src/webview/mcpAssistantView.ts) | Dialog、Disclosure、Trace、Textarea、CheckboxGroup、Editor 和动态按钮 | 生成、停止、发现与保存按请求标识匹配。大文本、工具清单和增量过程行通过[本地适配器](../src/platform/browser/ui/localContent.ts)挂载 |
 

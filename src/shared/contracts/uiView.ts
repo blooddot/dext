@@ -96,6 +96,7 @@ const contentLeaves = [
   fileTree,
   z.strictObject({ type: z.literal("KeyValue"), id: uiId, label: caption, value: cell }),
   z.strictObject({ type: z.literal("Toast"), id: uiId, text: caption, tone }),
+  z.strictObject({ type: z.literal("Loading"), id: uiId, label: caption }),
   z.strictObject({ type: z.literal("Skeleton"), id: uiId, label: caption, lines: z.int().min(1).max(12).optional() }),
   z.strictObject({ type: z.literal("Diff"), id: uiId, label: caption, mode: z.enum(["inline", "side-by-side"]).optional(),
     patch: text.refine(patch => patch.split("\n").length <= 4096) }),
