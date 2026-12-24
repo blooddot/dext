@@ -66,6 +66,7 @@ function resourceRef(resource: ResourceSession): ResourceSessionRef {
     ...(resource.target ? { target: { name: resource.target.name, path: resource.target.path } } : {}),
     ...(resource.draft ? { draft: { name: resource.draft.name } } : {}),
     ...(resource.saved !== undefined ? { saved: resource.saved } : {}),
+    ...(resource.created ? { created: true } : {}),
     ...(resource.origin ? { origin: resource.origin } : {})
   };
 }

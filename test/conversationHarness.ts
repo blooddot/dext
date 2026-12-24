@@ -139,6 +139,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
       executeConversation,
       executeInput,
       draftResource,
+      finishResourceDraft: async (_id, resource) => resource,
       endAgentSession,
       ...(options.resolveSkillCommand ? { resolveSkillCommand: options.resolveSkillCommand } : {})
     },

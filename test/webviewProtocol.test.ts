@@ -37,7 +37,7 @@ describe("Webview protocol", () => {
     expect(webviewRequestSchema.parse(options)).toEqual(options);
     expect(webviewRequestSchema.safeParse({ ...options, resourceType: "plugin" }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ ...options, scope: "arbitrary" }).success).toBe(false);
-    for (const type of ["saveResource", "chooseResource", "previewResource"]) {
+    for (const type of ["saveResource", "chooseResource", "openResource", "resourceFlow", "discardResource", "undoResource"]) {
       expect(webviewRequestSchema.safeParse({ type, sessionId: "session" }).success).toBe(true);
       expect(webviewRequestSchema.safeParse({ type, sessionId: "" }).success).toBe(false);
       expect(webviewRequestSchema.safeParse({ type, draftId: "draft" }).success).toBe(false);

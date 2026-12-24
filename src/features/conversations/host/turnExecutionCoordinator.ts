@@ -537,8 +537,13 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
             const generated = await this.options.host.draftResource(session.resource, roundSource, roundMetadata);
             if (controller.signal.aborted) throw new Error("Resource generation stopped by user.");
             session.resource = { ...session.resource, draft: generated.draft, saved: false };
-            await this.options.sessions.saveResource(session);
             response = generated.response;
+            try {
+              session.resource = await this.options.host.finishResourceDraft(sessionId, session.resource, response, controller.signal);
+            } finally {
+              // Keep the candidate available for revision when validation or saving fails.
+              await this.options.sessions.saveResource(session);
+            }
           } else {
             response = mode === "code"
               ? await this.options.host.executeInput(roundSource, roundMetadata)
@@ -555,7 +560,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
             this.options.notifier.steering?.(sessionId, turnId, false);
           }
         }
-        if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
+        if (controller.signal.aborted && !session.resource?.saved) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         if (!planRun || !todoProgress || !planExecution) break;
         const answers: string[] = [];
         for (const [index, execution] of response.executions.entries()) {

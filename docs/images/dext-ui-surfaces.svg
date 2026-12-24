@@ -48,16 +48,16 @@
 <text x="1008" y="470" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用工具栏、导航、代码块与参数列表</text>
 <text x="1008" y="502" font-size="19" font-weight="400" text-anchor="start" fill="#486077">编辑器标签负责恢复，页面管理搜索和局部刷新。</text>
 <rect x="54" y="535" width="344" height="90" rx="12" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
-<text x="74" y="571" font-size="22" font-weight="700" text-anchor="start" fill="#205DB3">资源草稿预览</text>
-<text x="74" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.resourcePreview</text>
+<text x="74" y="571" font-size="22" font-weight="700" text-anchor="start" fill="#205DB3">资源创建与修改</text>
+<text x="74" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">VS Code 编辑器</text>
 <path d="M406 580 L437 580" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
 <rect x="447" y="535" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
-<text x="464" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">DextSidebarProvider.previewResource</text>
-<text x="464" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">renderResourcePreview  ·  renderEditorTabHtml</text>
+<text x="464" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">DextSidebarProvider.finishResourceDraft</text>
+<text x="464" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">openResourceFile  ·  ResourceEditors.showDraft</text>
 <path d="M947 580 L979 580" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
 <rect x="989" y="535" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
-<text x="1008" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用 Toolbar、Section 与 CodeBlock</text>
-<text x="1008" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">只读展示草稿、流程图与源码。</text>
+<text x="1008" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">新建打开文件，修改打开差异视图</text>
+<text x="1008" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">会话中提供应用、丢弃或撤销创建操作。</text>
 <rect x="54" y="636" width="344" height="90" rx="12" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
 <text x="74" y="672" font-size="22" font-weight="700" text-anchor="start" fill="#6945A5">图片与视频标注</text>
 <text x="74" y="704" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.imageAnnotator</text>

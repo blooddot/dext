@@ -1612,11 +1612,11 @@ export class DextApplication {
       : {};
   }
 
-  /** The draft's files are reviewed in the Preview tab, so the transcript only lists them. */
   private renderDraftText(resource: ResourceSession, draft: ResourceDocument, flowIssues: readonly ApiFlowIssue[] = []): string {
     return [`Draft files:\n${resourceFileLabels(resource, draft).map((label) => `- ${label}`).join("\n")}`,
       ...(flowIssues.length ? [this.apiFlowIssueText(flowIssues)] : []),
-      "Use Preview to review the draft, then save or describe further changes."].join("\n\n");
+      resource.target ? "Review the diff, then apply, discard or describe changes."
+        : resource.origin === "import" ? "Choose Install to add the selected Skills and files." : "Review the files before saving."].join("\n\n");
   }
 
   /** A path lookup relative to the `.dext/` (or global) root. */
@@ -1768,6 +1768,16 @@ export class DextApplication {
     if (resource.type === "skill" && !resource.target && looksLikeGithubUrl(input)) {
       throw new Error("This is a GitHub URL. Switch to Import to install a Skill from it.");
     }
+    // Creation opens the file for editing. A follow-up should start from what
+    // the user has saved there, while a pending diff keeps its original baseline.
+    if (resource.saved && resource.target && !resource.draft) {
+      const { type, scope, target } = resource;
+      const current = await this.readResource(type, scope, target.path, target.name);
+      if (current.content !== target.content) {
+        resource.target = { ...target, ...current };
+        delete resource.created;
+      }
+    }
     if (resource.type === "skill" && !resource.target) resource.origin = "describe";
     const images: string[] = [];
     const structured = this.runtime.supportsConversationSchema?.(metadata) === true;
@@ -1802,6 +1812,21 @@ export class DextApplication {
     const operation = this.resourceWrite.then(write);
     this.resourceWrite = operation.then(() => undefined, () => undefined);
     return operation;
+  }
+
+  /** Undo only this creation, with the same dirty-buffer and disk checks as an edit. */
+  undoResourceCreation(resource: ResourceSession): Promise<void> {
+    const { type, scope, target, created, draft } = structuredClone(resource);
+    if (!created || !target || draft || type === "mcp" || resource.origin === "import"
+      || resourceFileName(type, target.name) !== target.path) throw new Error("No resource creation to undo.");
+    return this.queueResourceWrite(async () => {
+      const root = this.resourceBase(scope);
+      const files = resourceFiles(target.files, this.resourceFileLimits({ type }, target.content));
+      await this.commitResourceFiles(scope, [
+        ...files.map(file => ({ uri: vscode.Uri.joinPath(root, ...file.path.split("/")), previous: file.content, content: undefined })),
+        { uri: vscode.Uri.joinPath(root, RESOURCE_DIRECTORIES[type], ...target.path.split("/")), previous: target.content, content: undefined }
+      ]);
+    });
   }
 
   private async writeResource(resource: ResourceSession, signal?: AbortSignal): Promise<ResourceTarget> {

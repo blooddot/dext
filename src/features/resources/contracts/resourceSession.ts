@@ -32,6 +32,8 @@ export interface ResourceSession {
   target?: ResourceTarget;
   draft?: ResourceDocument;
   saved?: boolean;
+  /** The last operation created these files in this conversation. */
+  created?: boolean;
   /** How a new Skill draft was produced. Imported packs are the only drafts
    * allowed to write below `skill-packs/`, and their targets are preflighted. */
   origin?: "describe" | "import";
@@ -92,7 +94,7 @@ export const RESOURCE_DRAFT_SCHEMA = {
 export function resourcePrompt(resource: ResourceSession, input: string, structured = false): string {
   const current = resource.draft ?? resource.target;
   return [
-    `Generate one complete Dext ${RESOURCE_LABELS[resource.type]} resource and its supporting files. Do not write files; return a draft for review.`,
+    `Generate one complete Dext ${RESOURCE_LABELS[resource.type]} resource and its supporting files. Return the files as data. Only Dext may save them.`,
     structured ? "Use name and content for the primary resource and files only for supporting files." :
     'Return exactly one JSON object with string fields name and content, and an optional files array of { "path": "rules/example.md", "content": "complete file content" }, without markdown fences or commentary. name/content describe the primary resource; files contains only supporting files.',
     `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. Only rules/, templates/, and skills/ paths are allowed. Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,

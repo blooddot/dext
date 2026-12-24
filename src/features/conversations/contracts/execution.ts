@@ -62,6 +62,7 @@ export interface TurnExecutionHost {
     source: string,
     metadata: Readonly<ExecutionMetadata>
   ) => Promise<{ draft: ResourceDocument; response: InputExecutionResponse }>;
+  finishResourceDraft: (sessionId: string, resource: ResourceSession, response: InputExecutionResponse, signal: AbortSignal) => Promise<ResourceSession>;
   /** Ends a conversation's provider session, e.g. to stop a run that has no
    * Dext request of its own. */
   endAgentSession?: (sessionId: string) => void;

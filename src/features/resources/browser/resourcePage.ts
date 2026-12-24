@@ -6,7 +6,7 @@ import type { EditorTokenTheme } from "../../../shared/contracts/theme.js";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; setState(state: unknown): void };
 
-/** One set of delegated listeners for the lifetime of the resource or preview tab. */
+/** One set of delegated listeners for the lifetime of the resource tab. */
 export function mountResourcePage(renderFlows: () => void): void {
   registerUiNavigation();
   const api = acquireVsCodeApi();

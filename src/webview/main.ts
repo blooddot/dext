@@ -120,7 +120,9 @@ const elements = {
   resourceChoose: element<HTMLButtonElement>("resource-choose"),
   resourceTargetLabel: element<HTMLElement>("resource-target-label"),
   resourceStatus: element<HTMLElement>("resource-status"),
-  resourcePreview: element<HTMLButtonElement>("resource-preview"),
+  resourceFlow: element<HTMLButtonElement>("resource-flow"),
+  resourceUndo: element<HTMLButtonElement>("resource-undo"),
+  resourceDiscard: element<HTMLButtonElement>("resource-discard"),
   resourceSave: element<HTMLButtonElement>("resource-save"),
   inputSection: element<HTMLElement>("input-section"),
   inputShell: element<HTMLElement>("input-shell"),
@@ -647,7 +649,8 @@ function updateSendButton(source: string): void {
   const disabled = executing
     ? stopping || !activeTurnId
     : resourcePending.has(browser.activeId ?? "") || !trimmed || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid")) || invalidImport;
-  const label = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : codeMode ? "Run" : "Send";
+  const creating = resource && !resource.target && resource.type !== "mcp" && resource.origin !== "import";
+  const label = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : creating ? "Generate and create" : codeMode ? "Run" : "Send";
   const title = !executing && (invalidImport ? "Paste a public GitHub URL" : presetRestriction) || label;
   syncButton(elements.run, ui.Button({
     action: "run", label, description: title, disabled, iconOnly: true,
@@ -1006,7 +1009,7 @@ const mcp = new McpAssistantView({
   beforeOpen: () => closeComposerMenus()
 });
 
-function sendResourceAction(type: "chooseResource" | "previewResource" | "saveResource"): void {
+function sendResourceAction(type: "chooseResource" | "openResource" | "resourceFlow" | "undoResource" | "discardResource" | "saveResource"): void {
   if (!browser.activeId || composerSelectionLocked()) return;
   resourceErrors.delete(browser.activeId);
   clearInputError();
@@ -1096,21 +1099,29 @@ function resourceDirectory(scope: ResourceScope, type: ResourceKind): string {
 
 function renderResourceToolbar(): void {
   const resource = activeResource();
-  elements.resourceToolbar.hidden = !resource;
+  elements.resourceToolbar.hidden = !resource?.draft && !resource?.target && !resourceErrors.has(browser.activeId ?? "");
   if (!resource) return;
   const locked = composerSelectionLocked();
   const document = resource.draft ?? resource.target;
   const fileCount = 1 + (document?.files?.length ?? 0);
-  elements.resourceTargetLabel.textContent = document?.name ?? "New resource";
+  const label = document?.name ?? "New resource";
+  elements.resourceTargetLabel.textContent = resource.draft ? `${resource.target ? "Diff" : "Draft"} · ${label}` : label;
   elements.resourceTarget.querySelector(".codicon")!.className = `codicon codicon-${RESOURCE_ICONS[resource.type]}`;
-  elements.resourceTarget.title = resource.target ? `${resourceDirectory(resource.scope, resource.type)}/${resource.target.path}` : "Select a resource (or hold Shift and drop a file)";
+  elements.resourceTarget.title = resource.draft ? (resource.target ? "Review changes" : "Open draft files")
+    : fileCount > 1 ? "Open resource files" : resource.target ? `${resourceDirectory(resource.scope, resource.type)}/${resource.target.path}` : "Select a resource";
   elements.resourceTarget.disabled = locked;
   elements.resourceChoose.disabled = locked;
-  elements.resourcePreview.disabled = locked || !document;
+  elements.resourceFlow.hidden = resource.type !== "api" || !resource.target || !!resource.draft;
+  elements.resourceUndo.hidden = !resource.created || !!resource.draft;
+  elements.resourceDiscard.hidden = !resource.draft;
+  elements.resourceSave.hidden = !resource.draft;
+  elements.resourceFlow.disabled = elements.resourceUndo.disabled = elements.resourceDiscard.disabled = locked;
   elements.resourceSave.disabled = locked || !resource.draft;
-  elements.resourceSave.textContent = resource.target ? "Save changes" : "Create";
+  elements.resourceSave.textContent = resource.target ? "Apply" : resource.origin === "import" ? "Install" : "Create";
+  elements.resourceSave.setAttribute("aria-label", elements.resourceSave.textContent);
+  elements.resourceTarget.setAttribute("aria-label", elements.resourceTargetLabel.textContent);
   elements.resourceStatus.dataset.state = resourceErrors.has(browser.activeId ?? "") ? "error" : !locked && !resource.draft && resource.saved ? "saved" : "idle";
-  elements.resourceStatus.textContent = resourceErrors.get(browser.activeId ?? "") ?? (resourcePending.has(browser.activeId ?? "") ? "Working…" : executing ? "Generating…" : resource.draft ? "Unsaved draft" : resource.saved ? "Saved" : resource.target ? "Editing" : "New resource");
+  elements.resourceStatus.textContent = resourceErrors.get(browser.activeId ?? "") ?? (resourcePending.has(browser.activeId ?? "") ? "Working…" : executing ? "Generating…" : resource.draft ? "Pending" : resource.created ? "Created" : resource.saved ? "Saved" : resource.target ? "Editing" : "New resource");
   if (fileCount > 1 && !resourceErrors.has(browser.activeId ?? "")) elements.resourceStatus.textContent += ` · ${fileCount} files`;
 }
 
@@ -2554,7 +2565,7 @@ jumpToNextTurn.addEventListener("click", () => {
   scroll.jumpToNextTurn();
 });
 elements.problems.addEventListener("click", () => composer().goToFirstDiagnostic());
-elements.resourceTarget.addEventListener("click", () => sendResourceAction(activeResource()?.draft || activeResource()?.target ? "previewResource" : "chooseResource"));
+elements.resourceTarget.addEventListener("click", () => sendResourceAction(activeResource()?.draft || activeResource()?.target ? "openResource" : "chooseResource"));
 elements.resourceChoose.addEventListener("click", () => {
   const resource = activeResource();
   const sessionId = browser.activeId;
@@ -2564,7 +2575,9 @@ elements.resourceChoose.addEventListener("click", () => {
   if (resource?.draft) void openConfirmationDialog("Discard the current resource draft and select another resource?", choose);
   else choose();
 });
-elements.resourcePreview.addEventListener("click", () => sendResourceAction("previewResource"));
+elements.resourceFlow.addEventListener("click", () => sendResourceAction("resourceFlow"));
+elements.resourceUndo.addEventListener("click", () => sendResourceAction("undoResource"));
+elements.resourceDiscard.addEventListener("click", () => sendResourceAction("discardResource"));
 elements.resourceSave.addEventListener("click", () => sendResourceAction("saveResource"));
 
 // Target selection owns drops only on the Plan/Resource target controls.

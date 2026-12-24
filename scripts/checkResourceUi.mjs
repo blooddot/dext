@@ -54,7 +54,7 @@ try {
   assert.equal(await evaluate(`document.getElementById('resource-toolbar').hidden`), true);
   assert.equal(await evaluate(`document.getElementById('create-resource')===null`), true);
   await evaluate(`activate('resource')`);
-  assert.equal(await evaluate(`document.getElementById('resource-toolbar').hidden`), false);
+  assert.equal(await evaluate(`document.getElementById('resource-toolbar').hidden`), true);
   assert.equal(await evaluate(`document.querySelector('dialog[open]')===null`), true);
   assert.equal(await evaluate(`document.getElementById('mode-control-value').textContent`), "API");
   assert.equal(await evaluate(`document.getElementById('permission-control-value').textContent`), "Project");
@@ -78,8 +78,8 @@ try {
   assert.deepEqual(await evaluate(`sent.at(-1)`), {type:"stopExecution",turnId:"one"});
   await evaluate(`host({type:'executing',sessionId:'resource',value:false,turnId:'one'});resource={type:'rule',scope:'project',target:{name:'review',path:'review.md',content:'Review changes.'},draft:{name:'review',content:'# Review\\n\\nReview changes and run checks.'}};host({type:'resourceContext',sessionId:'resource',resource});`);
   assert.equal(await evaluate(`document.getElementById('mode-control-value').textContent`), "Rule");
-  assert.equal(await evaluate(`document.getElementById('resource-save').textContent`), "Save changes");
-  assert.equal(await evaluate(`document.getElementById('resource-preview').textContent`), "Preview");
+  assert.equal(await evaluate(`document.getElementById('resource-save').textContent`), "Apply");
+  assert.equal(await evaluate(`document.getElementById('resource-target-label').textContent`), "Diff · review");
   await evaluate(`document.getElementById('permission-control').click()`);
   assert.equal(await evaluate(`document.getElementById('permission-menu').textContent.includes('Save as · Global')`), true);
   await key("Escape", 27);
@@ -98,8 +98,8 @@ try {
   await accept();
   assert.deepEqual(await choices(), [{ type: "chooseResource", sessionId: "resource" }]);
   await evaluate("host({type:'resourceContext',sessionId:'resource',resource})");
-  await evaluate(`document.getElementById('resource-preview').click()`);
-  assert.deepEqual(await evaluate(`sent.at(-1)`), {type:"previewResource",sessionId:"resource"});
+  await evaluate(`document.getElementById('resource-target').click()`);
+  assert.deepEqual(await evaluate(`sent.at(-1)`), {type:"openResource",sessionId:"resource"});
   await evaluate(`host({type:'resourceContext',sessionId:'resource',resource});document.getElementById('resource-save').click()`);
   assert.deepEqual(await evaluate(`sent.at(-1)`), {type:"saveResource",sessionId:"resource"});
   assert.equal(await evaluate(`document.getElementById('resource-save').disabled`), true);
@@ -117,6 +117,16 @@ try {
   assert.equal(await evaluate(`document.getElementById('input-error').hidden`), true);
   assert.equal(await evaluate(`document.getElementById('resource-save').disabled`), true);
   assert.equal(await evaluate(`document.querySelector('.conversation-tab.active').dataset.sessionId`), "resource");
+  await evaluate(`window.createdApi={type:'api',scope:'project',target:{name:'docs.review',path:'docs/review.ts',content:'export function review() {}'},saved:true,created:true};
+    host({type:'resourceContext',sessionId:'resource',resource:createdApi});`);
+  assert.deepEqual(await evaluate(`['flow','undo','discard','save'].map(id => document.getElementById('resource-'+id).hidden)`), [false,false,true,true]);
+  for (const [action, type] of [["flow","resourceFlow"],["undo","undoResource"]]) {
+    await evaluate(`document.getElementById('resource-${action}').click();host({type:'resourceContext',sessionId:'resource',resource:createdApi});`);
+    assert.equal(await evaluate("sent.at(-1).type"), type);
+  }
+  await evaluate(`host({type:'resourceContext',sessionId:'resource',resource:{...createdApi,draft:{name:'docs.review',content:'revised'}}});
+    document.getElementById('resource-discard').click();host({type:'resourceContext',sessionId:'resource',resource});`);
+  assert.equal(await evaluate("sent.at(-1).type"), "discardResource");
   const artifacts = resolve(".tmp-tb/resource-ui"); await mkdir(artifacts, { recursive: true });
   await evaluate(`document.querySelector('#code-editor textarea').focus()`);
   await send("Input.insertText", { text: "Refine this resource" });
@@ -306,7 +316,7 @@ try {
   await evaluate(`mcpSubmit.click();host({type:'mcpCreated',requestId:sent.at(-1).requestId,name:'docs'})`);
   assert.equal(await evaluate("mcpDialog.isConnected"), false);
   assert.deepEqual(await evaluate(`uiErrors`), []);
-  console.log("PASS: resource tab entry, resource types and palettes, save destinations, shared composer, stop, scoped preview/save, tab isolation, save failure/retry, retained saved tab, synchronized action colors, neutral disabled actions, keyboard focus, pack tree with tri-state skills, selected-only slash completion, Describe/Import URL gating and resourceSource, AI report before Draft, hidden/disabled states, 320 px import layout, narrow dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
+  console.log("PASS: resource tab entry, resource types and palettes, save destinations, shared composer, stop, scoped diff/apply, tab isolation, save failure/retry, retained saved tab, synchronized action colors, neutral disabled actions, keyboard focus, pack tree with tri-state skills, selected-only slash completion, Describe/Import URL gating and resourceSource, AI report before Draft, hidden/disabled states, 320 px import layout, narrow dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
 } finally {
   server.close();
   try { await shutdown?.(); } catch {}

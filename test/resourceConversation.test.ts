@@ -10,11 +10,10 @@ import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import { conversation, createConversationHarness, HarnessState, seedHistory } from "./conversationHarness.js";
-import type * as vscode from "vscode";
+import * as vscode from "vscode";
 
 const webviewState = vi.hoisted(() => ({
   previewProvider: undefined as { provideTextDocumentContent(uri: unknown): string } | undefined,
-  panels: [] as Array<{ title: string; reveal(): void; webview: { html: string } }>,
   nextUri: 0
 }));
 
@@ -55,17 +54,7 @@ vi.mock("vscode", () => {
     },
     ViewColumn: { Active: -1, Beside: -2 },
     window: {
-      createWebviewPanel: (viewType: string, title: string) => {
-        const panel = {
-          viewType,
-          title,
-          webview: { html: "", cspSource: "vscode-resource:", asWebviewUri: (value: unknown) => value },
-          reveal: vi.fn(),
-          onDidDispose: vi.fn()
-        };
-        webviewState.panels.push(panel);
-        return panel;
-      },
+      showWarningMessage: vi.fn(),
       showQuickPick: vi.fn(),
       showTextDocument: vi.fn(),
       showInformationMessage: vi.fn(),
@@ -120,7 +109,10 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
   const saveResource = vi.fn(options.saveResource ?? defaultSaveResource);
   const readResource = vi.fn(async (_type: string, _scope: string, path: string, name: string) => ({ name, path, content: "Existing document" }));
   const apiFlow = vi.fn(options.apiFlow ?? (async () => undefined));
+  const undoResourceCreation = vi.fn();
   const application = {
+    resourceRoot: (type: string, scope: string) => vscode.Uri.file(`/${scope}/${type}s`),
+    undoResourceCreation,
     state: () => ({
       agentSelection: { profileId: "codex", mode: "agent" },
       resourceRoots: { global: "/global", project: "/project" }
@@ -180,7 +172,7 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
     await receive({ type: "executeInput", mode: "ask", source });
   }
 
-  return { sidebar, history, posted, draftResource, saveResource, readResource, apiFlow, seed, receive, run };
+  return { sidebar, history, posted, undoResourceCreation, draftResource, saveResource, readResource, apiFlow, seed, receive, run };
 }
 
 describe("resource conversations", () => {
@@ -317,32 +309,39 @@ describe("resource conversations", () => {
     expect((await harness.history.sessions())[0]?.resource?.draft?.content).toBe("Keep this draft");
   });
 
-  it("saves only on request, keeps the tab open, and uses the saved document for future revisions", async () => {
+  it("creates and opens the real file, then reviews later changes in a native diff before applying them", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({ type: "rule", scope: "global" });
 
     await harness.run("Generate");
-    expect(harness.draftResource).toHaveBeenCalledOnce();
-    expect(harness.saveResource).not.toHaveBeenCalled();
-    expect((await harness.history.sessions())[0]?.resource).toMatchObject({ draft: REVIEW, saved: false });
 
-    await harness.receive({ type: "saveResource", sessionId });
     expect(harness.saveResource).toHaveBeenCalledOnce();
+    expect(vscode.window.showTextDocument).toHaveBeenCalledWith(expect.objectContaining({ fsPath: "/global/rules/review.md" }), { preview: false });
     expect((await harness.history.sessions())[0]?.resource)
-      .toMatchObject({ saved: true, target: { path: "review.md", content: "Review carefully" } });
-    expect((await harness.history.sessions())[0]?.resource?.draft).toBeUndefined();
-    // The saved conversation stays the active tab, so the next revision runs there.
+      .toEqual({ type: "rule", scope: "global", created: true, saved: true, target: { ...REVIEW, path: "review.md" } });
     const states = harness.posted.flatMap((message) => message.type === "conversations" ? [message] : []);
     expect(states.at(-1)?.activeId).toBe(sessionId);
 
+    harness.draftResource.mockResolvedValueOnce({ draft: { ...REVIEW, content: "Revised" }, response: askResponse("Revised") });
     await harness.run("Revise the saved rule");
     expect(harness.draftResource.mock.calls[1]?.[0].target?.path).toBe("review.md");
-    expect((await harness.history.sessions())[0]?.turns).toHaveLength(2);
+    expect(harness.saveResource).toHaveBeenCalledOnce();
+    const diff = vi.mocked(vscode.commands.executeCommand).mock.calls.find(call => call[0] === "vscode.diff")!;
+    expect(webviewState.previewProvider!.provideTextDocumentContent(diff[1])).toBe(REVIEW.content);
+    expect(webviewState.previewProvider!.provideTextDocumentContent(diff[2])).toBe("Revised");
+    await harness.receive({ type: "saveResource", sessionId });
+    expect(harness.saveResource).toHaveBeenCalledTimes(2);
+    expect((await harness.history.sessions())[0]?.resource)
+      .toEqual({ type: "rule", scope: "global", saved: true, target: { name: "review", path: "review.md", content: "Revised" } });
   });
 
   it("carries the import creation mode through draft, history and retry", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({ type: "skill", scope: "global" });
+    harness.draftResource.mockImplementation(async resource => {
+      resource.origin = "import";
+      return defaultDraftResource();
+    });
     await harness.receive({ type: "executeInput", mode: "ask", source: "https://github.com/acme/ponytail", resourceSource: "import" });
     expect(harness.draftResource).toHaveBeenCalledOnce();
     expect(harness.draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
@@ -357,6 +356,9 @@ describe("resource conversations", () => {
     await harness.sidebar.retryTurn(sessionId, stored!.turns[0]!.id);
     expect(harness.draftResource).toHaveBeenCalledTimes(2);
     expect(harness.draftResource.mock.calls[1]?.[2]).toMatchObject({ resourceSource: "import" });
+    expect(harness.saveResource).not.toHaveBeenCalled();
+    await harness.receive({ type: "saveResource", sessionId });
+    expect(harness.saveResource).toHaveBeenCalledOnce();
   });
 
   it("makes a scope change a copy and retains the unsaved document", async () => {
@@ -398,13 +400,14 @@ describe("resource conversations", () => {
   it("keeps drafts on save failure and reports errors to the owning tab", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({ type: "rule", scope: "global" });
+    harness.saveResource.mockRejectedValueOnce(new Error("File changed"));
+
     await harness.run("Generate");
-    harness.saveResource.mockRejectedValue(new Error("File changed"));
-
+    const session = (await harness.history.sessions())[0]!;
+    expect(session.resource?.draft).toEqual(REVIEW);
+    expect(session.turns[0]?.error).toContain("File changed");
     await harness.receive({ type: "saveResource", sessionId });
-
-    expect((await harness.history.sessions())[0]?.resource?.draft?.content).toBe("Review carefully");
-    expect(harness.posted.at(-1)).toEqual({ type: "error", sessionId, message: "File changed" });
+    expect((await harness.history.sessions())[0]?.resource?.target?.content).toBe(REVIEW.content);
   });
 
   it("retains supporting files through history, save, and destination changes", async () => {
@@ -418,9 +421,6 @@ describe("resource conversations", () => {
     const sessionId = await harness.seed({ type: "rule", scope: "global" });
 
     await harness.run("Generate with rules");
-    expect((await harness.history.sessions())[0]?.resource?.draft?.files).toEqual(files);
-
-    await harness.receive({ type: "saveResource", sessionId });
     expect((await harness.history.sessions())[0]?.resource?.target?.files).toEqual(files);
 
     await harness.receive({ type: "resourceOptions", sessionId, resourceType: "rule", scope: "project" });
@@ -428,52 +428,40 @@ describe("resource conversations", () => {
     expect((await harness.history.sessions())[0]?.resource?.target).toBeUndefined();
   });
 
-  it("previews the draft in a preview tab that reuses the resource page", async () => {
-    webviewState.panels.length = 0;
+  it("shows both changed files and discards the draft without touching its target", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({
-      type: "rule",
-      scope: "global",
-      target: {
-        name: "review", path: "review.md", content: "Primary",
-        files: [{ path: "rules/checks.md", content: "Original checks" }]
-      },
-      draft: {
-        name: "review", content: "# Review <draft>",
-        files: [{ path: "rules/checks.md", content: "Revised checks" }]
-      }
+      type: "rule", scope: "global",
+      target: { ...REVIEW, path: "review.md", files: [{ path: "rules/checks.md", content: "Original" }] },
+      draft: { ...REVIEW, content: "Updated", files: [{ path: "rules/checks.md", content: "Revised" }] }
     });
 
-    await harness.receive({ type: "previewResource", sessionId });
+    await harness.receive({ type: "openResource", sessionId });
+    const diff = vi.mocked(vscode.commands.executeCommand).mock.calls.find(call => call[0] === "_workbench.openMultiDiffEditor")!;
+    const { resources } = diff[1] as { resources: { originalUri: vscode.Uri; modifiedUri: vscode.Uri }[] };
+    expect(resources.map(file => [file.originalUri, file.modifiedUri].map(uri =>
+      webviewState.previewProvider!.provideTextDocumentContent(uri)))).toEqual([[REVIEW.content, "Updated"], ["Original", "Revised"]]);
 
-    const panel = webviewState.panels.at(-1);
-    if (!panel) throw new Error("The preview tab was not opened.");
-    expect(panel.title).toBe("Dext Preview: review");
-    expect(panel.webview.html).toContain("<h2>rules/review.md</h2>");
-    expect(panel.webview.html).toContain("# Review &lt;draft&gt;");
-    expect(panel.webview.html).toContain("rules/checks.md");
-    expect(panel.webview.html).toContain("Revised checks");
-    expect(panel.webview.html).not.toContain("Original checks");
-    expect(panel.webview.html).not.toContain("data-api-flow");
+    await harness.receive({ type: "discardResource", sessionId });
+    expect(harness.saveResource).not.toHaveBeenCalled();
+    const resource = (await harness.history.sessions())[0]?.resource;
+    expect(resource?.draft).toBeUndefined();
+    expect(resource?.target?.content).toBe(REVIEW.content);
   });
 
-  it("draws the draft API's execution flow in the preview", async () => {
-    webviewState.panels.length = 0;
-    const harness = createSidebarHarness({
-      apiFlow: async () => ({ functions: [{ name: "review", line: 2, exported: true, calls: [], apiCalls: [], unused: false }], edges: [], issues: [] })
-    });
+  it("navigates to the saved API and requires confirmation to undo its creation", async () => {
+    const harness = createSidebarHarness();
     const sessionId = await harness.seed({
-      type: "api",
-      scope: "project",
-      draft: { name: "docs.review", content: "export function review() {}" }
+      type: "api", scope: "project", saved: true, created: true,
+      target: { name: "docs.review", path: "docs/review.ts", content: "export function review() {}" }
     });
-
-    await harness.receive({ type: "previewResource", sessionId });
-
-    expect(harness.apiFlow).toHaveBeenCalledWith("export function review() {}", "review");
-    const panel = webviewState.panels.at(-1);
-    if (!panel) throw new Error("The preview tab was not opened.");
-    expect(panel.webview.html).toContain("data-api-flow");
-    expect(panel.webview.html).toContain(".dext/api/docs/review.ts");
+    await harness.receive({ type: "resourceFlow", sessionId });
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith("dext.viewResources", expect.any(String), "project");
+    await harness.receive({ type: "undoResource", sessionId });
+    expect(harness.undoResourceCreation).not.toHaveBeenCalled();
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce("Undo creation" as never);
+    await harness.receive({ type: "undoResource", sessionId });
+    expect(harness.undoResourceCreation).toHaveBeenCalledOnce();
+    expect((await harness.history.sessions())[0]?.resource).toEqual({ type: "api", scope: "project" });
   });
 });

@@ -1,5 +1,4 @@
 import type { ApiReferenceMember, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
-import type { ApiFlow } from "../../dextApi/contracts/apiFlow.js";
 import { UI_GALLERY_ID, skillEntryId, type ResourceDefinitionDocument, type ResourceEntry, type ResourceListDocument, type ResourcePackRef, type ResourcePanelOptions, type ResourceTreeNode } from "../contracts/resourceDocuments.js";
 import { RESOURCE_LABELS, RESOURCE_PAGE_LABELS, resourceDirectorySegments, type ResourceKind, type ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiFlow } from "./apiFlowDiagram.js";
@@ -653,25 +652,4 @@ function resourceSource(title: string, content: string, highlight: boolean, expo
   const code = highlight ? [htmlUiAdapter.markup("code", {}, highlightResourceSource(content), [])] : ui.CodeBlock({ code: content });
   const block = CodeBlock(htmlUiAdapter, code, { class: "resource-content", "data-resource-source": exposeSource ? content : false });
   return Section(htmlUiAdapter, [block], { title, headingAttributes: { class: "resource-source-heading" } });
-}
-
-/** A draft's review page: the resource definition page's structure — execution flow,
- * then source — for files that are not on disk yet. It carries no controls, so the
- * tab needs no message routing. */
-export function renderResourcePreview(input: {
-  kind: ResourceKind;
-  /** The primary file's label below `.dext/` or the global resource root. */
-  label: string;
-  content: string;
-  files: ReadonlyArray<{ label: string; content: string }>;
-  flow?: ApiFlow;
-}): string {
-  const toolbar = renderToolbar(htmlUiAdapter, ui.Toolbar({ label: "Resource preview", children: [ui.Badge({ text: "Draft" })] }),
-    { class: "resource-toolbar" }, badge => renderFeedback(htmlUiAdapter, badge, { class: "resource-source" }),
-    "header", [htmlUiAdapter.element("h2", {}, [input.label])]);
-  return htmlUiAdapter.element("div", { class: "resource-definition" }, [
-    toolbar, { html: input.flow ? renderApiFlow(input.flow, input.label) : "" },
-    resourceSource("Source", input.content, input.kind === "api"),
-    ...input.files.map(file => resourceSource(file.label, file.content, false))
-  ]).html;
 }

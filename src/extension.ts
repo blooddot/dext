@@ -370,8 +370,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
   context.subscriptions.push(
-    vscode.commands.registerCommand("dext.viewResources", () =>
-      reportCommandError(() => editors.resources?.showList() ?? Promise.resolve(undefined))
+    vscode.commands.registerCommand("dext.viewResources", (id?: string, scope?: string) =>
+      reportCommandError(() => (typeof id === "string" && (scope === "project" || scope === "global")
+        ? editors.resources?.showDetail(id, scope) : editors.resources?.showList()) ?? Promise.resolve(undefined))
     ),
     vscode.commands.registerCommand("dext.openResourceSource", (path?: string) =>
       reportCommandError(() => resourceCommandFor("project", resourceDataSource)("dext.openResourceSource", typeof path === "string" ? { path } : {}))

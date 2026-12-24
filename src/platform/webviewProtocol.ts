@@ -105,7 +105,10 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("resourceOptions"), sessionId: z.string().min(1), resourceType: z.enum(["api", "mcp", "rule", "skill"]), scope: z.enum(["project", "global"]) }),
   z.object({ type: z.literal("chooseResource"), sessionId: z.string().min(1) }),
-  z.object({ type: z.literal("previewResource"), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal("resourceFlow"), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal("openResource"), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal("discardResource"), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal("undoResource"), sessionId: z.string().min(1) }),
   z.object({ type: z.literal("saveResource"), sessionId: z.string().min(1) }),
   z.object({ type: z.literal("generateMcp"), requestId: z.string().min(1), document: z.string().min(1).max(80000) }),
   z.object({

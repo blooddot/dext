@@ -34,8 +34,8 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     return this.navigate({ query, scrollTop: 0, scope: this.currentScope, collapsed: [] });
   }
 
-  override showDetail(id: string): Promise<ResourceEditorShowResult> {
-    return this.navigate({ id, query: "", scrollTop: 0, scope: this.currentScope, collapsed: [] });
+  override showDetail(id: string, scope = this.currentScope): Promise<ResourceEditorShowResult> {
+    return this.navigate({ id, query: "", scrollTop: 0, scope, collapsed: [] });
   }
 
   override async handleMessage(key: string, message: unknown): Promise<void> {

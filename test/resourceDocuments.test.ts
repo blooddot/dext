@@ -575,6 +575,20 @@ describe("resource documents", () => {
       expect.anything(), { outputSchema: expect.objectContaining({ required: ["name", "content"] }) });
   });
 
+  it("uses edits saved in the opened file for the next revision and retires creation undo", async () => {
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "review", content: "Revised" }) } }));
+    Object.assign(application, { runtime: { executeConversation: execute } });
+    const target = await application.saveResource({ type: "rule", scope: "global", draft: { name: "review", content: "Original" } });
+    const resource: ResourceSession = { type: "rule", scope: "global", target, saved: true, created: true };
+    await writeFile(join(root, "rules/review.md"), "My manual edit");
+
+    const { draft } = await application.draftResource(resource, "Revise my edit");
+
+    expect(execute).toHaveBeenCalledWith("ask", expect.stringContaining("My manual edit"), expect.anything());
+    expect(resource.created).toBeUndefined();
+    expect((await application.saveResource({ ...resource, draft })).content).toBe("Revised\n");
+  });
+
   it("generates a read-only draft using the current content and attachment context without writing files", async () => {
     const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "review", content: "Revised rule" }) } }));
     Object.assign(application, { runtime: { executeConversation: execute } });
@@ -956,6 +970,24 @@ describe("resource documents", () => {
       await expect(application.readResource("skill", "global", saved.path, saved.name)).rejects.toThrow("too large");
     }
     await expect(application.saveResource({ type: "rule", scope: "global", draft: { name: "large", content: "x".repeat(200_001) } })).rejects.toThrow("too large");
+  });
+
+  it("undoes the entire creation only when every file is unchanged", async () => {
+    const original = bundle();
+    const target = await application.saveResource(original);
+    const saved = { type: original.type, scope: original.scope, target, created: true };
+    const primary = join(root, "api/docs/review.ts");
+    const companion = join(root, "rules/review.md");
+
+    await writeFile(primary, "manual edit");
+    await expect(application.undoResourceCreation(saved)).rejects.toThrow("changed on disk");
+    expect(await readFile(companion, "utf8")).toBe("Review with evidence.\n");
+
+    await writeFile(primary, target.content);
+    await application.undoResourceCreation(saved);
+    for (const file of [primary, ...target.files!.map(file => join(root, file.path))]) {
+      await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    }
   });
 
   it("rolls back cancelled writes and accepts a later retry", async () => {

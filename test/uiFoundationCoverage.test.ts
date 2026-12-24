@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { DextApplication } from "../src/app/application.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import type { ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
-import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import { EDITOR_TAB_VIEW_TYPES } from "../src/platform/editor-tabs/editorTabTypes.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { htmlUiAdapter } from "../src/shared/ui/rendering/htmlUiAdapter.js";
@@ -269,7 +268,6 @@ function sidebarFor(resource?: ResourceSession) {
   const post = vi.fn<(message: WebviewResponse) => Promise<void>>(async () => {});
   const abortTurn = vi.fn();
   const application = {
-    apiFlow: vi.fn<(content: string, entryName?: string) => Promise<ApiFlow>>(),
     generateMcpManifest: vi.fn<DextApplication["generateMcpManifest"]>(),
     discoverMcpTools: vi.fn(),
     createMcpManifest: vi.fn()
@@ -351,7 +349,7 @@ describe("sidebar Webview baselines", () => {
     }
     collect(parseFragment(html));
 
-    for (const action of ["preview", "save"]) {
+    for (const action of ["flow", "discard", "undo", "save"]) {
       const button = elements.get("resource-" + action)!;
       expect(button.tagName).toBe("button");
       expect(button.parentNode).toBe(elements.get("resource-toolbar"));
@@ -427,59 +425,6 @@ describe("sidebar Webview baselines", () => {
       ["[composer] applied by the input: 4 built-in name(s), 2 API module(s)"],
       ["[composer] applied by the input: 4 built-in name(s), 3 API module(s)"]
     ]);
-  });
-
-  it("opens the read-only API draft preview with ordered files and local flow assets", async () => {
-    const resource: ResourceSession = {
-      type: "api", scope: "project",
-      draft: {
-        name: "demo",
-        content: 'export function demo() { return "<draft>"; }',
-        files: [
-          { path: "rules/z.md", content: "Z <unsafe>" },
-          { path: "templates/a.md", content: "A & B" }
-        ]
-      }
-    };
-    const { sidebar, application, post } = sidebarFor(resource);
-    application.apiFlow.mockResolvedValue({
-      functions: [{ name: "demo", line: 1, exported: true, calls: [], apiCalls: [], unused: false }],
-      edges: [],
-      issues: []
-    });
-    const panel = {
-      title: "", reveal: vi.fn(), onDidDispose: vi.fn(),
-      webview: { cspSource: "test:", html: "", asWebviewUri: (uri: unknown) => uri, postMessage: vi.fn() }
-    };
-    createWebviewPanel.mockClear();
-    createWebviewPanel.mockReturnValue(panel);
-    const request = { type: "previewResource", sessionId: "active" };
-    await sidebar.receive(request);
-    expect(createWebviewPanel).toHaveBeenCalledWith("dext.resourcePreview", "Dext Preview", -2, {
-      enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [{}]
-    });
-    expect(application.apiFlow).toHaveBeenCalledWith(resource.draft!.content, "demo");
-    expect(panel.title).toBe("Dext Preview: demo");
-    const { html } = panel.webview;
-    expect(html).toContain('data-dext-theme="dark"');
-    expect(html).toContain('<h2>.dext/api/demo.ts</h2><span data-ui="badge" class="resource-source">Draft</span>');
-    expect(html.match(/<h3 class="resource-source-heading">[^<]+<\/h3>/g)).toEqual([
-      '<h3 class="resource-source-heading">Source</h3>',
-      '<h3 class="resource-source-heading">.dext/rules/z.md</h3>',
-      '<h3 class="resource-source-heading">.dext/templates/a.md</h3>'
-    ]);
-    expect(html).toContain("Z &lt;unsafe&gt;");
-    expect(html).toContain("A &amp; B");
-    expect(html).toMatch(/data-api-flow[\s\S]*<h3 class="resource-source-heading">Source/);
-    expect(html).toMatch(/script-src 'nonce-([a-f\d]+)'[\s\S]*<script nonce="\1" src="test:\/dist\/webview\/apiFlow\.js\?v=/);
-    expect(html).not.toMatch(/data-resource-(?:command|open|navigate)|<textarea/);
-    expect(post).toHaveBeenLastCalledWith({ type: "resourceContext", sessionId: "active", resource });
-
-    await sidebar.receive(request);
-    expect(createWebviewPanel).toHaveBeenCalledOnce();
-    expect(panel.reveal).toHaveBeenCalledTimes(2);
-    expect(panel.webview.html).toBe(html);
-    expect(panel.webview.postMessage).toHaveBeenCalledWith({ type: "resourcePage", html: expect.stringContaining("Z &lt;unsafe&gt;") });
   });
 
   it("stops only the matching MCP generation and reports its request completion", async () => {

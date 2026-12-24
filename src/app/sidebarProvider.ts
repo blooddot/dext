@@ -23,9 +23,10 @@ import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugin
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
 import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
-import type { ResourcePageUpdate } from "../features/resources/contracts/resourceDocuments.js";
-import { renderResourcePreview } from "../features/resources/presentation/resourceDocuments.js";
-import { renderEditorTabHtml } from "../platform/editor-tabs/editorTabHtml.js";
+import type { InputExecutionResponse } from "../shared/contracts/types.js";
+import { ResourceEditors } from "../features/resources/host/resourceEditors.js";
+import { resourceEntryId } from "../features/resources/presentation/resourceDocuments.js";
+import { resourcePathSegments, resourceFilePathSegments } from "../features/resources/contracts/resourceSession.js";
 import { FileSearchController } from "../features/workspace/host/fileSearchController.js";
 import { referencedAttachmentNames } from "../platform/vscode/dextStorage.js";
 import { ReadyMessageQueue } from "../shared/lib/readyMessageQueue.js";
@@ -121,7 +122,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private mcpAssistantExecution: { requestId: string; controller: AbortController } | undefined;
   private readonly pendingAttachmentDeletes = new Set<string>();
   private readonly resourceOperations = new Set<string>();
-  private draftPreview: vscode.WebviewPanel | undefined;
+  private readonly resourceEditors = new ResourceEditors();
   private imageAnnotatorPanel: ImageAnnotatorPanel | undefined;
   private fileSearch = new FileSearchController(response => this.post(response));
   private disposed = false;
@@ -168,6 +169,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       executeConversation: (mode, source, metadata, context) => this.application.executeConversation(mode, source, metadata, context),
       executeInput: (source, metadata) => this.application.executeInput(source, metadata),
       draftResource: (resource, source, metadata) => this.application.draftResource(resource, source, metadata),
+      finishResourceDraft: (id, resource, response, signal) => this.finishResourceDraft(id, resource, response, signal),
       resolveSkillCommand: (id, selectedSkillIds, args, agent) => this.application.skills.resolveCommand(id, selectedSkillIds, args, agent),
       isTrustedLocalWorkspace: () => this.application.isTrustedLocalWorkspace(),
       readPlan: (planPath) => this.readPlanText(planPath),
@@ -300,7 +302,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   /** Broadcasts the host-level choice into this document. */
   setAppearance(theme: DextAppearance): void {
     this.postWhenReady({ type: "dextAppearance", theme });
-    void this.draftPreview?.webview.postMessage({ type: "dextAppearance", theme });
   }
 
   setProcessFilter(textOnly: boolean): void {
@@ -451,56 +452,63 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await this.persistResource(session);
   }
 
-  /** The draft is reviewed in a preview tab that reuses the resource detail page's
-   * structure, so the draft is never printed into the conversation. */
-  private async previewResource(resource: ResourceSession): Promise<void> {
-    const draft = resource.draft ?? resource.target;
-    if (!draft) throw new Error("Generate a draft or select a resource first.");
-    const [primary = draft.name, ...supporting] = resourceFileLabels(resource, draft);
-    const flow = resource.type === "api" ? await this.application.apiFlow(draft.content, draft.name.split(".").at(-1)) : undefined;
-    const body = renderResourcePreview({
-      kind: resource.type,
-      label: primary,
-      content: draft.content,
-      files: (draft.files ?? []).map((file, index) => ({ label: supporting[index] ?? file.path, content: file.content })),
-      ...(flow ? { flow } : {})
-    });
-    const panel = this.draftPreview ?? this.createDraftPreview();
-    panel.title = `Dext Preview: ${draft.name}`;
-    if (panel.webview.html) {
-      void panel.webview.postMessage({ type: "resourcePage", html: body } satisfies ResourcePageUpdate);
-    } else {
-      panel.webview.html = this.previewHtml(panel.webview, body);
+  private async finishResourceDraft(sessionId: string, resource: ResourceSession, response: InputExecutionResponse, signal: AbortSignal): Promise<ResourceSession> {
+    if (resource.target) {
+      if (sessionId === this.activeSession.id) await this.resourceEditors.showDraft(resource);
+      return resource;
     }
-    panel.reveal();
+    if (resource.type === "mcp" || resource.origin === "import") return resource;
+    const target = await this.application.saveResource(resource, signal);
+    const saved = { type: resource.type, scope: resource.scope, target, saved: true, created: true };
+    const result = response.executions[0]?.result;
+    if (result?.kind === "ask") {
+      const labels = resourceFileLabels(saved, target);
+      result.text = [`Created ${RESOURCE_LABELS[resource.type]} · ${resource.scope === "project" ? "Project" : "Global"}`,
+        ...labels.map(path => `- \`${path}\``)].join("\n");
+    }
+    await this.afterResourceWrite(sessionId, saved);
+    return saved;
   }
 
-  private createDraftPreview(): vscode.WebviewPanel {
-    const panel = vscode.window.createWebviewPanel("dext.resourcePreview", "Dext Preview", vscode.ViewColumn.Beside, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-      localResourceRoots: [this.extensionUri]
-    });
-    this.draftPreview = panel;
-    panel.onDidDispose(() => { if (this.draftPreview === panel) this.draftPreview = undefined; });
-    return panel;
+  private async afterResourceWrite(sessionId: string, resource: ResourceSession): Promise<void> {
+    // A UI failure after commit must never turn a saved file into a retryable creation.
+    try {
+      await this.application.reload();
+      await this.refresh();
+      if (resource.target && sessionId === this.activeSession.id) await this.openResourceFile(resource);
+    } catch (error) {
+      void vscode.window.showWarningMessage(`Resource saved. Could not refresh or open it: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
-  /** The editor-tab shell, so a preview reads like the Resources page it reuses. */
-  private previewHtml(webview: vscode.Webview, body: string): string {
-    const stamp = this.assetStamp();
-    const asset = (...parts: string[]): vscode.Uri =>
-      webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, ...parts)).with({ query: `v=${stamp}` });
-    return renderEditorTabHtml(body, asset("media", "editorTabs.css").toString(), webview.cspSource, {
-      mermaidUri: asset("dist", "webview", "mermaid.js").toString(),
-      appearance: {
-        theme: this.appearance?.current ?? "auto",
-        stylesheetUri: asset("media", "appearance.css").toString(),
-        scriptUri: asset("dist", "webview", "appearance.js").toString(),
-        colorStyle: appearanceColorStyle()
-      },
-      scriptUri: asset("dist", "webview", "apiFlow.js").toString()
-    });
+  private async openResourceFile(resource: ResourceSession, choose = false): Promise<void> {
+    const { target, type, scope } = resource;
+    if (!target) throw new Error("Select a saved resource first.");
+    const root = this.application.resourceRoot(type, scope);
+    let file = vscode.Uri.joinPath(root, ...resourcePathSegments(type, target.path));
+    if (choose && target.files?.length) {
+      const labels = resourceFileLabels(resource, target);
+      const selected = await vscode.window.showQuickPick(labels.map((label, index) => ({ label, index })), { title: "Open resource file" });
+      if (!selected) return;
+      const companion = target.files[selected.index - 1];
+      if (companion) file = vscode.Uri.joinPath(root, "..", ...resourceFilePathSegments(companion.path));
+    }
+    await vscode.window.showTextDocument(file, { preview: false });
+  }
+
+  private async undoResource(session: DextHistorySession, resource: ResourceSession): Promise<void> {
+    if (!resource.target || !resource.created || resource.draft) throw new Error("No resource creation to undo.");
+    const confirm = "Undo creation";
+    const files = resourceFileLabels(resource, resource.target);
+    const scope = resource.scope === "project" ? "Project" : "Global";
+    if (await vscode.window.showWarningMessage(`Move ${files.length} created file(s) to the trash?`, {
+      modal: true, detail: [scope, ...files].join("\n")
+    }, confirm) !== confirm) return;
+    await this.application.undoResourceCreation(resource);
+    session.resource = { type: resource.type, scope: resource.scope };
+    await this.persistResource(session);
+    await this.application.reload();
+    await this.resourcesChanged();
   }
 
   focusEditor(): void {
@@ -547,8 +555,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
    * With a target, the new tab opens on that saved document so the first request
    * revises it instead of creating another resource. */
   async editResource(type: ResourceKind, scope: ResourceScope, target?: Pick<ResourceTarget, "path" | "name">): Promise<void> {
+    await vscode.commands.executeCommand("dext.sidebar.focus");
     const document = target ? await this.application.readResource(type, scope, target.path, target.name) : undefined;
     await this.startConversation(false, { type, scope, ...(document ? { target: document } : {}) });
+    this.showChat();
   }
 
   /** Only a command started by the host can accept a settings reply. A missing
@@ -799,7 +809,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     }
     this.mcpAssistantExecution?.controller.abort();
     this.mcpAssistantExecution = undefined;
-    this.draftPreview?.dispose();
+    this.resourceEditors.dispose();
     this.imageAnnotatorPanel?.dispose();
     this.attachments.dispose();
     this.messageQueue.clear();
@@ -925,16 +935,35 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "chooseResource":
           await this.resourceAction(request.sessionId, (session, resource) => this.chooseResource(session, resource));
           break;
-        case "previewResource":
-          await this.resourceAction(request.sessionId, (_session, resource) => this.previewResource(resource));
+        case "openResource":
+          await this.resourceAction(request.sessionId, (_session, resource) => resource.draft
+            ? this.resourceEditors.showDraft(resource) : this.openResourceFile(resource, true));
+          break;
+        case "resourceFlow":
+          await this.resourceAction(request.sessionId, async (_session, { type, scope, target }) => {
+            if (type !== "api" || !target) throw new Error("Select a saved API first.");
+            await vscode.commands.executeCommand("dext.viewResources", resourceEntryId({ kind: type, scope, path: target.path }), scope);
+          });
+          break;
+        case "discardResource":
+          await this.resourceAction(request.sessionId, async (session, resource) => {
+            if (!resource.draft) return;
+            delete resource.draft;
+            if (resource.created) resource.saved = true;
+            else delete resource.saved;
+            if (!resource.target) delete resource.origin;
+            await this.persistResource(session);
+          });
+          break;
+        case "undoResource":
+          await this.resourceAction(request.sessionId, (session, resource) => this.undoResource(session, resource));
           break;
         case "saveResource":
           await this.resourceAction(request.sessionId, async (session, resource) => {
             const target = await this.application.saveResource(resource);
             session.resource = { type: resource.type, scope: resource.scope, target, saved: true };
             await this.persistResource(session);
-            await this.application.reload();
-            await this.refresh();
+            await this.afterResourceWrite(session.id, session.resource);
           });
           break;
         case "agentInputResponse":
@@ -1742,7 +1771,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         "div", [targetGroup("plan", "checklist")]).html}
         ${renderToolbar(adapter, ui.Toolbar({ label: "Resource", children: [
           ui.Badge({ text: "" }),
-          ui.Button({ action: "preview", label: "Preview" }),
+          ui.Button({ action: "flow", label: "View execution flow", icon: "type-hierarchy", iconOnly: true }),
+          ui.Button({ action: "undo", label: "Undo creation", icon: "discard", iconOnly: true }),
+          ui.Button({ action: "discard", label: "Discard changes", icon: "close", iconOnly: true }),
           ui.Button({ action: "save", label: "Save", variant: "primary" })
         ] }), { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, node =>
           node.type === "Badge"

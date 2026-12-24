@@ -127,7 +127,7 @@ export interface DextHistorySession {
 /** The index keeps what a tab and a title need. The resource document itself is
  * stored beside the conversation body, so one large draft cannot make every
  * history write rewrite megabytes. */
-export type ResourceSessionRef = Pick<ResourceSession, "type" | "scope" | "saved" | "origin"> & {
+export type ResourceSessionRef = Pick<ResourceSession, "type" | "scope" | "saved" | "created" | "origin"> & {
   target?: Pick<ResourceTarget, "name" | "path">;
   draft?: Pick<ResourceDocument, "name">;
 };

@@ -33,6 +33,7 @@ function services(options: { executeConversation?: (mode: "agent" | "ask" | "pla
     executeConversation,
     executeInput: vi.fn(async (): Promise<InputExecutionResponse> => ({ kind: "workflow", executions: [] })),
     draftResource: vi.fn(),
+    finishResourceDraft: vi.fn(),
     isTrustedLocalWorkspace: () => true,
     readPlan: async () => "",
     knownPlan: () => true,
