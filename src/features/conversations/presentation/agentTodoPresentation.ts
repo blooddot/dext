@@ -9,12 +9,7 @@ import {
 import type { MarkupAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
-
-// Plan tasks end with `verify: <check>`. Splitting on the last marker keeps the
-// task readable as a task instead of one long line.
-// shortcut: a task whose prose mentions `verify:` also splits there, until
-// tasks carry a structured field.
-const TASK_VERIFY = /^(.*\S)\s*verify:\s*(\S.*)$/is;
+import { TASK_VERIFY } from "../domain/planSections.js";
 
 export function planExecutionLabel(
   events: readonly AgentStreamEvent[],
@@ -104,7 +99,7 @@ function todoRow<E>(adapter: MarkupAdapter<E>, item: AgentTodoItem, running: boo
     : item.status === "in_progress" ? "Paused" : "Pending";
   const icon = item.status === "completed" ? "check"
     : item.status === "in_progress" ? "debug-pause" : "circle-large-outline";
-  const verification = verify ? [TraceDescription(adapter, [`verify: ${verify[2]}`], { class: "agent-todo-verify" }, "div")] : [];
+  const verification = verify ? [TraceDescription(adapter, [verify[2]!], { class: "agent-todo-verify" }, "div")] : [];
   return TraceLine(adapter, [
     active ? Spinner(adapter) : TraceIcon(adapter, icon),
     Markdown(adapter, ui.Markdown({ source: task }), { trustedLinks: true, attributes: { class: "agent-todo-text markdown-body" } }, verification),

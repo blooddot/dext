@@ -141,6 +141,42 @@ describe("shared plan file writer", () => {
   });
 });
 
+describe("Conversation plan reference", () => {
+  it.each(["global", "workspace"] as const)("discusses a %s plan by path and only revises it in Plan", async location => {
+    state.settings.set("dext.storage.location", location);
+    const app = application();
+    const original = "## 任务\n1. [ ] 仅在文件中可见";
+    const written = (await app.writePlanFile(goal, original, location))!;
+    const reference = written.reference;
+    const document = "## 任务\n1. [ ] 更新\n2. [ ] 验证";
+    const executeConversation = vi.fn().mockResolvedValue({ method: { id: "ask" }, result: { kind: "ask", text: "Answer" } });
+    Object.assign(app, { runtime: { executeConversation } });
+
+    await app.executeConversation("ask", "Why?", {}, { discussionPlan: reference });
+    await app.executeConversation("agent", "Inspect", {}, {});
+    await app.executeConversation("ask", "Next", {}, {});
+
+    const ask = executeConversation.mock.calls[0]!;
+    expect(ask[1]).toContain(JSON.stringify(written.filePath));
+    expect(ask[1]).toContain("Do not edit, save or execute");
+    expect(ask[1]).not.toContain("仅在文件中可见");
+    expect(ask[2]).not.toHaveProperty("planPath");
+    expect(executeConversation.mock.calls[1]?.[1]).toContain("Dext Agent mode");
+    expect(executeConversation.mock.calls[1]?.[1]).not.toContain(name);
+    expect(executeConversation.mock.calls[2]?.[1]).not.toContain(name);
+    expect(await readFile(written.filePath, "utf8")).toBe(original + "\n");
+
+    executeConversation.mockResolvedValueOnce({
+      method: { id: "plan" }, result: { kind: "plan", text: JSON.stringify({ conversation: "Added a check.", document }) }
+    });
+    const revision = await app.executeConversation("plan", "Update", { planPath: reference }, { outputLanguage: "en" });
+
+    expect(executeConversation.mock.calls[3]?.[3]).toMatchObject({ outputLanguage: "en", planLanguage: "zh-CN" });
+    expect(revision.executions[0]?.result).toMatchObject({ text: "Added a check.\n\nTasks 1 → 2", planPath: reference });
+    expect(await readFile(written.filePath, "utf8")).toBe(document + "\n");
+  });
+});
+
 describe("UI Plan saving", () => {
   const text = "Here is the plan.\n<!-- dext-plan:start -->\n# Plan\n<!-- dext-plan:end -->";
 

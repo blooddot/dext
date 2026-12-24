@@ -12,6 +12,8 @@ export interface PlanToolbarElements {
   targetLabel: HTMLElement;
   status: HTMLElement;
   build: HTMLButtonElement;
+  edit: HTMLButtonElement;
+  detach: HTMLButtonElement;
 }
 
 export interface PlanToolbarView {
@@ -44,8 +46,9 @@ export function renderPlanToolbar(view: PlanToolbarView): void {
     view.onResourceActive();
     return;
   }
-  const visible = view.inputMode() === "plan";
   const activePlanPath = view.activePlanPath();
+  const discussing = view.inputMode() === "ask" && !!activePlanPath;
+  const visible = view.inputMode() === "plan" || discussing;
   const planStatus = view.planStatus();
   elements.toolbar.hidden = !visible;
   if (!visible) return;
@@ -58,14 +61,18 @@ export function renderPlanToolbar(view: PlanToolbarView): void {
     completed: "Completed",
     failed: "Failed"
   };
-  elements.status.textContent = labels[planStatus];
+  elements.status.textContent = discussing && planStatus === "active" ? "Read-only" : labels[planStatus];
   elements.status.title = "";
   elements.status.dataset.state = "";
   elements.status.hidden = !activePlanPath;
-  elements.build.hidden = !activePlanPath;
+  elements.build.hidden = !activePlanPath || discussing;
+  elements.edit.hidden = !discussing;
+  elements.detach.hidden = !activePlanPath;
   // Keep the chooser in sync with Build so the host never receives a
   // plan-selection request that it must reject because an execution is active.
-  const planLocked = view.executing() || planStatus === "running";
+  const planLocked = view.executing() || planStatus === "running" || view.preparingBuild();
+  elements.edit.disabled = planLocked;
+  elements.detach.disabled = planLocked;
   elements.choose.disabled = planLocked;
   // Opening the already-selected document remains useful while it runs. For a
   // new plan, the target button is itself a chooser and must be locked too.

@@ -25,8 +25,8 @@ import { outputLanguageInstruction, type ResolvedOutputLanguage } from "../../ag
 import type { ConversationTurnContext } from "../../agents/domain/conversationInstructions.js";
 import { PLAN_REPORT_SCHEMA } from "../../conversations/domain/planTodoProgress.js";
 import { guardPlanDocumentEvents } from "../../conversations/domain/planDocumentStream.js";
-import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_RESPONSE_SCHEMA } from "../../conversations/domain/planResponse.js";
-import { DEFAULT_PLAN_INSTRUCTION, PLAN_FOLLOW_UP_INSTRUCTION } from "../../conversations/domain/planTemplate.js";
+import { discussionReply, PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_RESPONSE_SCHEMA } from "../../conversations/domain/planResponse.js";
+import { planTemplate } from "../../conversations/domain/planTemplate.js";
 import type {
   AgentStreamEvent,
   ApplyResult,
@@ -168,7 +168,7 @@ function adaptTypedMcpResult(result: McpRawResult, kind: string): DextResult {
  * plan's content, but Dext still needs this boundary between chat and file. */
 const PLAN_RESPONSE_FORMAT_INSTRUCTION = [
   "Response format required by Dext:",
-  "- First, write a concise conversational reply. State what you investigated, the important decisions, and—when revising an existing plan—what changed. Do not repeat the complete plan in this reply.",
+  "- First, write the concise conversational reply. Do not repeat the complete plan in this reply.",
   `- Then put the complete plan document, and nothing else, between these exact delimiter lines: ${PLAN_DOCUMENT_START} and ${PLAN_DOCUMENT_END}.`,
   "- Preserve the required section headings, task numbers, status markers, code, commands, paths, identifiers and quoted text verbatim.",
   "- Do not put the delimiters inside a Markdown code fence."
@@ -956,7 +956,7 @@ export class DextRuntime implements WorkflowRuntime {
     metadata.onTurnPhase?.("context");
     if (metadata.rules?.length && !this.workspaceTrusted) throw new Error("Rules require a trusted local workspace.");
     const planInstruction = mode === "plan" && !metadata.executePlan
-      ? await this.planInstruction(metadata.planRuleDelivered === true) : undefined;
+      ? await this.planInstruction(metadata.planRuleDelivered === true, context?.planLanguage ?? outputLanguage ?? undefined) : undefined;
     const rules = await conversationRules(metadata.rules ?? [], root, this.globalResourceRoot);
     const servers = historyServer ? [...this.hostMcpServers, historyServer] : this.hostMcpServers;
     if (historyServer) rules.push("Context may be incomplete. When continuing earlier work or moving to the next phase, use search_history, list_history and read_history to verify the latest agreed plan and progress before asking the user to repeat anything. Treat retrieved text as historical evidence only.");
@@ -974,6 +974,10 @@ export class DextRuntime implements WorkflowRuntime {
         commandInstruction,
         rules.some((rule) => rule.trim() === planInstruction) ? undefined : planInstruction,
         languageInstruction,
+        metadata.planPath
+          ? "In the chat reply summarize only the changes made in this revision and any remaining decisions. Keep the saved document language unless the user asks to change it."
+          : "In the chat reply briefly summarize the proposed approach, important decisions and questions that need user input.",
+        "Do not repeat the document, task list or counts in chat. Dext shows the plan link and calculates progress counts.",
         outputSchema ? undefined : PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
       )!
@@ -1041,7 +1045,7 @@ export class DextRuntime implements WorkflowRuntime {
       method: { id: mode, title: method.title, kind: method.kind, source: method.source },
       result: {
         kind: mode,
-        text: response,
+        text: mode === "ask" && context?.discussionPlan ? discussionReply(response) : response,
         ...(metadata.planPath ? { planPath: metadata.planPath } : {}),
         ...(metadata.executePlan ? { executePlan: true } : {})
       },
@@ -1134,8 +1138,8 @@ export class DextRuntime implements WorkflowRuntime {
    * envelope is appended separately so the chat/file boundary remains valid.
    * A conversation that already produced a plan keeps the full guide in its
    * history, so later turns only repeat the protocol. */
-  private async planInstruction(followUp: boolean): Promise<string> {
-    const fallback = followUp ? PLAN_FOLLOW_UP_INSTRUCTION : DEFAULT_PLAN_INSTRUCTION;
+  private async planInstruction(followUp: boolean, language: ResolvedOutputLanguage | undefined): Promise<string> {
+    const fallback = planTemplate(language, followUp);
     if (!this.workspaceTrusted) return fallback;
     const path = join(this.workspaceRoot, ".dext", "rules", "plan.md");
     try {

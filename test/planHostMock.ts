@@ -9,6 +9,7 @@
  */
 
 import type * as vscode from "vscode";
+import type { DextApplication } from "../src/app/application.js";
 import type { DextKernelHost } from "../src/runner/dextHost.js";
 import type { DextStorage, StorageLocation } from "../src/platform/vscode/dextStorage.js";
 import type {
@@ -33,6 +34,7 @@ export interface PlanHostState {
  * extension is not constructed for a file write.
  */
 export interface PlanHostStub {
+  executeConversation: DextApplication["executeConversation"];
   storage: DextStorage;
   workspaceUri: { fsPath: string } | undefined;
   workspaceTrusted: boolean;

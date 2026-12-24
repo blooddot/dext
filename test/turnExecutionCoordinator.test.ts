@@ -531,14 +531,14 @@ describe("TurnExecutionCoordinator", () => {
     expect(second?.[1]).toContain("verification");
     expect((await h.history.session(active.id))?.turns[0]?.planOutcome).toMatchObject({ status: "completed", rounds: 2 });
     await h.coordinator.execute(active, "ask", "Another question");
-    expect(h.executeConversation.mock.lastCall?.[3]).toEqual({ outputLanguage: "en" });
+    expect(h.executeConversation.mock.lastCall?.[3]).toEqual({ outputLanguage: "en", discussionPlan: "plan.md" });
     expect(h.executeConversation.mock.lastCall?.[2]).toMatchObject({ skills: ["reviewer", "other"] });
     expect(h.executeConversation.mock.lastCall?.[2].commandSkillId).toBeUndefined();
     expect(h.executeConversation.mock.lastCall?.[2].commandInstruction).toBeUndefined();
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
     outputLanguage = undefined;
     await h.coordinator.execute(active, "ask", "With the display language unresolved");
-    expect(h.executeConversation.mock.lastCall?.[3]).toEqual({ outputLanguage: null });
+    expect(h.executeConversation.mock.lastCall?.[3]).toEqual({ outputLanguage: null, discussionPlan: "plan.md" });
   });
 
   it("fails a command whose skill is not selected or that is unsupported", async () => {

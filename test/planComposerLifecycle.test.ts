@@ -187,6 +187,39 @@ describe("Plan composer after execution", () => {
     expect((await h.history.sessions())[0]).toMatchObject({ activePlanPath: "old.plan.md", planStatus: "failed" });
   });
 
+  it("retains one session reference across Plan, Ask and Agent until detached", async () => {
+    const h = await harness();
+    const ask = async () => h.coordinator.execute(h.session, "ask", "Why?");
+    await h.run(false, "old.plan.md");
+    await ask();
+    await h.coordinator.execute(h.session, "agent", "Inspect");
+    await ask();
+    await h.run(false);
+    await h.plans.setActivePlan(undefined);
+    await ask();
+
+    const calls = h.executeConversation.mock.calls;
+    expect(calls.map(call => call[3]?.discussionPlan)).toEqual([
+      undefined, "old.plan.md", undefined, "old.plan.md", undefined, undefined
+    ]);
+    expect(calls.map(call => call[2].planPath)).toEqual([
+      "old.plan.md", undefined, undefined, undefined, "old.plan.md", undefined
+    ]);
+    expect((await h.history.sessions())[0]?.activePlanPath).toBeUndefined();
+  });
+
+  it("completes a Chinese plan without claiming manual acceptance", async () => {
+    const h = await harness(undefined, "## 任务\n### 实施\n1. [ ] 新增缓存。验证：npm test\n## 用户验收\n- [ ] 打开页面");
+    await h.run();
+    expect(h.session.activePlanPath).toBeUndefined();
+    expect(h.session.planProgress).toMatchObject({
+      todos: [{ id: "plan-1", status: "completed", group: "实施" }],
+      acceptance: [{ text: "打开页面", checked: false }]
+    });
+    await h.plans.toggleAcceptance("old.plan.md", h.session.planProgress!.acceptance![0]!.id, true);
+    expect((await h.history.sessions())[0]?.planProgress?.acceptance?.[0]?.checked).toBe(true);
+  });
+
   it("allows explicitly selecting the completed plan for revision", async () => {
     const h = await harness();
     await h.run();

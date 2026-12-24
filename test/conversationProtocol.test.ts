@@ -38,7 +38,8 @@ describe("conversation protocol", () => {
     expect(types).toContain("inputNotificationAction");
     expect(types).toContain("setProcessFilter");
     expect(types).toContain("compactFork");
-    expect(types).toHaveLength(31);
+    expect(types).toContain("detachPlan");
+    expect(types).toHaveLength(32);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -58,6 +59,7 @@ describe("conversation protocol", () => {
       { type: "steer", sessionId: "session", turnId: "turn", source: "also check TypeScript" },
       { type: "stopExecution", turnId: "turn" },
       { type: "buildPlan", planPath: ".dext/plans/a.plan.md" },
+      { type: "detachPlan", sessionId: "session", planPath: ".dext/plans/a.plan.md" },
       { type: "correctPlan", planPath: ".dext/plans/a.plan.md" },
       { type: "togglePlanAcceptance", planPath: ".dext/plans/a.plan.md", itemId: "accept-0123abcd", checked: true },
       { type: "selectConversation", sessionId: "session" },

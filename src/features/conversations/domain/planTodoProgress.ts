@@ -1,6 +1,7 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 import { agentTodoEvent } from "../../agents/domain/agentTodoTracking.js";
 import { identifyPlanAcceptance } from "./planAcceptance.js";
+import { planSection } from "./planSections.js";
 
 const MARKER = "<!-- dext-todo:";
 
@@ -10,25 +11,12 @@ const MARKER = "<!-- dext-todo:";
  * panel collapses into one row so a long plan still reads as phases. */
 export function planTodoItems(document: string): AgentTodoItem[] {
   const items: AgentTodoItem[] = [];
-  let sectionLevel = 0;
-  let fence: string | undefined;
   let phase: string | undefined;
-  for (const line of document.split(/\r?\n/)) {
-    const delimiter = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (delimiter) {
-      if (!fence) fence = delimiter;
-      else if (delimiter[0] === fence[0] && delimiter.length >= fence.length) fence = undefined;
+  for (const { line, title } of planSection(document, "tasks")) {
+    if (title) {
+      phase = title;
       continue;
     }
-    if (fence) continue;
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) {
-      if (sectionLevel && heading[1]!.length <= sectionLevel) break;
-      if (/^(tasks|todo(?:s)?|任务(?:列表)?|待办(?:事项|列表)?)$/i.test(heading[2]!)) sectionLevel = heading[1]!.length;
-      else if (sectionLevel) phase = heading[2]!;
-      continue;
-    }
-    if (!sectionLevel) continue;
     const task = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(\S.*)$/.exec(line);
     if (!task) continue;
     items.push({ id: `plan-${items.length + 1}`, text: task[2]!, status: task[1]?.toLowerCase() === "x" ? "completed" : "pending",
@@ -42,23 +30,7 @@ export function planTodoItems(document: string): AgentTodoItem[] {
  * never become a development task and never takes a `plan-*` ID. */
 export function planAcceptanceItems(document: string): PlanAcceptanceItem[] {
   const entries: { text: string; checked: boolean }[] = [];
-  let sectionLevel = 0;
-  let fence: string | undefined;
-  for (const line of document.split(/\r?\n/)) {
-    const delimiter = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (delimiter) {
-      if (!fence) fence = delimiter;
-      else if (delimiter[0] === fence[0] && delimiter.length >= fence.length) fence = undefined;
-      continue;
-    }
-    if (fence) continue;
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) {
-      if (sectionLevel && heading[1]!.length <= sectionLevel) break;
-      if (/^(acceptance|user acceptance|验收|用户验收)$/i.test(heading[2]!)) sectionLevel = heading[1]!.length;
-      continue;
-    }
-    if (!sectionLevel) continue;
+  for (const { line } of planSection(document, "acceptance")) {
     const item = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(\S.*)$/.exec(line);
     if (!item) continue;
     entries.push({ text: item[2]!, checked: item[1]!.toLowerCase() === "x" });
@@ -96,7 +68,7 @@ export function planTodoInstruction(items: readonly AgentTodoItem[], channel: Pl
     "Report a task as in_progress when starting it. As soon as each task is verified, report it as completed together with the next task you start. Never wait for the final answer to report progress.",
     delivery,
     "Verify existing work before marking completed. Continue independent tasks, recording only external blockers. Report verification passed only after the requested final audit. Reopen incomplete tasks.",
-    "Do not edit the plan or report user-owned ## Acceptance checks. Summarize implementation, checks and remaining user acceptance.",
+    "Do not edit the plan or report user-owned acceptance checks in any document language. Summarize implementation, checks and remaining user acceptance.",
     JSON.stringify(items.map(({ id, text, status }) => ({ id, text, status })))
   ].join("\n");
 }

@@ -309,7 +309,10 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     // resource draft. Resolve the command once so every Plan round sees the
     // same expanded instruction.
     const useConversationResources = mode !== "code" && !session.resource;
-    const conversationTurn = { outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null };
+    const conversationTurn = {
+      outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null,
+      ...(mode === "ask" && !session.resource && session.activePlanPath ? { discussionPlan: session.activePlanPath } : {})
+    };
     const selectedRules = useConversationResources ? [...(selection.rules ?? [])] : [];
     const selectedSkills = useConversationResources ? [...(selection.skills ?? [])] : [];
     // Pi packages are a provider capability rather than conversation content,
@@ -340,7 +343,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     }
     const events: AgentStreamEvent[] = [];
     const turnId = randomBytes(12).toString("hex");
-    const executionPlanPath = executePlan ? planPath ?? session.activePlanPath : planPath;
+    const executionPlanPath = mode === "plan" ? planPath ?? session.activePlanPath : undefined;
     const plan: PlanRunContext = this.options.plans.startRun(session, taskSource, executePlan, executionPlanPath);
     const { planRun, todoProgress, planExecution } = plan;
     const controller = new AbortController();

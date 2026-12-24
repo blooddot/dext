@@ -100,6 +100,7 @@ const conversationSchemaList = [
   }),
   z.object({ type: z.literal("correctPlan"), planPath: z.string().min(1).max(512) }),
   z.object({ type: z.literal("choosePlan") }),
+  z.object({ type: z.literal("detachPlan"), sessionId: z.string().min(1), planPath: z.string().min(1).max(512) }),
   z.object({ type: z.literal("newConversation") }),
   z.object({ type: z.literal("selectConversation"), sessionId: z.string().min(1), switchId: z.number().int().positive().optional() }),
   z.object({ type: z.literal("loadStoredTurn"), sessionId: z.string().min(1), turnId: z.string().min(1) }),
@@ -182,7 +183,7 @@ export type ConversationWebviewResponse =
     switchId?: number;
     hostInitiated?: true;
   }
-  | { type: "planContext"; path?: string; status: PlanStatus }
+  | { type: "planContext"; sessionId: string; path?: string; status: PlanStatus }
   /** The host's acceptance state after a user toggle, keyed by the plan it
    * belongs to so every visible matching turn can re-render. */
   | { type: "planAcceptance"; sessionId: string; planPath: string; items: PlanAcceptanceItem[] }

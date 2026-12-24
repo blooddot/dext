@@ -43,6 +43,22 @@ export function stripPlanDocument(response: string, hideIncomplete = false): str
   return [before, after].filter(Boolean).join("\n\n");
 }
 
+/** A resumed provider can still return the preceding Plan turn's envelope.
+ * Leave ordinary Markdown (including explicitly requested quotations) intact. */
+export function discussionReply(response: string): string {
+  const trimmed = response.trim();
+  if (trimmed.startsWith("{")) {
+    let value: unknown;
+    try { value = JSON.parse(trimmed); } catch { return response; }
+    if (value && typeof value === "object" && "conversation" in value && "document" in value
+      && typeof value.conversation === "string" && value.conversation.trim() && typeof value.document === "string") {
+      return value.conversation.trim();
+    }
+  }
+  if (trimmed.endsWith(PLAN_DOCUMENT_END)) return stripPlanDocument(response) || response;
+  return response;
+}
+
 /** Separates the model's chat response from its persisted plan document. */
 export function splitPlanResponse(response: string): PlanResponse {
   if (response.trimStart().startsWith("{")) {

@@ -87,7 +87,7 @@ describe("plan continuation decisions", () => {
     run.beginRound();
     report(run, { verification: "passed" });
     expect(run.finishRound()).toMatchObject({ status: "completed" });
-    expect(run.prompt("plan")).toContain("## Acceptance");
+    expect(run.prompt("plan")).toContain("Do not edit the plan or report user-owned acceptance checks in any document language");
   });
 
   it("never completes a run whose verification failed or whose tasks remain", () => {

@@ -389,6 +389,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   private async choosePlan(): Promise<void> {
     await this.conversation.controller.hydrate();
+    const sessionId = this.activeSession.id;
     const items: Array<vscode.QuickPickItem & { reference?: string }> = [{ label: "$(add) New plan", description: "Create a new plan document" }];
     const roots: Array<{ uri: vscode.Uri; prefix: string }> = [{ uri: vscode.Uri.joinPath(this.application.storage.globalStorageUri, "plans"), prefix: ".dext-global/plans" }];
     const folder = vscode.workspace.workspaceFolders?.[0];
@@ -400,9 +401,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         }
       } catch { /* A plan directory may not exist yet. */ }
     }
-    const picked = await vscode.window.showQuickPick(items, { title: "Select a Dext plan", placeHolder: "Choose a plan to edit or start a new one" });
-    if (!picked) return;
-    await this.setActivePlan(picked.reference);
+    const picked = await vscode.window.showQuickPick(items, { title: "Select a Dext plan", placeHolder: "Choose a plan for this conversation or start a new one" });
+    if (!picked || this.activeSession.id !== sessionId) return;
+    await this.conversation.plans.setActivePlan(picked.reference);
   }
 
   /** Reads the plan the user is editing. The path is validated before the read. */
@@ -1017,6 +1018,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           break;
         case "correctPlan":
           await this.conversation.plans.correct(request.planPath);
+          break;
+        case "detachPlan":
+          if (request.sessionId === this.activeSession.id && request.planPath === this.activeSession.activePlanPath) {
+            await this.conversation.plans.setActivePlan(undefined);
+          }
           break;
         case "choosePlan":
           await this.choosePlan();
@@ -1760,10 +1766,13 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       <div id="input-body" class="input-body">
         ${renderToolbar(adapter, ui.Toolbar({ label: "Plan", children: [
           ui.Badge({ text: "New plan" }),
-          ui.Button({ action: "build", label: "Build", description: "Build the active plan", icon: "play", variant: "primary" })
+          ui.Button({ action: "build", label: "Build", description: "Build the active plan", icon: "play", variant: "primary" }),
+          ui.Button({ action: "edit", label: "Edit", description: "Switch to Plan to edit this document", icon: "edit", variant: "primary" }),
+          ui.Button({ action: "detach", label: "Detach plan from this conversation", icon: "close", iconOnly: true })
         ] }), { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, node => node.type === "Badge"
           ? renderFeedback(adapter, node, { id: "plan-status", class: "plan-status" })
-          : renderUiButton(adapter, node, { id: "plan-build", class: "primary plan-build", "aria-label": node.description },
+          : node.action === "detach" ? renderUiButton(adapter, node, { id: "plan-detach", class: "plan-choose", hidden: true })
+          : renderUiButton(adapter, node, { id: "plan-" + node.action, class: "primary plan-build", "aria-label": node.description, hidden: true },
             [TraceIcon(adapter, node.icon), adapter.element("span", {}, [node.label])]),
         "div", [targetGroup("plan", "checklist")]).html}
         ${renderToolbar(adapter, ui.Toolbar({ label: "Resource", children: [

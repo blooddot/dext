@@ -377,14 +377,27 @@ describe("sidebar Webview baselines", () => {
     expect(attribute(collapse, "type")).toBe("button");
   });
 
+  it("detaches only the selected plan in the originating conversation", async () => {
+    const { sidebar } = sidebarFor();
+    const setActivePlan = vi.fn();
+    const session = { id: "active", activePlanPath: ".dext/plans/example.plan.md" };
+    Object.assign(sidebar, { conversation: { controller: { active: () => session }, plans: { setActivePlan } } });
+    const request = { type: "detachPlan", sessionId: session.id, planPath: session.activePlanPath };
+
+    await sidebar.receive({ ...request, sessionId: "previous" });
+    await sidebar.receive({ ...request, planPath: ".dext/plans/other.plan.md" });
+    expect(setActivePlan).not.toHaveBeenCalled();
+    await sidebar.receive(request);
+    expect(setActivePlan).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
   it("delegates native selection, editor, diff, clipboard and output calls to the host", async () => {
     const { sidebar, post } = sidebarFor();
     const setActivePlan = vi.fn();
     const session = { id: "active" };
     Object.assign(sidebar, {
       application: { storage: { globalStorageUri: {} }, waitForTypeFiles: async () => undefined, dextTypesPath: () => "dist/dext.d.ts" },
-      conversation: { controller: { hydrate: vi.fn(), active: () => session } },
-      setActivePlan
+      conversation: { controller: { hydrate: vi.fn(), active: () => session }, plans: { setActivePlan } }
     });
     native.select.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ reference: ".dext-global/plans/example.plan.md" });
     await sidebar.receive({ type: "choosePlan" });

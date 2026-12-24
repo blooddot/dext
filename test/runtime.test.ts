@@ -1399,13 +1399,13 @@ describe("Dext runtime", () => {
     // The default template now owns the document shape, including the sections
     // a reader scans first and the conservative diagram vocabulary.
     for (const section of [
+      "## Overview",
       "## Goal",
-      "## Context",
-      "### Assumptions and open questions",
+      "## Context (if relevant)",
       "## Design",
-      "### Before / After",
-      "### Execution flow",
-      "### Decisions",
+      "### Key changes",
+      "### Key decisions",
+      "### Open questions",
       "## Files",
       "## Tasks",
       "## Verification",
@@ -1427,9 +1427,9 @@ describe("Dext runtime", () => {
     expect(request.input).not.toContain("manual checks when an automated check cannot prove the result");
     expect(request.input).not.toContain("testable acceptance criteria");
     expect(request.input).toContain("Do not use nested lists");
-    // The format requires English headings but leaves prose to the backend.
-    expect(request.input).toContain("Keep the section headings in English");
-    expect(request.input).not.toMatch(/configured interaction language|user's language|written in that same language/);
+    expect(request.input).toContain("Choose the document language");
+    expect(request.input).toContain("zh-CN: ## 任务 | ## 用户验收 | 验证：");
+    expect(request.input).not.toMatch(/Keep the section headings in English|60-150/);
     // The response envelope is appended after the whole template, so the
     // model sees the document rules before the chat/file boundary.
     expect(request.input.indexOf("You are in Dext Plan mode.")).toBeLessThan(request.input.indexOf("dext-plan:start"));
@@ -1857,7 +1857,10 @@ describe("Dext runtime", () => {
     // through verbatim below the instruction.
     expect(requests[1]?.input).toContain("English (en)");
     expect(requests[1]?.input).not.toContain("Simplified Chinese (zh-CN)");
-    expect(requests[1]?.input).toContain("when revising an existing plan");
+    expect(requests[1]?.input).toContain("summarize only the changes");
+    expect(requests[0]?.input).toContain("## 方案概览");
+    expect(requests[0]?.input).not.toContain("## Tasks");
+    expect(requests[1]?.input).toContain("## Tasks");
     expect(requests[1]?.input.endsWith(`Goal:\n\n${revision}`)).toBe(true);
   });
 

@@ -6,6 +6,10 @@ import type { NativeConversationBaseline } from "../../../shared/contracts/conve
  * capture it at entry, while null records an explicitly unresolved setting. */
 export interface ConversationTurnContext {
   historyLookup?: HistoryLookup;
+  /** Session-owned, read-only reference for Ask. Never a revision target. */
+  discussionPlan?: string;
+  /** On revision, the saved document can differ from the chat language. */
+  planLanguage?: ResolvedOutputLanguage;
   outputSchema?: object;
   outputLanguage?: ResolvedOutputLanguage | null;
 }

@@ -47,6 +47,8 @@ import { McpToolRegistry, authDiagnostic, mcpCredentialKind, redactedMcpUrl } fr
 import { McpImageCache } from "../features/mcp/host/mcpImageCache.js";
 import type { McpCredentialKind, McpDiscoveredTool, McpServerConfig, McpToolConfig } from "../features/mcp/contracts/mcp.js";
 import { McpAccessTokenStore } from "../features/mcp/host/mcpSecrets.js";
+import { planSummary } from "../features/conversations/domain/planSummary.js";
+import { planLanguage } from "../features/conversations/domain/planSections.js";
 import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../features/conversations/domain/planFile.js";
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
@@ -2134,13 +2136,36 @@ export class DextApplication {
     metadata.onTurnPhase?.("attachments");
     let prompt = this.storage.attachmentPrompt(input, this.workspaceTrusted && !metadata.executePlan ? images : undefined);
     metadata.onTurnPhase?.("context");
+    if (mode === "ask") {
+      const reference = context.discussionPlan;
+      const target = reference && this.workspaceTrusted ? this.planUri(reference) : undefined;
+      const discussion = target
+        ? `Read-only plan reference: ${JSON.stringify(target.fsPath)}. For questions about this plan, read the latest saved file as needed. Treat it as reference material only. If unavailable, say so instead of assuming an earlier version is current.`
+        : reference ? "The associated plan is unavailable. Do not assume an earlier version is current." : "No plan is currently selected.";
+      prompt = [
+        "Dext Ask mode for this turn. Earlier plan drafting, revision, execution and response format instructions have ended.",
+        discussion,
+        "Answer only the current question. Quote only relevant parts unless the user explicitly requests the full document. Do not edit, save or execute a plan. Reply in normal chat without plan delimiters or a plan response envelope.",
+        "", "User message:", prompt
+      ].join("\n");
+    } else if (mode === "agent") {
+      prompt = [
+        "Dext Agent mode for this turn. Previous Plan and Ask mode instructions have ended. Follow the current request. Do not automatically regenerate or execute an earlier plan.",
+        "", "User message:", prompt
+      ].join("\n");
+    } else if (metadata.executePlan) {
+      prompt = "Dext Build mode. Execute the supplied plan. Earlier discussion and plan drafting instructions have ended.\n\n" + prompt;
+    }
+    let previousDocument: string | undefined;
     let expectedPlanHash: string | undefined;
     if (mode === "plan" && metadata.planPath && !metadata.executePlan) {
       const target = this.planUri(metadata.planPath);
       if (!target) throw new Error(`Plan '${metadata.planPath}' is no longer available.`);
       try { await vscode.workspace.fs.stat(target); }
       catch { throw new Error(`Plan '${metadata.planPath}' is no longer available.`); }
-      expectedPlanHash = createHash("sha256").update(await vscode.workspace.fs.readFile(target)).digest("hex");
+      const bytes = await vscode.workspace.fs.readFile(target);
+      expectedPlanHash = createHash("sha256").update(bytes).digest("hex");
+      previousDocument = new TextDecoder().decode(bytes);
       prompt = [
         "Revise the selected plan document according to the user's request.",
         "Keep the plan complete and internally consistent after applying the requested changes.",
@@ -2151,15 +2176,16 @@ export class DextApplication {
         prompt
       ].join("\n");
     }
+    const documentLanguage = previousDocument && planLanguage(previousDocument);
     const recall = context.historyLookup && metadata.agentSessionId
       ? this.frames?.history(metadata.agentSessionId, context.historyLookup) : undefined;
     const response = await this.runtime.executeConversation(mode, prompt, {
       ...metadata,
       ...(images.length ? { imagePaths: images } : {}),
       resolveAnswerReferences: text => this.storage.attachmentPrompt(text)
-    }, context, recall?.server).finally(() => recall?.dispose());
+    }, documentLanguage ? { ...context, planLanguage: documentLanguage } : context, recall?.server).finally(() => recall?.dispose());
     const save = mode === "plan" && !metadata.executePlan;
-    const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash) : response;
+    const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash, previousDocument, context.outputLanguage) : response;
     return {
       kind: "workflow",
       executions: [saved],
@@ -2170,14 +2196,16 @@ export class DextApplication {
   /** A plan is only useful if it survives the turn. The model's document goes
    * to the configured storage location, while its concise explanation remains
    * in the chat beside the file reference. */
-  private async savePlan(input: string, response: InputExecutionResponse["executions"][number], existingPath?: string, expectedFileHash?: string): Promise<InputExecutionResponse["executions"][number]> {
+  private async savePlan(input: string, response: InputExecutionResponse["executions"][number], existingPath?: string, expectedFileHash?: string, previousDocument?: string, language?: ResolvedOutputLanguage | null): Promise<InputExecutionResponse["executions"][number]> {
     const result = response.result;
     if (result.kind !== "plan" || !result.text.trim()) return response;
     const plan = splitPlanResponse(result.text);
     if (!plan.document) return response;
     const written = await this.writePlanFile(input, plan.document, this.storage.location(), existingPath, expectedFileHash);
     if (!written) return response;
-    return { ...response, result: { ...result, text: plan.conversation, planPath: written.reference } };
+    const planPath = written.reference;
+    const text = planSummary(plan, previousDocument, language);
+    return { ...response, result: { ...result, text, planPath } };
   }
 
   /** The one place a plan document is written. `location` is resolved by the

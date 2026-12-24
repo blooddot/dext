@@ -223,7 +223,7 @@ describe("sidebar panel layout", () => {
     expect(main).toMatch(/const pendingBuilds = new Map<string, string>\(\);/);
     expect(main).toMatch(/pendingBuilds\.set\(browser\.activeId, activePlanPath\)/);
     expect(main).toMatch(/planStatus === "active" && pendingBuilds\.get\(browser\.activeId \?\? ""\) === activePlanPath/);
-    expect(main).toMatch(/if \(path === message\.path\) pendingBuilds\.delete\(sessionId\);/);
+    expect(main).toMatch(/message\.type === "planContext"[\s\S]*?pendingBuilds\.delete\(message\.sessionId\)[\s\S]*?message\.sessionId !== browser\.activeId/);
     expect(main).toMatch(/message\.type === "error"[\s\S]*?pendingBuilds\.delete\(message\.sessionId\)/);
     expect(main).toMatch(/pendingBuilds\.delete\(message\.sessionId\)[\s\S]*?conversationViewCache\.delete\(message\.sessionId\)/);
     // The click no longer disables the button by hand; the pending wait owns it.
@@ -278,7 +278,7 @@ describe("sidebar panel layout", () => {
     expect(builtins).toMatch(/id: "plan",\s*title: "Plan",/);
     expect(application).toMatch(/mode === "plan" && !metadata\.executePlan/);
     expect(application).toMatch(/private async savePlan[\s\S]*?splitPlanResponse\(result\.text\)/);
-    expect(application).toMatch(/private async savePlan[\s\S]*?text: plan\.conversation, planPath: written\.reference/);
+    expect(application).toMatch(/private async savePlan[\s\S]*?written\.reference[\s\S]*?planSummary\(plan, previousDocument, language\)[\s\S]*?text, planPath/);
     expect(application).toMatch(/private async writePlanFile[\s\S]*?const workspaceStorage = location === "workspace"/);
     expect(application).toMatch(/this\.storage\.directory\("plans", location\)/);
     expect(application).toContain("globalDiagnostics: this.globalDiagnostics");

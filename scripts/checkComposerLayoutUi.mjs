@@ -117,6 +117,33 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
       await evaluate(`document.getElementById('mode-control').click()`);
     }
   }
+  const planLayout = () => evaluate(`['plan-toolbar','plan-target','plan-choose','plan-edit','plan-build','plan-detach']
+    .filter(id=>document.getElementById(id).getClientRects().length)`);
+  const setMode = mode => evaluate(`host({type:'state',state:{...layoutState,agentSelection:{...selection,mode:${JSON.stringify(mode)}}}})`);
+  await evaluate(`host({type:'planContext',sessionId:'active',path:'.dext/plans/cache.plan.md',status:'active'})`);
+  const editLayout = ['plan-toolbar','plan-target','plan-choose','plan-build','plan-detach'];
+  assert.deepEqual(await planLayout(), editLayout);
+  await setMode('ask');
+  assert.deepEqual(await planLayout(), ['plan-toolbar','plan-target','plan-choose','plan-edit','plan-detach']);
+  await evaluate(`host({type:'planContext',sessionId:'other',path:'wrong.plan.md',status:'active'})`);
+  assert.equal(await evaluate("document.getElementById('plan-target-label').textContent"), 'cache.plan.md');
+  await click('#plan-target');
+  assert.deepEqual(await evaluate('sent.at(-1)'), {type:'openFileReference',reference:'.dext/plans/cache.plan.md'});
+  await click('#plan-edit');
+  assert.equal(await evaluate("sent.findLast(m=>m.type==='agentSelection').selection.mode"), 'plan');
+  await setMode('plan');
+  assert.deepEqual(await planLayout(), editLayout);
+  for (const mode of ['agent','code']) {
+    await setMode(mode);
+    assert.deepEqual(await planLayout(), []);
+  }
+  await setMode('ask');
+  await click('#plan-detach');
+  assert.deepEqual(await evaluate('sent.at(-1)'), {type:'detachPlan',sessionId:'active',planPath:'.dext/plans/cache.plan.md'});
+  await evaluate(`host({type:'planContext',sessionId:'active',status:'new'})`);
+  assert.deepEqual(await planLayout(), []);
+  await setMode('plan');
+  console.log('PASS Plan and Ask share a target, Edit and detach are explicit, other tabs and modes stay isolated');
   const before = await bounds();
   assert.equal(await evaluate(`document.getElementById('skills-menu-shell').hidden`), false, 'Skills is a primary composer control');
   await evaluate(`document.getElementById('skills-control').click()`);
@@ -250,7 +277,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   await click('.image-attachment-video .image-attachment-remove');
   assert.equal(await evaluate(`sent.findLast(m=>m.type==='deleteImageAttachment').relativePath`), '.dext-global/attachments/layout.mp4');
   console.log('PASS image keyboard activation and independent video preview and removal');
-  await evaluate(`host({type:'planContext',status:'new'})`);
+  await evaluate(`host({type:'planContext',sessionId:'active',status:'new'})`);
   // Annotating the same picture again must edit the block the tab already wrote
   // instead of stacking a second copy, in this session and after a restart.
   const block = (note) => `Image annotations for @.dext-global/attachments/shot.png (pixel coordinates, origin top-left):\n1. region (160,160)-(480,400): ${note}`;

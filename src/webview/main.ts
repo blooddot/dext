@@ -170,6 +170,8 @@ const elements = {
   planTargetLabel: element<HTMLElement>("plan-target-label"),
   planStatus: element<HTMLElement>("plan-status"),
   planBuild: element<HTMLButtonElement>("plan-build"),
+  planEdit: element<HTMLButtonElement>("plan-edit"),
+  planDetach: element<HTMLButtonElement>("plan-detach"),
   attachmentBar: element<HTMLElement>("attachment-bar")
 };
 
@@ -690,7 +692,6 @@ function updateRunState(): void {
   elements.inputShell.classList.toggle("conversation-mode", !codeMode);
   renderPlanToolbar();
   renderResourceToolbar();
-  editor?.setPlaceholder(composerPlaceholder(resource));
   syncTurnActions();
 }
 
@@ -712,11 +713,13 @@ function composerPlaceholder(resource: ResourceSession | undefined): string {
       : resource.target ? `Describe changes to ${resource.target.name}…` : `Describe the ${RESOURCE_LABELS[resource.type]} to create…`;
   }
   if (inputMode === "plan") return activePlanPath ? "Describe changes to the selected plan…" : "Describe a new plan…";
+  if (inputMode === "ask" && activePlanPath) return "Ask about the selected plan…";
   if (inputMode === "code") return "Write code to run…";
   return inputMode === "ask" ? "Ask a question, / for skills" : "Describe a task, / for skills";
 }
 
 function renderPlanToolbar(): void {
+  editor?.setPlaceholder(composerPlaceholder(activeResource()));
   renderPlanToolbarView({
     document,
     elements: {
@@ -725,7 +728,9 @@ function renderPlanToolbar(): void {
       choose: elements.planChoose,
       targetLabel: elements.planTargetLabel,
       status: elements.planStatus,
-      build: elements.planBuild
+      build: elements.planBuild,
+      edit: elements.planEdit,
+      detach: elements.planDetach
     },
     hasResource: () => Boolean(activeResource()),
     inputMode: () => inputMode,
@@ -1554,6 +1559,8 @@ function selectConversation(sessionId: string): void {
   if (sessionId === browser.activeId) return;
   flushDrafts();
   const switchId = browser.beginSelection(sessionId);
+  activePlanPath = undefined;
+  planStatus = "new";
   // Commit the tab highlight and remove the prior tab's view in the same
   // event.  The replacement is restored from cache or received from the host
   // afterwards, so a slow response never leaves stale conversation content
@@ -2396,6 +2403,16 @@ elements.planTarget.addEventListener("click", () => {
   else vscode.postMessage({ type: "choosePlan" });
 });
 elements.planChoose.addEventListener("click", () => vscode.postMessage({ type: "choosePlan" }));
+elements.planEdit.addEventListener("click", () => {
+  if (!activePlanPath || inputMode !== "ask" || targetSelectionLocked()) return;
+  inputMode = "plan";
+  submitAgentSelection({});
+  editor?.focus();
+});
+elements.planDetach.addEventListener("click", () => {
+  if (!activePlanPath || !browser.activeId || targetSelectionLocked()) return;
+  vscode.postMessage({ type: "detachPlan", sessionId: browser.activeId, planPath: activePlanPath });
+});
 elements.planBuild.addEventListener("click", () => {
   if (planStatus === "running" && executing) {
     stopExecution();
@@ -2562,7 +2579,7 @@ function targetSelectionLocked(): boolean {
 }
 function bindTargetFileSelection(target: HTMLElement | null, kind: "plan" | "resource"): (() => void) | undefined {
   if (!target) return undefined;
-  const canSelect = (): boolean => kind === "resource" ? !!activeResource() : !activeResource() && inputMode === "plan";
+  const canSelect = (): boolean => kind === "resource" ? !!activeResource() : !activeResource() && !elements.planToolbar.hidden;
   return bindFileDropTarget(target, {
     dragover: (event) => {
       if (!canSelect() || !isFileDrag(event)) return false;
@@ -2854,16 +2871,15 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     if (message.planStatus) {
       activePlanPath = message.planPath;
       planStatus = message.planStatus;
-        renderPlanToolbar();
+      renderPlanToolbar();
     }
   }
   if (message.type === "planContext") {
     // The host answers a Build with planContext: "running" once it accepts the
     // plan, or the unchanged status when it refuses it. Either way the wait that
     // Build was reporting is over and the host's own state takes over.
-    for (const [sessionId, path] of pendingBuilds) {
-      if (path === message.path) pendingBuilds.delete(sessionId);
-    }
+    pendingBuilds.delete(message.sessionId);
+    if (message.sessionId !== browser.activeId) return;
     activePlanPath = message.path;
     planStatus = message.status;
     renderPlanToolbar();

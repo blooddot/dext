@@ -634,7 +634,7 @@ export class ConversationController {
   }
 
   async postPlanContext(): Promise<void> {
-    await this.options.publisher.post({ type: "planContext", ...(this.activeSession.activePlanPath ? { path: this.activeSession.activePlanPath } : {}), status: this.activeSession.planStatus ?? "new" });
+    await this.options.publisher.post({ type: "planContext", sessionId: this.activeSession.id, ...(this.activeSession.activePlanPath ? { path: this.activeSession.activePlanPath } : {}), status: this.activeSession.planStatus ?? "new" });
   }
 
   markDisposed(): void {
