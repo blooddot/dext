@@ -404,6 +404,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   await app.reload();
   const directory = vscode.Uri.joinPath(folder.uri, ".dext");
   const declaration = vscode.Uri.joinPath(directory, "api", "dext.d.ts");
+  const handbook = vscode.Uri.joinPath(directory, "HANDBOOK.md");
   const tsconfig = vscode.Uri.joinPath(directory, "tsconfig.json");
   const marker = vscode.Uri.joinPath(directory, "package.json");
   const read = async (uri: vscode.Uri): Promise<string> => new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
@@ -414,6 +415,9 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   }, "the workspace declaration");
   await vscode.workspace.fs.stat(tsconfig);
   await vscode.workspace.fs.stat(marker);
+  const manual = await read(handbook);
+  assert.match(manual, /# Dext 使用手册/);
+  assert.ok(manual.includes("Dext: Focus Input") && manual.includes("ui.Dialog"));
 
   const text = await read(declaration);
   assert.equal(text, app.dextDeclaration(), "The workspace declaration is the one the extension describes.");
@@ -462,6 +466,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   drifted.compilerOptions.paths["dext/api/*"] = ["./api/*"];
   await vscode.workspace.fs.writeFile(tsconfig, new TextEncoder().encode(`${JSON.stringify(drifted, null, 2)}\n`));
   await vscode.workspace.fs.writeFile(declaration, new TextEncoder().encode(`${text}\n// tampered\n`));
+  await vscode.workspace.fs.writeFile(handbook, new TextEncoder().encode(`${manual}\nstale\n`));
   await vscode.commands.executeCommand("dext.reloadMethods");
   await eventually(
     async () => (await read(tsconfig)).includes('"./api/dext.d.ts"') && !(await read(declaration)).includes("tampered"),
@@ -470,6 +475,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const repaired = JSON.parse(await read(tsconfig)) as { compilerOptions: { paths: Record<string, string[]> } };
   assert.deepEqual(repaired.compilerOptions.paths["dext/api/*"], ["./api/*.ts", "./api/*.mts", "./api/*/index.ts"], "The substitution that redeclares the extension is restored.");
   assert.equal(await read(declaration), app.dextDeclaration(), "The tampered declaration is regenerated.");
+  assert.equal(await read(handbook), manual, "API reload restores the bundled handbook.");
 
   // A project manifest contributes to the committed declaration, so a teammate without
   // Dext still type-checks `mcp.<server>.<tool>`.

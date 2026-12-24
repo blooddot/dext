@@ -28,6 +28,7 @@ vi.mock("vscode", () => {
     throw error;
   };
   return {
+    env: { language: "en" },
     FileSystemError, FileType: { File: 1, Directory: 2 },
     RelativePattern: class RelativePattern {},
     Uri: { file: uri, joinPath: (root: { fsPath: string }, ...parts: string[]) => uri(join(root.fsPath, ...parts)) },
@@ -45,7 +46,7 @@ vi.mock("vscode", () => {
 let root: string;
 let application: DextApplication;
 beforeEach(async () => {
-  Object.assign(vscode.workspace, { textDocuments: [], workspaceFolders: undefined });
+  Object.assign(vscode.workspace, { textDocuments: [], workspaceFolders: undefined, isTrusted: false });
   root = await mkdtemp(join(tmpdir(), "dext-resources-"));
   const registry = new MethodRegistry();
   registry.registerMany(BUILTIN_METHODS, "builtin");
@@ -59,6 +60,74 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
 
 describe("resource documents", () => {
+  it.each([
+    ["ask", false], ["agent", false], ["plan", false], ["plan", true]
+  ] as const)("omits automatic handbook hints in %s (executePlan: %s) and preserves explicit references", async (mode, executePlan) => {
+    const send = vi.fn(async () => ({ method: { id: mode }, result: { kind: mode, text: "OK" } }));
+    Object.assign(application, { workspaceTrusted: true, handbookAvailable: true, runtime: { executeConversation: send } });
+
+    await application.executeConversation(mode, "Inspect the project", { executePlan });
+    await application.executeConversation(mode, "Read @.dext/HANDBOOK.md", { executePlan });
+
+    expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringContaining("HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
+    expect(send).toHaveBeenNthCalledWith(2, mode, expect.stringContaining("Read @.dext/HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
+  });
+
+  it("syncs the handbook without project APIs and sends only its path when drafting a Dext resource", async () => {
+    Object.assign(vscode.workspace, { isTrusted: true, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
+    const directory = join(root, ".dext");
+    const handbook = join(directory, "HANDBOOK.md");
+    const send = vi.spyOn(app.runtime, "executeConversation").mockImplementation(async mode => ({
+      invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] },
+      method: app.registry.get(mode)!,
+      result: { kind: "ask", text: JSON.stringify({ name: "review.md", content: "Check the tests." }) },
+      durationMs: 0
+    }));
+    try {
+      await app.reload({ backgroundTypeFiles: true });
+      await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
+      expect(await readdir(directory)).toEqual(["HANDBOOK.md"]);
+      const content = await readFile(handbook, "utf8");
+      expect(content).toContain("# Dext 使用手册");
+      expect(content).not.toContain(root);
+      expect(send.mock.calls[0]?.[1]).toContain(".dext/HANDBOOK.md");
+      expect(send.mock.calls[0]?.[1]).not.toContain("# Dext 使用手册");
+
+      await writeFile(handbook, content.replaceAll("\n", "\r\n"));
+      const write = vi.spyOn(vscode.workspace.fs, "writeFile");
+      await app.reload();
+      expect(write).not.toHaveBeenCalled();
+      await writeFile(handbook, content + "stale");
+      await app.reload();
+      expect(await readFile(handbook, "utf8")).toBe(content);
+    } finally {
+      await app.dispose();
+    }
+  });
+
+  it.each([false, true])("keeps a user handbook private and intact (workspace trusted: %s)", async isTrusted => {
+    Object.assign(vscode.workspace, { isTrusted, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
+    const handbook = join(root, ".dext", "HANDBOOK.md");
+    const send = vi.spyOn(app.runtime, "executeConversation").mockResolvedValue({
+      invocation: { kind: "invocation", method: "ask", source: "chat", arguments: [] },
+      method: app.registry.get("ask")!, result: { kind: "ask", text: JSON.stringify({ name: "review.md", content: "Review" }) }, durationMs: 0
+    });
+    try {
+      await mkdir(join(root, ".dext"));
+      await writeFile(handbook, "# Team notes");
+      const read = vi.spyOn(vscode.workspace.fs, "readFile");
+      await app.reload();
+      if (!isTrusted) expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ fsPath: handbook }));
+      expect(await readFile(handbook, "utf8")).toBe("# Team notes");
+      await app.draftResource({ type: "rule", scope: "global" }, "Create a review rule");
+      expect(send.mock.calls[0]?.[1]).not.toContain("HANDBOOK.md");
+    } finally {
+      await app.dispose();
+    }
+  });
+
   it("reads only changed Node declarations and falls back to the workspace package when the project package disappears", async () => {
     Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     const projectTypes = join(root, ".dext", "node_modules", "@types", "node");
@@ -512,18 +581,10 @@ describe("resource documents", () => {
 
   it("documents the single-purpose wrapper rule when creating an API", () => {
     const prompt = resourcePrompt({ type: "api", scope: "global" }, "Create an API");
-    expect(prompt).toContain("exactly one responsibility");
-    expect(prompt).toContain("only that one top-level API call");
-    expect(prompt).toContain("take an already-built input, return the result");
-    expect(prompt).toContain("Compare booleans");
-    expect(prompt).toContain("if (round.approved)");
-    expect(prompt).toContain("confirmPlan");
-    expect(prompt).toContain("Entry functions only compose named wrappers and ordinary helpers");
-    expect(prompt).toContain("render it with template() from a template file");
-    expect(prompt).toContain("instead of hand-assembling headings");
-    expect(prompt).toContain("askForPlan");
-    expect(prompt).toContain("runAgent");
-    expect(prompt).toContain("export async function <leaf>");
+    expect(prompt).toContain("only one of ask, agent, plan, skill, template or terminal once");
+    expect(prompt).toContain("Compose wrappers and helpers in the entry function");
+    expect(prompt).toContain("template()");
+    expect(prompt).not.toContain("askForPlan");
   });
 
   it("blocks a new API that mixes top-level API calls", async () => {

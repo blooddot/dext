@@ -1,5 +1,5 @@
 /**
- * Generates the Dext TypeScript declaration surface.
+ * Generates the Dext TypeScript declaration and workspace handbook.
  *
  *   node scripts/generateDextTypes.mjs [--check]                  # dist/dext.d.ts — the copy the extension ships
  *   node scripts/generateDextTypes.mjs [--check] --workspace <dir> # <dir>/.dext/ — the project the workspace commits
@@ -48,20 +48,20 @@ function parseArguments(argv) {
 }
 
 /** Bundle the generator and import it without touching the disk. */
-async function loadGenerator() {
+async function loadGenerator({ workspace = false } = {}) {
   const result = await build({
-    // Both modules, because a workspace's project describes the MCP tools its own
-    // manifests declare as well as the built-in surface.
     stdin: {
       contents: [
         'export { dextFiles, dextSharedDeclaration, dextModuleDeclaration } from "./src/features/dextApi/domain/dextApiTypes.ts";',
-        'export { parseMcpManifest } from "./src/features/mcp/domain/mcpManifest.ts";'
+        workspace ? 'export { workspaceHandbook } from "./src/app/handbook.ts";' : "",
+        workspace ? 'export { parseMcpManifest } from "./src/features/mcp/domain/mcpManifest.ts";' : ""
       ].join("\n"),
       resolveDir: root,
       sourcefile: "generateDextTypes.entry.ts",
       loader: "ts"
     },
     bundle: true,
+    loader: { ".md": "text" },
     write: false,
     platform: "node",
     format: "esm",
@@ -160,16 +160,15 @@ async function projectMcpMethods(generator, workspace, settings) {
   return methods;
 }
 
-/** The project a workspace commits: the declaration, the `paths` project and the
- * ESM marker, with the MCP tools that workspace's manifests declare and the API
- * directories its settings add. */
+/** Portable workspace files, including the same handbook the extension writes. */
 export async function buildWorkspaceLayout(workspace) {
-  const generator = await loadGenerator();
+  const generator = await loadGenerator({ workspace: true });
   const settings = await workspaceSettings(path.resolve(workspace));
-  return generator.dextFiles(
+  const files = generator.dextFiles(
     await projectMcpMethods(generator, workspace, settings),
     projectApiDirectories(settings)
   );
+  return [...files, generator.workspaceHandbook];
 }
 
 /** Whether `current` is the generated text, ignoring the line endings the checkout
@@ -257,17 +256,24 @@ async function runCli(argv) {
       if (!file.createOnly && !sameText(existing, file.content)) problems.push(...diffSummary(file.content, existing, path.join(".dext", file.path)));
     }
     if (problems.length) {
-      console.error(`Dext types in ${directory} are out of date. Run \`npm run generate:dext-types -- --workspace ${options.workspace}\`.`);
+      console.error(`Generated Dext files in ${directory} are out of date. Run \`npm run generate:dext-types -- --workspace ${options.workspace}\`.`);
       for (const problem of problems) console.error(`  ${problem}`);
       process.exitCode = 1;
       return;
     }
-    console.log(`Dext types are up to date in ${directory}.`);
+    console.log(`Generated Dext files are up to date in ${directory}.`);
     return;
   }
   for (const file of files) {
     const target = path.join(directory, file.path);
     await mkdir(path.dirname(target), { recursive: true });
+    if (file.marker) {
+      const current = await readFile(target, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (current !== undefined && !current.startsWith(file.marker)) throw new Error(`Preserved existing user file ${target}.`);
+      if (current !== undefined && sameText(current, file.content)) continue;
+    }
     try {
       await writeFile(target, file.content, { encoding: "utf8", flag: file.createOnly ? "wx" : "w" });
     } catch (error) {

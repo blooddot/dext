@@ -63,6 +63,8 @@ To update a manual installation, install the new VSIX. To build from source, see
 
 For a larger task, select **Plan** to create and revise an implementation plan. Select the final plan and click **Build** in the same mode to execute it.
 
+**Workspace handbook** — Dext syncs `.dext/HANDBOOK.md` in trusted local projects at startup and on API reload, even without custom APIs. Dext preserves existing user-authored handbooks. Only resource drafts get an automatic hint about the guide. In chat, you can ask “Use @.dext/HANDBOOK.md to explain how to create a project API.”
+
 ![Select code, add it to Dext, and ask for an explanation](docs/images/dext-ask-demo.gif)
 
 *Ask in action: select code → Add to Dext → “Explain the selected code.”*

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
+import { workspaceHandbook } from "./handbook.js";
 import type { AgentAssertionSnapshot } from "../features/agents/host/components/agentAssertions.js";
 import { DefaultAgentRunner } from "../features/agents/host/agentRouter.js";
 import { FramesBridge } from "../features/agents/host/components/framesBridge.js";
@@ -639,6 +640,7 @@ export class DextApplication {
   }
 
   private typeFilesReady: Promise<void> = Promise.resolve();
+  private handbookAvailable = false;
 
   waitForTypeFiles(): Promise<void> { return this.typeFilesReady; }
 
@@ -704,7 +706,9 @@ export class DextApplication {
       ...mcpManifests.globalDiagnostics,
       ...mcpRegistryDiagnostics
     ];
-    this.typeFilesReady = this.typeFilesReady.then(() => this.writeDextTypes(mcpManifests.projectMethods));
+    this.typeFilesReady = this.typeFilesReady.then(async () => {
+      await Promise.all([this.writeDextTypes(mcpManifests.projectMethods), this.writeWorkspaceHandbook()]);
+    });
     if (!options.backgroundTypeFiles) await this.typeFilesReady;
   }
 
@@ -730,16 +734,36 @@ export class DextApplication {
     }
   }
 
-  /** Writes `content` only when the file differs, so a reload does not touch mtimes. */
-  private async writeIfChanged(uri: vscode.Uri, content: string): Promise<void> {
+  /** Conversations can use the handbook even in a project without TypeScript APIs. */
+  private async writeWorkspaceHandbook(): Promise<void> {
+    this.handbookAvailable = false;
+    if (!this.workspaceTrusted || !this.workspaceUri) return;
+    const directory = vscode.Uri.joinPath(this.workspaceUri, ".dext");
+    const target = vscode.Uri.joinPath(directory, workspaceHandbook.path);
     try {
-      const current = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+      if (!await insideRealRoot(this.workspaceUri.fsPath, target.fsPath, { allowRoot: false })) return;
+      await vscode.workspace.fs.createDirectory(directory);
+      await this.writeIfChanged(target, workspaceHandbook.content, workspaceHandbook.marker);
+      this.handbookAvailable = true;
+    } catch (error) {
+      this.configDiagnostics.push(`Dext handbook: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Writes only when content differs. A marker protects pre-existing user documents. */
+  private async writeIfChanged(uri: vscode.Uri, content: string, marker?: string): Promise<void> {
+    let current: string | undefined;
+    try {
+      current = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+    } catch (error) {
+      if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") throw error;
+    }
+    if (current !== undefined) {
       // Line endings are the checkout's business: the generated text is LF, and a
       // repository with `core.autocrlf` hands the committed file back as CRLF, which
       // is not a reason to rewrite it (and would churn every reload).
       if (current.replace(/\r\n/g, "\n") === content) return;
-    } catch {
-      // Missing: write it below.
+      if (marker && !current.startsWith(marker)) throw new Error(`Preserved existing user file ${uri.fsPath}.`);
     }
     await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
   }
@@ -799,8 +823,7 @@ export class DextApplication {
 
   /**
    * Whether the workspace holds a TypeScript file that is part of the generated
-   * project. A workspace that never writes an API module gets no generated files at
-   * all, so Dext does not add a `tsconfig.json` to a project that does not use it.
+   * project. A workspace without API modules needs no TypeScript project.
    */
   private async workspaceImportsDext(folder: vscode.WorkspaceFolder): Promise<boolean> {
     const found = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, ".dext/api/**/*.ts"), undefined, 1);
@@ -1148,6 +1171,7 @@ export class DextApplication {
     const selection = this.agents.currentSelection();
     const response = await this.runtime.executeConversation("ask", [
       "You generate Dext MCP configuration.",
+      ...await this.resourceReferences("mcp"),
       "Read the MCP documentation or interpret the user's description and return exactly one JSON object, with no markdown fences or commentary.",
       "Allowed shape: {name, transport:'http', url, auth?:{type:'bearer'}|{type:'query',name:'key'}, timeoutMs?} or {name, transport:'stdio', command, args?, auth?:{type:'token',env:'ENV_NAME'}, timeoutMs?}.",
       "Use the actual MCP endpoint or install command from the documentation; do not invent credentials.",
@@ -1585,6 +1609,16 @@ export class DextApplication {
       : {};
   }
 
+  private async resourceReferences(type: ResourceKind): Promise<string[]> {
+    if (!this.workspaceTrusted) return [];
+    await this.typeFilesReady;
+    const chapters = { api: "Code 工作流, 自定义 API, 交互与展示", mcp: "MCP 工具", rule: "Skills 与规则", skill: "Skills 与规则" };
+    const references = this.handbookAvailable ? [`.dext/${workspaceHandbook.path} (${chapters[type]})`] : [];
+    const declaration = type === "api" ? this.workspaceDeclarationPath() : undefined;
+    if (declaration && existsSync(declaration)) references.push(`.dext/${DEXT_TYPES_PATH}`);
+    return references.length ? [`Dext references if needed: ${references.join(", ")}`] : [];
+  }
+
   private renderDraftText(resource: ResourceSession, draft: ResourceDocument, flowIssues: readonly ApiFlowIssue[] = []): string {
     return [`Draft files:\n${resourceFileLabels(resource, draft).map((label) => `- ${label}`).join("\n")}`,
       ...(flowIssues.length ? [this.apiFlowIssueText(flowIssues)] : []),
@@ -1755,8 +1789,9 @@ export class DextApplication {
     const images: string[] = [];
     const structured = this.runtime.supportsConversationSchema?.(metadata) === true;
     metadata.onTurnPhase?.("attachments");
-    const prompt = resourcePrompt(resource, this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined), structured);
+    const request = this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined);
     metadata.onTurnPhase?.("context");
+    const prompt = [...await this.resourceReferences(resource.type), resourcePrompt(resource, request, structured)].join("\n\n");
     const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
     const response = structured
       ? await this.runtime.executeConversation("ask", prompt, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })

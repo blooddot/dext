@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
+import { workspaceHandbook } from "../src/app/handbook.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/dextApi/domain/dextApiTypes.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
@@ -594,11 +595,44 @@ describe("generated Dext TypeScript surface", () => {
     expect(config.include).toEqual(["api/**/*.ts"]);
   });
 
+  it("writes the same handbook as the host and type-checks its Code examples together with its sample API", async () => {
+    const root = await tempWorkspace();
+    await run(process.execPath, [script, "--workspace", root]);
+    const directory = join(root, ".dext");
+    const content = await readFile(join(directory, "HANDBOOK.md"), "utf8");
+    expect(content).toBe(workspaceHandbook.content);
+    expect(content).toContain("Dext: Focus Input");
+    expect(content).toContain("`dext.agentPermission`");
+    expect(content).toContain("`ui.Dialog`");
+    for (const method of BUILTIN_METHODS) expect(content).toContain(`| \`${method.id}\` |`);
+
+    const samples = Array.from(content.matchAll(/```ts\n([\s\S]*?)\n```/g), match => match[1]!);
+    expect(samples.length).toBeGreaterThanOrEqual(5);
+    await mkdir(join(directory, "api", "team"));
+    for (const [index, source] of samples.entries()) {
+      const name = source.includes("export async function explain(") ? "team/explain.ts" : `sample${index}.ts`;
+      await writeFile(join(directory, "api", name), source);
+    }
+    expect(typecheckWorkspace(root)).toEqual([]);
+  });
+
   it("passes --check when the on-disk .dext directory is up to date", { timeout: 60_000 }, async () => {
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
     const result = await run(process.execPath, [script, "--workspace", root, "--check"]);
     expect(result.stdout).toContain("up to date");
+  });
+
+  it("refuses to replace a handwritten handbook when generating workspace files from the CLI", async () => {
+    const root = await tempWorkspace();
+    const target = join(root, ".dext", "HANDBOOK.md");
+    await mkdir(dirname(target));
+    await writeFile(target, "# Team notes");
+
+    await expect(run(process.execPath, [script, "--workspace", root])).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining("Preserved existing user file")
+    });
+    expect(await readFile(target, "utf8")).toBe("# Team notes");
   });
 
   it("compiles the skeleton we generate, and rejects a bare result annotation", async () => {
@@ -700,7 +734,7 @@ describe("generated Dext TypeScript surface", () => {
     // reason to call the project out of date — or to rewrite it on every reload.
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
-    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json"]) {
+    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json", "HANDBOOK.md"]) {
       const file = join(root, ".dext", path);
       await writeFile(file, (await readFile(file, "utf8")).replace(/\n/g, "\r\n"), "utf8");
     }
@@ -805,10 +839,10 @@ describe("generated Dext TypeScript surface", () => {
     expect(result.stdout).toContain("up to date");
   }, 60_000);
 
-  it("reports a mismatch after a manual edit to a temp .dext directory", { timeout: 60_000 }, async () => {
+  it.each(["api/dext.d.ts", "HANDBOOK.md"])("reports a mismatch after a manual edit to %s", async path => {
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
-    const target = join(root, ".dext", "api", "dext.d.ts");
+    const target = join(root, ".dext", path);
     await writeFile(target, `${await readFile(target, "utf8")}\n// tampered\n`, "utf8");
     const failure = await run(process.execPath, [script, "--workspace", root, "--check"]).then(
       () => undefined,

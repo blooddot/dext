@@ -63,6 +63,8 @@ Dext 默认位于副侧栏（VS Code 默认布局的右侧）。安装或更新�
 
 较大的任务可以先选择 **Plan**，创建和修订实施计划。选中最终计划后，在同一模式点击 **Build** 执行。
 
+**项目内使用手册**　在受信任的本地项目里，Dext 启动和重载 API 时会自动同步 `.dext/HANDBOOK.md`，没有自定义 API 也能使用。已有同名手写文件会保留。Dext 只在生成资源草稿时自动提示手册路径。普通对话中可直接输入“请查阅 @.dext/HANDBOOK.md，解释如何创建项目 API”。
+
 ![选中代码，加入 Dext，再通过 Ask 获取解释](docs/images/dext-ask-demo.gif)
 
 *Ask 操作演示：选中代码 → Add to Dext → 输入“Explain the selected code.”。*

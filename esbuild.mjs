@@ -34,6 +34,7 @@ const contexts = await Promise.all([
     outdir: "dist",
     platform: "node",
     format: "cjs",
+    loader: { ".md": "text" },
     target: "node20",
     external: ["vscode"],
     sourcemap: true,
