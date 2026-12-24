@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -956,6 +956,32 @@ describe("resource documents", () => {
       await expect(application.readResource("skill", "global", saved.path, saved.name)).rejects.toThrow("too large");
     }
     await expect(application.saveResource({ type: "rule", scope: "global", draft: { name: "large", content: "x".repeat(200_001) } })).rejects.toThrow("too large");
+  });
+
+  it("rolls back cancelled writes and accepts a later retry", async () => {
+    const controller = new AbortController();
+    const write = vscode.workspace.fs.writeFile.bind(vscode.workspace.fs);
+    vi.spyOn(vscode.workspace.fs, "writeFile").mockImplementationOnce(async (uri, content) => {
+      await write(uri, content);
+      controller.abort();
+    });
+
+    await expect(application.saveResource(bundle(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(stat(join(root, "rules/review.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await application.saveResource(bundle())).path).toBe("docs/review.ts");
+  });
+
+  it("rejects a project resource root linked outside the project before writing any files", async () => {
+    const project = join(root, "project");
+    const outside = join(root, "outside");
+    await mkdir(project);
+    await mkdir(outside);
+    await symlink(outside, join(project, ".dext"), "junction");
+    Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(project) }] });
+    Object.assign(application, { workspaceTrusted: true });
+
+    await expect(application.saveResource({ ...bundle(), scope: "project" })).rejects.toThrow("Resource storage leaves the workspace");
+    expect(await readdir(outside)).toEqual([]);
   });
 
   it("lists every draft file without its contents and saves every complete companion", async () => {

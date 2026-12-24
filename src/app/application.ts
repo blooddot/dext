@@ -1793,14 +1793,18 @@ export class DextApplication {
     return { draft, response: { kind: "workflow", executions: [response] } };
   }
 
-  saveResource(resource: ResourceSession): Promise<ResourceTarget> {
+  saveResource(resource: ResourceSession, signal?: AbortSignal): Promise<ResourceTarget> {
     const snapshot = structuredClone(resource);
-    const operation = this.resourceWrite.then(() => this.writeResource(snapshot));
+    return this.queueResourceWrite(() => this.writeResource(snapshot, signal));
+  }
+
+  private queueResourceWrite<T>(write: () => Promise<T>): Promise<T> {
+    const operation = this.resourceWrite.then(write);
     this.resourceWrite = operation.then(() => undefined, () => undefined);
     return operation;
   }
 
-  private async writeResource(resource: ResourceSession): Promise<ResourceTarget> {
+  private async writeResource(resource: ResourceSession, signal?: AbortSignal): Promise<ResourceTarget> {
     if (!resource.draft) throw new Error("Generate a resource draft first.");
     const { type, scope, draft, target } = resource;
     this.validateResource(type, draft);
@@ -1830,9 +1834,22 @@ export class DextApplication {
       ...files.map((file) => ({ uri: vscode.Uri.joinPath(supportingRoot!, ...file.path.split("/")), content: file.content, previous: previousFiles.get(file.path) })),
       { uri, content, previous: target?.content }
     ];
+    await this.commitResourceFiles(scope, writes, signal);
+    return { name: draft.name, path, content, ...(files.length ? { files } : {}) };
+  }
+
+  private async commitResourceFiles(scope: ResourceScope, writes: {
+    uri: vscode.Uri; previous: string | undefined; content: string | undefined;
+  }[], signal?: AbortSignal): Promise<void> {
+    const root = this.resourceBase(scope);
+    if (scope === "project" && !await insideRealRoot(vscode.workspace.workspaceFolders![0]!.uri.fsPath, root.fsPath, { allowRoot: false })) {
+      throw new Error("Resource storage leaves the workspace.");
+    }
     const destinations = new Set<string>();
     // Check the entire bundle before changing anything, including unchanged companions.
     for (const file of writes) {
+      signal?.throwIfAborted();
+      if (!await insideRealRoot(root.fsPath, file.uri.fsPath, { allowRoot: false })) throw new Error("Resource path leaves its storage directory.");
       const key = file.uri.toString().toLowerCase();
       if (destinations.has(key)) throw new Error("A supporting file duplicates the primary resource path.");
       destinations.add(key);
@@ -1851,9 +1868,17 @@ export class DextApplication {
     try {
       for (const file of writes) {
         if (file.content === file.previous) continue;
+        signal?.throwIfAborted();
+        if (file.content === undefined) {
+          await vscode.workspace.fs.delete(file.uri, { useTrash: true });
+          attempted.push(file);
+          continue;
+        }
         await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(file.uri, ".."));
+        signal?.throwIfAborted();
         attempted.push(file);
         await vscode.workspace.fs.writeFile(file.uri, new TextEncoder().encode(file.content));
+        signal?.throwIfAborted();
       }
     } catch (error) {
       const failures: string[] = [];
@@ -1868,7 +1893,6 @@ export class DextApplication {
       if (failures.length) throw new Error(`Resource save failed: ${String(error)}. Could not restore: ${failures.join(", ")}. Check these files before retrying.`);
       throw error;
     }
-    return { name: draft.name, path, content, ...(files.length ? { files } : {}) };
   }
 
   /** The webview cannot read configuration itself, so the settings it renders
