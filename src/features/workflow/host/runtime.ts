@@ -272,14 +272,14 @@ function uiHandler(action: UiAction): DeterministicHandler {
   return async ({ arguments: args, metadata }) => {
     if (!metadata.ui) throw new Error(`ui.${action} requires an interactive Dext host.`);
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
-    const { on_cancel, ...formArguments } = args;
+    const { on_cancel, onCancel = on_cancel, ...formArguments } = args;
     const form = uiCallForm(action, formArguments);
     const result = validateUiFormResult(form, await metadata.ui.form(form, metadata.signal));
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     if (result.status === "submitted") {
       result.action ??= form.actions[0]!.id;
     }
-    if (on_cancel === "abort" && result.status !== "submitted") {
+    if (onCancel === "abort" && result.status !== "submitted") {
       throw new ExecutionCancelledError("User cancelled the UI step.");
     }
     return uiCallResult(action, result);

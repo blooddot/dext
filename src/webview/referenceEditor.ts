@@ -1,4 +1,5 @@
-import { createMonacoEditor, monaco } from "./monacoEnvironment.js";
+import { Editor, editorOptions, monaco } from "./monacoEnvironment.js";
+import type { UiEditor } from "../shared/contracts/uiComposition.js";
 import { applyMonacoTheme } from "./monacoTheme.js";
 import { ReferenceProjection, referenceDecorations } from "./monacoReferences.js";
 import type { ClipboardClient } from "./clipboardClient.js";
@@ -70,15 +71,14 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
   private transforming = false;
   private pendingReferenceProjection = false;
 
-  protected constructor(protected readonly options: Options, settings: monaco.editor.IStandaloneEditorConstructionOptions,
+  protected constructor(protected readonly options: Options, node: UiEditor, settings: Parameters<typeof Editor>[2],
     initial = "", uri?: monaco.Uri) {
     const source = normalizeInputReferenceSource(initial.replace(/\r\n?/g, "\n"));
-    this.model = monaco.editor.createModel(this.projection.encode(source), settings.language ?? "plaintext", uri);
+    this.model = monaco.editor.createModel(this.projection.encode(source), editorOptions(node).language, uri);
     this.model.setEOL(monaco.editor.EndOfLineSequence.LF);
     // VS Code forwards clipboard commands through execCommand, which needs a textarea.
-    this.view = createMonacoEditor(options.parent, {
-      wrappingIndent: "none", glyphMargin: false, fixedOverflowWidgets: true,
-      renderLineHighlight: "none", hideCursorInOverviewRuler: true, wordBasedSuggestions: "off",
+    this.view = Editor(options.parent, node, {
+      wrappingIndent: "none", fixedOverflowWidgets: true,
       unicodeHighlight: { ambiguousCharacters: false, invisibleCharacters: false, nonBasicASCII: false },
       ...settings, model: this.model
     });
@@ -94,7 +94,6 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.disposables.push({ dispose: bindFileDropTarget(options.dropTarget ?? options.parent, {
       dragover: event => this.fileDragOver(event), drop: event => this.fileDrop(event), leave: () => this.setFileDragActive(false)
     }) });
-    this.applyTheme();
     this.renderReferences();
   }
 
@@ -355,12 +354,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
   }
 
   applyTheme(theme?: EditorTokenTheme): void {
-    applyMonacoTheme(theme);
-    const css = getComputedStyle(document.body);
-    this.view.updateOptions({
-      fontFamily: css.getPropertyValue("--vscode-editor-font-family").trim() || "Consolas, monospace",
-      fontSize: parseFloat(css.getPropertyValue("--vscode-editor-font-size")) || 13
-    });
+    applyMonacoTheme(this.view, theme);
   }
 
   destroy(): void {

@@ -39,6 +39,17 @@ await runLabChecks(async ({evaluate,key,settle,send,artifacts}) => {
     await send('Input.dispatchMouseEvent',{type:'mouseReleased',...b,button:'left',clickCount:1});await settle();
     assert.ok(await evaluate("lab.projection.decode(lab.model.getValueInRange(lab.editor.getSelection())).includes('@src/界面/a.ts#L1,1-L3,4')"));
   }
+  // Switching the same model between text and code preserves the draft and selection.
+  await evaluate("lab.reset('draft');lab.select(1,4)");
+  for (const [mode,language,numbers,wrap] of [['chat','plaintext',0,'on'],['code','typescript',1,'off']]) {
+    assert.deepEqual(await evaluate(`(()=>{
+      lab.production.setMode('${mode}');
+      const { editor, model, monaco } = lab;
+      const options = monaco.editor.EditorOption;
+      return [editor.getModel() === model, model.getLanguageId(), editor.getOption(options.lineNumbers).renderType,
+        editor.getOption(options.wordWrap), editor.getOption(options.lineHeight), lab.source(), model.getValueInRange(editor.getSelection())];
+    })()`), [true,language,numbers,wrap,24,'draft','raf']);
+  }
   // Chat Enter sends; Code Enter inserts a line; Shift+Enter always inserts a line.
   await evaluate("lab.production.setMode('chat');lab.reset('hello');lab.position(5);lab.assistance.runs=0");await key('Enter',13);assert.equal(await evaluate('lab.assistance.runs'),1);
   await key('Enter',13,8);assert.equal(await evaluate('lab.source()'),'hello\n');

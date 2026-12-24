@@ -438,7 +438,11 @@ export async function buildApiReferenceText(declaration) {
   if (!open) throw new Error("The Dext declaration is missing ui.open.");
   const change = catalog.dext.find(member => member.name === "UiChangeEvent");
   if (!change) throw new Error("The Dext declaration is missing UiChangeEvent.");
-  for (const [entry, file] of [[open, "ui-live-review.ts"], [change, "ui-linked-fields.ts"]]) {
+  const event = catalog.dext.find(member => member.name === "UiComponentEvent");
+  if (!event) throw new Error("The Dext declaration is missing UiComponentEvent.");
+  const table = catalog.dext.find(member => member.name === "UiTable");
+  if (!table) throw new Error("The Dext declaration is missing UiTable.");
+  for (const [entry, file] of [[table, "ui-data-dialog.ts"], [open, "ui-live-review.ts"], [change, "ui-linked-fields.ts"], [event, "ui-component-events.ts"]]) {
     entry.example = (await readFile(path.join(root, "docs/examples", file), "utf8")).replace(/\r\n/g, "\n").trim();
   }
   if (!catalog.modules.length) throw new Error("The API reference catalog is empty.");

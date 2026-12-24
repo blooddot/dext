@@ -10,7 +10,7 @@ const result = await ui.show(ui.Dialog({
       { type: "rect", x: 0, y: 10, width: 360, height: 4, color: "#78828E" },
       { type: "rect", x: 30, y: 8, width: 120, height: 8, color: "#3478DB" }
     ] }),
-    ui.CodeEditor({ name: "config", label: "片段配置", language: "javascript", defaultValue: "const start = 5;" })
+    ui.Editor({ mode: "code", name: "config", label: "片段配置", language: "javascript", defaultValue: "const start = 5;" })
   ],
   footer: [
     ui.Button({ action: "cancel", label: "取消" }),

@@ -2,12 +2,8 @@ import type { AgentStreamEvent } from "../shared/contracts/types.js";
 import type { SidebarState, WebviewRequest } from "../platform/webviewProtocol.js";
 import { mcpDraftSchema } from "../features/mcp/contracts/mcpDraft.js";
 import { formatDuration } from "../shared/lib/duration.js";
-import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
-import { interactionField, interactionTextInput } from "../platform/browser/ui/interactionControls.js";
-import { localCheckboxGroup } from "../platform/browser/ui/selectionGroupField.js";
-import { Disclosure, DisclosureTrigger } from "../shared/lib/ui/content/disclosure.js";
-import { TraceChevron } from "../shared/lib/ui/content/traceComponents.js";
+import { localChoices, localTextarea, localTrace } from "../platform/browser/ui/localContent.js";
 import { UI_LIMITS } from "../shared/contracts/uiForm.js";
 import type { UiShowResult } from "../shared/contracts/uiComposition.js";
 
@@ -16,38 +12,35 @@ export interface McpAssistantHost {
   beforeOpen: () => void;
 }
 
-function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () => void, canCancel: () => boolean, onEdit: () => void) {
+function openAssistant(onAction: (result: UiShowResult) => void, onCancel: () => void, canCancel: () => boolean,
+  onEdit: () => void, selectTools: (tools: string[]) => void) {
+  const input = localTextarea(ui.Textarea({ name: "documentation", label: "Describe the MCP server", required: false,
+    placeholder: "https://example.com/mcp/docs or describe the server" }), 80000, 5);
+  let tools!: ReturnType<typeof localChoices>;
+  let trace!: ReturnType<typeof localTrace>;
   const dialog = ui.open(ui.Dialog({
     title: "Add MCP with AI",
     description: "Paste MCP documentation, a registry URL, or a short description to draft a server configuration.",
     children: [
-      ui.CodeEditor({ name: "preview", language: "json", label: "Review configuration", hidden: true, required: false }),
+      ui.Stack({ id: "prompt", children: [] }),
+      ui.Disclosure({ id: "process", title: "Process", children: [ui.Trace({ id: "events", children: [] })] }),
+      ui.Editor({ mode: "code", name: "preview", language: "json", label: "Review configuration", wordWrap: true, hidden: true, required: false }),
+      ui.Stack({ id: "tools", children: [] }),
       ui.RadioGroup({ name: "scope", label: "Save to", hidden: true, defaultValue: "project", options: [
         { value: "project", label: "Project (.dext/mcp)" }, { value: "global", label: "Dext global storage" }
       ] })
     ],
-    footer: [ui.Button({ action: "continue", label: "Generate", variant: "primary" })]
-  }), { onAction, onCancel, onChange: event => { if (event.name === "preview") onEdit(); } }, canCancel);
-  dialog.element.classList.add("mcp-assistant-dialog");
-  const adapter = domUiAdapter(document);
-  const { element } = adapter;
-  // Documentation travels in generateMcp, which accepts 80k characters.
-  // Keep it out of workflow answers and the editable manifest.
-  const prompt = interactionField("Describe the MCP server", false);
-  const input = interactionTextInput("Describe the MCP server", "", "https://example.com/mcp/docs or describe the server",
-    { maxlength: "80000", rows: "5" }, true);
-  prompt.append(input);
-  const processMeta = element("span", { class: "disclosure-meta" }, []);
-  const processBody = element("div", { class: "mcp-assistant-process-body" }, []);
-  const process = Disclosure(adapter, DisclosureTrigger(adapter, [
-    TraceChevron(adapter), element("span", {}, ["Process"]), processMeta
-  ]), [processBody], { class: "mcp-assistant-process", hidden: true }) as HTMLDetailsElement;
-  const tools = element("div", { class: "mcp-assistant-tools", hidden: true }, []);
-  const preview = dialog.field("preview");
-  preview.before(prompt, process);
-  preview.after(tools);
-  input.focus();
-  return { dialog, input, process, processMeta, processBody, tools, preview };
+    footer: [ui.Button({ id: "continue", action: "continue", label: "Generate", variant: "primary" })]
+  }), { onAction, onCancel, onChange: event => { if (event.name === "preview") onEdit(); } }, canCancel, {
+    className: "mcp-assistant-dialog",
+    regions: {
+      prompt: { content: input.element },
+      process: { className: "mcp-assistant-process" },
+      events: { className: "mcp-assistant-process-body", mount: root => { trace = localTrace(root); } },
+      tools: { className: "mcp-assistant-tools", mount: root => { tools = localChoices(root, selectTools); } }
+    }
+  });
+  return { dialog, input, tools, trace };
 }
 
 /** The Add MCP dialog: its own generation request, trace and tool allowlist. It
@@ -62,6 +55,7 @@ export class McpAssistantView {
   private draft = false;
   private processStartedAt: number | undefined;
   private processCount = 0;
+  private metaFrame: number | undefined;
   private processTokens: number | undefined;
   private pendingTools: string[] | undefined;
 
@@ -83,15 +77,16 @@ export class McpAssistantView {
       // A changed endpoint needs its own tool discovery before saving.
       this.pendingTools = undefined;
       this.discovering = false;
-      this.view.tools.hidden = true;
+      this.view.tools.clear();
       this.view.dialog.setStatus("Review the edited configuration and discover its tools.");
       this.updateAction();
-    });
+    }, selected => { this.pendingTools = selected; });
     this.updateAction();
   }
 
   private requestClose(): void {
     if (this.runningRequestId) { this.stop(); return; }
+    this.cancelMetaUpdate();
     this.view?.dialog.close();
     this.view = undefined;
     this.requestId = undefined;
@@ -111,7 +106,7 @@ export class McpAssistantView {
     if (!this.view || !turnId || turnId !== this.runningRequestId) return false;
     if (!value) {
       this.runningRequestId = undefined;
-      this.view.process.open = false;
+      this.view.dialog.updateComponent("process", { open: false });
       if (this.stopping) {
         this.requestId = undefined;
         this.discovering = false;
@@ -136,16 +131,16 @@ export class McpAssistantView {
           ? usage.inputTokens + usage.outputTokens
           : this.processTokens);
     }
-    elements.process.hidden = false;
-    this.updateProcessMeta();
+    // Keep trace rows in order, but publish at most one summary per frame.
+    this.metaFrame ??= requestAnimationFrame(() => {
+      this.metaFrame = undefined;
+      this.updateProcessMeta();
+    });
     if (event.phase === "status" && !event.text.trim()) return;
-    const { element } = domUiAdapter(elements.processBody.ownerDocument);
     const title = event.title || (event.phase === "tool" ? "Tool" : event.phase[0]!.toUpperCase() + event.phase.slice(1));
-    const row = element("div", { class: `mcp-process-event mcp-process-${event.phase}` }, [
-      element("strong", {}, [title]), element("div", {}, [event.text])
-    ]);
-    elements.processBody.append(row);
-    elements.processBody.scrollTop = elements.processBody.scrollHeight;
+    elements.trace.append(ui.TraceLine({ children: [
+      ui.TraceTitle({ text: title }), ui.TraceDescription({ text: event.text })
+    ] }));
   }
 
   toolsDiscovered(requestId: string, tools: Array<{ name: string; description?: string }>): void {
@@ -166,7 +161,7 @@ export class McpAssistantView {
     this.updateAction();
     // Completed Conversation Process sections are collapsed by default; keep
     // the MCP trace available on demand as well.
-    elements.process.open = false;
+    elements.dialog.updateComponent("process", { open: false });
     this.updateProcessMeta();
     elements.dialog.setStatus("Review the draft, choose where to save it, then confirm.");
   }
@@ -186,43 +181,47 @@ export class McpAssistantView {
     this.updateAction();
   }
 
+  private cancelMetaUpdate(): void {
+    if (this.metaFrame !== undefined) cancelAnimationFrame(this.metaFrame);
+    this.metaFrame = undefined;
+  }
+
   private updateProcessMeta(): void {
+    this.cancelMetaUpdate();
     const elapsed = this.processStartedAt ? Math.max(0, Date.now() - this.processStartedAt) : 0;
     const tokens = this.processTokens === undefined ? "" : ` · ${this.processTokens} tokens`;
     const count = `${this.processCount} ${this.processCount === 1 ? "event" : "events"}`;
-    this.view!.processMeta.textContent = `Worked for ${formatDuration(elapsed)} · ${count}${tokens}`;
+    this.view!.dialog.updateComponent("process", { meta: `Worked for ${formatDuration(elapsed)} · ${count}${tokens}` });
   }
 
   private resetProcess(): void {
+    this.cancelMetaUpdate();
     const elements = this.view!;
     this.processStartedAt = undefined;
     this.processCount = 0;
     this.processTokens = undefined;
     this.pendingTools = undefined;
-    elements.processBody.replaceChildren();
-    elements.processMeta.textContent = "";
-    elements.process.hidden = true;
-    elements.process.open = false;
-    elements.tools.replaceChildren();
-    elements.tools.hidden = true;
+    elements.trace.clear();
+    elements.dialog.updateComponent("process", { open: false, meta: "" });
+    elements.tools.clear();
   }
 
   private updateAction(): void {
     const view = this.view!;
     const busy = !!this.runningRequestId;
-    view.input.readOnly = busy || this.draft;
+    view.input.setReadOnly(busy || this.draft);
     if (this.draft) {
       view.dialog.updateFields({ preview: { disabled: this.saving || busy }, scope: { disabled: this.saving } });
-      if (!busy && !this.saving && document.activeElement === view.input) {
-        view.preview.querySelector("textarea")?.focus({ preventScroll: true });
+      if (!busy && !this.saving && view.input.focused()) {
+        void view.dialog.focus("preview").catch(() => { /* The dialog may have closed. */ });
       }
     }
-    for (const input of view.tools.querySelectorAll("input")) input.disabled = this.saving;
+    view.tools.setDisabled(this.saving);
     view.dialog.setCloseLabel(busy ? "Stop MCP generation" : "Close MCP Assistant");
     const label = busy ? this.stopping ? "Stopping" : "Stop"
       : !this.draft ? "Generate" : this.saving ? "Saving…" : this.discovering ? "Discovering…"
         : this.pendingTools ? "Save MCP" : "Discover tools";
-    view.dialog.update("continue", { label, disabled: this.stopping || (!busy && (this.saving || this.discovering)) });
+    view.dialog.updateComponent("continue", { label, loading: this.saving || this.discovering, disabled: this.stopping || (!busy && (this.saving || this.discovering)) });
   }
 
   private stop(): void {
@@ -235,7 +234,7 @@ export class McpAssistantView {
 
   private generate(): void {
     const elements = this.view!;
-    const documentText = elements.input.value.trim();
+    const documentText = elements.input.value().trim();
     if (!documentText) { elements.dialog.setStatus("Paste a documentation or registry URL first."); return; }
     const requestId = crypto.getRandomValues(new Uint32Array(4)).join("-");
     this.requestId = requestId;
@@ -246,8 +245,7 @@ export class McpAssistantView {
     this.stopping = false;
     elements.dialog.setStatus("Dext is reading the documentation and drafting a safe configuration…");
     this.resetProcess();
-    elements.process.hidden = false;
-    elements.process.open = true;
+    elements.dialog.updateComponent("process", { open: true });
     this.processStartedAt = Date.now();
     this.updateAction();
     this.host.post({ type: "generateMcp", requestId, document: documentText });
@@ -288,18 +286,12 @@ export class McpAssistantView {
   private renderToolChoices(tools: Array<{ name: string; description?: string }>): void {
     const elements = this.view!;
     this.pendingTools = tools.map(tool => tool.name);
-    elements.tools.replaceChildren();
-    elements.tools.hidden = tools.length === 0;
     if (tools.length) {
-      const label = `Select tools to add (${tools.length})`;
-      const field = interactionField(label, false);
-      const group = localCheckboxGroup({
-        id: "tools", label, required: false, default: this.pendingTools,
+      elements.tools.show(ui.CheckboxGroup({
+        name: "tools", label: `Select tools to add (${tools.length})`, required: false, defaultValue: this.pendingTools,
         options: tools.map(tool => ({ value: tool.name, label: tool.name, description: tool.description }))
-      }, selected => { this.pendingTools = selected; });
-      field.append(group.element);
-      elements.tools.append(field);
-    }
+      }));
+    } else elements.tools.clear();
     elements.dialog.setStatus(tools.length ? "Choose the tools to include, then save MCP." : "No tools discovered. Review the configuration before saving.");
     this.updateAction();
   }

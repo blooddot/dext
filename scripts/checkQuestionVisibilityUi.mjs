@@ -218,9 +218,19 @@ await runWebviewChecks(async ({ evaluate, settle, click, key, send }) => {
     host({type:'agentEvents',sessionId,events:[{phase:'input',text:'',userInput}]});
     host({type:'focusAgentInput',sessionId,turnId,requestId:userInput.id,kind:'agent'});
   }`);
-  await settle();
-  await settle();
-  assert.equal(await evaluate(`document.activeElement.matches('.agent-input-card input[type=radio]')`), true,
+  // Both composer restoration and card focus are frame callbacks. Check the
+  // actual focus after consecutive paints, including under parallel test load.
+  assert.equal(await evaluate(`new Promise(resolve=>{
+    let frame;
+    const timeout=setTimeout(()=>{cancelAnimationFrame(frame);resolve(false);},3000);
+    let frames=0;
+    function check() {
+      frames=document.activeElement.matches('.agent-input-card input[type=radio]') ? frames+1 : 0;
+      if(frames===3) {clearTimeout(timeout);resolve(true);}
+      else frame=requestAnimationFrame(check);
+    }
+    frame=requestAnimationFrame(check);
+  })`), true,
     'opening a background question leaves focus on its card after the composer draft is restored');
   console.log('PASS a notification keeps focus on the background question after a tab switch');
 });

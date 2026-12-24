@@ -12,7 +12,7 @@
  */
 
 import { z } from "zod";
-import { actionPatch, uiFieldPatches, type UiChangeEvent } from "../shared/contracts/uiLive.js";
+import { actionPatch, uiFieldPatches, type UiChangeEvent, type UiComponentEvent } from "../shared/contracts/uiLive.js";
 import type { UiShowResult } from "../shared/contracts/uiComposition.js";
 
 const sequence = z.int().positive();
@@ -20,11 +20,15 @@ const sequence = z.int().positive();
 export const uiRequestSchema = z.strictObject({
   type: z.literal("uiRequest"), runId: sequence, id: sequence, viewId: sequence,
   command: z.discriminatedUnion("op", [
-    z.strictObject({ op: z.literal("open"), view: z.unknown(), watchChanges: z.boolean() }),
+    z.strictObject({ op: z.literal("open"), view: z.unknown(), watchChanges: z.boolean(), watchEvents: z.boolean().optional(), watchOpen: z.boolean().optional() }),
+    z.strictObject({ op: z.literal("component"), id: z.string().min(1).max(128), patch: z.record(z.string(), z.unknown()) }),
     z.strictObject({ op: z.literal("update"), action: z.string(), props: actionPatch }),
     z.strictObject({ op: z.literal("status"), text: z.string() }),
     z.strictObject({ op: z.literal("errors"), errors: z.record(z.string(), z.string()) }),
     z.strictObject({ op: z.literal("fields"), fields: uiFieldPatches }),
+    z.strictObject({ op: z.enum(["values", "validate"]) }),
+    z.strictObject({ op: z.enum(["focus", "validateField"]), name: z.string().min(1).max(128) }),
+    z.strictObject({ op: z.literal("resetFields"), names: z.array(z.string().min(1).max(128)).min(1).max(32).optional() }),
     z.strictObject({ op: z.literal("reset") }),
     z.strictObject({ op: z.literal("close") }),
     z.strictObject({ op: z.literal("complete"), actionId: sequence, submit: z.boolean(), error: z.string().optional() })
@@ -92,7 +96,7 @@ export type DextKernelMessage =
 
 /** Parent → kernel. */
 export type DextHostMessage =
-  | { type: "uiAction"; runId: number; viewId: number; actionId: number; event: UiShowResult | UiChangeEvent }
+  | { type: "uiAction"; runId: number; viewId: number; actionId: number; event: UiShowResult | UiChangeEvent | UiComponentEvent | { type: "open" } }
   | { type: "uiClosed"; runId: number; viewId: number; result?: UiShowResult; error?: string }
   | {
     type: "run";

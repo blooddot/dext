@@ -1,8 +1,10 @@
 import { packCheckState, togglePack } from "./skillSelection.js";
 import { MAX_SELECTED_SKILLS } from "../domain/agentSelection.js";
 import { MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
+import { renderMenuAction } from "../../../shared/lib/ui/pageControls.js";
 import { MenuItem } from "../../../shared/lib/ui/navigation/navigationComponents.js";
-import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { TraceIcon, TraceTitle } from "../../../shared/lib/ui/content/traceComponents.js";
 import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
@@ -20,13 +22,12 @@ export function composerMenuChoice(
   attributes: ComponentAttributes, onClick: (event: MouseEvent) => void,
   options: { leading?: string; checkFirst?: boolean; hint?: string } = {}
 ): HTMLButtonElement {
-  const adapter = domUiAdapter(document);
-  const glyph = TraceIcon(adapter, checked === "mixed" ? "circle-filled" : checked ? "check" : "blank");
-  const hint = options.hint ? [adapter.element("small", { class: "composer-skill-commands" }, [options.hint])] : [];
-  const title = TraceTitle(adapter, [label, ...hint]);
-  const leading = options.leading ? [TraceIcon(adapter, options.leading, { class: `codicon ${options.leading}` })] : [];
-  return composerMenuItem({ role, "aria-checked": String(checked), ...attributes },
-    options.checkFirst ? [glyph, title] : [...leading, title, glyph], onClick);
+  const button = renderMenuAction(domUiAdapter(document), {
+    label, action: String(attributes["data-value"] ?? label), checked,
+    icon: options.leading, description: options.hint
+  }, { role, class: "composer-menu-option", tabindex: "-1", ...attributes }, options.checkFirst) as HTMLButtonElement;
+  button.addEventListener("click", onClick);
+  return button;
 }
 
 export function composerMenuCategory(title: string, value: string, open: (event: MouseEvent) => void): HTMLButtonElement {
@@ -37,7 +38,7 @@ export function composerMenuCategory(title: string, value: string, open: (event:
 }
 
 export function composerMenuEmpty(text: string): HTMLElement {
-  return Empty(domUiAdapter(document), text, { class: "composer-menu-empty" }, "div");
+  return renderFeedback(domUiAdapter(document), ui.Empty({ text }), { class: "composer-menu-empty" }, "div");
 }
 
 interface PackItem {

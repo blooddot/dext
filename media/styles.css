@@ -597,7 +597,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 }
 .mcp-assistant-process > summary > :not(.disclosure-meta) { flex: none; }
 .mcp-assistant-process > summary > .disclosure-meta { overflow-wrap: normal; }
-.mcp-assistant-process[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
+.mcp-assistant-process:not([open]):has(.disclosure-meta:empty) { display: none; }
+.mcp-assistant-process > summary::before { content: "›"; flex: none; }
+.mcp-assistant-process[open] > summary::before { transform: rotate(90deg); }
 .mcp-assistant-process > summary::-webkit-details-marker { display: none; }
 .mcp-assistant-process > summary:hover { background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent)); }
 .mcp-assistant-process-body {
@@ -607,16 +609,18 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 12px;
 }
-.mcp-process-event {
+.mcp-assistant-process-body > li {
   margin: 6px 0;
   line-height: 1.35;
 }
-.mcp-process-event strong {
+.mcp-assistant-process-body [data-ui="trace-title"] {
   display: block;
   color: var(--vscode-foreground);
   font-weight: 600;
 }
-.mcp-process-event > div {
+.mcp-assistant-process-body [data-ui="trace-title"] + [data-ui="trace-description"] {
+  display: block;
+  margin: 0;
   color: var(--vscode-descriptionForeground);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1198,23 +1202,11 @@ main {
 
 .code-editor {
   width: 100%;
-  /* codeEditor.ts writes the content height inline; these are its floor and cap. */
+  /* Editor writes the content height inline; these are its floor and cap. */
   height: var(--input-editor-min-height);
   min-height: var(--input-editor-min-height);
   max-height: var(--input-editor-max-height);
   flex: 0 1 auto;
-  overflow: hidden;
-  /* A soft lifted edge instead of contrastBorder: the composer should sit on
-     the panel, not inside a hard frame. */
-  border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #454545) 82%, var(--vscode-foreground));
-  border-radius: 6px;
-  background: var(--vscode-editor-background);
-  transition: border-color var(--dext-ui-duration) ease, box-shadow var(--dext-ui-duration) ease;
-}
-
-.code-editor:focus-within {
-  border-color: var(--vscode-focusBorder);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vscode-focusBorder) 40%, transparent);
 }
 
 /* Monaco positions the Find tooltips relative to the editor. Let the compact
@@ -4947,7 +4939,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 .composer-skill-pack {
   font-weight: 600;
 }
-.composer-skill-commands {
+.composer-menu-option .menu-action-description {
   display: block;
   overflow: hidden;
   color: var(--vscode-descriptionForeground);

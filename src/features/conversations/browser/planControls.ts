@@ -1,5 +1,6 @@
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { TraceIcon } from "../../../shared/lib/ui/content/traceComponents.js";
 
 export type PlanStatus = "new" | "active" | "running" | "completed" | "failed";
@@ -101,7 +102,7 @@ export function planActions(
 ): HTMLElement {
   const adapter = domUiAdapter(document);
   const label = `Plan: ${planPath.split("/").pop() ?? planPath}`;
-  const button = Button(adapter, { class: "plan-action", title: `Open ${planPath}` }, [
+  const button = renderUiButton(adapter, ui.Button({ action: "open", label, description: `Open ${planPath}` }), { class: "plan-action" }, [
     TraceIcon(adapter, "checklist"), adapter.element("span", {}, [label])
   ]);
   button.addEventListener("click", () => open(planPath));

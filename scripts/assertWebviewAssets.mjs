@@ -14,7 +14,7 @@ const fileNames = files.filter((file) => file.size > 0).map((file) => file.entry
 
 // `ts.worker.js` is what gives the composer its TypeScript completion, hover and
 // diagnostics; without it the editor silently loses every language feature.
-for (const required of ["main.js", "apiFlow.js", "mermaid.js", "diagrams.js", "appearance.js", "main.css", "editor.worker.js", "ts.worker.js"]) {
+for (const required of ["main.js", "apiFlow.js", "uiGallery.js", "uiGallery.css", "mermaid.js", "history.js", "appearance.js", "main.css", "editor.worker.js", "ts.worker.js"]) {
   assert.ok(fileNames.includes(required), `Missing Webview build asset '${required}'.`);
 }
 assert.ok((await stat(resolve("dist", "codicons", "codicon.ttf"))).size > 0, "Missing VS Code codicon font.");
@@ -44,8 +44,9 @@ for (const required of [
   "dist/webview/main.js",
   "dist/webview/history.js",
   "dist/webview/apiFlow.js",
+  "dist/webview/uiGallery.js",
+  "dist/webview/uiGallery.css",
   "dist/webview/mermaid.js",
-  "dist/webview/diagrams.js",
   "dist/webview/appearance.js",
   "dist/webview/editor.worker.js",
   "dist/webview/ts.worker.js",

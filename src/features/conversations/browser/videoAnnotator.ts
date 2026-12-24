@@ -10,9 +10,9 @@ import {
 } from "./videoAnnotation.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { AnnotationHistory } from "./annotationHistory.js";
-import { Alert, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Input } from "../../../shared/lib/ui/input/formComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { Alert, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton, renderSlider } from "../../../shared/lib/ui/pageControls.js";
 import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
 
 export interface VideoAnnotatorOptions {
@@ -57,11 +57,11 @@ export class VideoAnnotator {
   private readonly preview = this.adapter.element("div", { class: "image-annotator-box" }, []);
   private readonly list = this.adapter.element("div", { class: "image-annotator-list" }, []);
   private readonly error = Alert(this.adapter, "", { class: "image-annotator-error", hidden: true }, "div");
-  private readonly play = Button(this.adapter, { class: "video-annotator-play" }) as HTMLButtonElement;
-  private readonly timeline = Input(this.adapter, { type: "range", min: "0", step: "1", value: "0", class: "video-annotator-timeline",
-    "aria-label": "Playback position" }) as HTMLInputElement;
+  private readonly play = renderUiButton(this.adapter, ui.Button({ action: "play", label: "Play" }), { class: "video-annotator-play" }) as HTMLButtonElement;
+  private readonly timeline = renderSlider(this.adapter, ui.Slider({ name: "position", label: "Playback position",
+    min: 0, step: 1, defaultValue: 0 }), { class: "video-annotator-timeline" }) as HTMLInputElement;
   private readonly timecode = this.adapter.element("span", { class: "video-annotator-timecode" }, []);
-  private readonly done = Button(this.adapter, { disabled: true }, ["Insert annotations"]) as HTMLButtonElement;
+  private readonly done = renderUiButton(this.adapter, ui.Button({ action: "insert", label: "Insert annotations", disabled: true })) as HTMLButtonElement;
   private readonly progress = this.adapter.element("span", { class: "video-annotator-progress", role: "status" }, []);
   /** Marks per frame, keyed by the millisecond the player reported. */
   private readonly frames = new Map<number, ImageMark[]>();
@@ -367,7 +367,7 @@ export class VideoAnnotator {
     const groups = this.savedFrames();
     const total = groups.reduce((sum, group) => sum + group.marks.length, 0);
     const head = this.adapter.element("div", { class: "image-annotator-list-head" }, [`Annotations (${total})`]);
-    const hint = Empty(this.adapter, "Pause the video, then drag on the picture to add a note. Each moment keeps its own notes.",
+    const hint = renderFeedback(this.adapter, ui.Empty({ text: "Pause the video, then drag on the picture to add a note. Each moment keeps its own notes." }),
       { class: "image-annotator-list-hint" }, "div");
     const nodes = groups.map((group) => this.frameGroup(group));
     this.list.replaceChildren(head, ...(nodes.length ? nodes : [hint]));
@@ -376,9 +376,9 @@ export class VideoAnnotator {
   /** One moment's header plus its rows; the header is the way back to it. */
   private frameGroup(group: FrameMarks): HTMLElement {
     const box = this.adapter.element("div", { class: "video-annotator-frame-group" }, []);
-    const header = Button(this.adapter, { class: "video-annotator-frame", title: "Go to this frame" }, [
-      `${formatTimecode(group.timeMs)} (${group.marks.length})`
-    ]);
+    const header = renderUiButton(this.adapter, ui.Button({
+      action: "seek", label: `${formatTimecode(group.timeMs)} (${group.marks.length})`, description: "Go to this frame"
+    }), { class: "video-annotator-frame" });
     header.classList.toggle("is-active", group.timeMs === this.key);
     header.addEventListener("click", () => { void this.seekMs(group.timeMs); });
     box.append(header, ...group.marks.map((mark, index) => this.row(group, mark, index)));

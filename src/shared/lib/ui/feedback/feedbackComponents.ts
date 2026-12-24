@@ -1,7 +1,14 @@
+import type { UiNode } from "../../../contracts/uiView.js";
+import { Button } from "../input/nativeControls.js";
 import type { ComponentAttributes, UiRenderAdapter } from "../renderAdapter.js";
 
-export function Badge<E>({ element }: UiRenderAdapter<E>, text: string, attributes: ComponentAttributes = {}): E {
-  return element("span", attributes, [text]);
+/** Only the adapter supplies native attributes. A serialized node cannot override them. */
+export function renderFeedback<E>({ element }: UiRenderAdapter<E>, node: Extract<UiNode, { type: "Badge" | "Empty" }>,
+  attributes: ComponentAttributes = {}, emptyTag: "p" | "div" = "p"): E {
+  if (node.type === "Empty") return element(emptyTag, { "data-ui": "empty", ...attributes }, [node.text]);
+  return element("span", {
+    "data-ui": "badge", "data-status": node.status ?? false, "data-ui-tone": node.tone ?? false, ...attributes
+  }, [node.text]);
 }
 
 export function Spinner<E>(
@@ -18,6 +25,20 @@ export function Alert<E>(adapter: UiRenderAdapter<E>, content: string | readonly
   return adapter.element(tag, { role: "alert", ...attributes }, typeof content === "string" ? [content] : content);
 }
 
-export function Empty<E>({ element }: UiRenderAdapter<E>, text: string, attributes: ComponentAttributes = {}, tag = "p"): E {
-  return element(tag, { "data-ui": "empty", ...attributes }, [text]);
+export function Progress<E>({ element }: UiRenderAdapter<E>, label: string, value?: number, max = 100): E {
+  return element("div", { "data-ui": "progress" }, [
+    element("span", {}, [label, value === undefined ? "" : `  ${value} / ${max}`]),
+    element("progress", { "aria-label": label, max: String(max), value: value === undefined ? false : String(value) }, [])
+  ]);
+}
+
+export function Toast<E>(adapter: UiRenderAdapter<E>, text: string, tone = "info"): E {
+  return adapter.element("dext-ui-toast", { "data-ui-tone": tone }, [
+    adapter.element("span", { role: "status" }, [text]), Button(adapter, { "aria-label": "Dismiss" }, ["×"])
+  ]);
+}
+
+export function Skeleton<E>({ element }: UiRenderAdapter<E>, label: string, lines = 3): E {
+  return element("div", { "data-ui": "skeleton", "aria-label": label, role: "status" },
+    Array.from({ length: lines }, () => element("span", { "aria-hidden": "true" }, [])));
 }

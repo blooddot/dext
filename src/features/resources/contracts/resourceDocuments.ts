@@ -104,7 +104,7 @@ export interface ResourcePanelOptions {
   apiTree?: boolean;
   /** The Resources page nests each category's namespaces instead of listing it flat. */
   categoryTree?: boolean;
-  navigation?: { canGoBack: boolean; canGoForward: boolean; label?: string; scrollTop: number };
+  navigation?: { canGoBack: boolean; canGoForward: boolean; scrollTop: number };
   /** Tab state persisted through `setState`, so a reload restores this exact page. */
   tabState?: EditorTabState;
 }
@@ -120,6 +120,8 @@ export interface ResourceEditorDataSource {
 }
 
 
+export const UI_GALLERY_ID = "ui:gallery";
+
 export interface ResourceEditorProviderOptions {
   manager: EditorTabManager;
   restorer: EditorTabRestorer;
@@ -134,6 +136,7 @@ export interface ResourceEditorProviderOptions {
   /** Runs a toolbar command. Return true after removing a resource to refresh its list. */
   onCommand?(command: string, payload: { id?: string; kind?: string; path?: string; pack?: string; query?: string; scope?: ResourcePage }): Promise<void | boolean> | void | boolean;
   /** Copies text the page offers, such as a module specifier; the host owns the clipboard. */
+  insertExample?(code: string, snippet: string): Promise<void> | void;
   copyText?(text: string): Promise<void> | void;
 }
 

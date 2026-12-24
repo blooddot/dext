@@ -1,5 +1,5 @@
 import type { UiInteraction } from "../shared/contracts/types.js";
-import type { UiChangeEvent, UiLiveHandle } from "../shared/contracts/uiLive.js";
+import type { UiChangeEvent, UiComponentEvent, UiLiveHandle } from "../shared/contracts/uiLive.js";
 import type { UiShowResult } from "../shared/contracts/uiComposition.js";
 import { openUi } from "../shared/lib/ui/interactionUi.js";
 import { uiRequestSchema, type DextHostMessage, type UiRequest } from "./dextProtocol.js";
@@ -33,7 +33,11 @@ export class DextLiveViews {
     const reply = { type: "response", requestId: message.id } as const;
     try {
       const { viewId, command } = uiRequestSchema.parse(message, { jitless: true });
-      this.apply(viewId, command);
+      const result = this.apply(viewId, command);
+      if (result) {
+        void result.then(response => this.send({ ...reply, response }), error => this.send({ ...reply, error: messageOf(error) }));
+        return;
+      }
     } catch (error) {
       this.send({ ...reply, error: messageOf(error) });
       return;
@@ -41,11 +45,11 @@ export class DextLiveViews {
     this.send(reply);
   }
 
-  private apply(viewId: number, command: UiRequest["command"]): void {
+  private apply(viewId: number, command: UiRequest["command"]): void | Promise<unknown> {
     if (command.op === "open") {
       if (!this.ui) throw new Error("ui.open requires an interactive Dext host.");
       if (this.views.has(viewId)) throw new Error("Duplicate UI view.");
-      const notify = (event: UiShowResult | UiChangeEvent) =>
+      const notify = (event: UiShowResult | UiChangeEvent | UiComponentEvent | { type: "open" }) =>
         new Promise<void | "submit">((resolve, reject) => {
           const actionId = this.nextAction++;
           this.actions.set(viewId, { id: actionId, resolve, reject });
@@ -53,6 +57,8 @@ export class DextLiveViews {
         });
       const handle = openUi(this.ui, command.view, {
         onAction: notify,
+        ...(command.watchOpen && { onOpen: async () => { await notify({ type: "open" }); } }),
+        ...(command.watchEvents && { onEvent: async (event: UiComponentEvent) => { await notify(event); } }),
         ...(command.watchChanges && { onChange: async (event: UiChangeEvent) => { await notify(event); } })
       }, this.signal);
       this.views.set(viewId, handle);
@@ -73,11 +79,17 @@ export class DextLiveViews {
     const handle = this.views.get(viewId);
     if (command.op === "close") return handle?.close();
     if (!handle) throw new Error("UI view is closed.");
-    if (command.op === "update") handle.update(command.action, command.props);
+    if (command.op === "values") return handle.getValues();
+    if (command.op === "validate") return handle.validate();
+    if (command.op === "validateField") return handle.validateField(command.name);
+    if (command.op === "focus") return handle.focus(command.name);
+    if (command.op === "resetFields") return handle.resetFields(command.names);
+    if (command.op === "component") handle.updateComponent(command.id, command.patch);
+    else if (command.op === "update") handle.update(command.action, command.props);
     else if (command.op === "fields") handle.updateFields(command.fields);
     else if (command.op === "reset") handle.reset();
     else if (command.op === "errors") handle.setErrors(command.errors);
-    else handle.setStatus(command.text);
+    else if (command.op === "status") handle.setStatus(command.text);
   }
 
   private finish(viewId: number, result?: UiShowResult, error?: string): void {

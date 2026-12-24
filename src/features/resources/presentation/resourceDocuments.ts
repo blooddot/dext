@@ -1,16 +1,17 @@
 import type { ApiReferenceMember, ApiReferenceModule } from "../../workflow/contracts/apiReference.js";
 import type { ApiFlow } from "../../workflow/contracts/apiFlow.js";
-import { skillEntryId, type ResourceDefinitionDocument, type ResourceEntry, type ResourceListDocument, type ResourcePackRef, type ResourcePanelOptions, type ResourceTreeNode } from "../contracts/resourceDocuments.js";
+import { UI_GALLERY_ID, skillEntryId, type ResourceDefinitionDocument, type ResourceEntry, type ResourceListDocument, type ResourcePackRef, type ResourcePanelOptions, type ResourceTreeNode } from "../contracts/resourceDocuments.js";
 import { RESOURCE_LABELS, RESOURCE_PAGE_LABELS, resourceDirectorySegments, type ResourceKind, type ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiFlow } from "./apiFlowDiagram.js";
 import { escapeHtml as escapeResourceHtml } from "../../../shared/lib/html.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { Code, CodeBlock, DefinitionList } from "../../../shared/lib/ui/content/contentComponents.js";
-import { Section, Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { Alert, Badge, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Button, Checkbox, IconButton } from "../../../shared/lib/ui/input/nativeControls.js";
-import { Input } from "../../../shared/lib/ui/input/formComponents.js";
-import { Navigation } from "../../../shared/lib/ui/navigation/navigationComponents.js";
+import { Table, Code, CodeBlock, DefinitionList } from "../../../shared/lib/ui/content/contentComponents.js";
+import { Section } from "../../../shared/lib/ui/layout/layoutComponents.js";
+import { Alert, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderTextControl, renderToolbar, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
+import { Menu, MenuItem, MenuTrigger, Navigation } from "../../../shared/lib/ui/navigation/navigationComponents.js";
 import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
 import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceIcon, TraceLine } from "../../../shared/lib/ui/content/traceComponents.js";
 
@@ -102,25 +103,43 @@ export function buildResourceDefinition(entry: ResourceEntry, content: string): 
 
 export { escapeResourceHtml };
 
-export function renderResourceNavigation(options: ResourcePanelOptions): string {
+function resourceScopeSwitch(options: ResourcePanelOptions): HtmlFragment[] {
+  if (!options.navigation || !options.scope || !options.availableScopes?.length) return [];
+  return [htmlUiAdapter.element("span", { class: "resource-scope-switch", role: "group", "aria-label": "Resource scope" },
+    options.availableScopes.map(value => renderUiButton(htmlUiAdapter, ui.Button({ action: value, label: RESOURCE_PAGE_LABELS[value] }), {
+      "data-resource-scope": value, class: value === options.scope ? "is-active" : "", "aria-pressed": String(value === options.scope)
+    })))];
+}
+
+function renderResourceNavigation(options: ResourcePanelOptions, page: "list" | "detail" | "gallery"): string {
   const navigation = options.navigation;
   if (!navigation) return "";
   const adapter = htmlUiAdapter;
-  const scope = options.scope && options.availableScopes?.length
-    ? [adapter.element("span", { class: "resource-scope-switch", role: "group", "aria-label": "Resource scope" },
-      options.availableScopes.map((value) => Button(adapter, {
-        "data-resource-scope": value, class: value === options.scope ? "is-active" : "", "aria-pressed": String(value === options.scope)
-      }, [RESOURCE_PAGE_LABELS[value]])))] : [];
   return Navigation(adapter, "Resource navigation", {
     class: "resource-navigation", "data-resource-scroll": String(navigation.scrollTop),
     "data-resource-state": options.tabState ? JSON.stringify(options.tabState) : false
   }, [
-    Button(adapter, { "data-resource-navigate": "back", "aria-label": "Back", title: "Back", disabled: !navigation.canGoBack }, ["←"]),
-    Button(adapter, { "data-resource-navigate": "forward", "aria-label": "Forward", title: "Forward", disabled: !navigation.canGoForward }, ["→"]),
-    Button(adapter, { class: "resource-navigation-home", "data-resource-navigate": "home" }, [options.title === "Resources" ? "Resources" : "APIs"]),
-    ...(navigation.label ? [adapter.element("span", { "aria-hidden": "true" }, ["/"]),
-      adapter.element("span", { class: "resource-navigation-current", "aria-current": "page" }, [navigation.label])] : []),
-    ...scope
+    adapter.element("span", { class: "resource-history" }, [
+      ui.Button({ action: "back", label: "Back", disabled: !navigation.canGoBack }),
+      ui.Button({ action: "forward", label: "Forward", disabled: !navigation.canGoForward })
+    ].map(button => renderUiButton(adapter, button, {
+      class: "resource-icon-button", "data-resource-navigate": button.action, "aria-label": button.label, title: button.label
+    }, [button.action === "back" ? "←" : "→"]))),
+    adapter.element("span", { class: "resource-pages" }, [
+      renderUiButton(adapter, ui.Button({ action: "home", label: "Resources", disabled: page === "list" }), {
+        "data-resource-navigate": "home", "aria-current": page === "list" ? "page" : page === "detail" ? "location" : false
+      }),
+      renderUiButton(adapter, ui.Button({ action: "gallery", label: "UI Kit", disabled: page === "gallery" }), {
+        "data-resource-open": UI_GALLERY_ID, title: "Browse UI components", "aria-current": page === "gallery" ? "page" : false
+      })
+    ])
+  ]).html;
+}
+
+export function renderGalleryPage(options: ResourcePanelOptions): string {
+  return htmlUiAdapter.element("div", { class: "resource-definition gallery-page" }, [
+    { html: renderResourceNavigation(options, "gallery") },
+    htmlUiAdapter.element("div", { "data-ui-gallery": true }, ["Loading components…"])
   ]).html;
 }
 
@@ -140,13 +159,13 @@ function renderResourceGroup(group: ResourceGroup, collapsed: Set<string>): stri
   const adapter = htmlUiAdapter;
   const summary = TraceCollapsibleTrigger(adapter, [
     adapter.element("span", { class: "resource-group-toggle", "data-resource-toggle": path }, [label]),
-    ...(pack?.version ? [Badge(adapter, pack.version, { class: "resource-pack-version" })] : []),
-    Badge(adapter, String(count), { class: "resource-count" }),
+    ...(pack?.version ? [renderFeedback(adapter, ui.Badge({ text: pack.version }), { class: "resource-pack-version" })] : []),
+    renderFeedback(adapter, ui.Badge({ text: String(count) }), { class: "resource-count" }),
     ...(pack?.controls ?? []),
     adapter.element("span", { class: "resource-group-chevron", "aria-hidden": "true" }, [TraceIcon(adapter, "chevron-down")])
   ]);
   const body = [Trace(adapter, [{ html: group.entries }])];
-  if (!namespace && !pack && !count) body.push(Empty(adapter, `No ${path} resources found.`, { class: "resource-empty" }));
+  if (!namespace && !pack && !count) body.push(renderFeedback(adapter, ui.Empty({ text: `No ${path} resources found.` }), { class: "resource-empty" }));
   return TraceCollapsible(adapter, summary, body, {
     class: pack ? "resource-group resource-pack" : namespace ? "resource-group resource-api-node" : "resource-group",
     "data-resource-group": pack ? "Skill" : path, "data-resource-node": path, "data-resource-type": type,
@@ -155,7 +174,7 @@ function renderResourceGroup(group: ResourceGroup, collapsed: Set<string>): stri
 }
 
 function resourceEmpty(message: string, attributes: ComponentAttributes = {}): string {
-  return Empty(htmlUiAdapter, message, { class: "resource-empty", ...attributes }).html;
+  return renderFeedback(htmlUiAdapter, ui.Empty({ text: message }), { class: "resource-empty", ...attributes }).html;
 }
 
 
@@ -214,7 +233,7 @@ export function renderApiSignature(entry: ResourceEntry, shortName = false): str
 
 function resourceToggleButton(attributes: ComponentAttributes, label: string, expanded: boolean): HtmlFragment {
   const title = `${expanded ? "Collapse" : "Expand"} ${label}`;
-  return Button(htmlUiAdapter, {
+  return renderUiButton(htmlUiAdapter, ui.Button({ action: "toggle", label: title }), {
     class: "resource-icon-button", ...attributes, "data-resource-toggle-label": label, title, "aria-label": title, "aria-expanded": String(expanded)
   }, [
     htmlUiAdapter.element("span", { "data-resource-icon": "collapse-all", hidden: !expanded }, [TraceIcon(htmlUiAdapter, "collapse-all")]),
@@ -224,18 +243,11 @@ function resourceToggleButton(attributes: ComponentAttributes, label: string, ex
 
 
 function resourceRefreshButton(prefix: string): HtmlFragment {
-  return resourceIconButton(`${prefix}.reloadMethods`, "Refresh", "refresh");
-}
-
-
-/** Opens the resource directory for the scope the page is currently showing. */
-function resourceDirectoryButton(prefix: string, scope?: ResourcePage): HtmlFragment {
-  const label = scope === "project" ? "Open project resources folder" : scope === "global" ? "Open global resources folder" : "Open resources folder";
-  return resourceIconButton(`${prefix}.openResourceDirectory`, label, "folder-opened");
+  return resourceIconButton(prefix + ".reloadMethods", "Refresh", "refresh");
 }
 
 function resourceIconButton(command: string, label: string, icon: string, attributes: ComponentAttributes = {}): HtmlFragment {
-  return IconButton(htmlUiAdapter, icon, label, {
+  return renderUiButton(htmlUiAdapter, ui.Button({ action: command, icon, label, iconOnly: true }), {
     class: "resource-icon-button", "data-resource-command": command, ...attributes
   });
 }
@@ -253,14 +265,17 @@ function renderSkillPack(pack: ResourcePackRef, entries: readonly ResourceEntry[
   const node = `Skill/${pack.id}`;
   const version = resourcePackVersion(pack);
   const iconButton = (command: string, icon: string, title: string) =>
-    resourceIconButton(`${prefix}.${command}`, title, icon, { "data-resource-pack": pack.id, "data-resource-kind": "skill" });
+    ui.Button({ action: `${prefix}.${command}`, label: title, icon, iconOnly: true });
   const buttons = [
     ...(pack.updatable ? [iconButton("upgradeSkillPack", "cloud-download", `Update ${pack.name} to the latest GitHub version`)] : []),
     ...(pack.install ? [iconButton("installSkillPack", "play", `Run install.mjs for ${pack.name}`)] : []),
     ...(pack.update ? [iconButton("updateSkillPack", "refresh", `Run update.mjs for ${pack.name}`)] : [])
   ];
   const controls: HtmlFragment[] = [];
-  if (buttons.length) controls.push(Toolbar(htmlUiAdapter, `${pack.name} actions`, { class: "resource-group-actions" }, buttons, "span"));
+  if (buttons.length) controls.push(renderToolbar(htmlUiAdapter, ui.Toolbar({ label: `${pack.name} actions`, children: buttons }),
+    { class: "resource-group-actions" }, button => renderUiButton(htmlUiAdapter, button, {
+      class: "resource-icon-button", "data-resource-command": button.action, "data-resource-pack": pack.id, "data-resource-kind": "skill"
+    }), "span"));
   const skills = entries.flatMap((entry) => (skillEntryId(entry) ? [entry] : []));
   const shown = skills.filter((entry) => !entry.hidden).length;
   controls.push(Checkbox(htmlUiAdapter, {
@@ -337,11 +352,12 @@ function renderResourceActions(entry: ResourceEntry, prefix: string): HtmlFragme
     ["deleteResource", "Delete resource", "trash"]
   ] as const;
   const buttons = actions.map(([command, label, icon]) =>
-    resourceIconButton(`${prefix}.${command}`, label, icon, {
-      class: `resource-icon-button${command === "deleteResource" ? " resource-delete" : ""}`, "data-resource-id": entry.id
-    })
-  );
-  return [Toolbar(htmlUiAdapter, "Resource actions", { class: "resource-entry-actions" }, buttons, "span")];
+    ui.Button({ action: prefix + "." + command, label, icon, iconOnly: true }));
+  return [renderToolbar(htmlUiAdapter, ui.Toolbar({ label: "Resource actions", children: buttons }),
+    { class: "resource-entry-actions" }, button => renderUiButton(htmlUiAdapter, button, {
+      class: button.action.endsWith(".deleteResource") ? "resource-icon-button resource-delete" : "resource-icon-button",
+      "data-resource-command": button.action, "data-resource-id": entry.id
+    }), "span")];
 }
 
 /** A Skill's Input-menu visibility. Always visible, unlike the hover toolbar,
@@ -373,7 +389,7 @@ function renderResourceEntry(entry: ResourceEntry, prefix: string, layout: "flat
     : [];
   const adapter = htmlUiAdapter;
   const name = adapter.element("span", { class: "resource-name" }, [flat ? entry.name : apiDisplayName(entry)]);
-  const open = Button(adapter, { "data-resource-open": entry.id }, [
+  const open = renderUiButton(adapter, ui.Button({ action: "open", label: entry.name }), { "data-resource-open": entry.id }, [
     adapter.element("span", { class: "resource-entry-heading" }, [name]),
     ...(signatures.length ? [adapter.markup("code", { class: "resource-entry-signature" }, signatures.join("<br>"), [])] : []),
     ...(entry.description ? [adapter.element("span", { class: "resource-description" }, [entry.description])] : [])
@@ -454,23 +470,42 @@ export function renderResourceList(document: ResourceListDocument, options: Reso
       type: document.kind === "api" ? "api" : options.createKinds?.find(kind => RESOURCE_LABELS[kind] === group.label) ?? "",
       entries: group.entries.map(entry => renderResourceEntry(entry, prefix, "flat")).join("")
     }, collapsed)).join("");
-  const toolbar = Toolbar(htmlUiAdapter, "Resource list controls", { class: "resource-toolbar" }, [
-    Input(htmlUiAdapter, { type: "search", "data-resource-search": true, value: document.query,
-      placeholder: "Search by name or description", "aria-label": "Search resources" }),
-    resourceRefreshButton(prefix),
-    ...(options.openResourceDirectory ? [resourceDirectoryButton(prefix, document.scope)] : []),
-    ...(options.createKinds ? [] : [htmlUiAdapter.element("span", { class: "resource-tree-actions" }, [
-      resourceToggleButton({ "data-resource-toggle-all": "toggle" }, "all", true)
-    ])]),
-    ...(options.createKinds ?? []).map((kind) => Button(htmlUiAdapter, { class: "resource-create", "data-resource-command": `${prefix}.newResource`,
-      "data-resource-kind": kind, "data-resource-type": kind }, [`New ${RESOURCE_LABELS[kind]}`]))
-  ], "header");
+  const directory = document.scope === "project" ? "Open project resources folder"
+    : document.scope === "global" ? "Open global resources folder" : "Open resources folder";
+  const controls = ui.Toolbar({ label: "Resource list controls", children: [
+    ui.SearchInput({ name: "query", label: "Search resources", required: false,
+      defaultValue: document.query, placeholder: "Search by name or description" }),
+    ui.Button({ action: prefix + ".reloadMethods", label: "Refresh", icon: "refresh", iconOnly: true }),
+    ...(options.openResourceDirectory ? [ui.Button({ action: prefix + ".openResourceDirectory",
+      label: directory, icon: "folder-opened", iconOnly: true })] : []),
+    ...(options.createKinds?.length ? [ui.Menu({ id: "resource-create-menu", label: "New resource", items: options.createKinds.map(kind =>
+      ({ action: kind, label: "New " + RESOURCE_LABELS[kind] })) })] : []),
+    ...(!options.createKinds ? [ui.Button({ action: "toggle", label: "all" })] : [])
+  ] });
+  const toolbar = renderToolbar(htmlUiAdapter, controls, { class: "resource-toolbar" }, node => {
+    if (node.type === "SearchInput") return renderTextControl(htmlUiAdapter, node, { "data-resource-search": true });
+    if (node.type === "Menu") return htmlUiAdapter.element("div", { class: "resource-create" }, [
+      MenuTrigger(htmlUiAdapter, node.id, {
+        class: "resource-icon-button", popovertarget: node.id, "aria-label": node.label, title: node.label
+      }, [TraceIcon(htmlUiAdapter, "add")]),
+      Menu(htmlUiAdapter, node.label, { id: node.id, popover: "auto", hidden: false },
+        node.items.map((item, index) => MenuItem(htmlUiAdapter, {
+          autofocus: index === 0, "data-resource-command": prefix + ".newResource",
+          "data-resource-kind": item.action, "data-resource-type": item.action
+        }, [item.label])))
+    ]);
+    if (node.action === "toggle") return htmlUiAdapter.element("span", { class: "resource-tree-actions" }, [
+      resourceToggleButton({ "data-resource-toggle-all": "toggle" }, node.label, true)
+    ]);
+    return renderUiButton(htmlUiAdapter, node, { class: "resource-icon-button", "data-resource-command": node.action });
+  }, "header", resourceScopeSwitch(options));
+  const heading = htmlUiAdapter.element("h1", {}, [options.title ?? (document.kind === "api" ? "APIs" : RESOURCE_LABELS[document.kind])]);
   return htmlUiAdapter.element("div", {
     class: "resource-panel", "data-resource-kind": document.kind, "data-resource-scope": document.scope
   }, [
-    { html: renderResourceNavigation(options) },
-    htmlUiAdapter.element("h1", {}, [options.title ?? (document.kind === "api" ? "APIs" : RESOURCE_LABELS[document.kind])]),
-    toolbar, { html: groups || resourceEmpty(`No ${RESOURCE_LABELS[document.kind]} resources found.`) },
+    { html: renderResourceNavigation(options, "list") },
+    ...(!options.navigation ? [heading, toolbar] : options.title === "Resources" ? [toolbar] : [toolbar, heading]),
+    { html: groups || resourceEmpty(`No ${RESOURCE_LABELS[document.kind]} resources found.`) },
     { html: resourceEmpty("No matching resources.", { "data-resource-no-results": true, hidden: true }) }
   ]).html;
 }
@@ -480,7 +515,11 @@ export function renderResourceList(document: ResourceListDocument, options: Reso
 export function renderResourceError(id: string, message: string, options: ResourcePanelOptions = {}): string {
   const prefix = options.commandPrefix ?? "dext";
   return htmlUiAdapter.element("div", { class: "resource-panel resource-error", "data-resource-id": id, "data-resource-error": "1" }, [
-    { html: renderResourceNavigation(options) }, Alert(htmlUiAdapter, message, { role: false }), resourceRefreshButton(prefix)
+    { html: renderResourceNavigation(options, "detail") },
+    htmlUiAdapter.element("header", { class: "resource-toolbar" }, [
+      htmlUiAdapter.element("h2", { "aria-current": "page" }, [id]), ...resourceScopeSwitch(options), resourceRefreshButton(prefix)
+    ]),
+    Alert(htmlUiAdapter, message, { role: false })
   ]).html;
 }
 
@@ -504,12 +543,12 @@ function referenceMembers(members: readonly ApiReferenceMember[], anchors = fals
       term: [Code(htmlUiAdapter, parameter.name)], description: [parameter.text]
     })), { class: "resource-api-params" }));
     if (member.returns) content.push(element("p", { class: "resource-api-returns" }, [
-      Badge(htmlUiAdapter, "Returns", { class: "resource-api-tag" }), " ", member.returns
+      renderFeedback(htmlUiAdapter, ui.Badge({ text: "Returns" }), { class: "resource-api-tag" }), " ", member.returns
     ]));
     if (member.deprecated) content.push(element("p", { class: "resource-api-deprecated" }, [
-      Badge(htmlUiAdapter, "Deprecated", { class: "resource-api-tag" }), " ", member.deprecated
+      renderFeedback(htmlUiAdapter, ui.Badge({ text: "Deprecated" }), { class: "resource-api-tag" }), " ", member.deprecated
     ]));
-    if (member.example) content.push(CodeBlock(htmlUiAdapter, member.example, { class: "resource-api-example" }));
+    if (member.example) content.push(CodeBlock(htmlUiAdapter, ui.CodeBlock({ code: member.example }), { class: "resource-api-example" }));
     if (member.members?.length) content.push(referenceMembers(member.members));
     return element("li", {
       class: "resource-api-member", "data-resource-member": member.name, id: anchors && "ui-type-" + member.name
@@ -520,7 +559,7 @@ function referenceMembers(members: readonly ApiReferenceMember[], anchors = fals
 function referenceModule(module: ApiReferenceModule): HtmlFragment {
   const { element } = htmlUiAdapter;
   const content = [element("p", { class: "resource-api-specifier" }, [
-    Code(htmlUiAdapter, module.id), Button(htmlUiAdapter, { class: "resource-api-copy", "data-resource-copy": module.id }, ["Copy"])
+    Code(htmlUiAdapter, module.id), renderUiButton(htmlUiAdapter, ui.Button({ action: "copy", label: "Copy" }), { class: "resource-api-copy", "data-resource-copy": module.id })
   ])];
   if (module.documentation) content.push(element("div", { class: "resource-api-documentation" }, [module.documentation]));
   // A global with one namesake declaration needs no group heading.
@@ -539,19 +578,22 @@ function apiDocumentation(item: ResourceEntry): HtmlFragment[] {
   const { api } = item;
   if (!api) return [];
   const { element, markup } = htmlUiAdapter;
-  const parameters = api.parameters.length ? DefinitionList(htmlUiAdapter, api.parameters.map(parameter => ({
-    term: [
-      Code(htmlUiAdapter, parameter.name, { class: "tok-propertyName" }), " ",
-      markup("code", { class: "resource-api-type" }, highlightApiType(parameter.type), []),
-      ...(parameter.required ? [] : [" ", element("em", {}, ["(optional)"])])
-    ],
-    description: [
-      parameter.description ?? "No description provided.",
-      ...(parameter.defaultValue === undefined ? [] : [" ", element("span", { class: "resource-api-default" }, [
+  const parameters = api.parameters.length ? Table(htmlUiAdapter, ui.Table({
+    label: "Parameters", columns: ["Parameter", "Description"],
+    rows: api.parameters.map(parameter => [parameter.name, parameter.description ?? "No description provided."])
+  }), {
+    cell: (value, row, column) => {
+      const parameter = api.parameters[row]!;
+      if (column === 0) return [
+        Code(htmlUiAdapter, value, { class: "tok-propertyName" }), " ",
+        markup("code", { class: "resource-api-type" }, highlightApiType(parameter.type), []),
+        ...(parameter.required ? [] : [" ", element("em", {}, ["(optional)"])])
+      ];
+      return parameter.defaultValue === undefined ? [value] : [value, " ", element("span", { class: "resource-api-default" }, [
         "Default: ", markup("code", {}, highlightResourceSource(parameter.defaultValue), [])
-      ])])
-    ]
-  }))) : element("p", {}, ["This API takes no parameters."]);
+      ])];
+    }
+  }) : element("p", {}, ["This API takes no parameters."]);
   return [element("section", { class: "resource-api-docs" }, [
     ...(item.description ? [element("p", { class: "resource-api-documentation" }, [item.description])] : []),
     element("p", { class: "resource-api-signature" }, [markup("code", {}, renderApiSignature(item), [])]),
@@ -575,7 +617,7 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
     ], { title: "Types", attributes: { class: "resource-api-reference" } })
     : "";
   const apiExample = entry.apiExample
-    ? Section(htmlUiAdapter, [CodeBlock(htmlUiAdapter, entry.apiExample, { class: "resource-api-example" })],
+    ? Section(htmlUiAdapter, [CodeBlock(htmlUiAdapter, ui.CodeBlock({ code: entry.apiExample }), { class: "resource-api-example" })],
       { title: "Example", attributes: { class: "resource-api-reference" } })
     : "";
   const referenceDetails = entry.reference ? referenceModule(entry.reference) : "";
@@ -586,32 +628,27 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
   const editable = editableResource(entry);
   // A reference entry is documentation rather than a file: it has no Dext call to
   // insert and no source to open, and its own section is the whole page.
-  const actions = [];
-  if (entry.reference) {
-    actions.push(Badge(htmlUiAdapter, "TypeScript declaration", { class: "resource-source" }));
-  } else {
-    if (entry.source.path) actions.push(Button(htmlUiAdapter, {
-      "data-resource-command": `${prefix}.openResourceSource`, "data-resource-path": entry.source.path
-    }, ["Open source"]));
-    if (editable) actions.push(Button(htmlUiAdapter, {
-      "data-resource-command": `${prefix}.editResourceDocument`, "data-resource-id": entry.id
-    }, ["Edit in Dext"]));
-    actions.push(Button(htmlUiAdapter, {
-      "data-resource-command": `${prefix}.insertResourceReference`, "data-resource-id": entry.id
-    }, ["Insert reference"]));
-  }
+  const controls = ui.Toolbar({ label: "Resource details", children: entry.reference
+    ? [ui.Badge({ text: "TypeScript declaration" })]
+    : [
+      ...(entry.source.path ? [ui.Button({ action: "openResourceSource", label: "Open source" })] : []),
+      ...(editable ? [ui.Button({ action: "editResourceDocument", label: "Edit in Dext" })] : []),
+      ui.Button({ action: "insertResourceReference", label: "Insert reference" })
+    ] });
   const source = entry.reference || !document.content ? "" : resourceSource("Source", document.content, entry.kind === "api", true);
-  const toolbar = Toolbar(htmlUiAdapter, "Resource details", { class: "resource-toolbar" }, [
-    htmlUiAdapter.element("h2", {}, [entry.name]), ...actions
-  ], "header");
+  const toolbar = renderToolbar(htmlUiAdapter, controls, { class: "resource-toolbar" }, node => node.type === "Badge"
+    ? renderFeedback(htmlUiAdapter, node, { class: "resource-source" })
+    : renderUiButton(htmlUiAdapter, node, { "data-resource-command": prefix + "." + node.action,
+      ...(node.action === "openResourceSource" ? { "data-resource-path": entry.source.path! } : { "data-resource-id": entry.id })
+    }), "header", [htmlUiAdapter.element("h2", { "aria-current": options.navigation ? "page" : false }, [entry.name]), ...resourceScopeSwitch(options)]);
   return htmlUiAdapter.element("div", { class: "resource-definition", "data-resource-id": entry.id }, [
-    { html: renderResourceNavigation(options) }, toolbar, ...apiDetails, apiTypes, apiExample,
+    { html: renderResourceNavigation(options, "detail") }, toolbar, ...apiDetails, apiTypes, apiExample,
     { html: flow }, referenceDetails, source
   ]).html;
 }
 
 function resourceSource(title: string, content: string, highlight: boolean, exposeSource = false): HtmlFragment {
-  const code = highlight ? [htmlUiAdapter.markup("code", {}, highlightResourceSource(content), [])] : content;
+  const code = highlight ? [htmlUiAdapter.markup("code", {}, highlightResourceSource(content), [])] : ui.CodeBlock({ code: content });
   const block = CodeBlock(htmlUiAdapter, code, { class: "resource-content", "data-resource-source": exposeSource ? content : false });
   return Section(htmlUiAdapter, [block], { title, headingAttributes: { class: "resource-source-heading" } });
 }
@@ -627,9 +664,9 @@ export function renderResourcePreview(input: {
   files: ReadonlyArray<{ label: string; content: string }>;
   flow?: ApiFlow;
 }): string {
-  const toolbar = Toolbar(htmlUiAdapter, "Resource preview", { class: "resource-toolbar" }, [
-    htmlUiAdapter.element("h2", {}, [input.label]), Badge(htmlUiAdapter, "Draft", { class: "resource-source" })
-  ], "header");
+  const toolbar = renderToolbar(htmlUiAdapter, ui.Toolbar({ label: "Resource preview", children: [ui.Badge({ text: "Draft" })] }),
+    { class: "resource-toolbar" }, badge => renderFeedback(htmlUiAdapter, badge, { class: "resource-source" }),
+    "header", [htmlUiAdapter.element("h2", {}, [input.label])]);
   return htmlUiAdapter.element("div", { class: "resource-definition" }, [
     toolbar, { html: input.flow ? renderApiFlow(input.flow, input.label) : "" },
     resourceSource("Source", input.content, input.kind === "api"),

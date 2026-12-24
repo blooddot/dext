@@ -170,9 +170,18 @@ declare module "dext" {
     requires?: string[]; // Field IDs this action must have answered, even when the field itself is optional.
   }
 
+  /** Grouped actions for ui.Menu in ui.open. */
+  export interface UiActionMenu {
+    type: "Menu";
+    id: string;
+    label: string;
+    items: UiMenuItem[];
+  }
+
   /** A static feedback message. */
   export interface UiAlert {
     type: "Alert";
+    id?: string;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "info".
   }
@@ -187,14 +196,42 @@ declare module "dext" {
   /** A visible label for a task or general feedback. */
   export interface UiBadge {
     type: "Badge";
+    id?: string;
     text: string;
     status?: "pending" | "in_progress" | "completed"; // Task status. Omitted by default.
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // When omitted, the task status keeps its original appearance.
   }
 
+  /** Group children with themed padding, optional border and vertical spacing. */
+  export interface UiBox {
+    type: "Box";
+    id?: string;
+    padding?: UiGap;
+    gap?: UiGap;
+    border?: boolean;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. */
+  export interface UiButton {
+    type: "Button";
+    id?: string;
+    label: string;
+    action: string;
+    description?: string;
+    intent?: "action" | "submit";
+    disabled?: boolean;
+    loading?: boolean;
+    iconOnly?: boolean;
+    icon?: string;
+    variant?: "primary" | "secondary" | "ghost" | "outline";
+    requires?: string[];
+  }
+
   /** Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA. */
   export interface UiCanvas {
     type: "Canvas";
+    id?: string;
     label: string;
     width: number;
     height: number;
@@ -244,6 +281,30 @@ declare module "dext" {
     fontSize?: number;
   }
 
+  /** A bordered section with a title and optional description. */
+  export interface UiCard {
+    type: "Card";
+    id?: string;
+    title: string;
+    description?: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Choose multiple options. */
+  export interface UiCheckboxGroup {
+    type: "CheckboxGroup";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    options: (string | UiOption)[];
+    defaultValue?: string[];
+  }
+
   /** Result returned by ui.checkbox. */
   export interface UiCheckboxResult {
     kind: "ui";
@@ -255,12 +316,14 @@ declare module "dext" {
   /** Inline code with literal text. */
   export interface UiCode {
     type: "Code";
+    id?: string;
     text: string;
   }
 
   /** Preformatted code with literal text. Script output keeps its copy control disabled. */
   export interface UiCodeBlock {
     type: "CodeBlock";
+    id?: string;
     code: string;
   }
 
@@ -271,9 +334,59 @@ declare module "dext" {
     confirmed: boolean;
   }
 
+  /** Read-only unified patch of up to 4096 lines. Use inline (default) for a single view or side-by-side for Before and After columns. */
+  export interface UiDiff {
+    type: "Diff";
+    id?: string;
+    label: string;
+    mode?: "inline" | "side-by-side";
+    patch: string;
+  }
+
+  /** A collapsible group. Collapsed by default. */
+  export interface UiDisclosure {
+    type: "Disclosure";
+    id?: string;
+    title: string;
+    meta?: string;
+    open?: boolean;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Open a side panel from a labelled button. */
+  export interface UiDrawer {
+    type: "Drawer";
+    id?: string;
+    label: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Editable text or code for ui.show and ui.open. Text wraps by default. Code shows line numbers and uses language for highlighting. Returns a string. */
+  export interface UiEditor {
+    type: "Editor";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+    defaultValue?: string;
+    mode: "text" | "code"; // Use "text" for prose or "code" for source files.
+    language?: string; // Syntax highlighting in code mode. Defaults to "plaintext". Ignored in text mode.
+    readOnly?: boolean;
+    lineNumbers?: boolean; // Shown by default in code mode and hidden in text mode.
+    wordWrap?: boolean; // Enabled by default in text mode and disabled in code mode.
+    tabSize?: number;
+    height?: number;
+  }
+
   /** An explicitly empty state. */
   export interface UiEmpty {
     type: "Empty";
+    id?: string;
     text: string; // A non-empty visible message.
   }
 
@@ -287,8 +400,12 @@ declare module "dext" {
     options?: (string | UiOption)[]; // Required for select, radio, and checkbox.
     default?: string | string[]; // A string for input, otherwise selected option values.
     multiple?: boolean; // Available only for select.
-    allow_custom?: boolean; // Available only for radio and checkbox.
-    custom_placeholder?: string; // Available only for radio and checkbox.
+    allowCustom?: boolean; // Available only for radio and checkbox.
+    /** @deprecated Use allowCustom. */
+    allow_custom?: boolean;
+    customPlaceholder?: string; // Available only for radio and checkbox.
+    /** @deprecated Use customPlaceholder. */
+    custom_placeholder?: string;
     placeholder?: string;
     multiline?: boolean; // Available only for input.
   }
@@ -299,6 +416,38 @@ declare module "dext" {
     selected?: string[];
     custom?: string;
     value?: string;
+  }
+
+  /** Display up to 500 relative paths as folders and files. Does not read files. */
+  export interface UiFileTree {
+    type: "FileTree";
+    id?: string;
+    label: string;
+    selectable?: boolean;
+    paths: string[];
+  }
+
+  /** Flexbox container. Defaults to row, stretch, start, no wrap and md spacing. */
+  export interface UiFlex {
+    direction?: "row" | "column" | "row-reverse" | "column-reverse";
+    wrap?: boolean;
+    align?: "start" | "center" | "end" | "stretch" | "baseline";
+    justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
+    gap?: UiGap | number; // Theme gap or 0–128 pixels.
+    type: "Flex";
+    id?: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Size one group of children inside Flex. Basis is auto, pixels or an integer percentage. */
+  export interface UiFlexItem {
+    grow?: number;
+    shrink?: number;
+    basis?: "auto" | number | string;
+    alignSelf?: "start" | "center" | "end" | "stretch" | "baseline";
+    type: "FlexItem";
+    id?: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
   /** Result returned by ui.form. */
@@ -313,19 +462,47 @@ declare module "dext" {
   /** Spacing between layout children. */
   export type UiGap = "sm" | "md" | "lg";
 
+  /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
+  export interface UiGrid {
+    type: "Grid";
+    id?: string;
+    columns?: number;
+    minColumnWidth?: number;
+    gap?: UiGap;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
   /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
   export interface UiImage {
     type: "Image";
+    id?: string;
     src: string;
     alt: string;
+    preview?: boolean;
   }
 
   /** A horizontal sequence that wraps by default. */
   export interface UiInline {
     type: "Inline";
+    id?: string;
     gap?: UiGap; // Defaults to "sm".
     wrap?: boolean; // Defaults to true.
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A single-line text field. */
+  export interface UiInput {
+    type: "Input";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+    defaultValue?: string;
   }
 
   /** Result returned by ui.input. */
@@ -335,23 +512,160 @@ declare module "dext" {
     value?: string;
   }
 
-  /** A display node allowed inside a Stack, Inline or Section. */
-  export type UiLayoutChild = UiStack | UiInline | UiSection | UiEmpty | UiTrace | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  /** One labelled value. */
+  export interface UiKeyValue {
+    type: "KeyValue";
+    id?: string;
+    label: string;
+    value: string | number | boolean;
+  }
+
+  /** A display node allowed inside a layout container. */
+  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+
+  /** Each direct child forms one list item. */
+  export interface UiList {
+    type: "List";
+    id?: string;
+    ordered?: boolean;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
 
   /** Read-only Markdown with inert links, images and raw HTML. */
   export interface UiMarkdown {
     type: "Markdown";
+    id?: string;
     source: string;
   }
 
+  /** A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed). */
+  export interface UiMenu {
+    type: "Menu";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    options: (string | UiOption)[];
+    defaultValue?: string;
+    placeholder?: string;
+  }
+
+  /** Unique menu action with optional group and submenu. */
+  export interface UiMenuItem {
+    icon?: string;
+    description?: string;
+    checked?: boolean | "mixed";
+    label: string;
+    action: string;
+    group?: string;
+    submenu?: string;
+    disabled?: boolean;
+  }
+
+  /** Choose multiple options from a dropdown. */
+  export interface UiMultiSelect {
+    type: "MultiSelect";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    options: (string | UiOption)[];
+    defaultValue?: string[];
+    searchable?: boolean;
+    placeholder?: string;
+  }
+
   /** A read-only display node accepted by ui.render. A tree accepts up to 32 levels, 1000 nodes and 262144 UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1]. */
-  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiStack | UiInline | UiSection | UiEmpty;
+  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty;
+
+  /** A numeric field with optional bounds and step. */
+  export interface UiNumberInput {
+    type: "NumberInput";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+    defaultValue?: number;
+    min?: number;
+    max?: number;
+    step?: number;
+  }
 
   /** A labelled option accepted by a selection field. */
   export interface UiOption {
     value: string;
     label: string;
     description?: string;
+  }
+
+  /** Page through children locally, 1–500 per page (default 10). */
+  export interface UiPagination {
+    type: "Pagination";
+    id?: string;
+    label: string;
+    pageSize?: number;
+    value?: number;
+    defaultValue?: number;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A secret field omitted from drafts, change events and history. */
+  export interface UiPasswordInput {
+    type: "PasswordInput";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+  }
+
+  /** Open contextual content from a labelled button. */
+  export interface UiPopover {
+    type: "Popover";
+    id?: string;
+    label: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
+  export interface UiProgress {
+    type: "Progress";
+    id?: string;
+    label: string;
+    value?: number;
+    max?: number;
+  }
+
+  /** Choose one radio option. */
+  export interface UiRadioGroup {
+    type: "RadioGroup";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    options: (string | UiOption)[];
+    defaultValue?: string;
   }
 
   /** Result returned by ui.radio. */
@@ -362,12 +676,62 @@ declare module "dext" {
     custom?: string;
   }
 
+  /** A text length, option count or required rule with a custom error. */
+  export interface UiRule {
+    required?: true;
+    minLength?: number;
+    maxLength?: number;
+    message: string;
+  }
+
+  /** A named scrolling region capped at 32–4096 pixels. Defaults to 240. */
+  export interface UiScrollArea {
+    type: "ScrollArea";
+    id?: string;
+    label: string;
+    maxHeight?: number;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A search field with a clear action. */
+  export interface UiSearchInput {
+    type: "SearchInput";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+    defaultValue?: string;
+  }
+
   /** A titled section. The first section heading is h3 and nested sections increment to h6. */
   export interface UiSection {
     type: "Section";
+    id?: string;
     title: string; // A non-empty visible heading.
     description?: string; // Plain text below the heading. Omitted by default.
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Choose one option from a dropdown. */
+  export interface UiSelect {
+    type: "Select";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    options: (string | UiOption)[];
+    defaultValue?: string;
+    searchable?: boolean;
+    placeholder?: string;
   }
 
   /** Result returned by ui.select. */
@@ -380,6 +744,7 @@ declare module "dext" {
   /** A thematic break with no additional fields. */
   export interface UiSeparator {
     type: "Separator";
+    id?: string;
   }
 
   /** Result returned by ui.show. */
@@ -388,32 +753,177 @@ declare module "dext" {
     type: "show";
     status: "submitted" | "cancelled";
     action: string;
-    values: Record<string, string | string[]>;
+    values: Record<string, string | string[] | number | boolean>;
+  }
+
+  /** Loading placeholder with 1–12 lines (default 3). */
+  export interface UiSkeleton {
+    type: "Skeleton";
+    id?: string;
+    label: string;
+    lines?: number;
+  }
+
+  /** A numeric range control. */
+  export interface UiSlider {
+    type: "Slider";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    min?: number;
+    max?: number;
+    step?: number;
+    defaultValue?: number;
   }
 
   /** A read-only busy indicator. */
   export interface UiSpinner {
     type: "Spinner";
+    id?: string;
     label: string; // A non-empty visible name.
   }
 
   /** A vertical sequence of display nodes. */
   export interface UiStack {
     type: "Stack";
+    id?: string;
     gap?: UiGap; // Defaults to "md".
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A dialog or inline form. */
+  export interface UiSurface {
+    type: "Dialog" | "Form";
+    id?: string;
+    title: string;
+    description?: string;
+    children: UiBody[];
+    footer?: UiButton[];
+  }
+
+  /** A boolean toggle. */
+  export interface UiSwitch {
+    type: "Switch";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    defaultValue?: boolean;
+  }
+
+  /** One titled panel inside Tabs. */
+  export interface UiTab {
+    type: "Tab";
+    id?: string;
+    value?: string;
+    title: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection. */
+  export interface UiTable {
+    type: "Table";
+    id?: string;
+    label: string;
+    columns: (string | UiTableColumn)[];
+    rows?: (string | number | boolean)[][];
+    rowKey?: string;
+    dataSource?: (Record<string, string | number | boolean>)[];
+    selectable?: boolean;
+    pagination?: UiTablePage;
+  }
+
+  /** Keyed data column. */
+  export interface UiTableColumn {
+    key: string;
+    title: string;
+    sortable?: boolean;
+  }
+
+  /** Rows per page, from 1 to 500. */
+  export interface UiTablePage {
+    pageSize: number;
+  }
+
+  /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
+  export interface UiTabs {
+    type: "Tabs";
+    id?: string;
+    label: string;
+    selected?: number;
+    value?: string;
+    defaultValue?: string;
+    children: UiTab[];
+  }
+
+  /** Read-only terminal transcript. Does not run commands. */
+  export interface UiTerminalOutput {
+    type: "TerminalOutput";
+    id?: string;
+    label: string;
+    text: string;
   }
 
   /** A plain-text node. */
   export interface UiText {
     type: "Text";
+    id?: string;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
+  }
+
+  /** A multiline text field. */
+  export interface UiTextarea {
+    type: "Textarea";
+    id?: string;
+    name: string;
+    label: string;
+    rules?: UiRule[];
+    description?: string;
+    required?: boolean;
+    hidden?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+    defaultValue?: string;
+  }
+
+  /** Dismissible status message. */
+  export interface UiToast {
+    type: "Toast";
+    id?: string;
+    text: string;
+    tone?: "normal" | "muted" | "info" | "warning" | "error";
+  }
+
+  /** A named wrapping row of content or form controls. */
+  export interface UiToolbar {
+    type: "Toolbar";
+    id?: string;
+    label: string;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** A text label with additional help on focus or hover. */
+  export interface UiTooltip {
+    type: "Tooltip";
+    id?: string;
+    label: string;
+    text: string;
   }
 
   /** A list of process rows. */
   export interface UiTrace {
     type: "Trace";
+    id?: string;
     ordered?: boolean; // Defaults to false.
     children: UiTraceLine[]; // Only TraceLine nodes are allowed directly inside a Trace.
   }
@@ -421,6 +931,7 @@ declare module "dext" {
   /** A description for a process row. */
   export interface UiTraceDescription {
     type: "TraceDescription";
+    id?: string;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
   }
@@ -428,63 +939,79 @@ declare module "dext" {
   /** A decorative icon for a process row. */
   export interface UiTraceIcon {
     type: "TraceIcon";
-    icon: "check" | "terminal" | "diff" | "file-media" | "circle-small-filled" | "chevron-right" | "checklist" | "debug-pause" | "circle-large-outline" | "info" | "warning" | "error";
+    id?: string;
+    icon: "check" | "terminal" | "diff" | "file-media" | "circle-small-filled" | "chevron-right" | "checklist" | "debug-pause" | "circle-large-outline" | "info" | "warning" | "error" | "globe" | "plug" | "fold";
   }
 
   /** A process row. A standalone root row is supported for compatibility. */
   export interface UiTraceLine {
     type: "TraceLine";
+    id?: string;
     status?: "pending" | "in_progress" | "completed"; // Omitted by default.
     tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
     children: UiTraceLineChild[];
   }
 
   /** A read-only node that can appear inside a trace line. */
-  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** The title of a process row. */
   export interface UiTraceTitle {
     type: "TraceTitle";
+    id?: string;
     text: string;
+  }
+
+  /** A collapsible branch. Nest Tree children to create a hierarchy. */
+  export interface UiTree {
+    type: "Tree";
+    id?: string;
+    title: string;
+    selectable?: boolean;
+    open?: boolean;
+    children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
   /** Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview. */
   export interface UiVideo {
     type: "Video";
+    id?: string;
     src: string;
     label: string;
   }
 
-  export interface UiInput { type: "Input"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
+  export type UiControl = UiSearchInput | UiPasswordInput | UiNumberInput | UiInput | UiEditor | UiTextarea | UiMenu | UiSwitch | UiSlider | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
 
-  export interface UiCodeEditor { type: "CodeEditor"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string; language?: string; readOnly?: boolean }
+  export type UiPanel = Omit<UiTab, "children"> & { children: UiBody[] };
 
-  export interface UiTextarea { type: "Textarea"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; placeholder?: string; defaultValue?: string }
-
-  export interface UiSelect { type: "Select"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string; searchable?: boolean; placeholder?: string }
-
-  export interface UiMultiSelect { type: "MultiSelect"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string[]; searchable?: boolean; placeholder?: string }
-
-  export interface UiRadioGroup { type: "RadioGroup"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string }
-
-  export interface UiCheckboxGroup { type: "CheckboxGroup"; name: string; label: string; description?: string; required?: boolean; hidden?: boolean; disabled?: boolean; options: (string | UiOption)[]; defaultValue?: string[] }
-
-  export interface UiButton { type: "Button"; label: string; action: string; description?: string; variant?: "primary" | "secondary" | "ghost" | "outline"; requires?: string[] }
-
-  export type UiControl = UiInput | UiCodeEditor | UiTextarea | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
-
-  export type UiBody = UiControl | Exclude<UiLayoutChild, UiStack | UiInline | UiSection>
+  export type UiBody = UiControl | UiActionMenu | UiButton | Exclude<UiLayoutChild, UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs>
+    | (Omit<UiTabs, "children"> & { children: UiPanel[] })
+    | (Omit<UiGrid, "children"> & { children: UiBody[] })
+    | (Omit<UiBox, "children"> & { children: UiBody[] })
+    | (Omit<UiCard, "children"> & { children: UiBody[] })
+    | (Omit<UiScrollArea, "children"> & { children: UiBody[] })
+    | (Omit<UiList, "children"> & { children: UiBody[] })
+    | (Omit<UiTree, "children"> & { children: UiBody[] })
+    | (Omit<UiPagination, "children"> & { children: UiBody[] })
+    | (Omit<UiPopover, "children"> & { children: UiBody[] })
+    | (Omit<UiDrawer, "children"> & { children: UiBody[] })
     | (Omit<UiStack, "children"> & { children: UiBody[] })
     | (Omit<UiInline, "children"> & { children: UiBody[] })
-    | (Omit<UiSection, "children"> & { children: UiBody[] });
-
-  export interface UiSurface { type: "Dialog" | "Form"; title: string; description?: string; children: UiBody[]; footer?: UiButton[] }
+    | (Omit<UiSection, "children"> & { children: UiBody[] })
+    | (Omit<UiFlex, "children"> & { children: UiBody[] })
+    | (Omit<UiFlexItem, "children"> & { children: UiBody[] })
+    | (Omit<UiToolbar, "children"> & { children: UiBody[] })
+    | (Omit<UiDisclosure, "children"> & { children: UiBody[] });
 
   type UiFields<T> = T extends UiControl ? T : T extends UiLayoutChild ? never : T extends { children: (infer C)[] }
     ? UiBody extends C ? UiControl : UiFields<C> : never;
 
+  type UiValue<F extends UiControl> = {
+    [C in UiControl as C["type"]]: C extends { defaultValue?: infer V } ? NonNullable<V> : string
+  }[F["type"]];
+
   export type UiValues<T> = {
-    [F in UiFields<T> as F["name"]]: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string)
+    [F in UiFields<T> as F["name"]]: UiValue<F>
       | (false extends F["required"] ? undefined : true extends F["hidden"] | F["disabled"] ? undefined : never)
   };
 
@@ -493,34 +1020,82 @@ declare module "dext" {
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
 
-  export type UiLiveAction<T> = T extends { footer?: (infer B extends UiButton)[] }
-    ? Exclude<B["action"], "cancel"> : string;
+  type UiMembers<T> = T extends unknown ? T
+    | (T extends { children: (infer C)[] } ? UiBody extends C ? UiBody | UiNode
+      : UiLayoutChild extends C ? UiNode : UiTraceLine extends C ? UiTraceLine | UiTraceLineChild : UiMembers<C> : never)
+    | (T extends { footer?: (infer B extends UiButton)[] } ? B : never) : never;
 
-  export type UiActionPatch = { label: string; disabled?: boolean } | { label?: string; disabled: boolean };
+  export type UiLiveAction<T> = Exclude<Extract<UiMembers<T>, UiButton>["action"], "cancel">;
+
+  export type UiActionPatch = Partial<Pick<UiButton, "icon" | "label" | "disabled" | "loading">>
+    & (Required<Pick<UiButton, "icon">> | Required<Pick<UiButton, "label">> | Required<Pick<UiButton, "disabled">> | Required<Pick<UiButton, "loading">>);
 
   export type UiFieldErrors<T> = keyof UiValues<T> extends never
     ? Record<string, never> : Partial<Record<keyof UiValues<T>, string>>;
 
   export type UiFieldPatch<F extends UiControl> = {
-    value?: (F extends UiCheckboxGroup | UiMultiSelect ? string[] : string) | null;
+    value?: UiValue<F> | null;
     hidden?: boolean; disabled?: boolean; required?: boolean;
-    options?: F extends UiInput | UiTextarea | UiCodeEditor ? never : (string | UiOption)[];
+    options?: F extends { options: unknown } ? UiSelect["options"] : never;
   };
 
+  type UiEditableValues<T> = Omit<UiValues<T>, Extract<UiFields<T>, UiPasswordInput>["name"]>;
+
   export type UiFieldUpdates<T> = {
-    [F in UiFields<T> as F["name"]]?: UiFieldPatch<F>;
+    [F in Exclude<UiFields<T>, UiPasswordInput> as F["name"]]?: UiFieldPatch<F>;
   };
 
   export type UiChangeEvent<T> = {
-    [K in keyof UiValues<T>]-?: { name: K; value: UiValues<T>[K] | undefined; values: Partial<UiValues<T>> }
-  }[keyof UiValues<T>];
+    [K in keyof UiEditableValues<T>]-?: { name: K; value: UiEditableValues<T>[K] | undefined; values: Partial<UiEditableValues<T>> }
+  }[keyof UiEditableValues<T>];
 
   export type UiLiveSubmission<T> = Omit<UiShowResult, "values" | "action" | "status"> & (
     | { status: "submitted"; action: UiLiveAction<T>; values: Partial<UiValues<T>> }
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
 
+  type UiComponentPatch<N> = N extends UiButton ? UiActionPatch
+    : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
+    : N extends { type: "Tree" } ? { open: boolean }
+    : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
+    : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
+    : N extends { type: "Tabs" } ? { value: string } : N extends { type: "Pagination" } ? { value: number }
+    : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;
+
+  export type UiComponentUpdates<T> = {
+    [N in UiMembers<T> as N extends { id?: infer I extends string }
+      ? UiComponentPatch<N> extends never ? never : I & N["id"] : never]: UiComponentPatch<N>
+  };
+
+  type UiEventFor<N> = N extends { id?: infer I extends string }
+    ? N extends UiButton ? { type: "click"; component: "Button"; id: [NonNullable<N["id"]>] extends [never] ? N["action"] : I; action: N["action"] }
+    : N extends UiPasswordInput ? never : N extends UiControl
+      ? { type: "change"; component: N["type"]; id: [NonNullable<N["id"]>] extends [never] ? N["name"] : I; name: N["name"]; value: UiValue<N> | undefined }
+    : N extends { type: "Tabs" | "Pagination" } ? { type: "change"; component: N["type"]; id: I; value: N["type"] extends "Tabs" ? string : number }
+    : N extends UiActionMenu ? { type: "action"; component: "Menu"; id: I; action: string }
+    : N extends UiTable ? { component: "Table"; id: I } & (
+        { type: "rowClick"; value: string | number } | { type: "selectionChange"; value: (string | number)[] }
+        | { type: "sort"; value: string; direction: "asc" | "desc" } | { type: "pageChange"; value: number })
+    : N extends { type: "Tree" | "FileTree" } ? { type: "select"; component: N["type"]; id: I; value: string }
+      | (N extends { type: "Tree" } ? { type: "expand"; component: "Tree"; id: I; value: boolean } : never)
+    : N extends UiImage ? { type: "preview"; component: "Image"; id: I }
+    : N extends UiVideo ? { type: "play" | "pause" | "ended"; component: "Video"; id: I }
+    : never : never;
+
+  export type UiComponentEvent<T> = UiEventFor<UiMembers<T>>;
+
   export interface UiLiveControls<T> {
+    /** Read the current active draft. Passwords are never included. */
+    getValues(): Promise<Partial<UiEditableValues<T>>>;
+    /** Display validation messages and return whether all active fields are valid. */
+    validate(): Promise<boolean>;
+    validateField(name: keyof UiValues<T>): Promise<boolean>;
+    /** Reveal the field and move keyboard focus to it. */
+    focus(name: keyof UiValues<T>): Promise<void>;
+    /** Restore selected fields to their initial definitions. Omit names for all fields. */
+    resetFields(names?: (keyof UiValues<T>)[]): Promise<void>;
+    /** Update a named component in place. Field values never trigger change events. */
+    updateComponent<I extends keyof UiComponentUpdates<T>>(id: I, patch: UiComponentUpdates<T>[NoInfer<I>]): Promise<void>;
     /** Update a non-cancel button without resetting the fields. */
     update(action: UiLiveAction<T>, props: UiActionPatch): Promise<void>;
     /** Update one field. Set value to null to clear it. */
@@ -528,7 +1103,7 @@ declare module "dext" {
     /** Apply all field changes atomically. Hidden and disabled fields are omitted from submissions. */
     updateFields(fields: UiFieldUpdates<T>): Promise<void>;
     /** Assign named values without firing onChange. Use null to clear a value. */
-    setValues(values: { [K in keyof UiValues<T>]?: UiValues<T>[K] | null }): Promise<void>;
+    setValues(values: { [K in keyof UiEditableValues<T>]?: UiEditableValues<T>[K] | null }): Promise<void>;
     /** Restore initial values, options and buttons, and clear status and errors. */
     reset(): Promise<void>;
     /** Replace the temporary plain-text status. An empty string clears it. */
@@ -545,6 +1120,12 @@ declare module "dext" {
   }
 
   export interface UiLiveHandlers<T> {
+    /** Called once when the request starts. User actions wait for this callback. */
+    onOpen?(view: UiLiveControls<T>): void | Promise<void>;
+    /** Called after release, before closed settles. */
+    onClose?(result: UiLiveSubmission<T> | undefined): void | Promise<void>;
+    /** Receive actions, field edits, navigation, table, tree and media events by component id. */
+    onEvent?(event: UiComponentEvent<T>, view: UiLiveControls<T>): void | Promise<void>;
     /** Return "submit" to finish. Returning nothing keeps the view open. Without a handler, actions submit. */
     onAction?(event: Extract<UiLiveSubmission<T>, { status: "submitted" }>, view: UiLiveControls<T>): void | "submit" | Promise<void | "submit">;
     /** Receive edits even when required fields are incomplete. Programmatic changes do not trigger this handler. */
@@ -576,61 +1157,130 @@ declare module "dext" {
 
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {
-    Stack<const C extends UiBody[]>(props: Omit<UiStack, "type" | "children"> & { children: C }): Omit<UiStack, "children"> & { children: C };
-    Inline<const C extends UiBody[]>(props: Omit<UiInline, "type" | "children"> & { children: C }): Omit<UiInline, "children"> & { children: C };
-    Section<const C extends UiBody[]>(props: Omit<UiSection, "type" | "children"> & { children: C }): Omit<UiSection, "children"> & { children: C };
+    /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
+    Grid<const C extends UiBody[], const I extends string = never>(props: Omit<UiGrid, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiGrid, "children"> & { children: C; id?: NoInfer<I> };
+    /** Group children with themed padding, optional border and vertical spacing. */
+    Box<const C extends UiBody[], const I extends string = never>(props: Omit<UiBox, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiBox, "children"> & { children: C; id?: NoInfer<I> };
+    /** A bordered section with a title and optional description. */
+    Card<const C extends UiBody[], const I extends string = never>(props: Omit<UiCard, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiCard, "children"> & { children: C; id?: NoInfer<I> };
+    /** A named scrolling region capped at 32–4096 pixels. Defaults to 240. */
+    ScrollArea<const C extends UiBody[], const I extends string = never>(props: Omit<UiScrollArea, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiScrollArea, "children"> & { children: C; id?: NoInfer<I> };
+    /** A numeric field with optional bounds and step. */
+    NumberInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiNumberInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiNumberInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A search field with a clear action. */
+    SearchInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSearchInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSearchInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A secret field omitted from drafts, change events and history. */
+    PasswordInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiPasswordInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiPasswordInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** Each direct child forms one list item. */
+    List<const C extends UiBody[], const I extends string = never>(props: Omit<UiList, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiList, "children"> & { children: C; id?: NoInfer<I> };
+    /** A collapsible branch. Nest Tree children to create a hierarchy. */
+    Tree<const C extends UiBody[], const I extends string = never>(props: Omit<UiTree, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTree, "children"> & { children: C; id?: NoInfer<I> };
+    /** One labelled value. */
+    KeyValue<const I extends string = never>(props: Omit<UiKeyValue, "type" | "id"> & { id?: I }): UiKeyValue & { id?: NoInfer<I> };
+    /** Page through children locally, 1–500 per page (default 10). */
+    Pagination<const C extends UiBody[], const I extends string = never>(props: Omit<UiPagination, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPagination, "children"> & { children: C; id?: NoInfer<I> };
+    /** Dismissible status message. */
+    Toast<const I extends string = never>(props: Omit<UiToast, "type" | "id"> & { id?: I }): UiToast & { id?: NoInfer<I> };
+    /** Open contextual content from a labelled button. */
+    Popover<const C extends UiBody[], const I extends string = never>(props: Omit<UiPopover, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPopover, "children"> & { children: C; id?: NoInfer<I> };
+    /** Open a side panel from a labelled button. */
+    Drawer<const C extends UiBody[], const I extends string = never>(props: Omit<UiDrawer, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDrawer, "children"> & { children: C; id?: NoInfer<I> };
+    /** Loading placeholder with 1–12 lines (default 3). */
+    Skeleton<const I extends string = never>(props: Omit<UiSkeleton, "type" | "id"> & { id?: I }): UiSkeleton & { id?: NoInfer<I> };
+    /** Read-only unified patch of up to 4096 lines. Use inline (default) for a single view or side-by-side for Before and After columns. */
+    Diff<const I extends string = never>(props: Omit<UiDiff, "type" | "id"> & { id?: I }): UiDiff & { id?: NoInfer<I> };
+    /** Display up to 500 relative paths as folders and files. Does not read files. */
+    FileTree<const I extends string = never>(props: Omit<UiFileTree, "type" | "id"> & { id?: I }): UiFileTree & { id?: NoInfer<I> };
+    /** Read-only terminal transcript. Does not run commands. */
+    TerminalOutput<const I extends string = never>(props: Omit<UiTerminalOutput, "type" | "id"> & { id?: I }): UiTerminalOutput & { id?: NoInfer<I> };
+    /** Flexbox container. Defaults to row, stretch, start, no wrap and md spacing. */
+    Flex<const C extends UiBody[], const I extends string = never>(props: Omit<UiFlex, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiFlex, "children"> & { children: C; id?: NoInfer<I> };
+    /** Size one group of children inside Flex. Basis is auto, pixels or an integer percentage. */
+    FlexItem<const C extends UiBody[], const I extends string = never>(props: Omit<UiFlexItem, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiFlexItem, "children"> & { children: C; id?: NoInfer<I> };
+    /** A named wrapping row of content or form controls. */
+    Toolbar<const C extends UiBody[], const I extends string = never>(props: Omit<UiToolbar, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiToolbar, "children"> & { children: C; id?: NoInfer<I> };
+    /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
+    Tabs<const C extends UiPanel[], const I extends string = never>(props: Omit<UiTabs, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTabs, "children"> & { children: C; id?: NoInfer<I> };
+    /** One titled panel inside Tabs. */
+    Tab<const C extends UiBody[], const I extends string = never>(props: Omit<UiTab, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTab, "children"> & { children: C; id?: NoInfer<I> };
+    /** A collapsible group. Collapsed by default. */
+    Disclosure<const C extends UiBody[], const I extends string = never>(props: Omit<UiDisclosure, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDisclosure, "children"> & { children: C; id?: NoInfer<I> };
+    /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection. */
+    Table<const I extends string = never>(props: Omit<UiTable, "type" | "id"> & { id?: I }): UiTable & { id?: NoInfer<I> };
+    /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
+    Progress<const I extends string = never>(props: Omit<UiProgress, "type" | "id"> & { id?: I }): UiProgress & { id?: NoInfer<I> };
+    /** A text label with additional help on focus or hover. */
+    Tooltip<const I extends string = never>(props: Omit<UiTooltip, "type" | "id"> & { id?: I }): UiTooltip & { id?: NoInfer<I> };
+    /** A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed). */
+    Menu<const I extends string>(props: Omit<UiActionMenu, "type" | "id"> & { id: I }): UiActionMenu & { id: I };
+    Menu<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiMenu, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiMenu & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A boolean toggle. */
+    Switch<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSwitch, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSwitch & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A numeric range control. */
+    Slider<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSlider, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSlider & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A vertical sequence of display nodes. */
+    Stack<const C extends UiBody[], const I extends string = never>(props: Omit<UiStack, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiStack, "children"> & { children: C; id?: NoInfer<I> };
+    /** A horizontal sequence that wraps by default. */
+    Inline<const C extends UiBody[], const I extends string = never>(props: Omit<UiInline, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiInline, "children"> & { children: C; id?: NoInfer<I> };
+    /** A titled section. The first section heading is h3 and nested sections increment to h6. */
+    Section<const C extends UiBody[], const I extends string = never>(props: Omit<UiSection, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiSection, "children"> & { children: C; id?: NoInfer<I> };
     /** An explicitly empty state. */
-    Empty(props: Omit<UiEmpty, "type">): UiEmpty;
+    Empty<const I extends string = never>(props: Omit<UiEmpty, "type" | "id"> & { id?: I }): UiEmpty & { id?: NoInfer<I> };
     /** A plain-text node. */
-    Text(props: Omit<UiText, "type">): UiText;
+    Text<const I extends string = never>(props: Omit<UiText, "type" | "id"> & { id?: I }): UiText & { id?: NoInfer<I> };
     /** Read-only Markdown with inert links, images and raw HTML. */
-    Markdown(props: Omit<UiMarkdown, "type">): UiMarkdown;
+    Markdown<const I extends string = never>(props: Omit<UiMarkdown, "type" | "id"> & { id?: I }): UiMarkdown & { id?: NoInfer<I> };
     /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
-    Image(props: Omit<UiImage, "type">): UiImage;
+    Image<const I extends string = never>(props: Omit<UiImage, "type" | "id"> & { id?: I }): UiImage & { id?: NoInfer<I> };
     /** Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview. */
-    Video(props: Omit<UiVideo, "type">): UiVideo;
+    Video<const I extends string = never>(props: Omit<UiVideo, "type" | "id"> & { id?: I }): UiVideo & { id?: NoInfer<I> };
     /** Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA. */
-    Canvas(props: Omit<UiCanvas, "type">): UiCanvas;
-    /** Monaco code field for ui.show and ui.open. Returns literal text. Language defaults to plaintext. */
-    CodeEditor<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiCodeEditor, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiCodeEditor & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    Canvas<const I extends string = never>(props: Omit<UiCanvas, "type" | "id"> & { id?: I }): UiCanvas & { id?: NoInfer<I> };
+    /** Editable text or code for ui.show and ui.open. Text wraps by default. Code shows line numbers and uses language for highlighting. Returns a string. */
+    Editor<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiEditor, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiEditor & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Inline code with literal text. */
-    Code(props: Omit<UiCode, "type">): UiCode;
+    Code<const I extends string = never>(props: Omit<UiCode, "type" | "id"> & { id?: I }): UiCode & { id?: NoInfer<I> };
     /** Preformatted code with literal text. Script output keeps its copy control disabled. */
-    CodeBlock(props: Omit<UiCodeBlock, "type">): UiCodeBlock;
-    Separator(): UiSeparator;
+    CodeBlock<const I extends string = never>(props: Omit<UiCodeBlock, "type" | "id"> & { id?: I }): UiCodeBlock & { id?: NoInfer<I> };
+    /** A thematic break with no additional fields. */
+    Separator(props?: Omit<UiSeparator, "type">): UiSeparator;
     /** A visible label for a task or general feedback. */
-    Badge(props: Omit<UiBadge, "type">): UiBadge;
+    Badge<const I extends string = never>(props: Omit<UiBadge, "type" | "id"> & { id?: I }): UiBadge & { id?: NoInfer<I> };
     /** A read-only busy indicator. */
-    Spinner(props: Omit<UiSpinner, "type">): UiSpinner;
+    Spinner<const I extends string = never>(props: Omit<UiSpinner, "type" | "id"> & { id?: I }): UiSpinner & { id?: NoInfer<I> };
     /** A static feedback message. */
-    Alert(props: Omit<UiAlert, "type">): UiAlert;
+    Alert<const I extends string = never>(props: Omit<UiAlert, "type" | "id"> & { id?: I }): UiAlert & { id?: NoInfer<I> };
     /** A list of process rows. */
-    Trace(props: Omit<UiTrace, "type">): UiTrace;
+    Trace<const C extends UiTraceLine[], const I extends string = never>(props: Omit<UiTrace, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTrace, "children"> & { children: C; id?: NoInfer<I> };
     /** A process row. A standalone root row is supported for compatibility. */
-    TraceLine(props: Omit<UiTraceLine, "type">): UiTraceLine;
+    TraceLine<const C extends UiTraceLineChild[], const I extends string = never>(props: Omit<UiTraceLine, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTraceLine, "children"> & { children: C; id?: NoInfer<I> };
     /** A decorative icon for a process row. */
-    TraceIcon(props: Omit<UiTraceIcon, "type">): UiTraceIcon;
+    TraceIcon<const I extends string = never>(props: Omit<UiTraceIcon, "type" | "id"> & { id?: I }): UiTraceIcon & { id?: NoInfer<I> };
     /** The title of a process row. */
-    TraceTitle(props: Omit<UiTraceTitle, "type">): UiTraceTitle;
+    TraceTitle<const I extends string = never>(props: Omit<UiTraceTitle, "type" | "id"> & { id?: I }): UiTraceTitle & { id?: NoInfer<I> };
     /** A description for a process row. */
-    TraceDescription(props: Omit<UiTraceDescription, "type">): UiTraceDescription;
-    /** Create Input for ui.show. */
-    Input<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiInput, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiInput & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Create Textarea for ui.show. */
-    Textarea<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiTextarea, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiTextarea & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Create Select for ui.show. */
-    Select<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiSelect, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiSelect & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Create MultiSelect for ui.show. */
-    MultiSelect<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiMultiSelect, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiMultiSelect & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Create RadioGroup for ui.show. */
-    RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiRadioGroup, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Create CheckboxGroup for ui.show. */
-    CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false>(props: Omit<UiCheckboxGroup, "type" | "name" | "required" | "hidden" | "disabled"> & { name: N; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    Button<const A extends string>(props: Omit<UiButton, "type" | "action"> & { action: A }): UiButton & { action: A };
-    Dialog<const C extends UiBody[], const F extends UiButton[] = UiButton[]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
-    Form<const C extends UiBody[], const F extends UiButton[] = UiButton[]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
+    TraceDescription<const I extends string = never>(props: Omit<UiTraceDescription, "type" | "id"> & { id?: I }): UiTraceDescription & { id?: NoInfer<I> };
+    /** A single-line text field. */
+    Input<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A multiline text field. */
+    Textarea<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiTextarea, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiTextarea & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** Choose one option from a dropdown. */
+    Select<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSelect, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSelect & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** Choose multiple options from a dropdown. */
+    MultiSelect<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiMultiSelect, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiMultiSelect & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** Choose one radio option. */
+    RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiRadioGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** Choose multiple options. */
+    CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiCheckboxGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
+    /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. */
+    Button<const A extends string, const I extends string = never>(props: Omit<UiButton, "type" | "action" | "id"> & { action: A; id?: I }): UiButton & { action: A; id?: NoInfer<I> };
+    /** A modal form for ui.show or ui.open. */
+    Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
+    /** An inline form for ui.show or ui.open. */
+    Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
     /** ui.show — wait for a single action, with values inferred from named controls. */
     show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;
+    show(view: UiSurface): Promise<UiShowResult>;
     /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */
     open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;
     /** Render one read-only component. */
@@ -638,19 +1288,73 @@ declare module "dext" {
     /** ui.select — Request select interaction and wait for the user's response. */
     select(options: { label: string; options: string[]; multiple?: boolean; placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiSelectResult>;
     /** ui.radio — Request radio interaction and wait for the user's response. */
-    radio(options: { label: string; options: string[]; allow_custom?: boolean; custom_placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiRadioResult>;
+    radio(options: {
+      label: string;
+      options: string[];
+      allowCustom?: boolean;
+      /** @deprecated Use allowCustom. */
+      allow_custom?: boolean;
+      customPlaceholder?: string;
+      /** @deprecated Use customPlaceholder. */
+      custom_placeholder?: string;
+      presentation?: "inline" | "dialog"
+    }): Promise<UiRadioResult>;
     /** ui.checkbox — Request checkbox interaction and wait for the user's response. */
-    checkbox(options: { label: string; options: string[]; allow_custom?: boolean; custom_placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiCheckboxResult>;
+    checkbox(options: {
+      label: string;
+      options: string[];
+      allowCustom?: boolean;
+      /** @deprecated Use allowCustom. */
+      allow_custom?: boolean;
+      customPlaceholder?: string;
+      /** @deprecated Use customPlaceholder. */
+      custom_placeholder?: string;
+      presentation?: "inline" | "dialog"
+    }): Promise<UiCheckboxResult>;
     /** ui.input — Request input interaction and wait for the user's response. */
     input(options: { label: string; placeholder?: string; multiline?: boolean; presentation?: "inline" | "dialog" }): Promise<UiInputResult>;
     /** ui.confirm — Request confirm interaction and wait for the user's response. */
-    confirm(options: { message: string; confirm_label?: string; cancel_label?: string; on_cancel?: "return" | "abort"; presentation?: "inline" | "dialog" }): Promise<UiConfirmResult>;
+    confirm(options: {
+      message: string;
+      confirmLabel?: string;
+      /** @deprecated Use confirmLabel. */
+      confirm_label?: string;
+      cancelLabel?: string;
+      /** @deprecated Use cancelLabel. */
+      cancel_label?: string;
+      onCancel?: "return" | "abort";
+      /** @deprecated Use onCancel. */
+      on_cancel?: "return" | "abort";
+      presentation?: "inline" | "dialog"
+    }): Promise<UiConfirmResult>;
     /** ui.alert — Request alert interaction and wait for the user's response. */
-    alert(options: { message: string; acknowledge_label?: string; presentation?: "inline" | "dialog" }): Promise<UiAlertResult>;
+    alert(options: {
+      message: string;
+      acknowledgeLabel?: string;
+      /** @deprecated Use acknowledgeLabel. */
+      acknowledge_label?: string;
+      presentation?: "inline" | "dialog"
+    }): Promise<UiAlertResult>;
     /** ui.form — Request form interaction and wait for the user's response. */
-    form(options: { title: string; fields: UiField[]; description?: string; submit_label?: string; cancel_label?: string; show_cancel?: boolean; actions?: UiAction[]; on_cancel?: "return" | "abort"; presentation?: "inline" | "dialog" }): Promise<UiFormResult>;
-    /** ui.show — Show a ui.Dialog or inline ui.Form and wait for one action. Submitted values are keyed by field name. */
-    show(options: { type: "Dialog" | "Form"; title: string; description?: string; children: UiBody[]; footer?: UiButton[] }): Promise<UiShowResult>;
+    form(options: {
+      title: string;
+      fields: UiField[];
+      description?: string;
+      submitLabel?: string;
+      /** @deprecated Use submitLabel. */
+      submit_label?: string;
+      cancelLabel?: string;
+      /** @deprecated Use cancelLabel. */
+      cancel_label?: string;
+      showCancel?: boolean;
+      /** @deprecated Use showCancel. */
+      show_cancel?: boolean;
+      actions?: UiAction[];
+      onCancel?: "return" | "abort";
+      /** @deprecated Use onCancel. */
+      on_cancel?: "return" | "abort";
+      presentation?: "inline" | "dialog"
+    }): Promise<UiFormResult>;
     /** ui.render — Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it. */
     render(options: { nodes: UiNode[] }): Promise<void>;
   };

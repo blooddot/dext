@@ -4,7 +4,8 @@ import { TranscriptView, type OutputTurnElements } from "../features/conversatio
 import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";
 import { Alert } from "../shared/lib/ui/feedback/feedbackComponents.js";
 import { Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
-import { IconButton } from "../shared/lib/ui/input/nativeControls.js";
+import { renderUiButton } from "../shared/lib/ui/pageControls.js";
+import { syncButton } from "../platform/browser/ui/interactionComponents.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
@@ -39,10 +40,12 @@ import { DextCodeEditor } from "./codeEditor.js";
 import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, isFileDrag } from "../platform/browser/fileDrop.js";
 import { FileDropClient } from "./fileDropClient.js";
 import { ImageAttachments } from "./imageAttachments.js";
+import { editAgentSettings } from "./agentSettings.js";
 import { McpAssistantView } from "./mcpAssistantView.js";
 import { ReferenceField } from "./referenceField.js";
 import { ReferenceEditorFocus } from "./referenceEditor.js";
-import { colorizeCodeBlocks, colorizeSource } from "./sourceHighlight.js";
+import { colorizeCodeBlocks, colorizeSource, refreshSourceColors } from "./sourceHighlight.js";
+import { setEditorTokenTheme } from "./monacoTheme.js";
 
 import type { HarnessPresetOption } from "../features/agents/contracts/agent.js";
 import { CLI_SPEEDS } from "../features/agents/domain/builtinCli.js";
@@ -79,7 +82,7 @@ import {
 import { createFileReferenceChip, fileReferenceChipDescriptor } from "../platform/browser/fileReferenceChip.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
 import { createMonacoField } from "./codeEditorField.js";
-import { registerCodeEditor } from "../platform/browser/ui/interactionControls.js";
+import { registerEditor } from "../platform/browser/ui/interactionControls.js";
 import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 import { registerSlashCommandProvider } from "./monacoSlashCommands.js";
 
@@ -107,7 +110,7 @@ function element<T extends HTMLElement>(id: string): T {
 // this bundle still owns the single acquireVsCodeApi() call.
 const apiWindow = window as typeof window & { __dextApi?: VsCodeApi };
 const vscode = apiWindow.__dextApi ?? (apiWindow.__dextApi = acquireVsCodeApi());
-registerCodeEditor(createMonacoField);
+registerEditor(createMonacoField);
 registerMarkdownImages(vscode);
 
 const elements = {
@@ -157,7 +160,6 @@ const elements = {
   composerCollapse: element<HTMLButtonElement>("composer-collapse"),
   run: element<HTMLButtonElement>("run"),
   queuedTurn: element<HTMLElement>("queued-turn"),
-  runLabel: element<HTMLElement>("run-label"),
   problems: element<HTMLButtonElement>("problems"),
   resultSection: element<HTMLElement>("result-section"),
   resultBody: element<HTMLElement>("result-body"),
@@ -201,12 +203,14 @@ let turnAnchorId: string | undefined;
 /** Codicons has no double-chevron glyph, so the transcript ends stack two: the
  * pair marks "all the way", one chevron is a single turn. */
 const jumpAdapter = domUiAdapter(document);
-const jumpToLatest = IconButton(jumpAdapter, "chevron-down", "Jump to latest output",
-  { class: "stream-jump-latest" }, [TraceIcon(jumpAdapter, "chevron-down")]);
-const jumpToTop = IconButton(jumpAdapter, "chevron-up", "Jump to top",
-  { class: "stream-jump-top" }, [TraceIcon(jumpAdapter, "chevron-up")]);
-const jumpToPrevTurn = IconButton(jumpAdapter, "chevron-up", "Jump to previous turn", { class: "stream-jump-prev-turn" });
-const jumpToNextTurn = IconButton(jumpAdapter, "chevron-down", "Jump to next turn", { class: "stream-jump-next-turn" });
+const jumpToLatest = renderUiButton(jumpAdapter, ui.Button({
+  action: "latest", icon: "chevron-down", iconOnly: true, label: "Jump to latest output"
+}), { class: "stream-jump-latest" }, [TraceIcon(jumpAdapter, "chevron-down"), TraceIcon(jumpAdapter, "chevron-down")]);
+const jumpToTop = renderUiButton(jumpAdapter, ui.Button({
+  action: "top", icon: "chevron-up", iconOnly: true, label: "Jump to top"
+}), { class: "stream-jump-top" }, [TraceIcon(jumpAdapter, "chevron-up"), TraceIcon(jumpAdapter, "chevron-up")]);
+const jumpToPrevTurn = renderUiButton(jumpAdapter, ui.Button({ action: "previous", icon: "chevron-up", iconOnly: true, label: "Jump to previous turn" }), { class: "stream-jump-prev-turn" });
+const jumpToNextTurn = renderUiButton(jumpAdapter, ui.Button({ action: "next", icon: "chevron-down", iconOnly: true, label: "Jump to next turn" }), { class: "stream-jump-next-turn" });
 const scroll = new OutputScrollController({
   viewport: { body: elements.resultBody, section: elements.resultSection },
   conversation: { activeId: () => browser.activeId, renderedId: () => browser.renderedId },
@@ -432,8 +436,10 @@ function cacheRenderedConversation(): void {
   // A running turn is represented by a live, non-persisted output row and
   // its process events are replayed when the tab becomes active again. Do
   // not cache that transient DOM or those events would be appended twice.
-  if (runningConversationIds.has(browser.renderedId)) {
-    for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
+  // The tab strip can lag the first request. Never cache live controls even in that gap.
+  if (runningConversationIds.has(browser.renderedId) || [...transcript.values()].some(turn => turn.mountedBody?.questions.hasControls)) {
+    conversationViewCache.delete(browser.renderedId);
+    transcript.releaseControls();
     elements.result.replaceChildren();
     return;
   }
@@ -470,7 +476,6 @@ function clearVisibleConversation(keepView = true): void {
   earlierTurns = undefined;
   resetAgentTrace();
   clearInputError();
-  for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
   elements.result.replaceChildren();
   transcript.clear();
   transcript.active = undefined;
@@ -504,6 +509,7 @@ function focusPendingAgentInput(): void {
 }
 
 function restoreCachedAgentRenders(cached: CachedConversationViewState): void {
+  refreshSourceColors(elements.result);
   transcript.setProcessFilter(document.body.hasAttribute("data-process-text-only"));
   for (const turn of cached.turns.values()) {
     if (turn.disclosure.open && turn.disclosure.dataset.awaitingStoredTurn) turn.hydrate?.();
@@ -637,14 +643,15 @@ function updateSendButton(source: string): void {
   const importing = pristineNewSkill(resource) && resourceSource === "import";
   const trimmed = source.trim();
   const invalidImport = importing && !looksLikeGithubUrl(trimmed);
-  elements.run.disabled = executing
+  const disabled = executing
     ? stopping || !activeTurnId
     : resourcePending.has(browser.activeId ?? "") || !trimmed || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid")) || invalidImport;
   const label = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : codeMode ? "Run" : "Send";
   const title = !executing && (invalidImport ? "Paste a public GitHub URL" : presetRestriction) || label;
-  if (elements.run.title !== title) elements.run.title = title;
-  if (elements.runLabel.textContent !== label) elements.runLabel.textContent = label;
-  if (elements.run.getAttribute("aria-label") !== label) elements.run.setAttribute("aria-label", label);
+  syncButton(elements.run, ui.Button({
+    action: "run", label, description: title, disabled, iconOnly: true,
+    icon: executing ? "debug-stop" : codeMode ? "play" : "arrow-up"
+  }));
 }
 
 function updateRunState(): void {
@@ -664,8 +671,6 @@ function updateRunState(): void {
   if (resource) elements.inputSection.dataset.resourceType = resource.type;
   else delete elements.inputSection.dataset.resourceType;
   updateSendButton(composerSource());
-  const runIcon = elements.run.querySelector<HTMLElement>("i");
-  if (runIcon) runIcon.className = `codicon codicon-${executing ? "debug-stop" : codeMode ? "play" : "arrow-up"}`;
   elements.run.classList.toggle("stopping", stopping);
   elements.run.classList.toggle("executing", executing);
   for (const [turnId, turn] of transcript.entries()) {
@@ -765,11 +770,11 @@ function steerDraft(): void {
 
 function queuedSteerButton(sessionId: string, index: number): HTMLButtonElement {
   const busy = queuedTurns.steeringIndex(sessionId) === index;
-  const button = IconButton(domUiAdapter(document), busy ? "loading codicon-modifier-spin" : "reply",
-    busy ? "Sending instruction…" : "Steer the running turn", {
-      class: "icon-button queued-steer", "aria-busy": String(busy),
-      disabled: queuedTurns.pending(sessionId) || !activeTurnId || sendingInstructions.has(activeTurnId)
-    }) as HTMLButtonElement;
+  const button = renderUiButton(domUiAdapter(document), ui.Button({
+    action: "steer", icon: "reply", iconOnly: true, loading: busy,
+    label: busy ? "Sending instruction…" : "Steer the running turn",
+    disabled: queuedTurns.pending(sessionId) || !activeTurnId || sendingInstructions.has(activeTurnId)
+  }), { class: "icon-button queued-steer", "aria-busy": String(busy) }) as HTMLButtonElement;
   button.onclick = () => {
     if (!activeTurnId || !canSteer() || sendingInstructions.has(activeTurnId)) return;
     const turn = queuedTurns.steer(sessionId, index, activeTurnId);
@@ -806,8 +811,8 @@ function renderQueuedTurn(): void {
   const adapter = domUiAdapter(document);
   const pending = queuedTurns.pending(id);
   const action = (label: string, icon: string, click: () => void): HTMLButtonElement => {
-    const button = IconButton(adapter, icon, label, {
-      class: "icon-button", disabled: pending, "data-destructive": icon === "trash" || icon === "clear-all"
+    const button = renderUiButton(adapter, ui.Button({ action: icon, icon, label, iconOnly: true, disabled: pending }), {
+      class: "icon-button", "data-destructive": icon === "trash" || icon === "clear-all"
     }) as HTMLButtonElement;
     button.onclick = click;
     return button;
@@ -1107,13 +1112,7 @@ function renderResourceToolbar(): void {
 
 /** Applies the editor theme and Dext token styles to the sidebar document. */
 function applySidebarTheme(state: SidebarState): void {
-  editor?.applyTheme(state.theme);
-  let tokenStyle = document.getElementById("dext-token-theme");
-  if (!tokenStyle) {
-    tokenStyle = document.createElement("style");
-    tokenStyle.id = "dext-token-theme";
-    document.head.append(tokenStyle);
-  }
+  setEditorTokenTheme(state.theme);
   editor?.refreshLanguageState();
 }
 
@@ -1298,16 +1297,19 @@ function renderComposerMenu(
   warningValues: readonly string[] = [],
   itemClasses: Readonly<Record<string, string>> = {}
 ): void {
-  menu.replaceChildren();
-  for (const [value, label, icon] of items) {
-    const itemClass = itemClasses[value];
-    menu.append(composerMenuChoice(label, value === selected, "menuitemradio", {
-      "data-value": value,
-      class: `composer-menu-option${warningValues.includes(value) ? " composer-menu-option-warning" : ""}${itemClass ? ` ${itemClass}` : ""}`
+  const choices = ui.Menu({
+    id: menu.id, label: menu.getAttribute("aria-label") ?? menu.id,
+    items: items.map(([action, label, icon]) => ({ action, label, icon: icon.replace(/^codicon-/, ""), checked: action === selected }))
+  });
+  menu.replaceChildren(...choices.items.map(({ action, label, icon, checked }) => {
+    const itemClass = itemClasses[action];
+    return composerMenuChoice(label, !!checked, "menuitemradio", {
+      "data-value": action,
+      class: `composer-menu-option${warningValues.includes(action) ? " composer-menu-option-warning" : ""}${itemClass ? ` ${itemClass}` : ""}`
     }, () => {
-      if (!composerSelectionLocked()) onSelect(value);
-    }, { leading: icon }));
-  }
+      if (!composerSelectionLocked()) onSelect(action);
+    }, { leading: icon ?? "" });
+  }));
 }
 
 function renderModelMenu(
@@ -1716,7 +1718,7 @@ function copyButton(text: string): HTMLButtonElement {
 
 /** Streaming sections resolve their payload at click time. */
 function copyButtonFrom(read: () => string, format: "text" | "output" = "text"): HTMLButtonElement {
-  const button = IconButton(domUiAdapter(document), "copy", "Copy", { class: "icon-button compact output-copy" }) as HTMLButtonElement;
+  const button = renderUiButton(domUiAdapter(document), ui.Button({ action: "copy", icon: "copy", iconOnly: true, label: "Copy" }), { class: "icon-button compact output-copy" }) as HTMLButtonElement;
   const icon = button.querySelector("i")!;
   const copy = async () => {
     const text = read();
@@ -1735,7 +1737,7 @@ function copyButtonFrom(read: () => string, format: "text" | "output" = "text"):
 
 function codeBlock(content: string): HTMLElement {
   const adapter = domUiAdapter(document);
-  return adapter.element("div", { class: "output-copyable" }, [CodeBlock(adapter, content), copyButton(content)]);
+  return adapter.element("div", { class: "output-copyable" }, [CodeBlock(adapter, ui.CodeBlock({ code: content })), copyButton(content)]);
 }
 
 function jsonOutput(content: string): HTMLElement {
@@ -1745,7 +1747,7 @@ function jsonOutput(content: string): HTMLElement {
 
 function copyableText(content: string): HTMLElement {
   const adapter = domUiAdapter(document);
-  const body = Markdown(adapter, content, { trustedLinks: true, copyCode: true });
+  const body = Markdown(adapter, ui.Markdown({ source: content }), { trustedLinks: true, copyCode: true });
   renderMarkdownDiagrams(body);
   colorizeCodeBlocks(body);
   return renderTurnMarkdown(adapter, body);
@@ -2242,9 +2244,8 @@ function renderOutputSession(session: SidebarHistorySession): void {
   }
 
   clearInputError();
-  for (const turn of transcript.values()) turn.mountedBody?.questions.suspend();
   elements.result.replaceChildren();
-  transcript.clear();
+  transcript.clear(liveTurn);
   transcript.active = undefined;
   turnAnchorId = undefined;
   const renderGeneration = browser.beginRender();
@@ -2749,6 +2750,12 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   if (message.type === "insertReview") {
     referenceFocus.target(composer()).insertReview(message.text);
   }
+  if (message.type === "insertUiExample") {
+    const hasUi = /^\s*import\s*\{([^}]*,)?\s*ui\s*(,[^}]*)?\}\s*from\s*["']dext["']/m.test(composerSource());
+    composer().insertText(hasUi ? message.snippet : message.code);
+    persistComposerDraft();
+    composer().focus();
+  }
   if (message.type === "insertAnnotations") {
     // The annotation tab composed this block; keep the caret in Input so the
     // next keystroke continues the message the user is writing.
@@ -2874,6 +2881,15 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     if (message.sessionId === browser.activeId && sidebarState) renderAgentControls(sidebarState);
   }
   if (message.type === "forkChoices") selectForkTurns(message, request => vscode.postMessage(request));
+  if (message.type === "agentSettings") {
+    closeComposerMenus();
+    const reply = { type: "agentSettingsResult", requestId: message.requestId } as const;
+    void editAgentSettings(message.profiles).then(settings => vscode.postMessage({ ...reply, ...(settings && { settings }) }),
+      error => {
+        vscode.postMessage({ ...reply, unavailable: true });
+        console.error("Unable to open Agent settings", error);
+      });
+  }
   if (message.type === "mcpAssistant") mcp.open();
   if (message.type === "mcpProgress") mcp.progress(message.requestId, message.event);
   if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools);
@@ -3018,6 +3034,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
 window.addEventListener("unload", () => {
   removePlanTargetFileDrop?.();
   removeResourceTargetFileDrop?.();
+  transcript.clear();
   scroll.dispose();
   clipboard.dispose();
   fileDrop.dispose();

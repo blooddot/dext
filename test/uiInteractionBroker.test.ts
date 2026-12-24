@@ -4,6 +4,40 @@ import { parseUiForm, uiCallForm, type UiInteractionState } from "../src/shared/
 const form = uiCallForm("radio", { label: "Pick", options: ["a", "b"] });
 const response = { kind: "ui", type: "form", status: "submitted", answers: { answer: { type: "radio", selected: ["b"] } } };
 describe("host interaction ownership", () => {
+  it("republishes an idle live request after rejecting its current event and accepts the next submission", async () => {
+    const states: UiInteractionState[] = [];
+    const broker = new UiInteractionBroker();
+    const view = broker.open("a", "t", form, { onEvent() {} }, undefined, state => states.push(state));
+    const id = states[0]!.requestId;
+    const invalid = { kind: "ui", type: "form", status: "event", id: "removed", event: "rowClick", value: 1 };
+
+    expect(broker.respond("a", "t", id, invalid, 0)).toBe(false);
+    expect(states.at(-1)).toMatchObject({ requestId: id, status: "waiting", revision: 1 });
+    expect(broker.respond("a", "t", id, invalid, 0)).toBe(false);
+    expect(broker.respond("a", "other", id, invalid, 1)).toBe(false);
+    expect(states).toHaveLength(2);
+    expect(broker.respond("a", "t", id, response, 1)).toBe(true);
+    await expect(view.closed).resolves.toMatchObject({ status: "submitted" });
+    expect(broker.respond("a", "t", id, invalid, 1)).toBe(false);
+  });
+
+  it("does not unlock or replace an in-flight action on an invalid concurrent event", async () => {
+    const states: UiInteractionState[] = [];
+    const broker = new UiInteractionBroker();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const view = broker.open("a", "t", form, { onEvent: () => pending },
+      undefined, state => states.push(state));
+    const id = states[0]!.requestId;
+    expect(broker.respond("a", "t", id, response, 0)).toBe(true);
+    expect(broker.respond("a", "t", id, { kind: "ui", type: "form", status: "event", id: "old" }, 1)).toBe(false);
+    expect(states).toHaveLength(2);
+    expect(states.at(-1)).toMatchObject({ revision: 1, busy: true });
+    finish();
+    view.close();
+    await view.closed;
+  });
+
   it("enforces the submitted action's requirements and keeps invalid responses pending", async () => {
     const broker = new UiInteractionBroker();
     const definition = parseUiForm({ title: "Review", fields: [

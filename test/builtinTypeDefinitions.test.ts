@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { ui } from "../src/shared/lib/ui/uiComponents.js";
+import { uiButton, uiControls, uiSurfaceSchema } from "../src/shared/contracts/uiComposition.js";
+import { uiDisplaySchemas } from "../src/shared/contracts/uiView.js";
 import { describe, expect, it } from "vitest";
 import { builtinTypeDefinition, RESERVED_UI_TYPE_DEFINITIONS } from "../src/features/workflow/domain/builtinTypeDefinitions.js";
 
@@ -60,6 +64,19 @@ describe("built-in Dext type definitions", () => {
       .toMatchObject({ type: "list[string | ui.Option]", optional: true });
   });
 
+  it("exposes exactly the builders and public properties accepted by the shared component schemas", () => {
+    const components = [...uiDisplaySchemas, ...uiControls, uiButton];
+    const names = components.map(schema => schema.shape.type.value);
+    expect(Object.keys(ui).sort()).toEqual([...names, ...uiSurfaceSchema.shape.type.options].sort());
+    for (const schema of [...components, uiSurfaceSchema]) {
+      const type = schema.shape.type instanceof z.ZodEnum ? "Surface" : schema.shape.type.value;
+      const definition = builtinTypeDefinition(`ui.${type}`)!;
+      expect(definition.fields.map(field => [field.name, !!field.optional]), type).toEqual(
+        Object.entries(schema.shape).map(([key, property]) => [key, property instanceof z.ZodOptional])
+      );
+    }
+  });
+
   it("records the recursive UI node schema and reserves Tier 2 without public variants", () => {
     const node = builtinTypeDefinition("ui.Node")!;
     const line = builtinTypeDefinition("ui.TraceLine")!;
@@ -79,7 +96,7 @@ describe("built-in Dext type definitions", () => {
     expect(builtinTypeDefinition("ViewResult")?.fields).toEqual([
       { name: "kind", type: '"view"' }, { name: "nodes", type: "list[ui.Node]" }
     ]);
-    expect(RESERVED_UI_TYPE_DEFINITIONS).toHaveLength(12);
+    expect(RESERVED_UI_TYPE_DEFINITIONS).toHaveLength(3);
     for (const entry of RESERVED_UI_TYPE_DEFINITIONS) {
       expect(entry.status).toBe("reserved");
       expect(node.alias?.split(" | ")).not.toContain(`ui.${entry.name}`);

@@ -1,7 +1,8 @@
-import { fieldControls, patchUiFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
-import type { UiChangeEvent } from "../../contracts/uiLive.js";
+import { fieldControls, patchUiFields, resetSelectedFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
+import { checkComponentSize, componentEvent, patchComponent } from "./liveComponents.js";
+import { uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../../contracts/uiLive.js";
 import { uiShowResult, type UiShowResult } from "../../contracts/uiComposition.js";
-import { validateUiFormResult, type UiFormResult, type UiInteractionState } from "../../contracts/uiForm.js";
+import { uiQueryResponseSchema, validateUiAnswers, validateUiFormResult, type UiQueryResponse, type UiFormResult, type UiInteractionState } from "../../contracts/uiForm.js";
 import { updateUiAction, uiFieldErrors, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../../contracts/uiLive.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
 
@@ -14,15 +15,45 @@ export function openLiveRequest(
   publish: (state: LiveState) => void, release: () => void
 ) {
   if (signal?.aborted) throw new ExecutionCancelledError();
-  let state: LiveState & { revision: number } = { ...initial, revision: 0, ...(handlers.onChange && { watchChanges: true }) };
+  let state: LiveState & { revision: number } = { ...initial, revision: 0, ...(handlers.onEvent && { watchEvents: true }), ...((handlers.onChange || handlers.onEvent) && { watchChanges: true }) };
   let active = true;
   let resolve!: (value: UiShowResult | undefined) => void;
   let reject!: (error: unknown) => void;
   const closed = new Promise<UiShowResult | undefined>((done, fail) => { resolve = done; reject = fail; });
 
+  type Query = NonNullable<UiInteractionState["query"]>;
+  let pending: { id: number; resolve: (value: UiQueryResponse) => void; reject: (reason: Error) => void } | undefined;
+  let queue = Promise.resolve();
+  function query(op: Query["op"], name?: string): Promise<UiQueryResponse> {
+    // Requests are serialized independently of actions so a callback can await the current draft.
+    const task = queue.then(async () => {
+      if (!active) throw new Error("UI view is closed.");
+      if (name !== undefined && !state.form.fields.some(item => item.id === name && !item.hidden && !item.disabled)) {
+        throw new Error("Unknown or inactive form field: " + name);
+      }
+      const id = state.revision + 1;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await new Promise<UiQueryResponse>((resolve, reject) => {
+          pending = { id, resolve, reject };
+          timer = setTimeout(() => reject(new Error("UI form query timed out.")), 10000);
+          advance({ query: { id, op, ...(name !== undefined && { name }) } });
+        });
+      } finally {
+        clearTimeout(timer);
+        pending = undefined;
+        state = { ...state };
+        delete state.query;
+      }
+    });
+    queue = task.then(() => {}, () => {});
+    return task;
+  }
+
   function finish(result?: UiFormResult, error?: Error): void {
     if (!active) return;
     active = false;
+    pending?.reject(new Error("UI view is closed."));
     release();
     signal?.removeEventListener("abort", abort);
     const terminal: typeof state = {
@@ -31,19 +62,22 @@ export function openLiveRequest(
     };
     try {
       publish(terminal);
-      if (result?.status === "cancelled") {
-        const answer = uiShowResult(state.form, result);
-        void Promise.resolve(handlers.onCancel?.()).then(() => resolve(answer), reject);
-        return;
+      const answer = result ? uiShowResult(state.form, result) : undefined;
+      async function settle(): Promise<void> {
+        try {
+          if (answer?.status === "cancelled") await handlers.onCancel?.();
+          if (error) throw error;
+        } finally {
+          await handlers.onClose?.(answer);
+        }
       }
-      if (error) reject(error);
-      else resolve(result ? uiShowResult(state.form, result) : undefined);
+      void settle().then(() => resolve(answer), reject);
     } catch (cause) {
       reject(cause);
     }
   }
   function abort(): void { finish(undefined, new ExecutionCancelledError()); }
-  function advance(change: Partial<Pick<UiInteractionState, "form" | "feedback" | "busy" | "fieldErrors" | "fieldUpdates">>): void {
+  function advance(change: Partial<Pick<UiInteractionState, "form" | "feedback" | "busy" | "fieldErrors" | "fieldUpdates" | "layoutRevision" | "componentUpdates" | "resetRevision" | "query">>): void {
     if (!active) throw new Error("UI view is closed.");
     const previous = state;
     state = { ...state, ...change, revision: state.revision + 1 };
@@ -52,12 +86,44 @@ export function openLiveRequest(
   }
   const handle: UiLiveHandle = {
     closed,
+    async getValues() {
+      const { answers } = await query("values");
+      if (!answers) throw new Error("Could not read the form draft.");
+      const validated = validateUiAnswers(state.form, answers, undefined, true);
+      for (const field of state.form.fields) if (field.secret) delete validated[field.id];
+      return uiShowResult(state.form, { kind: "ui", type: "form", status: "submitted", answers: validated }).values;
+    },
+    validate: async () => (await query("validate")).valid === true,
+    validateField: async name => (await query("validate", name)).valid === true,
+    async focus(name) {
+      if (!(await query("focus", name)).valid) throw new Error("Unable to focus field: " + name);
+    },
+    resetFields(names) {
+      const next = resetSelectedFields(state, initial.form, state.revision + 1, names);
+      const messages = Object.fromEntries(Object.entries(state.fieldErrors?.messages ?? {}).filter(([key]) => names && !names.includes(key)));
+      advance({ ...next, fieldErrors: { revision: state.revision + 1, messages } });
+    },
     ...fieldControls(changes => {
       const next = patchUiFields(state, changes, state.revision + 1);
       const errors = Object.entries(state.fieldErrors?.messages ?? {}).filter(([name]) => !Object.hasOwn(changes, name));
       advance({ ...next, ...(state.fieldErrors && { fieldErrors: { revision: state.fieldErrors.revision, messages: Object.fromEntries(errors) } }) });
     }),
+    updateComponent: (id, patch) => {
+      if (!active) throw new Error("UI view is closed.");
+      if (typeof id !== "string" || !id) throw new Error("Expected a component id.");
+      const field = state.form.fields.find(item => item.componentId === id);
+      if (field) return handle.updateField(field.id, uiFieldPatch.parse(patch, { jitless: true }));
+      const form = patchComponent(state.form, id, patch);
+      checkComponentSize(form, state.fieldUpdates);
+      if (form.layout === state.form.layout) return advance({ form });
+      const revision = state.revision + 1;
+      const prior = state.componentUpdates;
+      const update = { ...(prior && Object.hasOwn(prior, id) ? prior[id] : {}), revision };
+      if (Object.hasOwn(patch, "open")) update.openRevision = revision;
+      advance({ form, layoutRevision: revision, componentUpdates: { ...prior, [id]: update } });
+    },
     reset: () => advance({ ...resetUiFields(initial.form, state.revision + 1), feedback: "",
+      componentUpdates: {}, layoutRevision: state.revision + 1, resetRevision: state.revision + 1,
       fieldErrors: { revision: state.revision + 1, messages: {} } }),
     update: (id, props) => advance({ form: updateUiAction(state.form, id, props) }),
     setStatus: text => advance({ feedback: uiStatusText(text) }),
@@ -66,15 +132,30 @@ export function openLiveRequest(
     } }),
     close: () => finish()
   };
-  async function dispatch(result: UiFormResult | UiChangeEvent): Promise<void> {
+  async function dispatch(result: UiFormResult | UiChangeEvent | UiComponentEvent | { type: "open" }): Promise<void> {
     try {
       const updates = state.fieldUpdates;
       advance({ busy: true, ...("status" in result && { fieldErrors: undefined }) });
       if (!active) return;
-      if ("name" in result) {
+      if (!("type" in result)) {
+        const field = state.form.fields.find(item => item.id === result.name)!;
+        if (handlers.onEvent && field.componentType && field.componentType !== "PasswordInput") {
+          await handlers.onEvent({ type: "change", component: field.componentType, id: field.componentId ?? result.name,
+            name: result.name, value: result.value }, handle);
+          if (!active) return;
+        }
         const pending = handlers.onChange?.(result, handle);
         if (pending) await pending;
+      } else if (result.type === "open") {
+        await handlers.onOpen?.(handle);
+      } else if (result.type !== "form") {
+        await handlers.onEvent?.(result, handle);
       } else {
+        if (handlers.onEvent) {
+          const action = state.form.actions.find(item => item.id === (result.action ?? state.form.actions[0]!.id))!;
+          await handlers.onEvent({ type: "click", component: "Button", id: action.componentId ?? action.id, action: action.id }, handle);
+          if (!active) return;
+        }
         const outcome = handlers.onAction ? await handlers.onAction(uiShowResult(state.form, result), handle) : "submit";
         if (outcome === "submit" && updates === state.fieldUpdates && !Object.keys(state.fieldErrors?.messages ?? {}).length) {
           finish(result);
@@ -88,8 +169,20 @@ export function openLiveRequest(
   }
   function respond(value: unknown, revision?: number): boolean {
     if (!active || revision === undefined || !Number.isSafeInteger(revision) || revision < 0 || revision > state.revision) return false;
+    if (value && typeof value === "object" && "status" in value && value.status === "query") {
+      const response = uiQueryResponseSchema.parse(value, { jitless: true });
+      if (!pending || pending.id !== response.id || revision < response.id) return false;
+      pending.resolve(response);
+      pending = undefined;
+      return true;
+    }
+    if (value && typeof value === "object" && "status" in value && value.status === "event") {
+      if (!handlers.onEvent || revision !== state.revision || state.busy) return false;
+      void dispatch(componentEvent(state.form, value));
+      return true;
+    }
     if (value && typeof value === "object" && "status" in value && value.status === "changed") {
-      if (!handlers.onChange || revision !== state.revision || state.busy) return false;
+      if (!state.watchChanges || revision !== state.revision || state.busy) return false;
       void dispatch(uiChangeEvent(state.form, value));
       return true;
     }
@@ -103,9 +196,14 @@ export function openLiveRequest(
     return true;
   }
   function start(): void {
-    publish(state);
+    if (handlers.onOpen) void dispatch({ type: "open" });
+    else publish(state);
     if (active) signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
   }
-  return { handle, start, respond, abort };
+  // Only an outstanding optimistic lock at this exact revision needs a recovery snapshot.
+  function recover(revision?: number): void {
+    if (active && !state.busy && revision === state.revision) advance({});
+  }
+  return { handle, start, respond, abort, recover };
 }

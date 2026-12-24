@@ -1,9 +1,16 @@
-import { monaco, initializeMonacoWorkers } from "./monacoEnvironment.js";
+import { ui } from "../shared/lib/ui/uiComponents.js";
+import { editorOptions, monaco, initializeMonacoWorkers } from "./monacoEnvironment.js";
 import { DEXT_COMPOSER_SCHEME, installDextTypescript } from "./monacoTypescript.js";
 import { fileReferenceInsertion } from "./inputInsertion.js";
 import { ReferenceEditor, type ReferenceEditorOptions } from "./referenceEditor.js";
 import type { FileSearchClient } from "../features/workspace/browser/fileSearchClient.js";
 import type { ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
+
+function composerSettings(mode: ComposerEditorMode) {
+  return ui.Editor({
+    name: "source", label: "Dext input", mode: mode === "code" ? "code" : "text", language: "typescript"
+  });
+}
 
 export interface CodeEditorOptions extends ReferenceEditorOptions {
   workerUri?: string;
@@ -60,20 +67,15 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   constructor(options: CodeEditorOptions) {
     const uri = options.workerUri ?? document.querySelector<HTMLMetaElement>('meta[name="dext-editor-worker"]')?.content;
     const workers = uri ? initializeMonacoWorkers(uri) : undefined;
-    super(options, {
-      language: options.initialMode === "chat" ? "plaintext" : "typescript", ariaLabel: "Dext input", lineHeight: 24, wordWrap: "off",
+    super(options, composerSettings(options.initialMode ?? "code"), {
+      autoHeight: true,
       wordWrapBreakAfterCharacters: " \t", wordWrapBreakBeforeCharacters: "", wordBreak: "keepAll",
-      lineNumbersMinChars: 3, padding: { top: 8, bottom: 8 },
       find: { addExtraSpaceOnTop: false },
       quickSuggestions: { other: true, strings: true, comments: false },
       parameterHints: { enabled: true }, hover: { delay: 300 }, renderValidationDecorations: "on"
     }, "", monaco.Uri.parse(`${DEXT_COMPOSER_SCHEME}:/composer-${++nextModel}.ts`));
     if (workers) this.disposables.push(workers);
     this.workerUri = uri;
-    // Starts at the composer height and grows with the draft; CSS holds the floor
-    // and the cap, so a long draft scrolls instead of eating the conversation.
-    this.disposables.push(this.view.onDidContentSizeChange(event => this.sizeToContent(event.contentHeight)));
-    this.sizeToContent(this.view.getContentHeight());
     // Monaco's suggest widget otherwise consumes the first Escape while
     // parameter help remains open. Dismiss both through their native commands;
     // leave the event available for snippet/find cancellation as well.
@@ -95,9 +97,6 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
       const ref = this.projection.references(this.model.getValue()).find(ref => ref.viewFrom === offset || ref.viewTo === offset);
       if (ref) options.onOpenReference(ref.reference);
     });
-    const themeObserver = new MutationObserver(() => this.applyTheme());
-    themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
-    this.disposables.push({ dispose: () => themeObserver.disconnect() });
     this.setMode(options.initialMode ?? "code");
     this.scheduleDiagnostics();
   }
@@ -129,12 +128,6 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
 
   setSubmitOnEnter(enabled: boolean): void { this.submitOnEnter = enabled; this.chatEnter.set(!this.languageEnabled && enabled); }
   setPlaceholder(text: string): void { this.view.updateOptions({ placeholder: text }); }
-  /** The rendered height includes this box's own borders; Monaco's does not. */
-  private sizeToContent(height: number): void {
-    if (!(height > 0)) return;
-    const next = `${height + 2}px`;
-    if (this.options.parent.style.height !== next) this.options.parent.style.height = next;
-  }
   setValue(value: string, cursor = value.length): void {
     this.dismissAssistance();
     this.restoreDraft(value, cursor);
@@ -165,18 +158,17 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
   setMode(mode: ComposerEditorMode): void {
     const enabled = mode === "code";
     if (enabled) this.installTypes();
-    const language = enabled ? "typescript" : "plaintext";
+    const settings = editorOptions(composerSettings(mode));
     // The mode is also what gives the model its language, and a mode that has not
     // switched yet must not be remembered as switched: the badge is local, so the
     // editor can show "Code" over a plain-text model and complete nothing at all.
-    if (enabled === this.languageEnabled && this.model.getLanguageId() === language) return;
+    if (enabled === this.languageEnabled && this.model.getLanguageId() === settings.language) return;
     this.dropRevision++; this.dismissAssistance(); this.languageEnabled = enabled;
-    monaco.editor.setModelLanguage(this.model, language);
+    monaco.editor.setModelLanguage(this.model, settings.language);
     // Chat modes are plain text and use the compact Cursor-like surface;
     // Code keeps the full editor gutter and language affordances.
     this.view.updateOptions({
-      wordWrap: enabled ? "off" : "on",
-      lineNumbers: enabled ? "on" : "off",
+      ...settings,
       lineDecorationsWidth: 10,
       parameterHints: { enabled },
       renderValidationDecorations: enabled ? "on" : "off"

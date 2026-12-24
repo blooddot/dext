@@ -38,7 +38,7 @@ const record = { id: 't1', createdAt: 1, input: 'structured output', mode: 'code
 ], output: JSON.stringify(response) };
 const code = `const text = '${'x'.repeat(200)}';\n`;
 const imagePath = 'C:/github/blooddot/dext/.tmp-tb/monaco-ref-lab/steer-preview.png';
-const markdown = '```typescript\n' + code + '```\n\n**More output**\n\n![Preview](' + imagePath + ') ![Missing](./missing.png)'
+const markdown = '```ts\n' + code + '```\n\n**More output**\n\n![Preview](' + imagePath + ') ![Missing](./missing.png)'
   + '\n\n## Git 历史\n\n| 日期 | 提交 | 作者 | 内容 |\n|---|---|---|---|\n'
   + '| 2025-02-07 | `89a7a6ff56b` | guohong | [装备排序](https://example.com/issue) |';
 const markdownResponse = { kind: 'workflow', executions: [execution({ kind: 'ask', text: markdown })] };
@@ -145,7 +145,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     assert.deepEqual(await evaluate('messages'), [diffMessage]);
   };
   await evaluate(`window.selection={profileId:'codex',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
-    host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection}});
+    window.sidebarFixture={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection};
+    host({type:'state',state:sidebarFixture});
     host({type:'conversations',sessions:[{id:'active',title:'JSON',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});
     host({type:'executing',value:true,sessionId:'active',turnId:'t1',source:'structured output',mode:'code',startedAt:${startedAt}});
     host({type:'turnTiming',sessionId:'active',turnId:'t1',timing:{...${JSON.stringify(timing)},agentMs:1000}});`);
@@ -572,12 +573,13 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     historyDocument.body.innerHTML=${JSON.stringify(staticPlan)};
     const snapshot=(root)=>{
       const task=root.querySelector('.agent-todo-item');
-      return {status:task.dataset.status,badge:task.querySelector('.agent-todo-status').outerHTML,
+      const badge=task.querySelector('span.agent-todo-status');
+      return {status:task.dataset.status,badge:badge.dataset.ui,label:badge.textContent,
         tag:task.tagName, list:task.parentElement.tagName};
     };
     return [snapshot(document.querySelector('[data-turn-id="latest-plan"]')),snapshot(historyDocument)];
   })()`), Array.from({ length: 2 }, () => ({
-    status: 'completed', badge: '<span class="agent-todo-status">Completed</span>', tag: 'LI', list: 'UL'
+    status: 'completed', badge: 'badge', label: 'Completed', tag: 'LI', list: 'UL'
   })));
   assert.deepEqual(await evaluate(`(() => {
     const historyDocument=document.implementation.createHTMLDocument();
@@ -700,6 +702,23 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${liveMarkdown} ${footerCopy}')).display`), 'none');
   await evaluate(`host({type:'execution',sessionId:'active',turnId:'markdown',response:${JSON.stringify(markdownResponse)}});
     host({type:'executing',value:false,sessionId:'active',turnId:'markdown'});`);
+  // Start with one color for both tokens, then give strings their own color.
+  // Changing the stylesheet alone cannot split two spans sharing one token class.
+  for (const [foreground, expected] of [['#52aadd', 'rgb(82, 170, 221)'], ['#ce9178', 'rgb(206, 145, 120)']]) {
+    await evaluate(`host({type:'state',state:{...sidebarFixture,theme:{keyword:{foreground:'#52aadd'},string:{foreground:'${foreground}'}}}})`);
+    assert.equal(await evaluate(`new Promise(resolve => {
+      const deadline = Date.now() + 5000;
+      const check = () => {
+        const tokens = [...document.querySelectorAll('${liveMarkdown} code.language-ts span[class^="mtk"]')];
+        const keyword = tokens.find(span => span.textContent === 'const');
+        const string = tokens.find(span => span.textContent.includes('xxxx'));
+        if (keyword && string && getComputedStyle(keyword).color === 'rgb(82, 170, 221)' && getComputedStyle(string).color === '${expected}') resolve(true);
+        else if (Date.now() >= deadline) resolve({ keyword: keyword && getComputedStyle(keyword).color, string: string && getComputedStyle(string).color });
+        else requestAnimationFrame(check);
+      };
+      check();
+    })`), true, 'the existing Output fence uses the current editor string color');
+  }
   await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(markdownRecord)}]}});`);
   await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
@@ -836,8 +855,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistorySession(history, {lazy:true}))};
     document.getElementById('history-fixture').insertAdjacentHTML('beforebegin','<input data-history-search value="Ordinary Markdown">');
     window.sessionRow=document.querySelector('.history-session');
-    host({type:'historySearchResults',query:'Ordinary Markdown',matches:{lazy:[{turnId:'t1',number:1,snippet:'Ordinary Markdown'}]}});
-    document.querySelector('.history-hit').click()`);
+    window.matches={type:'historySearchResults',query:'Ordinary Markdown',matches:{lazy:
+      Array.from({length:6},(_,i)=>({turnId:'t'+(i+1),number:i+1,snippet:'Ordinary Markdown'}))}};
+    host(matches);
+    document.querySelector('.history-hits').lastElementChild.click();
+    window.firstHit=document.querySelector('.history-hit');
+    host(structuredClone(matches))`);
+  assert.deepEqual(await evaluate(`[document.querySelector('.history-hit')===firstHit,document.querySelectorAll('.history-hit').length]`),
+    [true,6], 'Identical search replies preserve expanded matches and their original nodes');
+  await evaluate(`const updated=structuredClone(matches);updated.matches.lazy[0].snippet='Updated Ordinary Markdown';host(updated)`);
+  assert.equal(await evaluate(`document.querySelector('.history-hit').textContent.includes('Updated')`),true);
+  await evaluate(`document.querySelector('.history-hit').click()`);
   await settle();
   assert.deepEqual(await evaluate(`messages.findLast(m=>m.type==='loadHistorySession')`), {type:'loadHistorySession',sessionId:'lazy'});
   await evaluate(`host({type:'historySessionBody',sessionId:'lazy',html:${JSON.stringify(outline)}})`);

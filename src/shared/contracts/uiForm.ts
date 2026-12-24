@@ -1,4 +1,4 @@
-import type { UiButton, UiSlot } from "./uiComposition.js";
+import type { UiButton, UiControl, UiEditor, UiSlot } from "./uiComposition.js";
 import { z } from "zod";
 import type { UiResult } from "./types.js";
 
@@ -13,9 +13,17 @@ export interface UiOption {
   detail?: string;
 }
 /** One submit button. The pressed button's id comes back as the result's `action`. */
-export interface UiFormAction { disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
-interface UiFieldBase { hidden?: boolean; disabled?: boolean; id: string; label: string; description?: string | undefined; required: boolean }
+export interface UiFormAction { componentId?: string; inline?: boolean; icon?: string; iconOnly?: boolean; loading?: boolean; disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
+export const uiRuleSchema = z.strictObject({
+  required: z.literal(true).optional(),
+  minLength: z.int().min(0).max(UI_LIMITS.text).optional(),
+  maxLength: z.int().min(0).max(UI_LIMITS.text).optional(),
+  message: z.string().regex(/\S/).max(UI_LIMITS.label)
+}).refine(rule => (rule.required || rule.minLength !== undefined || rule.maxLength !== undefined) &&
+  (rule.minLength ?? 0) <= (rule.maxLength ?? UI_LIMITS.text), "Invalid field rule.");
+interface UiFieldBase { rules?: z.infer<typeof uiRuleSchema>[]; componentId?: string; componentType?: UiControl["type"]; hidden?: boolean; disabled?: boolean; id: string; label: string; description?: string | undefined; required: boolean }
 export interface UiSelectionField extends UiFieldBase {
+  menu?: boolean;
   type: "select" | "radio" | "checkbox";
   options: UiOption[];
   default?: string[] | undefined;
@@ -27,8 +35,41 @@ export interface UiSelectionField extends UiFieldBase {
   /** Internal Agent adapter only. Never accepted by the public field schema. */
   secret?: boolean | undefined;
 }
+export type UiScalar = { type: "Switch" } | { type: "Slider"; min: number; max: number; step: number }
+  | { type: "NumberInput"; min: number | undefined; max: number | undefined; step: number | undefined };
+
+/** Range and toggle controls use text on the form wire, typed values at the script boundary. */
+export function scalarValue(control: UiScalar, text: string): number | boolean {
+  if (control.type === "Switch") {
+    if (text !== "true" && text !== "false") throw new Error("Expected a boolean switch value.");
+    return text === "true";
+  }
+  const value = Number(text);
+  if (control.type === "NumberInput") {
+    const { min, max, step } = control;
+    if (!/^-?(?:\d+|\d*\.\d+)(?:[Ee][+-]?\d+)?$/.test(text) || !Number.isFinite(value) ||
+      (min !== undefined && value < min) || (max !== undefined && value > max)) {
+      throw new Error("Enter a number within the allowed range.");
+    }
+    if (step !== undefined) {
+      const ticks = (value - (min ?? 0)) / step;
+      if (!Number.isFinite(ticks) || Math.abs(ticks - Math.round(ticks)) > 1e-7) throw new Error("Number must match the step.");
+    }
+    return value;
+  }
+  const { min, max, step } = control;
+  const ticks = (value - min) / step;
+  if (!text.trim() || !Number.isFinite(value) || value < min || value > max ||
+    !Number.isFinite(ticks) || Math.abs(ticks - Math.round(ticks)) > 1e-7) {
+    throw new Error("Slider value must be in range and match the step.");
+  }
+  return value;
+}
+
 export interface UiInputField extends UiFieldBase {
-  editor?: { language: string; readOnly: boolean };
+  scalar?: UiScalar;
+  search?: boolean;
+  editor?: Pick<UiEditor, "mode" | "language" | "readOnly" | "lineNumbers" | "wordWrap" | "tabSize" | "height">;
   type: "input"; default?: string | undefined; placeholder?: string | undefined; multiline?: boolean | undefined;
   secret?: boolean | undefined;
   /** The standalone input API accepts and preserves empty strings. */
@@ -36,6 +77,8 @@ export interface UiInputField extends UiFieldBase {
 }
 export type UiField = UiSelectionField | UiInputField;
 export interface UiFormDefinition {
+  componentId?: string;
+  cancelButton?: UiButton;
   title: string; fields: UiField[]; description: string; submit_label: string;
   cancel_label: string; show_cancel: boolean; presentation: UiPresentation;
   /** Always nonempty: a form without declared actions gets one built from submit_label. */
@@ -58,11 +101,18 @@ export function uiFieldAnswer(answers: UiFormAnswers | undefined, id: string): U
 
 export interface UiFormResult { kind: "ui"; type: "form"; status: "submitted" | "cancelled"; answers: UiFormAnswers; action?: string | undefined }
 export interface UiFieldUpdate {
+  reset?: boolean;
   revision: number;
   value?: { revision: number; answer: UiFieldAnswer };
 }
 export interface UiInteractionState {
+  query?: { id: number; op: "values" | "validate" | "focus"; name?: string };
   watchChanges?: boolean;
+  watchEvents?: boolean;
+  layoutRevision?: number;
+  /** Last explicit patch per component, including open intent when snapshots are coalesced. */
+  componentUpdates?: Record<string, { revision: number; openRevision?: number }>;
+  resetRevision?: number;
   fieldUpdates?: Record<string, UiFieldUpdate>;
   sessionId: string; turnId: string; requestId: string; form: UiFormDefinition;
   revision?: number;
@@ -78,7 +128,8 @@ export interface UiInteractionState {
 const label = z.string().min(1).max(UI_LIMITS.label);
 const text = z.string().max(UI_LIMITS.text);
 const selected = z.array(z.string().max(UI_LIMITS.label)).max(UI_LIMITS.options);
-const optionSchema = z.union([label, z.object({ value: label, label, description: text.optional() }).strict()]);
+export const uiOptionSchema = z.strictObject({ value: label, label, description: text.optional() });
+const optionSchema = z.union([label, uiOptionSchema]);
 const base = { id: z.string().min(1).max(128), label, description: text.optional(), required: z.boolean().default(true) };
 export const uiOptionsSchema = z.array(optionSchema).min(1).max(UI_LIMITS.options);
 const selection = { ...base, options: uiOptionsSchema, default: selected.optional() };
@@ -109,6 +160,18 @@ export const uiFieldAnswerSchema = z.discriminatedUnion("type", [
 export const uiFormAnswersSchema = z.record(z.string().max(128), uiFieldAnswerSchema).refine(
   (answers) => Object.keys(answers).length <= UI_LIMITS.fields, "Too many field answers"
 );
+export const uiQueryResponseSchema = z.strictObject({
+  kind: z.literal("ui"), type: z.literal("form"), status: z.literal("query"), id: z.int().positive(),
+  answers: uiFormAnswersSchema.optional(), valid: z.boolean().optional()
+});
+export type UiQueryResponse = z.infer<typeof uiQueryResponseSchema>;
+export const uiComponentResponseSchema = z.strictObject({
+  kind: z.literal("ui"), type: z.literal("form"), status: z.literal("event"), id: identifier,
+  event: z.enum(["rowClick", "selectionChange", "sort", "pageChange", "select", "expand", "action", "preview", "play", "pause", "ended"]).optional(),
+  direction: z.enum(["asc", "desc"]).optional(),
+  value: z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.union([z.string().max(2000), z.number()])).max(500)]).optional()
+});
+export type UiComponentResponse = z.infer<typeof uiComponentResponseSchema>;
 export const uiChangeSchema = z.strictObject({
   kind: z.literal("ui"), type: z.literal("form"), status: z.literal("changed"),
   name: identifier, answers: uiFormAnswersSchema
@@ -175,13 +238,24 @@ function parseUiActions(parsed: z.output<typeof uiFormDefinitionSchema>, fieldId
 export function isMultiField(field: UiSelectionField): boolean {
   return field.type === "checkbox" || (field.type === "select" && field.multiple === true);
 }
+/** Length counts text characters or selected options. Empty optional values skip length checks. */
+export function uiRuleIssue(field: UiField, answer?: UiFieldAnswer): string | undefined {
+  if (!field.rules) return;
+  const length = !answer ? 0 : answer.type === "input"
+    ? (answer.value.trim() ? Array.from(answer.value).length : 0) : answer.selected.length;
+  for (const rule of field.rules) {
+    if (!length ? rule.required && field.required :
+      length < (rule.minLength ?? 0) || length > (rule.maxLength ?? UI_LIMITS.text)) return rule.message;
+  }
+}
+
 export function validateUiAnswers(form: UiFormDefinition, value: unknown, actionId?: string, draft = false): UiFormAnswers {
   checkSize(value);
   // The first parse can run inside a Webview input event under a strict script CSP.
   const answers = uiFormAnswersSchema.parse(value, { jitless: true });
   const action = actionId === undefined ? undefined : form.actions.find((candidate) => candidate.id === actionId);
   if (actionId !== undefined && !action) throw new Error(`Unknown form action: ${actionId}`);
-  if (action?.disabled) throw new Error(`Disabled form action: ${action.id}`);
+  if (action?.disabled || action?.loading) throw new Error(`Disabled form action: ${action.id}`);
   const ids = new Set(form.fields.map((field) => field.id));
   if (Object.keys(answers).some((id) => !ids.has(id))) throw new Error("Unknown form field in answer.");
   const normalized: UiFormAnswers = {};
@@ -189,9 +263,12 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
     if (field.disabled || field.hidden) continue;
     const required = !draft && (field.required || action?.requires.includes(field.id) === true);
     const answer = uiFieldAnswer(answers, field.id);
+    const issue = !draft && uiRuleIssue(field, answer);
+    if (issue) throw new Error(issue);
     if (!answer) { if (required) throw new Error(`${field.label}: an answer is required.`); continue; }
     if (answer.type !== field.type) throw new Error(`${field.label}: wrong answer type.`);
     if (field.type === "input" && answer.type === "input") {
+      if (field.scalar && (field.scalar.type !== "NumberInput" || answer.value !== "")) scalarValue(field.scalar, answer.value);
       if (!answer.value.trim() && !field.preserveEmpty) {
         if (required) throw new Error(`${field.label}: enter a value.`);
         continue;
@@ -219,8 +296,30 @@ export function validateUiAnswers(form: UiFormDefinition, value: unknown, action
 }
 
 export type UiAction = "select" | "radio" | "checkbox" | "input" | "confirm" | "alert" | "form";
-export function uiCallForm(action: UiAction, args: Record<string, unknown>): UiFormDefinition {
-  if (action === "form") return parseUiForm(args);
+/** The serialized form and old turns retain their original wire names. */
+export const UI_OPTION_NAMES = new Map([
+  ["allow_custom", "allowCustom"], ["custom_placeholder", "customPlaceholder"],
+  ["confirm_label", "confirmLabel"], ["cancel_label", "cancelLabel"], ["on_cancel", "onCancel"],
+  ["acknowledge_label", "acknowledgeLabel"], ["submit_label", "submitLabel"], ["show_cancel", "showCancel"]
+]);
+
+function wireOptions(options: object): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...options };
+  for (const [wire, name] of UI_OPTION_NAMES) {
+    if (!Object.hasOwn(options, name)) continue;
+    result[wire] = result[name];
+    delete result[name];
+  }
+  return result;
+}
+
+export function uiCallForm(action: UiAction, options: Record<string, unknown>): UiFormDefinition {
+  const args = wireOptions(options);
+  if (action === "form") {
+    if (Array.isArray(args.fields)) args.fields = args.fields.map((field: unknown) =>
+      typeof field === "object" && field !== null && !Array.isArray(field) ? wireOptions(field) : field);
+    return parseUiForm(args);
+  }
   const { presentation = "dialog" } = args;
   const fields: Record<string, unknown>[] = [];
   if (action === "select" || action === "radio" || action === "checkbox") {

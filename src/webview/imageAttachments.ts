@@ -1,6 +1,7 @@
 import { createImage } from "../platform/browser/ui/media.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
-import { Button, IconButton } from "../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../shared/lib/ui/pageControls.js";
 import type { DraftAttachment } from "../features/conversations/browser/composerController.js";
 
 export interface ImageAttachmentHost {
@@ -31,14 +32,16 @@ export class ImageAttachments {
     const video = VIDEO_PATH.test(relativePath);
     const adapter = domUiAdapter(this.host.bar.ownerDocument);
     const label = `Open ${name}`;
-    const preview = Button(adapter, {
+    const preview = renderUiButton(adapter, ui.Button({ action: "preview", label }), {
       class: "image-attachment-preview", "aria-label": label,
       title: video ? `${label} (copied into Dext's attachments folder)` : label
     }, [video
       ? adapter.element("span", { class: "image-attachment-name" }, [name])
       : createImage(name, this.host.bar.ownerDocument, webviewUri)]);
     preview.addEventListener("click", () => this.host.post({ type: "openFileReference", reference: relativePath }));
-    const remove = IconButton(adapter, "close", `Remove ${name}`, { class: "image-attachment-remove" });
+    const remove = renderUiButton(adapter, ui.Button({
+      action: "remove", icon: "close", iconOnly: true, label: `Remove ${name}`
+    }), { class: "image-attachment-remove" });
     const chip = adapter.element("div", {
       class: video ? "image-attachment image-attachment-video" : "image-attachment"
     }, [preview, remove]);

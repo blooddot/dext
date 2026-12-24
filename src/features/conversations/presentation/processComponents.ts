@@ -1,15 +1,15 @@
 import type { AgentStreamEvent, AgentToolKind } from "../../../shared/contracts/types.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { CodeBlock } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
-  Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceDescription, TraceIcon, TraceLine, TraceTitle
+  renderTraceNode, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger
 } from "../../../shared/lib/ui/content/traceComponents.js";
 import type { Children, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
 import { terminalSegments } from "./terminalText.js";
 
-const TOOL_ICONS: Record<AgentToolKind, string> = {
+const TOOL_ICONS = {
   command: "terminal", file: "diff", image: "file-media", mcp: "plug", web: "globe", step: "circle-small-filled"
-};
+} as const satisfies Record<AgentToolKind, string>;
 
 export function commandCountLabel(count: number): string {
   return `Ran ${count} command${count === 1 ? "" : "s"}`;
@@ -20,22 +20,22 @@ export function renderProcessProgress<E>(
   adapter: UiRenderAdapter<E>, label: string, files = 0, commands = 0
 ): Children<E> {
   const parts: (E | string)[] = [label];
-  if (files) parts.push(TraceDescription(adapter, [` · Edited ${files} file${files === 1 ? "" : "s"}`]));
-  if (commands) parts.push(TraceDescription(adapter, [" · " + commandCountLabel(commands)]));
+  if (files) parts.push(renderTraceNode(adapter, ui.TraceDescription({ text: ` · Edited ${files} file${files === 1 ? "" : "s"}` }), {}));
+  if (commands) parts.push(renderTraceNode(adapter, ui.TraceDescription({ text: " · " + commandCountLabel(commands) }), {}));
   return parts;
 }
 
 export function renderProcessPanel<E>(adapter: UiRenderAdapter<E>, rows: readonly E[] = []): E {
-  return Trace(adapter, rows, { class: "agent-stream-panel", role: false }, "section");
+  return renderTraceNode(adapter, ui.Trace({ children: [] }), { class: "agent-stream-panel", role: false }, rows, "section");
 }
 
 export function renderProcessMessage<E>(
   adapter: UiRenderAdapter<E>, phase: AgentStreamEvent["phase"], content: readonly E[] = [], actions: readonly E[] = []
 ): { row: E; body: E } {
   const body = adapter.element("div", { class: "agent-stream-text" }, content);
-  const row = TraceLine(adapter, [body, ...actions], {
+  const row = renderTraceNode(adapter, ui.TraceLine({ children: [] }), {
     class: "agent-stream-item agent-trace-message", "data-phase": phase, role: false
-  }, "section");
+  }, [body, ...actions], "section");
   return { row, body };
 }
 
@@ -55,15 +55,15 @@ export function toolGroupFor<G extends object>(
 
 function toolSummary<E>(adapter: UiRenderAdapter<E>, label: E, kind: AgentToolKind = "command"): E {
   const icon = TOOL_ICONS[kind];
-  const glyph = TraceIcon(adapter, icon, { class: `agent-trace-glyph codicon codicon-${icon}` });
+  const glyph = renderTraceNode(adapter, ui.TraceIcon({ icon }), { class: `agent-trace-glyph codicon codicon-${icon}` });
   return TraceCollapsibleTrigger(adapter, [glyph, label, TraceChevron(adapter)]);
 }
 
 export function renderToolGroup<E>(
   adapter: UiRenderAdapter<E>, commands: readonly E[], title?: string
 ): { disclosure: E; label: E; body: E } {
-  const label = TraceDescription(adapter, [title || commandCountLabel(commands.length)], { class: "agent-stream-summary-label" });
-  const body = Trace(adapter, commands, { class: "agent-trace-tool-body", role: false }, "div");
+  const label = renderTraceNode(adapter, ui.TraceDescription({ text: title || commandCountLabel(commands.length) }), { class: "agent-stream-summary-label" });
+  const body = renderTraceNode(adapter, ui.Trace({ children: [] }), { class: "agent-trace-tool-body", role: false }, commands, "div");
   const disclosure = TraceCollapsible(adapter, toolSummary(adapter, label), [body], {
     class: "agent-stream-item agent-trace-tool"
   });
@@ -88,7 +88,7 @@ export function commandLabel(event: AgentStreamEvent): string {
 export function renderToolCommand<E>(
   adapter: UiRenderAdapter<E>, event: AgentStreamEvent, output: Children<E>, actions: readonly E[] = []
 ): { disclosure: E; body: E; code: E; summaryLabel: E } {
-  const summaryLabel = TraceTitle(adapter, [commandLabel(event)], { class: "agent-trace-command-label" });
+  const summaryLabel = renderTraceNode(adapter, ui.TraceTitle({ text: commandLabel(event) }), { class: "agent-trace-command-label" });
   const code = adapter.element("code", {}, output);
   const body = CodeBlock(adapter, [code], { class: "terminal-output agent-trace-command-body" });
   const content = TraceCollapsibleContent(adapter, [body, ...actions], { class: "agent-trace-command-content" }, "div");

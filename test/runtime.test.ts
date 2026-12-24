@@ -141,6 +141,29 @@ describe("Dext runtime", () => {
         ] },
         { type: "Section", title: "Summary", children: [] },
         { type: "Inline", children: [] },
+        { type: "Grid", columns: 2, children: [leaf] },
+        { type: "Box", padding: "lg", children: [leaf] },
+        { type: "Card", title: "Block", children: [leaf] },
+        { type: "ScrollArea", label: "Scroll", children: [leaf] },
+        { type: "List", ordered: true, children: [leaf] },
+        { type: "Tree", title: "Branch", children: [leaf] },
+        { type: "Pagination", label: "Pages", children: [leaf] },
+        { type: "Drawer", label: "Side", children: [leaf] },
+        { type: "Popover", label: "Popup", children: [leaf] },
+        { type: "Toast", text: "Success" },
+        { type: "Skeleton", label: "Loading" },
+        { type: "KeyValue", label: "Count", value: 0 },
+        { type: "FileTree", label: "Source", paths: ["a/b.ts"] },
+        { type: "Diff", label: "Patch", patch: "+Added" },
+        { type: "TerminalOutput", label: "Command", text: "Done" },
+        { type: "Flex", direction: "row", wrap: true, gap: 6, children: [leaf] },
+        { type: "FlexItem", grow: 1, basis: "25%", children: [leaf] },
+        { type: "Tabs", label: "Pages", children: [{ type: "Tab", title: "Page", children: [leaf] }] },
+        { type: "Disclosure", title: "Details", children: [leaf] },
+        { type: "Toolbar", label: "Tools", children: [leaf] },
+        { type: "Table", label: "Data", columns: ["Key", "Value"], rows: [["Passed", true], ["Count", 10]] },
+        { type: "Progress", label: "Done", value: 20 },
+        { type: "Tooltip", label: "Info", text: "Details" },
         { type: "Empty", text: "No pending checks" },
         { type: "Image", src: "cover.png", alt: "Cover" },
         { type: "Video", src: "demo.mp4", label: "Demo" },
@@ -172,11 +195,13 @@ describe("Dext runtime", () => {
       const { runtime } = setup();
       await expect(runtime.execute(call([{ type: "Trace", children: [leaf] }]))).rejects.toThrow("nodes[0].children[0].type");
       await expect(runtime.execute(call([{ type: "TraceLine", children: [{ type: "TraceLine", children: [] }] }]))).rejects.toThrow("nodes[0].children[0].type");
-      for (const key of ["tag", "html", "class", "className", "style", "onClick", "handlerId", "id", "aria-label", "data-code", "__proto__"]) {
+      await expect(runtime.execute(call([{ ...leaf, id: "summary" }]))).resolves.toHaveProperty("result.nodes[0].id", "summary");
+      await expect(runtime.execute(call([{ ...leaf, id: " " }]))).rejects.toThrow("nodes[0].id");
+      for (const key of ["tag", "html", "class", "className", "style", "onClick", "handlerId", "domId", "aria-label", "data-code", "__proto__"]) {
         const invalidLeaf = { ...leaf, [key]: "forbidden" };
         await expect(runtime.execute(call([leaf, nested(3, invalidLeaf)]))).rejects.toThrow(`nodes[1].children[0].children[0]: Unrecognized key: "${key}"`);
       }
-      for (const type of ["Unknown", "TraceCollapsible", "Form", "Dialog", "Button", "Select", "Input", "Checkbox", "Table", "Tooltip"]) {
+      for (const type of ["Unknown", "TraceCollapsible", "Form", "Dialog", "Button", "Select", "Input", "Checkbox", "Popover", "Tab"]) {
         await expect(runtime.execute(call([leaf, nested(3, { type })]))).rejects.toThrow("nodes[1].children[0].children[0].type");
       }
     });
@@ -311,6 +336,27 @@ describe("Dext runtime", () => {
     }
   );
 
+  it.each([
+    ["confirm", [arg("message", "Continue?"), arg("confirm_label", "Old"), arg("confirmLabel", "Go"), arg("cancelLabel", "Back")],
+      { submit_label: "Go", cancel_label: "Back" }],
+    ["confirm", [arg("message", "Continue?"), arg("confirm_label", "Legacy"), arg("cancel_label", "Stop")],
+      { submit_label: "Legacy", cancel_label: "Stop" }],
+    ["alert", [arg("message", "Ready"), arg("acknowledgeLabel", "Done")], { submit_label: "Done" }],
+    ["radio", [arg("label", "Color"), arg("options", ["red"]), arg("allowCustom", true), arg("customPlaceholder", "Other")],
+      { fields: [{ allow_custom: true, custom_placeholder: "Other" }] }],
+    ["form", [arg("title", "Choose"), arg("showCancel", false), arg("submitLabel", "Save"),
+      arg("fields", [{ type: "checkbox", id: "items", label: "Items", options: ["One"], allow_custom: true, allowCustom: false, customPlaceholder: "Add" }])],
+      { submit_label: "Save", show_cancel: false, fields: [{ allow_custom: false, custom_placeholder: "Add" }] }]
+  ] as const)("projects ui.%s options to host fields, preferring explicit camelCase values (%j)", async (action, options, expected) => {
+    const { runtime } = setup();
+    const forms: UiFormDefinition[] = [];
+    await runtime.execute(invoke(`ui.${action}`, [...options]), [], { ui: { form: async form => {
+      forms.push(form);
+      return { kind: "ui", type: "form", status: "cancelled", answers: {} };
+    } } });
+    expect(forms).toMatchObject([expected]);
+  });
+
   it("requires an interactive host for ui handlers", async () => {
     const { runtime } = setup();
     await expect(runtime.execute(invoke("ui.confirm", [arg("message", "Continue?")])))
@@ -360,10 +406,10 @@ describe("Dext runtime", () => {
     )).rejects.toThrow("Choose a form action.");
   });
 
-  it("aborts the invocation when ui.form opts into on_cancel=abort", async () => {
+  it.each(["onCancel", "on_cancel"])("aborts the invocation when ui.form opts into %s=abort", async (option) => {
     const { runtime } = setup();
     await expect(runtime.execute(
-      invoke("ui.form", [arg("title", "Confirm"), arg("fields", []), arg("on_cancel", "abort")]),
+      invoke("ui.form", [arg("title", "Confirm"), arg("fields", []), arg(option, "abort")]),
       [],
       { ui: { form: async () => ({ kind: "ui", type: "form", status: "cancelled", answers: {} }) } }
     )).rejects.toThrow(ExecutionCancelledError);

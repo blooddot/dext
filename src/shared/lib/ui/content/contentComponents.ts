@@ -1,3 +1,6 @@
+import { tableTitles, tableRows, type UiNode, type UiTable } from "../../../contracts/uiView.js";
+import { Button } from "../input/nativeControls.js";
+import { Disclosure, DisclosureTrigger } from "./disclosure.js";
 import { dextMarkdown } from "../../markdown.js";
 import { markdownCodeCopy } from "../../markdownCopy.js";
 import type { Children, ComponentAttributes, MarkupAdapter, UiRenderAdapter } from "../renderAdapter.js";
@@ -18,7 +21,7 @@ inertMarkdown.renderer.rules.image = (tokens, index, options, env, renderer) =>
   inertMarkdown.utils.escapeHtml(renderer.renderInlineAsText(tokens[index]!.children ?? [], options, env));
 
 export function Markdown<E>(
-  { markup }: MarkupAdapter<E>, source: string,
+  { markup }: MarkupAdapter<E>, { source }: Extract<UiNode, { type: "Markdown" }>,
   { trustedLinks, copyCode = false, attributes = { class: "markdown-body" }, tag = "div" }: {
     trustedLinks: boolean; copyCode?: boolean; attributes?: ComponentAttributes; tag?: string;
   },
@@ -42,10 +45,10 @@ export function Code<E>({ element }: UiRenderAdapter<E>, code: string, attribute
 }
 
 export function CodeBlock<E>(
-  adapter: UiRenderAdapter<E>, code: string | Children<E>,
+  adapter: UiRenderAdapter<E>, code: Extract<UiNode, { type: "CodeBlock" }> | Children<E>,
   attributes: ComponentAttributes = {}, codeAttributes: ComponentAttributes = {}
 ): E {
-  return adapter.element("pre", attributes, typeof code === "string" ? [Code(adapter, code, codeAttributes)] : code);
+  return adapter.element("pre", attributes, "code" in code ? [Code(adapter, code.code, codeAttributes)] : code);
 }
 
 export function DefinitionList<E>(
@@ -58,4 +61,66 @@ export function DefinitionList<E>(
 
 export function Separator<E>({ element }: UiRenderAdapter<E>, attributes: ComponentAttributes = {}): E {
   return element("hr", attributes, []);
+}
+
+/** Live bindings supply only the visible rows. Trusted pages may highlight individual cell values. */
+export function Table<E>({ element }: UiRenderAdapter<E>, table: UiTable,
+  options: { live?: boolean; cell?: (value: string, row: number, column: number) => Children<E> } = {}): E {
+  const { label } = table;
+  const columns = tableTitles(table);
+  const rows = options.live ? [] : tableRows(table);
+  return element("div", { "data-ui": "table", tabindex: "0", role: "region", "aria-label": label }, [
+    element("table", {}, [
+      element("caption", {}, [label]),
+      element("thead", {}, [element("tr", {}, columns.map(column => element("th", { scope: "col" }, [column])))]),
+      element("tbody", {}, rows.map((row, index) => element("tr", {}, row.map((cell, column) =>
+        element("td", {}, options.cell?.(String(cell), index, column) ?? [String(cell)])))))
+    ])
+  ]);
+}
+
+export function Tooltip<E>({ element }: UiRenderAdapter<E>, label: string, text: string): E {
+  return element("dext-ui-tooltip", { tabindex: "0", "aria-description": text }, [
+    label, element("span", { role: "tooltip", popover: "manual", "aria-hidden": "true" }, [text])
+  ]);
+}
+
+export function List<E>({ element }: UiRenderAdapter<E>, children: E[], ordered = false): E {
+  return element(ordered ? "ol" : "ul", { "data-ui": "list" }, children.map(child => element("li", {}, [child])));
+}
+
+export function Tree<E>(adapter: UiRenderAdapter<E>, title: string, children: Children<E>, open = false): E {
+  return Disclosure(adapter, DisclosureTrigger(adapter, [title]), [
+    adapter.element("div", { "data-ui": "branches" }, children)
+  ], { "data-ui": "disclosure", open });
+}
+
+export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: string[], selectable = false): E {
+  type Folder = Map<string, Folder>;
+  const root: Folder = new Map();
+  const files = new Map<Folder, string>();
+  for (const path of paths) {
+    let folder = root;
+    for (const name of path.split(/[\\/]/)) {
+      const next: Folder = folder.get(name) ?? new Map<string, Folder>();
+      folder.set(name, next);
+      folder = next;
+    }
+    files.set(folder, path);
+  }
+  const entries = (folder: Folder): E[] => [...folder].map(([name, nested]) => nested.size
+    ? Tree(adapter, name, entries(nested), true)
+    : selectable ? Button(adapter, { "data-file": files.get(nested)!, "aria-pressed": "false" }, [name])
+    : adapter.element("span", { "data-ui": "file" }, [name]));
+  return Tree(adapter, label, entries(root), true);
+}
+
+export function KeyValue<E>({ element }: UiRenderAdapter<E>, label: string, value: string | number | boolean): E {
+  return element("dl", { "data-ui": "key-value" }, [element("dt", {}, [label]), element("dd", {}, [String(value)])]);
+}
+
+export function TerminalOutput<E>({ element }: UiRenderAdapter<E>, label: string, text: string): E {
+  return element("figure", { "data-ui": "transcript" }, [
+    element("figcaption", {}, [label]), element("pre", { tabindex: "0" }, [text])
+  ]);
 }

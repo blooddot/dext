@@ -1,3 +1,4 @@
+import { ui as builders } from "../src/shared/lib/ui/uiComponents.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -272,6 +273,10 @@ describe("API reference catalog", () => {
     const method = BUILTIN_METHODS.find((entry) => entry.id === "ui.render")!;
     const dext = [
       { name: "UiNode", kind: "type", signature: 'type UiNode = { type: "Trace"; children: UiTraceLine[] };' },
+      { name: "UiTable", kind: "type", signature: "type UiTable = { columns: UiTableColumn[]; pagination?: UiTablePage };",
+        example: "await ui.open(interactiveTable)" },
+      { name: "UiTableColumn", kind: "type", signature: "type UiTableColumn = { key: string };" },
+      { name: "UiTablePage", kind: "type", signature: "type UiTablePage = { pageSize: number };" },
       { name: "UiTraceLine", kind: "type", signature: "type UiTraceLine = { children: UiTraceLineChild[] };" },
       { name: "UiTraceLineChild", kind: "type", signature: 'type UiTraceLineChild = { type: "Text"; text: string };' }
     ] as const;
@@ -287,6 +292,8 @@ describe("API reference catalog", () => {
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
     expect(html).toContain("insertResourceReference");
     expect(html).toContain("<h3>Parameters</h3>");
+    expect(detail.entry.apiTypes?.find(type => type.name === "UiTable")).not.toHaveProperty("example");
+    expect(dext[1].example).toBe("await ui.open(interactiveTable)");
     for (const type of dext) {
       expect(html).toContain(`data-resource-member="${type.name}"`);
       expect(html.replace(/<[^>]+>/g, "").replaceAll("&quot;", '"')).toContain(type.signature);
@@ -327,12 +334,16 @@ describe("API reference catalog", () => {
     expect(parse.documentation).toBeTruthy();
     expect(module("js.Array").members[0]!.members!.some((member) => member.name === "map")).toBe(true);
     const ui = shipped!.dext?.find((member) => member.name === "ui");
+    const components = ui?.members?.filter(member => /^[A-Z]/.test(member.name)) ?? [];
+    expect(components.map(member => member.name).sort()).toEqual(Object.keys(builders).sort());
+    for (const member of components) expect(member.documentation, member.name).toBeTruthy();
     expect(ui?.members?.find((member) => member.name === "render")).toMatchObject({
       signature: "render(node: UiNode): Promise<void>\nrender(options: { nodes: UiNode[]; }): Promise<void>"
     });
     const nodes = shipped!.dext?.find((member) => member.name === "UiNode");
     expect(nodes?.signature).toContain("UiTraceLine");
-    expect(nodes?.signature).not.toContain("UiTooltip");
+    expect(nodes?.signature).toContain("UiTooltip");
+    expect(nodes?.signature).not.toContain("UiSlider");
     expect(shipped!.dext?.find((member) => member.name === "UiTrace")?.signature).toContain("children: UiTraceLine[]");
     const apis = createApiDataSource({
       methods: () => BUILTIN_METHODS.map((method) => ({ ...method, source: "builtin" })),
@@ -343,16 +354,19 @@ describe("API reference catalog", () => {
     expect(open.entry.apiExample).toContain("await view.closed");
     expect(open.entry.apiExample).toContain("controls.setErrors");
     expect(open.entry.apiTypes?.find(type => type.name === "UiChangeEvent")?.example).toContain("await controls.updateFields");
+    expect(open.entry.apiTypes?.find(type => type.name === "UiTable")?.example).toContain("await view.validateField");
+    expect(open.entry.apiTypes?.find(type => type.name === "UiComponentEvent")?.example).toContain("await view.updateComponent");
     expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiFieldUpdates", "UiFieldPatch", "UiLiveSubmission"]));
     expect(open.entry.apiTypes?.find(type => type.name === "UiLiveControls")?.signature).toContain("setErrors(errors: UiFieldErrors<T>)");
     expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiLiveControls", "UiLiveHandle", "UiLiveHandlers", "UiSubmission", "UiValues"]));
     const show = (await apis.definition("api:global:ui/show.ts"))!;
     expect(show.entry.apiExample).toContain("ui.show(ui.Dialog(");
     expect(show.entry.apiExample).toContain("ui.Video(");
-    expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiCodeEditor", "UiControl", "UiButton", "UiSurface", "UiShowResult"]));
+    expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiNumberInput", "UiPasswordInput", "UiSearchInput", "UiMenu", "UiSwitch", "UiSlider", "UiEditor", "UiControl", "UiButton", "UiSurface", "UiShowResult"]));
     const detail = (await apis.definition("api:global:ui/render.ts"))!;
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
-    const displayNames = ["Image", "Video", "Canvas", "CanvasShape", "CanvasRect", "Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
+    const displayNames = ["Grid", "Box", "Card", "ScrollArea", "Tree", "List", "Pagination", "KeyValue", "Popover", "Drawer",
+      "Toast", "Skeleton", "Diff", "FileTree", "TerminalOutput", "Flex", "FlexItem", "Toolbar", "Disclosure", "Tabs", "Tab", "Table", "Progress", "Tooltip", "Image", "Video", "Canvas", "CanvasShape", "CanvasRect", "Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
       "Text", "Markdown", "Code", "CodeBlock", "Separator", "Badge", "Spinner", "Alert"];
     for (const name of [...displayNames.map((node) => `Ui${node}`), "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap"]) {
       expect(html).toContain(`data-resource-member="${name}"`);

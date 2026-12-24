@@ -33,6 +33,7 @@ import { EDITOR_TAB_VIEW_TYPES, parseEditorTabKey } from "./platform/editor-tabs
 import { DextSidebarProvider } from "./app/sidebarProvider.js";
 import { DextAppearanceController } from "./platform/vscode/appearance.js";
 import { appearanceColorStyle } from "./platform/vscode/appearanceColors.js";
+import { loadEditorTokenTheme } from "./platform/vscode/theme.js";
 import { parseDextAppearanceRequest } from "./platform/webviewProtocol.js";
 import { DELETE_CONFIRMATION_DETAIL, TURN_DELETE_CONFIRMATION, TURN_RETRY_CONFIRMATION } from "./features/conversations/presentation/turnPresentation.js";
 import { fileAttachment, type SelectionTarget } from "./platform/vscode/attachments.js";
@@ -112,6 +113,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // Both the conversation page and the API page lazy-load this one bundle;
         // it is listed for every editor tab so an API page can render its flow
         // without each tab paying for Mermaid up front.
+        galleryUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "uiGallery.js")).toString(),
+        editorTokenTheme: loadEditorTokenTheme(),
         mermaidUri: webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "mermaid.js")).toString(),
         appearance: {
           theme: appearance.current,
@@ -334,6 +337,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Resources refreshes its file listing; only the Dext page reloads runtime callables.
       if (page !== "builtin" && command === "dext.reloadMethods") return;
       return await resourceCommandFor(page === "project" ? "project" : "global", page === "builtin" ? apiDataSource : resourceDataSource)(command, payload);
+    },
+    insertExample: async (code, snippet) => {
+      await vscode.commands.executeCommand("dext.sidebar.focus");
+      sidebar.insertUiExample(code, snippet);
     },
     copyText: async (text) => { await vscode.env.clipboard.writeText(text); }
   });
@@ -948,48 +955,51 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("dext.configureAgent", async () => {
       const profiles = application.agentProfiles();
-      const picked = await vscode.window.showQuickPick(
-        profiles.map((profile) => ({
-          label: profile.label,
-          description: profile.command || "Command not configured",
-          profile
-        })),
-        { placeHolder: "Choose an Agent profile" }
-      );
-      if (!picked) return;
-      const command = await vscode.window.showInputBox({
-        prompt: `CLI command for ${picked.profile.label}`,
-        value: picked.profile.command,
-        ignoreFocusOut: true
-      });
-      if (command === undefined) return;
-      if (picked.profile.provider === "pi") {
-        application.updateAgentProfile({ ...picked.profile, command: command.trim() });
-        try { await application.discoverPiModels(); }
-        catch (error) { await vscode.window.showWarningMessage(`Pi command saved; model discovery failed: ${String(error)}`); }
-        await sidebar.refresh();
-        return;
+      const options = profiles.map(profile => ({
+        id: profile.id, label: profile.label, command: profile.command,
+        ...(profile.provider !== "pi" && profile.provider !== "deepseek-harness" &&
+          { models: (application.agents.configured(profile.id) ?? profile).models.join(", ") })
+      }));
+      let settings = await sidebar.editAgentSettings(options);
+      if (settings === undefined) {
+        const picked = await vscode.window.showQuickPick(options.map(option => ({
+          ...option, description: option.command || "Command not configured"
+        })), { placeHolder: "Choose an Agent profile" });
+        if (!picked) return;
+        const command = await vscode.window.showInputBox({
+          prompt: `CLI command for ${picked.label}`, value: picked.command, ignoreFocusOut: true
+        });
+        if (command === undefined) return;
+        settings = { id: picked.id, command };
+        if (picked.models !== undefined) {
+          const models = await vscode.window.showInputBox({
+            prompt: "Supported models, separated by commas; leave empty for CLI default",
+            value: picked.models, ignoreFocusOut: true
+          });
+          if (models === undefined) return;
+          settings.models = models;
+        }
       }
-      if (picked.profile.provider === "deepseek-harness") {
-        application.updateAgentProfile({ ...picked.profile, command: command.trim() });
-        try { await application.discoverHarnessModels(); }
-        catch (error) { await vscode.window.showWarningMessage(`Harness settings saved; model discovery failed: ${String(error)}`); }
-        await sidebar.refresh();
-        return;
+      if (!settings) return;
+      const { id, models } = settings;
+      const profile = application.agentProfiles().find(item => item.id === id);
+      if (!profile || !options.some(option => option.id === id)) return;
+      const command = settings.command.trim();
+      if (profile.provider === "pi" || profile.provider === "deepseek-harness") {
+        application.updateAgentProfile({ ...profile, command });
+        const pi = profile.provider === "pi";
+        try { await (pi ? application.discoverPiModels() : application.discoverHarnessModels()); }
+        catch (error) {
+          const saved = pi ? "Pi command saved" : "Harness settings saved";
+          await vscode.window.showWarningMessage(`${saved}; model discovery failed: ${String(error)}`);
+        }
+      } else {
+        if (models === undefined) return;
+        application.updateAgentProfile({
+          ...(application.agents.configured(id) ?? profile), modelOptions: [], command,
+          models: models.split(",").map(model => model.trim()).filter(Boolean)
+        });
       }
-      const configured = application.agents.configured(picked.profile.id) ?? picked.profile;
-      const models = await vscode.window.showInputBox({
-        prompt: "Supported models, separated by commas; leave empty for CLI default",
-        value: configured.models.join(", "),
-        ignoreFocusOut: true
-      });
-      if (models === undefined) return;
-      application.updateAgentProfile({
-        ...configured,
-        modelOptions: [],
-        command: command.trim(),
-        models: models.split(",").map((model) => model.trim()).filter(Boolean)
-      });
       await sidebar.refresh();
     }),
     vscode.workspace.onDidChangeConfiguration(async (event) => {
@@ -1052,11 +1062,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         || event.affectsConfiguration("window.autoDetectHighContrast")
         || event.affectsConfiguration("editor.tokenColorCustomizations")
       ) {
+        editorTabs.postAll({ type: "editorTokenTheme", theme: loadEditorTokenTheme() });
         await sidebar.refresh();
         historyPanel.refresh();
       }
     }),
     vscode.window.onDidChangeActiveColorTheme(async () => {
+      editorTabs.postAll({ type: "editorTokenTheme", theme: loadEditorTokenTheme() });
       await sidebar.refresh();
       historyPanel.refresh();
     }),

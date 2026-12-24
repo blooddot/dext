@@ -276,6 +276,7 @@ function sidebarFor(resource?: ResourceSession) {
   };
   const sidebar = Object.create(DextSidebarProvider.prototype) as {
     receive(raw: unknown): Promise<void>;
+    editAgentSettings: DextSidebarProvider["editAgentSettings"];
     html(webview: { cspSource: string; asWebviewUri(uri: unknown): unknown }): string;
   };
   Object.assign(sidebar, {
@@ -296,6 +297,47 @@ function sidebarFor(resource?: ResourceSession) {
 }
 
 describe("sidebar Webview baselines", () => {
+  it("only settles a host-initiated Agent settings request with its own validated reply", async () => {
+    const { sidebar, post } = sidebarFor();
+    const profiles = [{ id: "test", label: "Test", command: "cli", models: "model" }];
+    const send = vi.fn<(message: WebviewResponse) => Promise<boolean>>(async () => true);
+    Object.assign(sidebar, { view: { webview: { postMessage: send } }, messageQueue: { isReady: true } });
+
+    const editing = sidebar.editAgentSettings(profiles);
+    const command = send.mock.calls[0]![0];
+    if (command.type !== "agentSettings") throw new Error("Expected settings message");
+    const reply = { type: "agentSettingsResult", requestId: command.requestId };
+    const settings = { id: "test", command: "updated", models: "" };
+    await sidebar.receive({ ...reply, requestId: "x".repeat(32), settings: { ...settings, command: "stale" } });
+    await sidebar.receive({ ...reply, settings: { ...settings, command: "a\nb" } });
+    expect(post).toHaveBeenCalledWith({ type: "error", message: "Invalid Webview request." });
+    await expect(sidebar.editAgentSettings(profiles)).resolves.toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+    await sidebar.receive({ ...reply, settings });
+    await expect(editing).resolves.toEqual(settings);
+
+    const second = sidebar.editAgentSettings(profiles);
+    const next = send.mock.calls[1]![0];
+    if (next.type !== "agentSettings") throw new Error("Expected settings message");
+    await sidebar.receive({ ...reply, settings });
+    await sidebar.receive({ type: "agentSettingsResult", requestId: next.requestId });
+    await expect(second).resolves.toBeNull();
+
+    const unavailable = sidebar.editAgentSettings(profiles);
+    const last = send.mock.calls[2]![0];
+    if (last.type !== "agentSettings") throw new Error("Expected settings message");
+    await sidebar.receive({ type: "agentSettingsResult", requestId: last.requestId, unavailable: true });
+    await expect(unavailable).resolves.toBeUndefined();
+  });
+
+  it("falls back to native Agent settings when the sidebar cannot receive messages", async () => {
+    const { sidebar } = sidebarFor();
+    const profiles = [{ id: "test", label: "Test", command: "cli" }];
+    await expect(sidebar.editAgentSettings(profiles)).resolves.toBeUndefined();
+    Object.assign(sidebar, { view: { webview: { postMessage: async () => false } }, messageQueue: { isReady: true } });
+    await expect(sidebar.editAgentSettings(profiles)).resolves.toBeUndefined();
+  });
+
   it("connects each composer control to its menu and labels the target and collapse buttons", () => {
     const { sidebar } = sidebarFor();
     const html = sidebar.html({ cspSource: "test:", asWebviewUri: uri => uri });
@@ -308,6 +350,12 @@ describe("sidebar Webview baselines", () => {
       }
     }
     collect(parseFragment(html));
+
+    for (const action of ["preview", "save"]) {
+      const button = elements.get("resource-" + action)!;
+      expect(button.tagName).toBe("button");
+      expect(button.parentNode).toBe(elements.get("resource-toolbar"));
+    }
 
     for (const name of ["mode", "skills", "rules", "permission", "agent", "model"]) {
       const button = elements.get(name + "-control")!;
@@ -401,7 +449,7 @@ describe("sidebar Webview baselines", () => {
     expect(panel.title).toBe("Dext Preview: demo");
     const { html } = panel.webview;
     expect(html).toContain('data-dext-theme="dark"');
-    expect(html).toContain('<h2>.dext/api/demo.ts</h2><span class="resource-source">Draft</span>');
+    expect(html).toContain('<h2>.dext/api/demo.ts</h2><span data-ui="badge" class="resource-source">Draft</span>');
     expect(html.match(/<h3 class="resource-source-heading">[^<]+<\/h3>/g)).toEqual([
       '<h3 class="resource-source-heading">Source</h3>',
       '<h3 class="resource-source-heading">.dext/rules/z.md</h3>',

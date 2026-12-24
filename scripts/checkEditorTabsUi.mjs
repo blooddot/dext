@@ -29,7 +29,11 @@ try {
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++nextId; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   shutdown = () => send("Browser.close");
   const evaluate = async (expression) => { const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
-  const key = async (key, code) => { await send("Input.dispatchKeyEvent", { type: "keyDown", key, windowsVirtualKeyCode: code, ...(key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {}) }); await send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code }); };
+  const key = async (key, code, modifiers = 0) => {
+    const params = { key, windowsVirtualKeyCode: code, modifiers };
+    await send("Input.dispatchKeyEvent", { ...params, type: "keyDown", ...(key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {}) });
+    await send("Input.dispatchKeyEvent", { ...params, type: "keyUp" });
+  };
   const waitFor = async (expression, label) => {
     for (let attempt = 0; attempt < 300; attempt++) {
       if (await evaluate(expression)) return;
@@ -47,6 +51,7 @@ try {
     export { BUILTIN_METHODS } from "./src/features/workflow/domain/builtins.ts";
     export { buildResourceList, renderResourceDefinition, buildResourceDefinition } from "./src/features/resources/presentation/resourceDocuments.ts";
     export { renderApiList } from "./src/features/resources/presentation/apiPanel.ts";
+    export { galleryExample } from "./src/features/resources/presentation/uiGallery.ts";
     export { renderGlobalResources } from "./src/features/resources/presentation/globalResourcesPanel.ts";
     `, resolveDir: process.cwd() }, bundle: true, write: false, platform: "node", format: "esm" });
   const ui = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
@@ -57,17 +62,29 @@ try {
     build({ entryPoints: ["src/features/resources/browser/apiFlow.ts"], bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", minify: true, logLevel: "silent" }),
     build({ entryPoints: ["src/webview/mermaid.ts"], bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", minify: true, logLevel: "silent" })
   ]);
+  const galleryScript = await readFile("dist/webview/uiGallery.js", "utf8");
+  const galleryCss = await readFile("dist/webview/uiGallery.css", "utf8");
+  const editorWorker = await readFile("dist/webview/editor.worker.js");
+  const fontPath = galleryCss.match(/assets\/codicon-[\w-]+\.ttf/)[0];
+  const editorFont = await readFile(join("dist/webview", fontPath));
   const apiFlowScript = apiFlowBundle.outputFiles[0].text;
   const mermaidScript = mermaidBundle.outputFiles[0].text;
   const css = (await readFile('media/editorTabs.css', 'utf8')) + '\n' + (await readFile('media/appearance.css', 'utf8'));
   const foundationCss = await readFile('media/ui.css', 'utf8');
+  const iconCss = await readFile('dist/codicons/codicon.css', 'utf8');
+  const iconFont = await readFile('dist/codicons/codicon.ttf');
   let pageHtml = '', themeCss = '', themeClass = '';
   server = createServer((request, response) => {
     const url = request.url ?? '';
-    const contentType = url === '/style.css' || url === '/ui.css' ? 'text/css' : url === '/apiFlow.js' || url === '/mermaid.js' ? 'text/javascript' : 'text/html';
+    if (url === '/uiGallery.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(galleryCss);
+    if (url === '/editor.worker.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(editorWorker);
+    if (url === '/' + fontPath) return response.writeHead(200, { 'Content-Type': 'font/ttf' }).end(editorFont);
+    if (url === '/codicon.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(iconCss);
+    if (url.startsWith('/codicon.ttf')) return response.writeHead(200, { 'Content-Type': 'font/ttf' }).end(iconFont);
+    const contentType = url === '/style.css' || url === '/ui.css' ? 'text/css' : url === '/apiFlow.js' || url === '/uiGallery.js' || url === '/mermaid.js' ? 'text/javascript' : 'text/html';
     response.setHeader('Content-Type', contentType);
     response.end(url === '/style.css' ? css.replace('@import "./ui.css";', () => '@import "./ui.css";\n' + themeCss)
-      : url === '/ui.css' ? foundationCss : url === '/apiFlow.js' ? apiFlowScript : url === '/mermaid.js' ? mermaidScript : pageHtml);
+      : url === '/uiGallery.js' ? galleryScript : url === '/ui.css' ? foundationCss : url === '/apiFlow.js' ? apiFlowScript : url === '/mermaid.js' ? mermaidScript : pageHtml);
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -88,7 +105,7 @@ try {
   async function load(body, options = {}, bootstrap = '') {
     pageHtml = ui.renderEditorTabHtml('<script>' + bootstrap
       + 'window.messages=[];window.acquireVsCodeApi=()=>({postMessage:message=>messages.push(message),setState:state=>{window.tabState=state;}});</script>'
-      + body, `${origin}/style.css`, origin, { mermaidUri: `${origin}/mermaid.js`, scriptUri: `${origin}/apiFlow.js`, ...options });
+      + body, `${origin}/style.css`, origin, { codiconStylesheetUri: `${origin}/codicon.css`, mermaidUri: `${origin}/mermaid.js`, scriptUri: `${origin}/apiFlow.js`, ...options });
     await send('Page.navigate', { url: `${origin}/?${Date.now()}` });
     for (let i = 0; i < 100; i++) {
       if (await evaluate(`document.readyState === 'complete' && !!document.querySelector('.editor-tab') && !!window.messages`)) {
@@ -101,9 +118,11 @@ try {
     }
     throw new Error('Page did not load');
   }
+  let galleryTheme;
   for (const [themeName, background, foreground, input, accent] of [['dark', '#1e1e1e', '#ccc', '#313131', '#007acc'], ['light', '#fff', '#333', '#eee', '#005fb8'], ['contrast', '#000', '#fff', '#000', '#ffff00']]) {
     themeClass = themeName === 'contrast' ? 'vscode-high-contrast' : `vscode-${themeName}`;
     themeCss = `:root{--vscode-font-family:Segoe UI,sans-serif;--vscode-font-size:13px;--vscode-editor-background:${background};--vscode-foreground:${foreground};--vscode-descriptionForeground:${foreground};--vscode-input-background:${input};--vscode-input-foreground:${foreground};--vscode-input-placeholderForeground:${foreground};--vscode-input-border:${foreground};--vscode-focusBorder:${accent};--vscode-button-secondaryBackground:${input};--vscode-button-secondaryForeground:${foreground};--vscode-panel-border:${input};--vscode-widget-border:${input};--vscode-badge-background:${input};--vscode-badge-foreground:${foreground};--vscode-list-hoverBackground:${input};--vscode-editorWarning-foreground:#cca700}`;
+    if (themeName === 'dark') galleryTheme = themeCss + ':root{--vscode-button-background:#007acc;--vscode-button-foreground:#fff;--vscode-editor-font-family:Consolas,monospace;--vscode-progressBar-background:#0e90e6}';
     // Simulate VS Code's default inline-code background so the regression is visible here.
     themeCss += 'code{background:#383838;padding:2px 4px;border-radius:3px;}';
     for (const width of [320, 1000]) {
@@ -133,7 +152,7 @@ try {
       await writeFile(join(artifacts, `apis-${themeName}-${width}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
       await load(ui.renderResourceDefinition(ui.buildResourceDefinition(entries[0], 'export async function run(input: string): Promise<AgentResult> {\n  return await agent({ input });\n}')));
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.resource-api-signature code')).backgroundColor`), 'rgba(0, 0, 0, 0)');
-      assert.equal(await evaluate(`getComputedStyle(document.querySelector('dt .tok-propertyName')).color !== getComputedStyle(document.querySelector('dt .tok-typeName')).color`), true);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('.resource-api-docs td .tok-propertyName')).color !== getComputedStyle(document.querySelector('.resource-api-docs td .tok-typeName')).color`), true);
       await writeFile(join(artifacts, `api-detail-${themeName}-${width}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
       // Execution flow: the real apiFlow.js Webview entry renders Mermaid inside the page CSP.
       const flowFixture = {
@@ -211,10 +230,41 @@ try {
       assert.equal(await evaluate(`document.querySelector('.resource-toolbar [data-resource-command="dext.openResourceDirectory"]').title`), 'Open project resources folder');
       await evaluate(`document.querySelector('.resource-toolbar [data-resource-command="dext.openResourceDirectory"]').click()`);
       assert.equal(await evaluate(`messages[0].command`), 'dext.openResourceDirectory');
+      await evaluate(`messages=[];window.createButton=document.querySelector('.resource-create > button');
+        window.createMenu=createButton.popoverTargetElement;createButton.focus()`);
+      assert.equal(await evaluate(`createButton.textContent==='' && createButton.ariaLabel==='New resource'
+        && getComputedStyle(createButton.querySelector('.codicon-add'),'::before').content!=='none'`), true);
+      await key('Enter',13);
+      await waitFor(`createButton.ariaExpanded==='true' && createMenu.matches(':popover-open')`, 'open resource menu');
+      assert.deepEqual(await evaluate(`Array.from(createMenu.children, item=>[item.role,item.textContent])`),
+        ['New API','New MCP','New Rule','New Skill'].map(label=>['menuitem',label]));
+      await waitFor(`Array.from(createMenu.children).every(item => {
+        const group=document.querySelector('.resource-group[data-resource-type="'+item.dataset.resourceKind+'"] > summary');
+        return getComputedStyle(item).color===getComputedStyle(group).color;
+      })`, 'menu colours match their resource groups after the theme transition');
+      assert.equal(await evaluate(`new Set(Array.from(createMenu.children, item=>getComputedStyle(item).color)).size`), 4);
+      assert.equal(await evaluate(`document.activeElement.dataset.resourceKind`),'api');
+      assert.equal(await evaluate(`(() => {
+        const menu=createMenu.getBoundingClientRect(), trigger=createButton.getBoundingClientRect();
+        return menu.top>=trigger.bottom && Math.abs(menu.right-trigger.right)<1 && menu.left>=0 && menu.height<=120;
+      })()`),true);
+      await key('Escape',27);
+      await waitFor(`createButton.ariaExpanded==='false' && document.activeElement===createButton`, 'dismiss resource menu');
+      await key('Enter',13);
+      await key('ArrowUp',38);
+      assert.equal(await evaluate(`document.activeElement.dataset.resourceKind`),'skill');
+      await key('Enter',13);
+      assert.deepEqual(await evaluate(`[messages.length,messages[0].command,messages[0].kind,createMenu.matches(":popover-open")]`),
+        [1,'dext.newResource','skill',false]);
       await evaluate(`messages=[]`);
       assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
-      await evaluate(`document.querySelector('button[data-resource-kind="skill"]').click()`);
-      assert.equal(await evaluate(`messages[0].kind`), 'skill');
+      const addPoint = await evaluate(`(() => { const r=createButton.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2} })()`);
+      for (const point of [addPoint, {x:2, y:2}]) {
+        await send('Input.dispatchMouseEvent', { type:'mousePressed', ...point, button:'left', clickCount:1 });
+        await send('Input.dispatchMouseEvent', { type:'mouseReleased', ...point, button:'left', clickCount:1 });
+        assert.equal(await evaluate(`createMenu.matches(':popover-open')`), point===addPoint);
+      }
+      assert.equal(await evaluate(`messages.length`),0);
       await evaluate(`messages=[]; document.querySelector('.resource-entry').scrollIntoView({block:'center'}); document.activeElement.blur()`);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.resource-entry-actions')).opacity`), await evaluate(`matchMedia('(hover:none)').matches ? '1' : '0'`), 'actions stay hidden until hover/focus on pointer devices');
@@ -277,7 +327,9 @@ try {
     await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(update)}}))`);
   }
   const reference = JSON.parse(await readFile('dist/api-reference.json', 'utf8'));
+  let copied;
   const provider = new ui.ResourceBrowserProvider({
+    copyText: code => { copied = code; },
     manager, restorer: new ui.EditorTabRestorer(manager), scope: 'project',
     dataSource: { list: async () => [], definition: async () => undefined },
     builtinDataSource: ui.createApiDataSource({
@@ -286,7 +338,12 @@ try {
   });
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
   await provider.showList();
-  await load(providerBody);
+  themeClass = 'vscode-dark';
+  themeCss = galleryTheme;
+  await load(providerBody, { galleryUri: `${origin}/uiGallery.js`, editorTokenTheme: { string: { foreground: "#ea936a" } } }, `window.violations = [];
+    window.MonacoEnvironment = {globalAPI: true};
+    addEventListener("securitypolicyviolation", e => violations.push(e.violatedDirective));
+    addEventListener("error", e => violations.push(e.message));`);
   await evaluate(`window.originalDocument=document; window.search=document.querySelector('[data-resource-search]');
     search.value='not here';search.dispatchEvent(new Event('input',{bubbles:true}));`);
   const selectDext = await evaluate(`document.querySelector('button[data-resource-scope="builtin"]').click(); messages.at(-1)`);
@@ -305,8 +362,10 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 29);
-  for (const name of ['UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
+  assert.equal(new Set(typeLinks).size, 55);
+  for (const name of ['UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
+    'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiTooltip',
+    'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
   }
   const [width, viewport] = await evaluate(`[document.documentElement.scrollWidth, innerWidth]`);
@@ -330,9 +389,217 @@ try {
     await navigate(request);
     assert.equal(await evaluate(`document.activeElement.dataset.resourceScope`), scope);
     assert.equal(await evaluate(`document.activeElement===window.clickedScope && clickedScope.ariaPressed==='true'`), true);
-    positions.push(await evaluate(`document.querySelector('.resource-navigation').getBoundingClientRect().left`));
+    assert.equal(await evaluate(`!!clickedScope.closest('.resource-toolbar') && !clickedScope.closest('.resource-navigation')`), true);
+    positions.push(await evaluate(`JSON.stringify(['.resource-navigation','.resource-scope-switch'].map(selector=>{
+      const {x,y}=document.querySelector(selector).getBoundingClientRect();return [x,y];
+    }))`));
   }
   assert.equal(new Set(positions).size, 1, 'short and long lists keep the navigation at the same position');
+  assert.equal(await evaluate("!!window.dextMountUiGallery"), false);
+  const pageButtons = `Array.from(document.querySelectorAll('.resource-pages button'), button => {
+    const { x, y, width } = button.getBoundingClientRect();
+    return [button.textContent, x, y, width];
+  })`;
+  const currentPage = `document.querySelector('.resource-pages [aria-current="page"]').textContent`;
+  const listButtons = await evaluate(pageButtons);
+  assert.equal(await evaluate(currentPage), 'Resources');
+  assert.equal(await evaluate(`document.querySelector('.resource-panel h1')`), null);
+  assert.equal(await evaluate(`document.querySelector('.resource-scope-switch').getBoundingClientRect().right <
+    document.querySelector('[data-resource-search]').getBoundingClientRect().left`), true);
+  await evaluate(`document.querySelector('[data-resource-search]').value='task'`);
+  await navigate(await evaluate(`document.querySelector('[data-resource-open="ui:gallery"]').click(); messages.at(-1)`));
+  await waitFor(`document.querySelector('.gallery-code .view-lines')?.textContent.includes('ui.Progress')`, 'UI Kit');
+  const galleryString = `[...document.querySelectorAll('.gallery-code .view-line span')].find(span => !span.childElementCount && span.textContent.includes('dext'))`;
+  await waitFor(`getComputedStyle(${galleryString}).color === 'rgb(234, 147, 106)'`, 'initial workbench string color');
+  await evaluate(`dispatchEvent(new MessageEvent('message', {data:{type:'editorTokenTheme', theme:{string:{foreground:'#52aadd'}}}}))`);
+  await waitFor(`getComputedStyle(${galleryString}).color === 'rgb(82, 170, 221)'`, 'updated workbench string color');
+  await evaluate(`dispatchEvent(new MessageEvent('message', {data:{type:'editorTokenTheme', theme:{string:{foreground:'#ce9178'}}}}))`);
+  assert.equal(await evaluate(`document.querySelector('button[data-resource-scope]') === null`), true);
+  assert.equal(await evaluate(currentPage), 'UI Kit');
+  assert.deepEqual(await evaluate(pageButtons), listButtons, 'switching pages keeps both destinations in place');
+  await evaluate(`window.pick=name=>Array.from(document.querySelectorAll('.gallery-list button')).find(b=>b.textContent===name).click();
+    window.edit=(selector,value)=>{const field=document.querySelector(selector);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
+    window.act=action=>document.querySelector('[data-gallery-action='+action+']').click();`);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button').length`), 60);
+  const focusEditor = () => evaluate(`document.querySelector('.gallery-code textarea.inputarea').focus()`);
+  const ctrl = process.platform === 'darwin' ? 4 : 2;
+  async function editExample(text) {
+    await focusEditor();
+    await key('a', 65, ctrl);
+    await send('Input.insertText', { text });
+  }
+  const numbers = `Array.from(document.querySelectorAll('.gallery-code .margin-view-overlays .line-numbers'), n => Number(n.textContent))`;
+  assert.deepEqual(await evaluate(numbers), [1, 2, 3]);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.gallery-code .view-line')).lineHeight`), '24px');
+  const original = ui.galleryExample("Progress");
+  const edited = original.replace('64', '82');
+  await editExample(edited);
+  assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /82/);
+  const copyRequest = await evaluate(`act('copy');messages.at(-1)`);
+  await provider.handleMessage(provider.listTabKey, copyRequest);
+  assert.equal(copied, edited);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(updates.pop())}}))`);
+  assert.equal(await evaluate(`document.querySelector('.gallery-row [role=status]').textContent`), 'Copied');
+  await writeFile(join(artifacts, 'gallery.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await navigate(await evaluate(`document.querySelector('[data-resource-navigate="home"]').click();messages.at(-1)`));
+  assert.equal(await evaluate(`document.querySelector('[data-resource-search]').value`), 'task');
+  await navigate(await evaluate(`document.querySelector('button[data-resource-scope="global"]').click();messages.at(-1)`));
+  await navigate(await evaluate(`document.querySelector('[data-resource-open="ui:gallery"]').click();messages.at(-1)`));
+  await waitFor(`document.querySelector('.gallery-preview')?.textContent.includes('82')`, 'edited example after changing resource scope');
+  await waitFor(`document.querySelector('.gallery-code .view-lines')?.textContent.includes('82')`, 'edited source');
+  for (const invalid of ['-1', '']) {
+    await editExample(original.replace('64', invalid));
+    assert.equal(await evaluate(`!!document.querySelector('.gallery-error').textContent &&
+      document.querySelector('[data-gallery-action=copy]').disabled && document.querySelector('[data-gallery-action=insert]').disabled`), true);
+    assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /82/);
+  }
+  assert.equal(await evaluate(`act('reset'); act('copy'); messages.at(-1).code`), original);
+  assert.equal(await evaluate(`document.querySelector('.gallery-error').textContent`), '');
+  assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /64/);
+  for (const [example, labels] of [['Button', ['Run build']], ['Toolbar', ['Refresh', 'Save']]]) {
+    await evaluate(`pick(${JSON.stringify(example)})`);
+    const buttons = await evaluate(`Array.from(document.querySelectorAll('.gallery-preview [data-ui-body] button'), button => {
+      const box = button.getBoundingClientRect();
+      const icon = button.querySelector('.codicon').getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(button.lastChild);
+      const label = range.getBoundingClientRect();
+      return { text: button.textContent, gap: label.left - icon.right,
+        offsetY: icon.top + icon.height / 2 - (box.top + box.height / 2),
+        offsetX: (icon.left + label.right - box.left - box.right) / 2 };
+    })`);
+    assert.deepEqual(buttons.map(button => button.text), labels);
+    for (const button of buttons) {
+      assert.ok(Math.abs(button.offsetY) <= 1, `${button.text} icon vertical offset: ${button.offsetY}px`);
+      assert.ok(Math.abs(button.offsetX) <= 1, `${button.text} content horizontal offset: ${button.offsetX}px`);
+      assert.ok(button.gap > 0, `${button.text} icon and label need a gap`);
+    }
+  }
+  await evaluate(`pick('Diff')`);
+  const patch = ["@@ -1 +1 @@", "-short", "", "+" + "long line ".repeat(120), ""].join("\n");
+  await editExample(ui.galleryExample('Diff').replace(/patch: "(?:\\.|[^"\\])*"/, 'patch: ' + JSON.stringify(patch)));
+  const diffRows = await evaluate(`(() => {
+    const pre = document.querySelector('.gallery-preview [data-ui="transcript"] pre');
+    const rows = [...pre.querySelectorAll('[data-diff-line]')];
+    const selection = getSelection();
+    selection.selectAllChildren(pre);
+    const selected = selection.toString();
+    selection.removeAllRanges();
+    return { selected, text: pre.textContent, widths: rows.map(row => row.offsetWidth),
+      tops: rows.map(row => row.offsetTop), contentWidth: pre.scrollWidth, viewportWidth: pre.clientWidth };
+  })()`);
+  assert.equal(diffRows.text, patch);
+  assert.equal(diffRows.selected, patch);
+  assert.ok(diffRows.contentWidth > diffRows.viewportWidth, 'long diff lines scroll inside the transcript');
+  assert.deepEqual(diffRows.widths, Array(5).fill(diffRows.contentWidth), 'short and empty rows span the whole patch');
+  assert.equal(new Set(diffRows.tops).size, 5, 'empty lines keep their own row');
+  await editExample(ui.galleryExample('Diff').replace('mode: "inline"', 'mode: "side-by-side"'));
+  const columns = await evaluate(`(() => {
+    const table = document.querySelector('.gallery-preview [data-diff-split] table');
+    const pair = table.tBodies[0].rows[1];
+    const [before, after] = [...pair.cells].map(cell => cell.getBoundingClientRect());
+    return { headings: [...table.tHead.rows[0].cells].map(cell => cell.textContent),
+      aligned: before.right === after.left && before.top === after.top,
+      values: [...pair.cells].map(cell => cell.textContent) };
+  })()`);
+  assert.deepEqual(columns, { headings: ['Before', 'After'], aligned: true, values: ['-const workers = 2;', '+const workers = 4;'] });
+  await evaluate(`window.layout=()=>document.querySelector('.gallery-list details');
+    layout().querySelector('summary').click()`);
+  assert.equal(await evaluate(`layout().querySelector('button').checkVisibility()`), false);
+  await evaluate(`edit('[data-ui-gallery] aside input','grid')`);
+  assert.equal(await evaluate(`layout().open && layout().querySelector('button').textContent==='Grid'`), true);
+  await evaluate(`edit('[data-ui-gallery] aside input','')`);
+  assert.equal(await evaluate(`layout().open`), false);
+  await evaluate(`layout().querySelector('summary').focus()`);
+  await key('Enter', 13);
+  assert.equal(await evaluate(`layout().open`), true);
+  await evaluate(`pick('Stack');document.querySelector('.gallery-list').scrollTop=0;window.scrollTo(0,0)`);
+  await waitFor(`${numbers}.includes(${ui.galleryExample('Stack').split('\n').length})`, 'Stack line numbers');
+  await focusEditor();
+  await writeFile(join(artifacts, 'gallery-stack.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`pick('Grid')`);
+  const grid = ui.galleryExample('Grid');
+  await editExample(grid.replace('Windows','Edited'));
+  assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /Edited/);
+  await evaluate(`act('reset');document.activeElement.blur();document.querySelector('.gallery-list').scrollTop=0;
+    document.querySelector('.gallery-list details:nth-child(2) summary').click()`);
+  await waitFor(`document.querySelector('.gallery-code .view-lines').textContent.includes('Windows')`, 'reset Grid');
+  await writeFile(join(artifacts, 'gallery-grid.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await focusEditor();
+  await key('End', 35, ctrl);
+  await waitFor(`${numbers}.includes(${grid.split('\n').length}) && !${numbers}.includes(1)`, 'line numbers after scrolling');
+  await evaluate(`pick("Editor")`);
+  await waitFor(`document.querySelector('.gallery-preview .monaco-editor .view-lines')?.textContent.includes('cache')`, 'Editor preview');
+  const previewNumbers = `document.querySelector('.gallery-preview .margin-view-overlays .line-numbers')`;
+  await waitFor(`${previewNumbers}?.textContent === "1"`, 'numbered code editor');
+  await evaluate(`window.previewModels=0;window.tracker=monaco.editor.onDidCreateModel(()=>previewModels++);void 0`);
+  await editExample(ui.galleryExample('Editor').replace('mode: "code"', 'mode: "text"'));
+  await waitFor(`document.querySelector('.gallery-preview .view-lines')?.textContent.includes('cache') &&
+    !${previewNumbers} && !document.querySelector('.gallery-error').textContent`, 'plain text editor without line numbers');
+  assert.deepEqual(await evaluate(`tracker.dispose();[previewModels,monaco.editor.getModels().length]`), [1,2],
+    'one source edit replaces the preview editor once');
+  await evaluate(`act('reset')`);
+  await waitFor(`${previewNumbers}?.textContent === "1"`, 'reset to code mode');
+  await evaluate(`edit('[data-ui-gallery] aside input','password')`);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button').length`), 1);
+  await evaluate(`pick("PasswordInput");edit('.gallery-preview input[type=password]','dummy-secret');act('copy')`);
+  assert.equal(await evaluate(`monaco.editor.getModels().length`), 1, 'switching examples releases the preview model');
+  assert.equal(await evaluate(`messages.at(-1).code`), ui.galleryExample('PasswordInput'));
+  assert.doesNotMatch(await evaluate(`JSON.stringify(messages.at(-1))`), /dummy-secret/);
+  await evaluate(`edit('[data-ui-gallery] aside input',''); pick('Dialog');act('open')`);
+  assert.equal(await evaluate(`!!document.querySelector('.gallery-preview dialog:modal')`), true);
+  await key('Escape', 27);
+  await waitFor(`!document.querySelector('dialog:modal')`, 'dialog dismissal');
+  await evaluate(`{
+    pick('Image');
+    const input = document.querySelector('.gallery-preview input[type=file]');
+    const files = new DataTransfer();
+    files.items.add(new File(['<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"></svg>'],'local.svg',{type:'image/svg+xml'}));
+    input.files = files.files; input.dispatchEvent(new Event('change'));
+  }`);
+  await waitFor(`document.querySelector('.gallery-preview img')?.naturalWidth===8`,'local image preview');
+  assert.equal(await evaluate(`act("copy");messages.at(-1).code`), ui.galleryExample('Image'));
+  await evaluate(`document.querySelector('.gallery-preview img').click()`);
+  await waitFor(`!!document.querySelector('.ui-image-preview:modal')`,'enlarged image');
+  await key('Escape', 27);
+  await waitFor(`!document.querySelector('dialog:modal')`,'image dismissal');
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`pick('Progress');document.querySelector('.gallery-list').scrollLeft=0;window.scrollTo(0,0)`);
+  await waitFor(`document.querySelector('.gallery-code .monaco-editor').offsetWidth < 320`, 'narrow editor');
+  await focusEditor();
+  const lineX = `document.querySelector('.gallery-code .view-line').getBoundingClientRect().left`;
+  const startX = await evaluate(lineX);
+  await key('End', 35, ctrl);
+  await waitFor(`${lineX} < ${startX}`, 'horizontal scroll');
+  assert.deepEqual(await evaluate(numbers), [1, 2, 3]);
+  await key('Home', 36, ctrl);
+  await waitFor(`${lineX} === ${startX}`, 'horizontal scroll reset');
+  await writeFile(join(artifacts, 'gallery-narrow.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.gallery-list button')).flatMap(button=>{
+    button.click();act('copy');
+    const error=document.querySelector('.gallery-error').textContent;
+    const overflow=document.documentElement.scrollWidth > innerWidth;
+    return error || overflow || !messages.at(-1).code.includes("ui."+button.textContent+"(")
+      ? [[button.textContent,error,overflow]] : [];
+  })`), []);
+  await evaluate(`pick('Button');document.querySelector('.gallery-preview [data-ui-body] button').click()`);
+  await waitFor(`!!document.querySelector('.gallery-event').textContent`, 'Button action');
+  const request = await evaluate(`act('insert');messages.at(-1)`);
+  assert.deepEqual([request.type, request.action], ['resourceGalleryAction','insert']);
+  assert.match(request.code, /ui\.Button\(/);
+  await provider.handleMessage(provider.listTabKey, request);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(updates.pop())}}))`);
+  assert.match(await evaluate(`document.querySelector('.gallery-row [role=status]').textContent`), /Failed/);
+  const narrowButtons = await evaluate(pageButtons);
+  assert.equal(narrowButtons[0][2], narrowButtons[1][2], 'both pages share a row in a narrow editor');
+  await navigate(await evaluate(`document.querySelector('[data-resource-navigate="back"]').click();messages.at(-1)`));
+  assert.equal(await evaluate(`document.querySelector('[data-ui-gallery]')===null`), true);
+  assert.equal(await evaluate(`monaco.editor.getModels().length`), 0, 'leaving UI Kit releases the source model');
+  assert.equal(await evaluate(currentPage), 'Resources');
+  assert.deepEqual(await evaluate(pageButtons), narrowButtons);
+  assert.equal(await evaluate(`document.querySelector('.resource-scope-switch .is-active').dataset.resourceScope`), 'global');
+  assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+  assert.deepEqual(await evaluate('violations'), []);
   console.log('PASS: editor styles, ui.render detail and navigation under CSP. Screenshots: .tmp-tb/editor-tabs-ui');
 } finally {
   server?.close();

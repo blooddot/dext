@@ -123,6 +123,83 @@ export function workflowCases(runnerDirectory: string): void {
       expect(states.at(-1)?.answers).not.toHaveProperty("branch");
     });
 
+    it("routes component events through the kernel and closes once after submission", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, states, send, waitForState } = liveSession();
+      const run = kernel.runSource(`
+        import { ui } from "dext";
+        const events = [];
+        const view = await ui.open(ui.Dialog({ title: "Build", children: [
+          ui.Button({id:"start", action:"run", label:"Run"}),
+          ui.Progress({id:"bar", label:"Build", value:0}),
+          ui.Input({id:"entry", name:"note", label:"Note"})
+        ]}), {
+          async onOpen(view) { events.push("open"); await view.updateComponent("bar", {value:10}); },
+          async onEvent(event, view) {
+            events.push(event.id);
+            if (event.id === "start") {
+              try { await view.updateComponent("bar", {value:101}); } catch { events.push("invalid"); }
+              await view.updateComponent("bar", {value:90});
+            }
+            if (event.id === "entry") await view.setStatus(event.value);
+          },
+          onClose(result) { events.push(result.status); }
+        });
+        await view.closed;
+        console.log(events.join(","));
+      `, { execution });
+      const opened = await waitForState({ busy: false, watchEvents: true });
+      expect(opened.form.layout?.[1]).toMatchObject({ value: 10 });
+      expect(send({ status: "event", id: "bar" })).toBe(false);
+      const recovered = states.at(-1)!;
+      expect(recovered).toMatchObject({ revision: opened.revision! + 1, busy: false, form: opened.form });
+      expect(send({ status: "event", id: "start" })).toBe(true);
+      const updated = await waitForState({ busy: false, layoutRevision: recovered.revision! + 2 });
+      expect(updated.form.layout?.[1]).toMatchObject({ value: 90 });
+      const answers = { note: { type: "input", value: "draft" } };
+      expect(send({ status: "changed", name: "note", answers })).toBe(true);
+      await waitForState({ busy: false, feedback: "draft" });
+      expect(send({ status: "submitted", action: "submit", answers })).toBe(true);
+      expect((await run).steps?.at(-1)?.stream?.text).toBe("open,start,invalid,entry,submit,submitted\n");
+      expect(states.at(-1)?.watchEvents).toBeUndefined();
+    });
+
+    it("reads the current draft and validates inside a menu callback without blocking IPC", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, states, send, waitForState } = liveSession();
+      const run = kernel.runSource(`
+        import { ui } from "dext";
+        const view = await ui.open(ui.Dialog({ title: "Review", children: [
+          ui.Menu({id:"tools", label:"Tools", items:[{action:"inspect", label:"Inspect"}]}),
+          ui.Input({name:"note", label:"Note", rules:[{minLength:3,message:"Short"}]}),
+          ui.PasswordInput({name:"password", label:"Secret"})
+        ]}), {
+          async onEvent(event, view) {
+            if (event.type !== "action") return;
+            const draft = await view.getValues();
+            const valid = await view.validateField("note");
+            if (!valid) await view.focus("note");
+            await view.resetFields(["note"]);
+            await view.setStatus([event.action, draft.note, valid, Object.keys(draft)].join(":"));
+          }
+        });
+        await view.closed;
+      `, { execution });
+      await waitForState({ watchEvents: true });
+      expect(send({ status: "event", event: "action", id: "tools", value: "inspect" })).toBe(true);
+      await waitForState({ busy: true, query: { op: "values", id: 2 } });
+      expect(send({ status: "query", id: 2, answers: { note: { type: "input", value: "ab" } } })).toBe(true);
+      await waitForState({ query: { op: "validate", name: "note", id: 3 } });
+      expect(send({ status: "query", id: 3, valid: false })).toBe(true);
+      await waitForState({ query: { op: "focus", name: "note", id: 4 } });
+      expect(send({ status: "query", id: 4, valid: true })).toBe(true);
+      const ready = await waitForState({ busy: false, feedback: "inspect:ab:false:note" });
+      expect(ready.fieldUpdates?.note?.reset).toBe(true);
+      expect(send({ status: "cancelled", answers: {} })).toBe(true);
+      await run;
+      expect(states.at(-1)).not.toHaveProperty("query");
+    });
+
     const openDialog = 'import { ui, ask } from "dext"; const dialog = ui.Dialog({ title: "Review", children: [] });';
 
     it("runs nested APIs in callbacks with one dispatch slot and handles cancellation during an action", { timeout: 30000 }, async () => {

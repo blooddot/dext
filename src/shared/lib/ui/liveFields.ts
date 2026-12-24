@@ -1,4 +1,5 @@
-import { isMultiField, UI_LIMITS, uiChangeSchema, validateUiAnswers, type UiField, type UiFieldAnswer,
+import { checkComponentSize } from "./liveComponents.js";
+import { scalarValue, isMultiField, uiChangeSchema, validateUiAnswers, type UiField, type UiFieldAnswer,
   type UiFieldUpdate, type UiFormDefinition } from "../../contracts/uiForm.js";
 import { uiShowResult } from "../../contracts/uiComposition.js";
 import { uiFieldPatches, type UiChangeEvent, type UiFieldPatch, type UiLiveControls } from "../../contracts/uiLive.js";
@@ -8,15 +9,28 @@ export function uiChangeEvent(form: UiFormDefinition, value: unknown): UiChangeE
   const field = form.fields.find(item => item.id === change.name);
   if (!field || field.hidden || field.disabled || field.secret) throw new Error("Invalid change target.");
   const answers = validateUiAnswers(form, change.answers, undefined, true);
+  for (const item of form.fields) if (item.secret) delete answers[item.id];
   const { values } = uiShowResult(form, { kind: "ui", type: "form", status: "submitted", answers });
   return { name: field.id, value: Object.hasOwn(values, field.id) ? values[field.id] : undefined, values };
 }
 
 function fieldAnswer(field: UiField, value: UiFieldPatch["value"]): UiFieldAnswer {
   if (field.type === "input") {
+    if (field.scalar) {
+      if (value != null && typeof value !== (field.scalar.type === "Switch" ? "boolean" : "number")) {
+        throw new Error(`Invalid value type for ${field.id}.`);
+      }
+      if (field.scalar.type === "NumberInput" && (value === null || (value === undefined && field.default === undefined))) {
+        return { type: "input", value: "" };
+      }
+      const text = value == null ? field.default ?? "" : String(value);
+      scalarValue(field.scalar, text);
+      return { type: "input", value: text };
+    }
     if (value != null && typeof value !== "string") throw new Error(`Expected text for ${field.id}.`);
     return { type: "input", value: value === undefined ? field.default ?? "" : value ?? "" };
   }
+  if (typeof value === "number" || typeof value === "boolean") throw new Error(`Invalid selection for ${field.id}.`);
   if (value != null && isMultiField(field) !== Array.isArray(value)) throw new Error(`Invalid selection type for ${field.id}.`);
   const selected = value === undefined ? field.default ?? [] : value === null ? [] : Array.isArray(value) ? value : [value];
   const options = new Set(field.options.map(option => option.value));
@@ -56,19 +70,36 @@ export function patchUiFields(current: UiFieldSnapshot, changes: Record<string, 
     }
     const previous = Object.hasOwn(fieldUpdates, field.id) ? fieldUpdates[field.id] : undefined;
     const update: UiFieldUpdate = { ...previous, revision };
+    delete update.reset;
     if (value !== undefined) update.value = { revision, answer: fieldAnswer(next, value) };
     fieldUpdates[field.id] = update;
     return next;
   });
   if (patches.size) throw new Error(`Unknown form field: ${patches.keys().next().value}`);
   const snapshot = { form: { ...current.form, fields }, fieldUpdates };
-  if (new TextEncoder().encode(JSON.stringify(snapshot)).length > UI_LIMITS.bytes) throw new Error("UI interaction exceeds the size limit.");
+  checkComponentSize(snapshot.form, fieldUpdates);
   return snapshot;
+}
+
+export function resetSelectedFields(current: UiFieldSnapshot, initial: UiFormDefinition, revision: number, names?: string[]): UiFieldSnapshot {
+  const selected = new Set(names ?? initial.fields.map(field => field.id));
+  if (!selected.size || (names && names.length !== selected.size)) throw new Error("Expected unique field names.");
+  const fieldUpdates = { ...current.fieldUpdates };
+  const fields = current.form.fields.map((field, index) => {
+    if (!selected.delete(field.id)) return field;
+    const original = initial.fields[index]!;
+    fieldUpdates[field.id] = { revision, reset: true, value: { revision, answer: fieldAnswer(original, undefined) } };
+    return original;
+  });
+  if (selected.size) throw new Error("Unknown form field: " + selected.values().next().value);
+  const form = { ...current.form, fields };
+  checkComponentSize(form, fieldUpdates);
+  return { form, fieldUpdates };
 }
 
 export function resetUiFields(form: UiFormDefinition, revision: number): UiFieldSnapshot {
   return { form, fieldUpdates: Object.fromEntries(form.fields.map(field =>
-    [field.id, { revision, value: { revision, answer: fieldAnswer(field, undefined) } }])) };
+    [field.id, { revision, reset: true, value: { revision, answer: fieldAnswer(field, undefined) } }])) };
 }
 
 export function fieldControls(updateFields: UiLiveControls["updateFields"]): Pick<UiLiveControls, "updateFields" | "updateField" | "setValues"> {

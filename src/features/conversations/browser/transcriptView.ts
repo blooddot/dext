@@ -22,7 +22,9 @@ import {
   presentTurnMode,
   type TurnRenderModel
 } from "../presentation/turnPresentation.js";
-import { IconButton } from "../../../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import type { UiButton } from "../../../shared/contracts/uiComposition.js";
+import { renderToolbar, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
 import { openForkMenu } from "./forkMenu.js";
 import type { CompactForkRequest } from "../contracts/protocol.js";
@@ -167,8 +169,15 @@ export class TranscriptView {
     if (this.pendingCodePrompts.has(turn.disclosure)) this.visiblePrompts.observe(turn.disclosure);
   }
 
-  clear(): void {
+  releaseControls(preserve?: OutputTurnElements): void {
+    for (const turn of this.turns.values()) {
+      if (turn !== preserve && turn.mountedBody?.questions.hasControls) turn.mountedBody.questions.dispose();
+    }
+  }
+
+  clear(preserve?: OutputTurnElements): void {
     this.visiblePrompts.disconnect();
+    this.releaseControls(preserve);
     this.turns.clear();
     this.active = undefined;
   }
@@ -244,7 +253,7 @@ export class TranscriptView {
     updateContext();
     summary.addEventListener("contextmenu", updateContext);
     const spillButton = (label: string, line?: number): HTMLButtonElement => {
-      const button = this.actionButton("go-to-file", label, () => {
+      const button = this.actionButton(ui.Button({ action: "open", icon: "go-to-file", label, iconOnly: true }), () => {
         if (sessionId) this.host.openSpill(sessionId, turnId, line);
       });
       button.className = "output-turn-action turn-spill";
@@ -286,15 +295,15 @@ export class TranscriptView {
   ): OutputTurnBody {
     const { document } = this.host;
     const adapter = domUiAdapter(document);
-    const inputActions = Toolbar(adapter, "Input actions", { class: "output-turn-actions" }, [
-      this.actionButton(TURN_EDIT_ACTION.icon, TURN_EDIT_ACTION.label, () => {
+    const inputActions = renderToolbar(adapter, ui.Toolbar({ label: "Input actions", children: [
+      ui.Button({ action: "edit", iconOnly: true, ...TURN_EDIT_ACTION }),
+      ui.Button({ action: "copyInput", iconOnly: true, ...TURN_COPY_INPUT_ACTION })
+    ] }), { class: "output-turn-actions" }, node => this.actionButton(node, () => {
+      if (node.action === "edit") {
         this.host.edit(source);
         this.host.openInput();
-      }),
-      this.actionButton(TURN_COPY_INPUT_ACTION.icon, TURN_COPY_INPUT_ACTION.label, () => {
-        this.host.copyInput(source);
-      })
-    ], "span");
+      } else this.host.copyInput(source);
+    }), "span");
     // Process and Output fill in as events stream, so their copy payloads are
     // read when clicked instead of being fixed at row creation.
     let readProcessCopy: ((textOnly: boolean) => string) | undefined;
@@ -390,24 +399,24 @@ export class TranscriptView {
   }
 
   private footerActions(sessionId: string | undefined, turnId: string, outputCopy: HTMLButtonElement): HTMLElement {
-    return Toolbar(domUiAdapter(this.host.document), "Turn actions", { class: "turn-footer-actions" }, [
-      outputCopy,
-      this.actionButton(TURN_RETRY_ACTION.icon, TURN_RETRY_ACTION.label, () => {
-        if (sessionId) this.host.retryTurn(sessionId, turnId);
-      }, turnId),
-      this.actionButton(TURN_FORK_ACTION.icon, TURN_FORK_ACTION.label, button => {
-        if (sessionId) openForkMenu(button, sessionId, turnId, () => this.host.forkFromTurn(sessionId, turnId), this.host.compactFork);
-      }, turnId),
-      this.actionButton(TURN_ADD_TO_INPUT_ACTION.icon, TURN_ADD_TO_INPUT_ACTION.label, () => {
-        if (sessionId) this.host.addTurnToInput(sessionId, turnId);
-      }, turnId),
-      this.actionButton(TURN_COPY_ACTION.icon, TURN_COPY_ACTION.label, () => {
-        if (sessionId) this.host.copyTurn(sessionId, turnId);
-      }, turnId),
-      this.actionButton(TURN_DELETE_ACTION.icon, TURN_DELETE_ACTION.label, () => {
-        if (sessionId) this.host.deleteTurn(sessionId, turnId);
-      }, turnId)
-    ]);
+    const actions = ui.Toolbar({ label: "Turn actions", children: [
+      ui.Button({ action: "retry", iconOnly: true, ...TURN_RETRY_ACTION }),
+      ui.Button({ action: "fork", iconOnly: true, ...TURN_FORK_ACTION }),
+      ui.Button({ action: "add", iconOnly: true, ...TURN_ADD_TO_INPUT_ACTION }),
+      ui.Button({ action: "copy", iconOnly: true, ...TURN_COPY_ACTION }),
+      ui.Button({ action: "delete", iconOnly: true, ...TURN_DELETE_ACTION })
+    ] });
+    return renderToolbar<HTMLElement, typeof actions.children>(domUiAdapter(this.host.document), actions, { class: "turn-footer-actions" },
+      node => this.actionButton(node, button => {
+        if (!sessionId) return;
+        switch (node.action) {
+          case "retry": return this.host.retryTurn(sessionId, turnId);
+          case "fork": return openForkMenu(button, sessionId, turnId, () => this.host.forkFromTurn(sessionId, turnId), this.host.compactFork);
+          case "add": return this.host.addTurnToInput(sessionId, turnId);
+          case "copy": return this.host.copyTurn(sessionId, turnId);
+          case "delete": return this.host.deleteTurn(sessionId, turnId);
+        }
+      }, turnId), "div", [outputCopy]);
   }
 
   private section(section: TurnRenderModel["process"]): {
@@ -440,10 +449,10 @@ export class TranscriptView {
     changes.hidden = files.length === 0;
     const adapter = domUiAdapter(this.host.document);
     const rows = files.map(file => renderTurnChangeRow(adapter, file, this.changedFileLink(file, turnId, sessionId), (kind, icon, label) => {
-      if (kind === "diff") return this.actionButton(icon, label, () => {
+      if (kind === "diff") return this.actionButton(ui.Button({ action: kind, icon, label, iconOnly: true }), () => {
         if (sessionId) this.host.openTurnDiff(sessionId, turnId, file.path);
       });
-      const add = this.actionButton(icon, label, () => {
+      const add = this.actionButton(ui.Button({ action: kind, icon, label, iconOnly: true }), () => {
         if (sessionId) this.host.addTurnChangeToInput(sessionId, turnId, file.path);
       }, turnId);
       add.classList.add("output-turn-change-add");
@@ -478,8 +487,8 @@ export class TranscriptView {
     return this.host.isExecuting() && (turnId === undefined || turnId === this.host.activeTurnId());
   }
 
-  private actionButton(icon: string, label: string, activate: (button: HTMLButtonElement) => void, disableForTurn?: string): HTMLButtonElement {
-    const button = IconButton(domUiAdapter(this.host.document), icon, label, {
+  private actionButton(node: UiButton, activate: (button: HTMLButtonElement) => void, disableForTurn?: string): HTMLButtonElement {
+    const button = renderUiButton(domUiAdapter(this.host.document), node, {
       class: "output-turn-action icon-button compact",
       disabled: disableForTurn !== undefined && this.turnActionsDisabled(disableForTurn),
       "data-disable-while-running": disableForTurn !== undefined ? "true" : false

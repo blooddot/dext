@@ -1,10 +1,11 @@
 import { describeEditorTab, type EditorTabPanelHandle } from "../../../platform/editor-tabs/editorTabManager.js";
 import { createEditorTabState } from "../../../platform/editor-tabs/editorTabState.js";
-import { type ResourceEditorProviderOptions, type ResourceEditorShowResult, type ResourcePageUpdate, type ResourcePanelOptions } from "../contracts/resourceDocuments.js";
+import { parseGalleryCode } from "../presentation/uiGallery.js";
+import { UI_GALLERY_ID, type ResourceEditorProviderOptions, type ResourceEditorShowResult, type ResourcePageUpdate, type ResourcePanelOptions } from "../contracts/resourceDocuments.js";
 import type { ResourceKind, ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiDetail, renderApiList } from "../presentation/apiPanel.js";
 import { renderGlobalResources } from "../presentation/globalResourcesPanel.js";
-import { buildResourceDefinition, buildResourceList, renderResourceError } from "../presentation/resourceDocuments.js";
+import { buildResourceDefinition, buildResourceList, renderGalleryPage, renderResourceError } from "../presentation/resourceDocuments.js";
 import { ResourceEditorProvider } from "./resourceEditorProvider.js";
 
 /**
@@ -39,12 +40,30 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
 
   override async handleMessage(key: string, message: unknown): Promise<void> {
     if (key !== this.listTabKey) return;
-    const payload = (message ?? {}) as { type?: unknown; scope?: unknown; direction?: unknown; query?: unknown; command?: unknown; id?: unknown; kind?: unknown; pack?: unknown; path?: unknown; viewState?: { query?: unknown; scrollTop?: unknown; collapsed?: unknown } };
+    const payload = (message ?? {}) as { type?: unknown; requestId?: unknown; action?: unknown; code?: unknown; scope?: unknown; direction?: unknown; query?: unknown; command?: unknown; id?: unknown; kind?: unknown; pack?: unknown; path?: unknown; viewState?: { query?: unknown; scrollTop?: unknown; collapsed?: unknown } };
     const current = this.history[this.position]!;
+    if (current.id === UI_GALLERY_ID && payload.type === "resourceScope") return;
     if (Array.isArray(payload.viewState?.collapsed)) current.collapsed = payload.viewState.collapsed.filter((value): value is string => typeof value === "string");
     if (typeof payload.viewState?.query === "string" && !current.id) current.query = payload.viewState.query;
     if (typeof payload.viewState?.scrollTop === "number" && Number.isFinite(payload.viewState.scrollTop)) {
       current.scrollTop = Math.max(0, payload.viewState.scrollTop);
+    }
+    if (payload.type === "resourceGalleryAction") {
+      const { requestId, action } = payload;
+      if (current.id !== UI_GALLERY_ID || typeof requestId !== "string" || requestId.length > 64) return;
+      let ok = false;
+      try {
+        const { code, snippet } = parseGalleryCode(payload.code);
+        if (action === "copy" && this.options.copyText) await this.options.copyText(code);
+        else if (action === "insert" && this.options.insertExample) await this.options.insertExample(code, snippet);
+        else return;
+        ok = true;
+      } catch {
+        // Do not echo edited properties or host errors back into the page.
+      } finally {
+        this.options.manager.postTo(key, { type: "resourceGalleryResult", requestId, ok });
+      }
+      return;
     }
     if (payload.type === "resourceScope") {
       const scope = payload.scope;
@@ -61,12 +80,16 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     }
     if (payload.type === "resourceNavigate") {
       if (payload.direction === "home") {
-        let home = -1;
-        for (let index = this.history.length - 1; index >= 0; index -= 1) {
-          if (!this.history[index]!.id && this.history[index]!.scope === current.scope) { home = index; break; }
+        // Leaving UI Kit restores the exact resource page. From a detail, go up to its list.
+        for (let index = this.position - 1; index >= 0; index--) {
+          const entry = this.history[index]!;
+          if (entry.scope !== current.scope || entry.id === UI_GALLERY_ID) continue;
+          if (!entry.id || current.id === UI_GALLERY_ID) {
+            await this.navigate(entry, index);
+            return;
+          }
         }
-        if (home >= 0) await this.navigate(this.history[home]!, home);
-        else await this.showList();
+        await this.showList();
       } else {
         const index = this.position + (payload.direction === "back" ? -1 : payload.direction === "forward" ? 1 : 0);
         if (index !== this.position && index >= 0 && index < this.history.length) await this.navigate(this.history[index]!, index);
@@ -117,16 +140,15 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     const builtin = location.scope === "builtin";
     const dataSource = this.dataSource(location.scope);
     let render: (options: ResourcePanelOptions) => string;
-    let label: string | undefined;
-    if (location.id) {
+    if (location.id === UI_GALLERY_ID) {
+      render = renderGalleryPage;
+    } else if (location.id) {
       const document = await dataSource?.definition(location.id);
       if (!document) {
         if (targetPosition === undefined) throw new Error(`Resource '${location.id}' is no longer available.`);
-        label = location.id;
         render = (options) => renderResourceError(location.id!, "This API is no longer available. Go back or refresh to try again.", options);
       } else {
         if (!builtin) location.scope = document.entry.scope;
-        label = document.entry.name;
         render = (options) => renderApiDetail(buildResourceDefinition(document.entry, document.content), options);
       }
     } else {
@@ -161,7 +183,6 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       navigation: {
         canGoBack: this.position > 0,
         canGoForward: this.position < this.history.length - 1,
-        ...(label ? { label } : {}),
         scrollTop: this.history[this.position]!.scrollTop
       }
     });

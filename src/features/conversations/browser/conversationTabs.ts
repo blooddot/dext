@@ -1,9 +1,10 @@
 import type { ConversationSummary } from "../contracts/protocol.js";
 import { Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { TraceIcon } from "../../../shared/lib/ui/content/traceComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Tab } from "../../../shared/lib/ui/navigation/navigationComponents.js";
+import { syncButton } from "../../../platform/browser/ui/interactionComponents.js";
+import { renderTab } from "../../../shared/lib/ui/navigation/navigationComponents.js";
 
 export interface ConversationTabActions {
   select(sessionId: string): void;
@@ -28,106 +29,118 @@ function labelPanel(panel: HTMLElement, label: HTMLElement | undefined): void {
   }
 }
 
-/** Renders the conversation tab strip. The caller keeps the drag controller and
- * the strip's scroll-into-view because both operate on the live container. */
+interface TabBinding {
+  tab: HTMLElement;
+  label: HTMLElement;
+  action: HTMLButtonElement;
+  actions: ConversationTabActions;
+}
+
+const bindings = new WeakMap<HTMLElement, TabBinding>();
+
+function createTab(options: ConversationTabStripOptions, conversation: ConversationSummary, active: boolean): TabBinding {
+  const adapter = domUiAdapter(options.document);
+  const node = ui.Tab({ title: conversation.title, value: conversation.id, children: [] });
+  const label = renderTab(adapter, node, active, {
+    id: `conversation-tab-${encodeURIComponent(node.value)}`, class: "conversation-tab-label", "aria-controls": options.panel.id
+  });
+  const activity = Spinner(adapter, {
+    class: "conversation-tab-activity codicon codicon-loading codicon-modifier-spin",
+    title: "Dext turn running", role: false
+  }, "Dext turn running");
+  const action = renderUiButton(adapter, tabAction(conversation)) as HTMLButtonElement;
+  const tab = adapter.element("div", {
+    class: "conversation-tab", "data-session-id": node.value, role: "presentation"
+  }, [label, activity, action]);
+  const binding = { tab, label, action, actions: options.actions };
+  bindings.set(tab, binding);
+  // Select on press to avoid waiting for Chromium to synthesize a click.
+  // The click fallback also handles keyboard activation.
+  label.addEventListener("pointerdown", event => {
+    if (event.button === 0) binding.actions.select(conversation.id);
+  });
+  label.addEventListener("click", () => binding.actions.select(conversation.id));
+  action.addEventListener("click", event => {
+    event.stopPropagation();
+    if (tab.classList.contains("pinned")) binding.actions.pin(conversation.id, false);
+    else binding.actions.close(conversation.id);
+  });
+  // Middle-click closes a tab, matching VS Code editor tabs. Prevent the
+  // mousedown default as well: Chromium otherwise enables autoscroll on a
+  // horizontally overflowing tab strip before `auxclick` is dispatched.
+  let middleButtonDown = false;
+  tab.addEventListener("mousedown", (event) => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    middleButtonDown = true;
+    binding.actions.close(conversation.id);
+  });
+  tab.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Keep a fallback for environments that do not deliver mousedown for
+    // auxiliary buttons, while avoiding a duplicate close request.
+    if (!middleButtonDown) binding.actions.close(conversation.id);
+    middleButtonDown = false;
+  });
+  return binding;
+}
+
+function tabAction(conversation: ConversationSummary) {
+  return ui.Button({
+    action: conversation.pinned ? "unpin" : "close", icon: conversation.pinned ? "pinned" : "close", iconOnly: true,
+    label: `${conversation.pinned ? "Unpin" : "Close"} ${conversation.title}`,
+    description: conversation.running ? "Stop the running turn before closing"
+      : conversation.pinned ? "Unpin conversation" : "Close conversation",
+    disabled: conversation.running
+  });
+}
+
+/** Reconcile by session id. Updates to another tab must not discard keyboard focus or drag state. */
 export function renderConversationTabs(
   options: ConversationTabStripOptions,
   sessions: readonly ConversationSummary[],
   activeId: string
 ): HTMLElement | undefined {
   const { document, container, panel, actions } = options;
-  const adapter = domUiAdapter(document);
-  const row = adapter.element("div", { class: "conversation-tab-row", role: "presentation" }, []);
-  container.replaceChildren(row);
+  const row = container.querySelector<HTMLElement>(".conversation-tab-row") ??
+    domUiAdapter(document).element("div", { class: "conversation-tab-row", role: "presentation" }, []);
+  if (!row.parentElement) container.replaceChildren(row);
+  const previous = new Map(Array.from(row.children, child => [(child as HTMLElement).dataset.sessionId, child as HTMLElement]));
+  const focused = document.activeElement;
   container.hidden = sessions.length === 0;
-  let activeTab: HTMLElement | undefined;
   let activeLabel: HTMLElement | undefined;
-  for (const conversation of sessions) {
+  for (const [index, conversation] of sessions.entries()) {
     const active = conversation.id === activeId;
-    const tab = adapter.element("div", {
-      class: `conversation-tab${active ? " active" : ""}${conversation.pinned ? " pinned" : ""}${conversation.running ? " running" : ""}`,
-      "data-session-id": conversation.id, role: "presentation",
-      title: conversation.running ? `${conversation.title} — running` : conversation.title
-    }, []);
-    // VS Code reads this attribute to build the native tab context menu and
-    // passes the merged object to the invoked command.
+    const prior = previous.get(conversation.id);
+    const binding = (prior && bindings.get(prior)) ?? createTab(options, conversation, active);
+    binding.actions = actions;
+    const { tab, label, action } = binding;
+    if (prior === tab) previous.delete(conversation.id);
+    tab.classList.toggle("active", active);
+    tab.classList.toggle("pinned", conversation.pinned);
+    tab.classList.toggle("running", conversation.running);
+    tab.title = conversation.running ? `${conversation.title} — running` : conversation.title;
     tab.dataset.vscodeContext = JSON.stringify({
-      webviewSection: "conversationTab",
-      sessionId: conversation.id,
-      dextTabPinned: conversation.pinned,
-      // Renaming seeds its input box from the name shown on the tab, which is
-      // the only place an unsaved conversation's name exists.
-      dextTabTitle: conversation.title,
-      preventDefaultContextMenuItems: true
+      webviewSection: "conversationTab", sessionId: conversation.id, dextTabPinned: conversation.pinned,
+      dextTabTitle: conversation.title, preventDefaultContextMenuItems: true
     });
-    // Middle-click closes a tab, matching VS Code editor tabs. Prevent the
-    // mousedown default as well: Chromium otherwise enables autoscroll on a
-    // horizontally overflowing tab strip before `auxclick` is dispatched.
-    let middleButtonDown = false;
-    tab.addEventListener("mousedown", (event) => {
-      if (event.button !== 1) return;
-      event.preventDefault();
-      event.stopPropagation();
-      middleButtonDown = true;
-      actions.close(conversation.id);
-    });
-    tab.addEventListener("auxclick", (event) => {
-      if (event.button !== 1) return;
-      event.preventDefault();
-      event.stopPropagation();
-      // Keep a fallback for environments that do not deliver mousedown for
-      // auxiliary buttons, while avoiding a duplicate close request.
-      if (!middleButtonDown) actions.close(conversation.id);
-      middleButtonDown = false;
-    });
-    tab.addEventListener("mouseup", (event) => {
-      if (event.button === 1) middleButtonDown = false;
-    });
-    const label = Tab(adapter, active, {
-      id: `conversation-tab-${encodeURIComponent(conversation.id)}`,
-      class: "conversation-tab-label",
-      "aria-controls": panel.id
-    }, [conversation.title]);
-    // Select on press instead of waiting for the browser's click synthesis.
-    // In the trace, pointerup/click can arrive 90–180ms after pointerdown
-    // while the webview is busy.  The tab highlight and viewport reset are
-    // local, so there is no reason to make the visual switch wait for that
-    // extra event latency.  Keep click as the keyboard-accessible fallback;
-    // selecting the already-active tab is a no-op.
-    label.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      actions.select(conversation.id);
-    });
-    label.addEventListener("click", () => {
-      actions.select(conversation.id);
-    });
-    const activity = Spinner(adapter, {
-      class: "conversation-tab-activity codicon codicon-loading codicon-modifier-spin",
-      title: "Dext turn running", role: false
-    }, "Dext turn running");
-    // A pinned tab trades its close button for the pin that releases it, so
-    // that pinned conversations are not dismissed by a stray click.
-    const action = Button(adapter, {
-      class: conversation.pinned ? "conversation-tab-pin" : "conversation-tab-close",
-      title: conversation.running ? "Stop the running turn before closing"
-        : conversation.pinned ? "Unpin conversation" : "Close conversation",
-      disabled: conversation.running,
-      "aria-label": `${conversation.pinned ? "Unpin" : "Close"} ${conversation.title}`
-    }, [TraceIcon(adapter, conversation.pinned ? "pinned" : "close")]);
-    action.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (conversation.pinned) actions.pin(conversation.id, false);
-      else actions.close(conversation.id);
-    });
-    tab.append(label, activity, action);
-    if (active) {
-      activeTab = tab;
-      activeLabel = label;
-    }
-    row.append(tab);
+    if (label.textContent !== conversation.title) label.textContent = conversation.title;
+    label.setAttribute("aria-selected", String(active));
+    if (active) activeLabel = label;
+    action.className = conversation.pinned ? "conversation-tab-pin" : "conversation-tab-close";
+    syncButton(action, tabAction(conversation));
+    const current = row.children.item(index);
+    if (current !== tab) row.insertBefore(tab, current);
   }
+  for (const stale of previous.values()) stale.remove();
   labelPanel(panel, activeLabel);
-  return activeTab;
+  if (focused instanceof HTMLElement && row.contains(focused) && focused !== document.activeElement) {
+    focused.focus({ preventScroll: true });
+  }
+  return activeLabel?.parentElement ?? undefined;
 }
 
 export function selectRenderedConversationTab(container: HTMLElement, panel: HTMLElement, sessionId: string): void {

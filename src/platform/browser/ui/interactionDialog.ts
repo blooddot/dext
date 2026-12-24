@@ -33,10 +33,21 @@ export class InteractionDialog {
     close.addEventListener("click", () => form.cancel());
     const fullscreen = interactionFullscreen(this.element);
     // Escape leaves fullscreen first so a maximized form is not cancelled by habit.
-    this.element.addEventListener("cancel", (event) => {
-      event.preventDefault();
+    const dismiss = () => {
       if (this.element.classList.contains("interaction-fullscreen")) { fullscreen.click(); return; }
       form.cancel();
+    };
+    // On consecutive modal dialogs Chromium may dispatch a non-cancelable
+    // cancel event. Managed requests must be able to stop work and stay open.
+    this.element.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+          this.element.querySelector(":popover-open")) return;
+      event.preventDefault();
+      if (!event.repeat) dismiss();
+    });
+    this.element.addEventListener("cancel", event => {
+      event.preventDefault();
+      dismiss();
     });
     this.element.append(fullscreen, close, form.element);
   }

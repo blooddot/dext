@@ -1765,7 +1765,7 @@ export class DextApplication {
         view.update("preview", { label: "Refresh preview" });
       }
     }).closed : await ui.show(form);
-    return result?.status === "submitted" ? Object.values(result.values).flat() : undefined;
+    return result?.status === "submitted" ? Object.values(result.values).flat().filter(value => typeof value === "string") : undefined;
   }
 
   /** Seam for host tests: an import never needs a real network call to prove

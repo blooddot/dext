@@ -17,7 +17,7 @@ export async function showUi(host: UiInteraction, view: unknown, signal?: AbortS
 export function openUi(host: UiInteraction, view: unknown, handlers: UiLiveHandlers, signal?: AbortSignal): UiLiveHandle {
   if (!host.open) throw new Error("This host does not support live views.");
   if (signal?.aborted) throw new ExecutionCancelledError();
-  return host.open(composeUiForm(view), handlers, signal);
+  return host.open(composeUiForm(view, !!handlers.onEvent), handlers, signal);
 }
 
 /** Bind to one request, never to global session state. */

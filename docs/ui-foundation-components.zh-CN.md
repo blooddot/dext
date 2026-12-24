@@ -36,20 +36,28 @@
 | 布局 · Stack | 补齐；回合块、History、资源详情、脚本报告 | `gap: "sm" / "md" / "lg"`，默认 `"md"`；纵向，接普通块或内置页面槽 | H/D；文档顺序，按容器宽度收缩，无绑定 | `UiStack` |
 | 布局 · Inline | 补齐；资源元信息、回合状态、脚本摘要 | `gap` 默认 `"sm"`，`wrap` 默认 `true`；接普通内容，复杂块仍保序 | H/D；窄栏换行，以 DOM 顺序朗读，显式不换行时容器允许横向滚动，无绑定 | `UiInline` |
 | 布局 · Section | 补齐；回合片段、资源文档、API 示例、报告 | 必填非空 `title`，可选纯文本 `description`，随后为内容；内部入口可明确指定标题级别 | H/D；原生 section 和 heading，公开报告第一层 h3，嵌套逐级递增至 h6，Stack/Inline 不增加级别 | `UiSection` |
-| 布局 · Toolbar | 合并；Composer、History、资源、媒体工具栏 | `label`、`children`；沿用宿主当前顺序和换行，接按钮、菜单触发器、搜索等 | H/D；具名区域，已有工具栏角色和按键按宿主合同保留，无统一焦点接管 | 内部 |
-| 导航 · Tabs | 补齐；会话标签、资源分段、编辑器页导览 | `label`、`selected`、`disabled=false`；TabList、Tab、可选 Panel，关闭/固定动作为 Tab 同级 | H/D 标记、D 绑定；维护 role、可访问名和 aria-selected，关联实际受控区域。真实链接保留导航语义；业务决定选中和拖拽 | 内部 |
-| 导航 · Menu | 合并；Composer 的模式、模型、技能、权限、预设和更多菜单 | 触发器默认收起；项含 label、checked、disabled、可选分组/子菜单；Empty 只显示说明 | H/D 标记、D 绑定；现有 ↑↓、Home/End、左右层级、Escape、选中和回焦；宿主保有裁切容器及动作 | 内部 |
+| 布局 · Flex、FlexItem | 自适应报告和表单 | 方向、主轴分布、交叉轴对齐、换行与间距，子项支持伸缩系数和基准尺寸 | H/D，使用受约束的 CSS Flexbox 属性 | `ui.Flex`、`ui.FlexItem` |
+| 内容 · Table、Progress、Tooltip | 报告和表单正文 | 支持键控数据、排序、选择与分页的具名表格、确定或不定进度、触发提示的文本 | H/D，表格和进度使用原生语义，提示支持键盘 | `ui.Table`、`ui.Progress`、`ui.Tooltip` |
+| 输入 · Switch、Slider | 工作流交互表单 | 布尔开关和数值范围，默认值与更新值由宿主校验 | D，原生输入控件，历史保留答案 | `ui.Switch`、`ui.Slider` |
+| 布局 · Toolbar | 合并；Composer、History、资源、媒体工具栏 | `label`、`children`；沿用宿主当前顺序和换行，接按钮、菜单触发器、搜索等 | H/D；具名区域，已有工具栏角色和按键按宿主合同保留，无统一焦点接管 | `ui.Toolbar`，仅公开具名内容分组 |
+| 导航 · Tabs | 补齐；会话标签、资源分段、编辑器页导览 | `label`、`selected`、`disabled=false`；TabList、Tab、可选 Panel，关闭/固定动作为 Tab 同级 | H/D 标记、D 绑定；维护 role、可访问名和 aria-selected，关联实际受控区域。真实链接保留导航语义；业务决定选中和拖拽 | `ui.Tabs`、`ui.Tab`，公开页签与面板，不开放关闭和固定 |
+| 导航 · Menu | 合并；Composer 的模式、模型、技能、权限、预设和更多菜单 | 触发器默认收起；项含 label、icon、description、checked、disabled、可选分组和子菜单；Empty 只显示说明 | H/D 标记、D 绑定；现有 ↑↓、Home/End、左右层级、Escape、选中和回焦；宿主保有裁切容器及动作 | `ui.Menu`，单选字段及分组操作菜单 |
 | 输入 · Form | 合并；现有工作流、Agent 表单和 MCP 助手 | `title`、可选 description、Field／组、Error、Actions；表单语义一次提交，沿用隐式动作与默认必填规则 | H/D 标记、D 交互；共享名称、提示、错误和动作状态；宿主验证、收集并提交结果 | `ui.form` 的参数与答案 |
 | 输入 · Field、Label、Description、FieldError | 补齐；交互表单、MCP 配置、标注备注、验收标签 | 字段 label 必填，单字段一个控件或一组同契约选项；可选 description、error；`required` 在公开表单默认 true | H/D 标记；单控件用 for/id 或既有具名机制，组用 fieldset/legend。说明和错误保持可读关联，实时错误沿用既有播报 | `UiField` 数据 |
 | 媒体 · Image、Video | 弹窗、表单、会话、历史 | src、alt 或 label | H/D 占位，宿主按文件类型解析本地路径，浏览器按可见性加载 | ui.Image、ui.Video |
 | 绘图 · Canvas | 弹窗、表单、会话、历史 | width、height、label、shapes | H/D 声明式绘图，离屏释放位图 | ui.Canvas |
-| 编辑 · CodeEditor | 弹窗和表单 | name、label、language、readOnly、defaultValue | D 由 Monaco 编辑，提交和历史以字符串保存 | ui.CodeEditor |
+| 编辑 · Editor | Composer、UI Kit、弹窗和表单 | name、label、mode、language、readOnly、wordWrap、lineNumbers、tabSize、height、defaultValue | D 共享 Monaco 配置。引用与执行由主输入框持有 | ui.Editor |
 | 输入 · Input、Textarea | 合并；Form、History 与资源搜索、MCP、图像／视频备注 | `value` 默认空字符串、可选 placeholder/disabled；Input 选择 text/search/password，Textarea 保留多行；均为叶 | H/D 标记、D 可编辑；原生 label、焦点与选择。草稿、验证、secret、引用、拖放由各入口处理 | `ui.input` 和表单 input 字段 |
 | 输入 · Select | 复用并上移；交互表单，MCP 原生 scope 使用同语义的原生变体 | `options`、`selected`、`multiple=false`、label、placeholder；Trigger 加 listbox/Option，原生变体用 select/option | D 行为；具名、`aria-expanded`、`aria-selected`，保留 manual popover 及失焦/Escape 顺序；宿主验证所选值 | `ui.select` 和表单 select 字段 |
 | 输入 · Radio、Checkbox | 复用；表单选择组、Plan 验收、资源三态按钮按既有角色呈现 | `checked=false`、`disabled=false`、id、组名与 Label；历史显示值随状态，资源三态由页面给出 | H/D 标记、D 操作；原生 Radio 组、Checkbox Space 与 label 点击；宿主保存并回焦 | `ui.radio`、`ui.checkbox` 和表单字段 |
-| 输入 · Button | 复用；全部页面工具栏、菜单、标签和表单 | `type="button"`、`disabled=false`、label/具名图标，内部变体可作提交；接文本和图标 | H/D；禁用用原生属性，图标须有名称，宿主注入动作 | 表单动作数据，显示树内无动作 |
+| 输入 · Button | 复用；全部页面工具栏、菜单、标签和表单 | `type="button"`、`disabled=false`、label/具名图标，内部变体可作提交；接文本和图标 | H/D；禁用用原生属性，图标须有名称，宿主注入动作 | ui.Button 支持正文和页脚，可通过 updateComponent 更新 icon、label、disabled、loading |
 | 覆盖层 · Dialog | 合并；工作流 Dialog、旧权限提示、MCP Assistant | `open=false`、必需可访问标题。可选 Description、关闭/全屏动作、内容、页脚；可放一个 Form | H/D 壳、D 原生 `showModal`；背景 inert、模态焦点范围、分层 Escape 与焦点恢复，业务取消由宿主映射 | 由现有 `presentation` 调用 |
-| 覆盖层 · Tooltip、Popover、Drawer | 延期新增组件；Composer 的描述 tooltip、Select 的原生 popover 都有当前宿主 | 延用 title 与 Select/Menu 既有锚点、开闭和默认值。Drawer 暂无迁移消费者 | D；说明或弹层行为按对应现有入口维护 | 保留名称 |
+| 布局 · Grid、Box、Card、ScrollArea | 自适应表单和内容分区 | 等宽或自适应网格、容器内边距、标题和滚动高度 | H/D，共享主题间距，滚动区域可聚焦 | 公开 |
+| 输入 · NumberInput、SearchInput、PasswordInput | 工作流表单 | 数值范围、搜索关键词、仅提交时返回的密码 | D，原生输入，宿主复验和脱敏 | 公开 |
+| 数据 · List、Tree、KeyValue、Pagination | 结构化报告 | 有序列表、可嵌套分支、键值与分页 | H/D，原生披露与本地翻页 | 公开 |
+| 覆盖层 · Popover、Drawer | 工作流辅助说明与侧边面板 | label 和 children | H/D，原生 popover，可按 Esc 关闭 | 公开 |
+| 反馈 · Toast、Skeleton | 提示和加载占位 | 文字、色调与行数 | H/D，状态可被读屏软件识别 | 公开 |
+| 输出 · Diff、FileTree、TerminalOutput | 工作流只读预览 | 统一差异、可选择的相对路径和日志文本 | H/D，转义内容，不执行命令 | 公开 |
 
 ### 内容展示与反馈
 
@@ -58,7 +66,7 @@
 | 内容 · Text / Markdown | 拆出复用；回合、资源说明、报告 | `Text.text`、可选 tone，默认 normal；`Markdown.source` 必填，内部宿主可选择受信链接与现有复制策略。两个均无 children | H/D；文本转义，段落、标题等保留语义。脚本 Markdown 仅保留可读文字和安全标记，文件/链接/图表由对应宿主处理 | `UiText`、`UiMarkdown` |
 | 内容 · Code / CodeBlock / Separator | 拆出复用；回合 JSON、Agent 命令、资源源码与 API 示例、报告 | `Code.text`、`CodeBlock.code` 必填；Separator 无字段。内置 CodeBlock 可以接受受信高亮并由宿主提供复制区 | H/D；code、pre/code、hr。脚本 CodeBlock 的既有原生复制按钮保持禁用。内置输出可复制原文 | `UiCode`、`UiCodeBlock`、`UiSeparator` |
 | 内容 · DefinitionList | Resources 的 API 参数与声明参数 | 每项提供 term 和 description，文本由适配器转义 | H/D，生成 dl、dt 和 dd | 内部 |
-| 内容 · Disclosure | 合并；History、资源分组、回合、耗时与 Token 详情、MCP Process | `open=false`，各场景保留所传初始状态。具名 Trigger 后接 Content；允许内部合法摘要动作 | H/D；原生 details/summary 和键盘披露，宿主控制历史懒载、树展开、权限与滚动 | 内部 |
+| 内容 · Disclosure | 合并；History、资源分组、回合、耗时与 Token 详情、MCP Process | `open=false`，各场景保留所传初始状态。具名 Trigger 后接 Content；允许内部合法摘要动作 | H/D；原生 details/summary 和键盘披露，宿主控制历史懒载、树展开、权限与滚动 | `ui.Disclosure`，公开 title、open、children |
 | 内容 · Trace / TraceLine | 复用；Todo、验收、Agent Trace、部分资源树、脚本过程 | `ordered=false`；Trace 的公开子项仅 TraceLine，行可接既有内容和嵌套 Trace。行 `status` 缺省无状态，`tone` 缺省 normal | H/D；保留列表语义和状态文字，内置可结合 Disclosure、Checkbox 和绑定 | `UiTrace`、`UiTraceLine` |
 | 内容 · TraceIcon / TraceTitle / TraceDescription | 复用；过程行、Todo 和历史；通用图标从现有 Codicon 标记提取 | `icon` 必需且使用现有白名单；标题和描述的 `text` 必需，描述的 `tone` 默认 normal；公开为叶 | H/D；装饰图标隐于辅助技术；标题可为披露具名；实时计数由宿主声明 polite | `UiTraceIcon`、`UiTraceTitle`、`UiTraceDescription` |
 | 内容 · TraceCollapsible / Trigger / Content | Plan 分组、命令和资源树共用 Disclosure。会话与 History 通过 [processComponents.ts](../src/features/conversations/presentation/processComponents.ts) 共用过程消息、命令分组、工具图标和终端输出 | 可选 open，默认 false；Trigger 首位，Content 可包含行和子列表，兼容现有是否包壳 | H/D；原生展开语义，由宿主接增量、懒载和状态更新 | 内部 |
@@ -66,7 +74,7 @@
 | 反馈 · Spinner | 拆出复用；运行标签、Todo、视频进度、报告 | 脚本 `label` 为非空可见名且静态；内部允许装饰、运行态与调用方状态文本 | H/D；装饰 aria-hidden，内置实时状态由宿主统筹播报；无交互 | `UiSpinner` |
 | 反馈 · Alert | 复用；表单、输入错误、资源错误、媒体、报告 | `text` 必需，可选 `tone`，脚本默认 info；内部可选动态报错模式；公开为叶 | H/D；动态角色 `alert` 按现用场景启用，静态说明只贡献可读文字。宿主决定清除或隐藏 | `UiAlert` |
 | 反馈 · Empty | 补齐；菜单、History、资源筛选、媒体列表和脚本报告 | 非空 `text`，无 children。仅调用方确认无结果时展示，空容器不会隐式生成文案 | H/D；可读，菜单中不成为可操作项，无自动播报 | `UiEmpty` |
-| 其它保留名称 | 延期；已有进度、提示、分组与列表优先迁移至目录内部件 | Table、Progress、Toast、Breadcrumb、Slider、Switch、Avatar、Skeleton、Kbd 继续保留。Markdown 表格和媒体专用进度沿用现入口 | 由现有内容或专用宿主提供，媒体进度由播放和导出状态控制 | 保留名称 |
+| 其它保留名称 | 延期；已有进度、提示、分组与列表优先迁移至目录内部件 | Breadcrumb、Avatar、Kbd 继续保留。Markdown 表格和媒体专用进度沿用现入口 | 由现有内容或专用宿主提供，媒体进度由播放和导出状态控制 | 保留名称 |
 
 状态约定从现有行为提取。禁用使用 `disabled` 和 native 属性，非原生支持的角色只在阻止激活时设置 `aria-disabled`。加载用 `busy`、实际更新区域的 `aria-busy` 和必要的可读 Spinner 文案。错误用 `invalid`、`aria-invalid` 和说明关联，避免一份错误在多个 live region 重复播报。选中由既有角色分别写入 `aria-selected`、`aria-checked` 或原生属性。任务实体保持 `pending`、`in_progress`、`completed`，展示色调 `normal`、`muted`、`info`、`warning`、`error` 独立。空态由页面条件显式传入。可关闭内容、滚动和业务状态依旧由页面协调。
 
@@ -77,7 +85,7 @@
 - Conversation 和 History 通过 [turnComponents.ts](../src/features/conversations/presentation/turnComponents.ts) 共用回合标题、运行状态、模式、执行步骤和结果。并行步骤保留分支编号，顺序步骤保留输出顺序。侧栏控制流式更新、按需挂载和焦点恢复。History 提供完整日期、搜索及只读操作。
 - Composer 和 Resources 复用输入、按钮、工具栏和菜单。Markdown 代码栏与 Mermaid 源码折叠复用 Toolbar、Button 和 Disclosure。图片和视频通过 [annotationComponents.ts](../src/features/conversations/browser/annotationComponents.ts) 复用标记、备注和删除操作。
 - [media.ts](../src/platform/browser/ui/media.ts) 统一创建图片、视频和画布，管理视频地址释放和帧导出。[canvas.ts](../src/platform/browser/ui/canvas.ts) 负责可见画布的绘制和离屏卸载。标注工具保留缩放、标记及转码策略。
-- [createMonacoEditor](../src/webview/monacoEnvironment.ts) 统一布局、文本输入和基础显示选项。引用编辑器负责投影和命令，代码字段负责字面文本、语言和表单值。两者各自释放所持有的编辑器。
+- [Editor](../src/webview/monacoEnvironment.ts) 根据 `ui.Editor` 的 `text` 和 `code` 模式设置行号、换行与高亮语言。Composer 和 UI Kit 开启 `autoHeight` 后按内容增高，表单字段可指定固定高度。引用编辑器负责投影和命令，工作流编辑器保留字面文本。各调用方在卸载时释放编辑器。
 - VS Code 菜单、文件选择、通知、Monaco 编辑器、媒体解码、画布、语法高亮及图表绘制由对应宿主处理。页面负责接入宿主事件和维护局部状态。用户脚本通过已有的声明式 API 使用公开组件，内部命令和宿主对象留在插件内。
 
 ## 关键部件树

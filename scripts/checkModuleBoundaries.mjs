@@ -223,6 +223,18 @@ const protectedControls = new Set([...controlOwners.values()].flat());
 // Inspect literal construction sites during the existing import walk. Selectors,
 // type names and feature-specific layout elements stay outside this check.
 function checkUiConstruction(file, node, add) {
+  // Page controls use the public builders. Keep native rendering inside adapters.
+  if (/^src\/(app|features|webview)\//.test(file) && ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) && !node.importClause?.isTypeOnly &&
+      /\/shared\/lib\/ui\/(?:input\/(?:nativeControls|formComponents)|navigation\/navigationComponents)\.js$/.test(node.moduleSpecifier.text)) {
+    const bindings = node.importClause?.namedBindings;
+    if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
+      const name = (item.propertyName ?? item.name).text;
+      if (item.isTypeOnly || !["Button", "IconButton", "Tab", "Textarea"].includes(name)) continue;
+      const { line } = item.getSourceFile().getLineAndCharacterOfPosition(item.getStart());
+      add(`line ${line + 1}: use ui.${name === "IconButton" ? "Button" : name} with its page renderer`);
+    }
+  }
   const check = tag => {
     if (protectedControls.has(tag) && !controlOwners.get(file)?.includes(tag)) {
       const { line } = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());

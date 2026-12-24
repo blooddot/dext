@@ -3,6 +3,7 @@ import type { LiveAgentEvent } from "../contracts/protocol.js";
 import { TRUNCATION_MARKER, truncateMiddle } from "../domain/truncation.js";
 import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
 import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
   commandCountLabel, commandLabel, renderProcessMessage, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
@@ -67,7 +68,7 @@ export interface AgentTraceHost {
 }
 
 export interface AgentTraceSnapshot {
-  eventItems: Map<string, HTMLElement>;
+  eventItems: Map<string, { row: HTMLElement; body?: HTMLElement }>;
   toolItems: Map<string, AgentToolCommand>;
   toolGroups: Map<string, AgentToolGroup>;
   group: AgentToolGroup | undefined;
@@ -87,7 +88,7 @@ export interface AgentTraceSnapshot {
  * renders events it is given.
  */
 export class AgentTraceView {
-  private eventItems = new Map<string, HTMLElement>();
+  private eventItems: AgentTraceSnapshot["eventItems"] = new Map();
   private toolItems = new Map<string, AgentToolCommand>();
   private toolGroups = new Map<string, AgentToolGroup>();
   private group: AgentToolGroup | undefined;
@@ -192,12 +193,12 @@ export class AgentTraceView {
       const key = event.id ? `compaction:${event.id}` : `event:${this.copySequence++}`;
       const existing = this.eventItems.get(key);
       const row = renderCompaction(domUiAdapter(this.host.document), event.text);
-      if (existing) existing.replaceWith(row);
+      if (existing) existing.row.replaceWith(row);
       else {
         this.group = undefined;
         panel.append(row);
       }
-      this.eventItems.set(key, row);
+      this.eventItems.set(key, { row });
       this.copyEvents.set(key, event);
       this.host.updateProgress(event.text);
       this.host.revealResult();
@@ -262,18 +263,19 @@ export class AgentTraceView {
       this.group = undefined;
       item = this.createEventItem(event);
       if (event.id) this.eventItems.set(copyKey, item);
-      panel.append(item);
+      panel.append(item.row);
     }
-    if (spillButton) item.append(spillButton);
-    const body = item.querySelector<HTMLElement>(".agent-stream-text");
+    const { row, body } = item;
+    if (spillButton) row.append(spillButton);
     if (body) {
       const state = this.bodies.get(body);
       if (state?.kind === "message") {
         state.raw = streamText(state.raw, event);
         state.final ||= Boolean(event.done);
-        item.hidden = !/\S/.test(state.raw) && !item.querySelector(".turn-spill");
+        const hidden = !/\S/.test(state.raw) && !row.querySelector(".turn-spill");
+        if (row.hidden !== hidden) row.hidden = hidden;
         this.copyEvents.set(copyKey, { phase: event.phase, text: state.raw });
-        this.markPending(body);
+        this.markPending(body, state.final);
       }
     }
     this.host.revealResult();
@@ -297,10 +299,10 @@ export class AgentTraceView {
     if (this.editedUris.size) this.host.updateProgress();
   }
 
-  private createEventItem(event: AgentStreamEvent): HTMLElement {
+  private createEventItem(event: AgentStreamEvent) {
     const { row, body } = renderProcessMessage(domUiAdapter(this.host.document), event.phase);
     this.bodies.set(body, { kind: "message", raw: "", final: false });
-    return row;
+    return { row, body };
   }
 
   private updateGroupLabel(group: AgentToolGroup): void {
@@ -330,7 +332,7 @@ export class AgentTraceView {
     body.replaceChildren(...renderTurnMessage({
       ...adapter,
       prose: (text) => {
-        const content = Markdown(adapter, text, { trustedLinks: true, copyCode: true });
+        const content = Markdown(adapter, ui.Markdown({ source: text }), { trustedLinks: true, copyCode: true });
         // A streaming row is rewritten every frame; a half-written fence would
         // queue a diagram render and a tokenize per frame, so only a finished row
         // renders either.
@@ -374,7 +376,9 @@ export class AgentTraceView {
     if (end < tail.length) code.append(this.terminalFragment(tail.slice(end)));
   }
 
-  private markPending(item: HTMLElement): void {
+  private markPending(item: HTMLElement, final = false): void {
+    // The final delta must bypass the delay on a long message.
+    if (!final && this.pendingRenders.has(item)) return;
     if (!item.hasAttribute("data-trace-pending")) item.setAttribute("data-trace-pending", "");
     this.scheduleMessageRender(item);
   }

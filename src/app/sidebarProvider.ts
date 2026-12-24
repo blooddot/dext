@@ -45,17 +45,18 @@ import { appearanceColorStyle } from "../platform/vscode/appearanceColors.js";
 import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../platform/vscode/gitChanges.js";
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
 import { dextBuiltinNames } from "../features/workflow/domain/dextTypesStatus.js";
-import type { WebviewResponse } from "../platform/webviewProtocol.js";
+import type { AgentSettings, AgentSettingsOption, WebviewResponse } from "../platform/webviewProtocol.js";
 import { isRecord } from "../shared/lib/record.js";
 import { webviewRequestSchema } from "../platform/webviewProtocol.js";
 import type { DextAppearanceController } from "../platform/vscode/appearance.js";
 import type { DextAppearance } from "../shared/contracts/appearance.js";
 import { htmlUiAdapter } from "../shared/lib/ui/htmlUiAdapter.js";
-import { Inline, Stack, Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
-import { Menu, MenuTrigger, Tab, TabList } from "../shared/lib/ui/navigation/navigationComponents.js";
-import { Button, IconButton } from "../shared/lib/ui/input/nativeControls.js";
+import { Inline, Stack } from "../shared/lib/ui/layout/layoutComponents.js";
+import { Menu, renderTab, TabList } from "../shared/lib/ui/navigation/navigationComponents.js";
 import { TraceIcon } from "../shared/lib/ui/content/traceComponents.js";
-import { Alert, Badge } from "../shared/lib/ui/feedback/feedbackComponents.js";
+import { Alert, renderFeedback } from "../shared/lib/ui/feedback/feedbackComponents.js";
+import { renderToolbar, renderUiButton } from "../shared/lib/ui/pageControls.js";
+import { ui } from "../shared/lib/ui/uiComponents.js";
 
 function imageExtension(mimeType: string): string | undefined {
   const normalized = mimeType.toLowerCase().split(";")[0]!.trim();
@@ -113,6 +114,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   // conversation turn and therefore does not belong in the execution
   // coordinator. Keeping its controller separately lets the shared Stop button
   // cancel it.
+  private agentSettings?: {
+    id: string;
+    resolve: (settings: AgentSettings | null | undefined) => void;
+  };
   private mcpAssistantExecution: { requestId: string; controller: AbortController } | undefined;
   private readonly pendingAttachmentDeletes = new Set<string>();
   private readonly resourceOperations = new Set<string>();
@@ -261,6 +266,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.finishAgentSettings(null);
     this.fileSearch.dispose();
     this.fileSearch = new FileSearchController(response => this.post(response));
     this.view = view;
@@ -292,6 +298,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     void this.discoverPiModelsOnce().then(() => this.refresh()).catch(() => undefined);
     view.onDidDispose(() => {
       if (this.view === view) {
+        this.finishAgentSettings(null);
         this.fileSearch.dispose();
         this.view = undefined;
         if (!this.disposed) this.inputNotices.refresh();
@@ -522,6 +529,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "focusInput" });
   }
 
+  insertUiExample(code: string, snippet: string): void {
+    this.postWhenReady({ type: "insertUiExample", code, snippet });
+  }
+
   /** Inserts reference expressions into the composer, keeping the migrated resource pages working. */
   insertReferences(expressions: readonly string[]): void {
     if (!expressions.length) return;
@@ -548,6 +559,31 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   async editResource(type: ResourceKind, scope: ResourceScope, target?: Pick<ResourceTarget, "path" | "name">): Promise<void> {
     const document = target ? await this.application.readResource(type, scope, target.path, target.name) : undefined;
     await this.startConversation(false, { type, scope, ...(document ? { target: document } : {}) });
+  }
+
+  /** Only a command started by the host can accept a settings reply. A missing
+   * document returns undefined for the native command palette fallback. */
+  async editAgentSettings(profiles: AgentSettingsOption[]): Promise<AgentSettings | null | undefined> {
+    const view = this.view;
+    if (!view || !this.messageQueue.isReady || this.disposed || !profiles.length) return undefined;
+    view.show?.(false);
+    if (this.agentSettings) return null;
+    const id = randomBytes(16).toString("hex");
+    const pending = new Promise<AgentSettings | null | undefined>(resolve => { this.agentSettings = { id, resolve }; });
+    try {
+      const sent = await view.webview.postMessage({ type: "agentSettings", requestId: id, profiles } satisfies WebviewResponse);
+      if (!sent) this.finishAgentSettings(undefined, id);
+    } catch {
+      this.finishAgentSettings(undefined, id);
+    }
+    return pending;
+  }
+
+  private finishAgentSettings(settings: AgentSettings | null | undefined, id?: string): void {
+    const pending = this.agentSettings;
+    if (!pending || (id && pending.id !== id)) return;
+    delete this.agentSettings;
+    pending.resolve(settings);
   }
 
   addMcp(): void {
@@ -769,6 +805,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   dispose(): void {
+    this.finishAgentSettings(null);
     this.fileSearch.dispose();
     this.disposed = true;
     this.conversation.dispose();
@@ -804,7 +841,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           if (webview) await webview.postMessage(await resolveMarkdownImage(request.source, this.application.storage, webview, request.video));
           break;
         }
+        case "agentSettingsResult":
+          this.finishAgentSettings(request.unavailable ? undefined : request.settings ?? null, request.requestId);
+          break;
         case "ready": {
+          this.finishAgentSettings(null);
           // A reloaded document starts request ids at one; invalidate the previous document's work.
           this.fileSearch?.dispose();
           this.fileSearch = new FileSearchController(response => this.post(response));
@@ -1670,7 +1711,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const theme = this.appearance?.current ?? "auto";
     const adapter = htmlUiAdapter;
     const composerMenu = (id: string, label: string, icon?: string, value = "", menuClass = "composer-popover"): string =>
-      MenuTrigger(adapter, `${id}-menu`, { id: `${id}-control`, class: "composer-control" }, [
+      renderUiButton(adapter, ui.Button({ action: id, label, icon }), {
+        id: `${id}-control`, class: "composer-control", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": `${id}-menu`
+      }, [
         ...(icon ? [TraceIcon(adapter, icon, { id: `${id}-control-icon` })] : []),
         adapter.element("span", { class: "composer-control-label" }, [label]),
         adapter.element("span", { id: `${id}-control-value`, class: "composer-control-value" }, [value]),
@@ -1679,10 +1722,12 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const targetGroup = (kind: "plan" | "resource", icon: string) => {
       const title = `Select a ${kind}`;
       return adapter.element("div", { class: "plan-target-group" }, [
-        Button(adapter, { id: `${kind}-target`, class: "plan-target", title }, [
+        renderUiButton(adapter, ui.Button({ action: "target", label: `New ${kind}`, description: title }), {
+          id: `${kind}-target`, class: "plan-target"
+        }, [
           TraceIcon(adapter, icon), adapter.element("span", { id: `${kind}-target-label` }, [`New ${kind}`])
         ]),
-        IconButton(adapter, "chevron-down", title, { id: `${kind}-choose`, class: "plan-choose" })
+        renderUiButton(adapter, ui.Button({ action: "choose", icon: "chevron-down", label: title, iconOnly: true }), { id: `${kind}-choose`, class: "plan-choose" })
       ]);
     };
     return `<!doctype html>
@@ -1713,30 +1758,36 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
     <section id="input-section" class="input-section">
       <div id="input-body" class="input-body">
-        ${Toolbar(adapter, "Plan", { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, [
-          targetGroup("plan", "checklist"),
-          Badge(adapter, "New plan", { id: "plan-status", class: "plan-status" }),
-          IconButton(adapter, "play", "Build the active plan", { id: "plan-build", class: "primary plan-build" }, [
-            adapter.element("span", {}, ["Build"])
-          ])
-        ]).html}
-        ${Toolbar(adapter, "Resource", { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, [
-          targetGroup("resource", "file-code"),
-          Badge(adapter, "", { id: "resource-status", class: "plan-status", "aria-live": "polite" }),
-          Button(adapter, { id: "resource-preview", class: "resource-preview" }, ["Preview"]),
-          Button(adapter, { id: "resource-save", class: "primary resource-save" }, ["Save"])
-        ]).html}
-        ${TabList(htmlUiAdapter, "Skill creation mode", { id: "resource-source-toggle", class: "resource-source-toggle", hidden: true }, [
-          Tab(htmlUiAdapter, true, { id: "resource-source-describe", "data-resource-source": "describe" }, ["Describe"]),
-          Tab(htmlUiAdapter, false, { id: "resource-source-import", "data-resource-source": "import" }, ["Import"])
-        ]).html}
+        ${renderToolbar(adapter, ui.Toolbar({ label: "Plan", children: [
+          ui.Badge({ text: "New plan" }),
+          ui.Button({ action: "build", label: "Build", description: "Build the active plan", icon: "play", variant: "primary" })
+        ] }), { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, node => node.type === "Badge"
+          ? renderFeedback(adapter, node, { id: "plan-status", class: "plan-status" })
+          : renderUiButton(adapter, node, { id: "plan-build", class: "primary plan-build", "aria-label": node.description },
+            [TraceIcon(adapter, node.icon), adapter.element("span", {}, [node.label])]),
+        "div", [targetGroup("plan", "checklist")]).html}
+        ${renderToolbar(adapter, ui.Toolbar({ label: "Resource", children: [
+          ui.Badge({ text: "" }),
+          ui.Button({ action: "preview", label: "Preview" }),
+          ui.Button({ action: "save", label: "Save", variant: "primary" })
+        ] }), { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, node =>
+          node.type === "Badge"
+            ? renderFeedback(adapter, node, { id: "resource-status", class: "plan-status", "aria-live": "polite" })
+            : renderUiButton(adapter, node, { id: "resource-" + node.action,
+              class: ("variant" in node && node.variant === "primary" ? "primary " : "") + "resource-" + node.action }),
+        "div", [targetGroup("resource", "file-code")]).html}
+        ${TabList(htmlUiAdapter, "Skill creation mode", { id: "resource-source-toggle", class: "resource-source-toggle", hidden: true },
+          ["Describe", "Import"].map((title, index) => {
+            const tab = ui.Tab({ title, value: title.toLowerCase(), children: [] });
+            return renderTab(htmlUiAdapter, tab, index === 0, { id: "resource-source-" + tab.value, "data-resource-source": tab.value });
+          })).html}
         <section id="input-shell" class="input-panel unified-input">
           <div id="queued-turn" class="queued-turn" aria-label="Queued messages" hidden></div>
           ${Inline(htmlUiAdapter, [], { attributes: {
             id: "attachment-bar", class: "attachment-bar hidden", "aria-label": "Image attachments", "data-gap": false
           } }).html}
           <div id="code-editor" class="code-editor" tabindex="0" aria-label="Dext input"></div>
-          ${IconButton(adapter, "attach", "Attach workspace files", {
+          ${renderUiButton(adapter, ui.Button({ action: "attach", icon: "attach", label: "Attach workspace files", iconOnly: true }), {
             id: "attach-files", class: "composer-attach icon-button",
             title: "Attach workspace files, or hold Shift and drag files into the input"
           }).html}
@@ -1744,10 +1795,15 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
         ${Alert(adapter, [
           adapter.element("span", { id: "input-error-message", class: "input-error-message" }, []),
-          IconButton(adapter, "close", "Dismiss error", { id: "dismiss-input-error", class: "icon-button input-error-close" })
+          renderUiButton(adapter, ui.Button({ action: "dismiss", icon: "close", label: "Dismiss error", iconOnly: true }), { id: "dismiss-input-error", class: "icon-button input-error-close" })
         ], { id: "input-error", class: "input-error", hidden: true }, "div").html}
 
-        ${Toolbar(htmlUiAdapter, "Composer controls", { class: "action-row" }, [{ html: `
+        ${renderToolbar(adapter, ui.Toolbar({ label: "Composer controls", children: [
+          ui.Button({ action: "collapse", icon: "chevron-down", iconOnly: true, label: "Collapse input" }),
+          ui.Button({ action: "run", icon: "arrow-up", iconOnly: true, label: "Send", variant: "primary" })
+        ] }), { class: "action-row" }, node => renderUiButton(adapter, node, node.action === "collapse"
+          ? { id: "composer-collapse", class: "icon-button", "aria-controls": "input-shell", "aria-expanded": "true" }
+          : { id: "run", class: "primary circular-action" }), "div", [{ html: `
           <div id="composer-controls" class="composer-controls">
             <div class="composer-menu">
               ${composerMenu("mode", "Mode", "comment-discussion")}
@@ -1761,7 +1817,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             <div id="permission-menu-shell" class="composer-menu">
               ${composerMenu("permission", "Permission", "shield")}
             </div>
-            ${Button(adapter, { id: "problems", class: "problems-status", disabled: true }, ["No problems"]).html}
+            ${renderUiButton(adapter, ui.Button({ action: "problems", label: "No problems", disabled: true }), { id: "problems", class: "problems-status" }).html}
             <div id="composer-extras" class="composer-extras">
             <div class="composer-menu">
               ${composerMenu("agent", "Agent")}
@@ -1771,19 +1827,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
               ${Menu(htmlUiAdapter, "Model options", { id: "model-submenu", class: "composer-popover composer-model-popover composer-model-submenu" }).html}
             </div>
             </div>
-            ${IconButton(adapter, "ellipsis", "More options", {
+            ${renderUiButton(adapter, ui.Button({ action: "more", icon: "ellipsis", label: "More options", iconOnly: true }), {
               id: "composer-more", class: "composer-more icon-button", "aria-controls": "composer-extras", "aria-expanded": "false"
             }).html}
           </div>
-          <div class="action-actions">
-            ${IconButton(adapter, "chevron-down", "Collapse input", {
-              id: "composer-collapse", class: "icon-button", "aria-controls": "input-shell", "aria-expanded": "true"
-            }).html}
-            ${IconButton(adapter, "arrow-up", "Send", { id: "run", class: "primary circular-action" }, [
-              adapter.element("span", { id: "run-label", hidden: true }, ["Send"])
-            ]).html}
-          </div>
-        ` }]).html}
+        ` }], { class: "action-actions" }).html}
       </div>
     </section>
 

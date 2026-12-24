@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { isMultiField, parseUiForm, UI_LIMITS, uiFieldAnswer, uiOptionsSchema, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
-import { uiLayouts, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
+import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
+import { uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
 
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
 const label = z.string().regex(/\S/).max(UI_LIMITS.label);
 const text = z.string().max(UI_LIMITS.text);
-const field = { name, label, description: text.optional(), required: z.boolean().optional(),
+const field = { id: uiId, name, label, rules: z.array(uiRuleSchema).min(1).max(16).optional(), description: text.optional(), required: z.boolean().optional(),
   hidden: z.boolean().optional(), disabled: z.boolean().optional() };
 const choice = { ...field, options: uiOptionsSchema };
 const input = { ...field, placeholder: text.optional(), defaultValue: text.optional() };
@@ -14,46 +14,73 @@ const multi = { ...choice, defaultValue: z.array(label).max(UI_LIMITS.options).o
 const search = { searchable: z.boolean().optional(), placeholder: text.optional() };
 
 export const uiControls = [
+  z.strictObject({ type: z.literal("SearchInput"), ...input }),
+  z.strictObject({ type: z.literal("PasswordInput"), ...field, placeholder: text.optional() }),
+  z.strictObject({ type: z.literal("NumberInput"), ...field, placeholder: text.optional(), defaultValue: z.number().optional(),
+    min: z.number().optional(), max: z.number().optional(), step: z.number().positive().optional() }),
   z.strictObject({ type: z.literal("Input"), ...input }),
-  z.strictObject({ type: z.literal("CodeEditor"), ...input, language: z.string().regex(/^[\w.+-]{1,48}$/).optional(),
-    readOnly: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("Editor"), ...input, mode: z.enum(["text", "code"]),
+    language: z.string().regex(/^[\w.+-]{1,48}$/).optional(),
+    readOnly: z.boolean().optional(), lineNumbers: z.boolean().optional(), wordWrap: z.boolean().optional(),
+    tabSize: z.int().min(1).max(16).optional(), height: z.int().min(80).max(1200).optional() }),
   z.strictObject({ type: z.literal("Textarea"), ...input }),
+  z.strictObject({ type: z.literal("Menu"), ...single, placeholder: text.optional() }),
+  z.strictObject({ type: z.literal("Switch"), ...field, defaultValue: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("Slider"), ...field, min: z.number().optional(), max: z.number().optional(),
+    step: z.number().positive().optional(), defaultValue: z.number().optional() }),
   z.strictObject({ type: z.literal("Select"), ...single, ...search }),
   z.strictObject({ type: z.literal("MultiSelect"), ...multi, ...search }),
   z.strictObject({ type: z.literal("RadioGroup"), ...single }),
   z.strictObject({ type: z.literal("CheckboxGroup"), ...multi })
 ] as const;
+export const uiButtonIcon = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+export const menuItem = z.strictObject({
+  icon: uiButtonIcon.optional(), description: text.optional(), checked: z.union([z.boolean(), z.literal("mixed")]).optional(),
+  label, action: name, group: label.optional(), submenu: label.optional(), disabled: z.boolean().optional()
+});
+export const uiActionMenu = z.strictObject({
+  type: z.literal("Menu"), id: name, label, items: z.array(menuItem).min(1).max(UI_LIMITS.options)
+}).refine(menu => new Set(menu.items.map(item => item.action)).size === menu.items.length, "Menu actions must be unique.");
+export type UiActionMenu = z.infer<typeof uiActionMenu>;
 export const uiButton = z.strictObject({
-  type: z.literal("Button"), label, action: name, description: text.optional(),
+  type: z.literal("Button"), id: uiId, label, action: name, description: text.optional(),
+  intent: z.enum(["action", "submit"]).optional(), disabled: z.boolean().optional(), loading: z.boolean().optional(),
+  iconOnly: z.boolean().optional(), icon: uiButtonIcon.optional(),
   variant: z.enum(["primary", "secondary", "ghost", "outline"]).optional(),
   requires: z.array(name).max(UI_LIMITS.fields).optional()
-});
+}).refine(button => !button.iconOnly || button.icon, "An icon-only button requires an icon.");
 
-type Container = Extract<UiLayoutChild, { type: "Stack" | "Inline" | "Section" }>;
-type WithChildren<T, F> = T extends Container ? Omit<T, "children"> & { children: Content<F>[] } : never;
-type Content<F> = Exclude<UiLayoutChild, Container> | WithChildren<Container, F> | F;
+export type TabPanel<F> = Omit<UiTab, "children"> & { children: Content<F>[] };
+type WithChildren<T, F> = T extends UiGroup ? Omit<T, "children"> & { children: Content<F>[] } : never;
+type Content<F> = UiActionMenu | UiButton | Exclude<UiLayoutChild, UiGroup | UiTabs> | WithChildren<UiGroup, F> | F
+  | (Omit<UiTabs, "children"> & { children: TabPanel<F>[] });
 export type UiButton = z.infer<typeof uiButton>;
 export type UiControl = z.infer<typeof uiControls[number]>;
+export type UiEditor = Extract<UiControl, { type: "Editor" }>;
 export type UiBody = Content<UiControl>;
 export type UiSlot = Content<{ type: "Field"; name: string }>;
-const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(child));
-const { stack, inline, section } = uiLayouts;
+const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(z.union([child, uiActionMenu])));
 const child = z.discriminatedUnion("type", [
-  stack.extend({ children }), inline.extend({ children }), section.extend({ children }),
-  ...uiContent, ...uiControls
+  ...groupSchemas(children), tabsSchema(tabSchema(children)), ...uiContent, ...uiControls, uiButton
 ]);
-const surface = z.strictObject({
-  type: z.enum(["Dialog", "Form"]), title: label, description: text.optional(), children,
+export const uiSurfaceSchema = z.strictObject({
+  type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
   footer: z.array(uiButton).min(1).max(UI_LIMITS.actions + 1).optional()
 });
-export type UiSurface = z.infer<typeof surface>;
+export type UiSurface = z.infer<typeof uiSurfaceSchema>;
 
 /** Bound the tree before entering the recursive schema, including nested traces. */
 export const uiShowSchema = z.unknown().superRefine((value, context) => {
   let count = 0;
+  const ids = new Set<string>();
   function visit(node: unknown, depth: number): boolean {
     if (++count > UI_VIEW_MAX_NODES || depth > UI_VIEW_MAX_DEPTH) return false;
     if (!node || typeof node !== "object") return true;
+    const id: unknown = Object.getOwnPropertyDescriptor(node, "id")?.value;
+    if (typeof id === "string") {
+      if (ids.has(id)) context.addIssue({ code: "custom", message: "Duplicate UI component id: " + id });
+      ids.add(id);
+    }
     for (const key of ["children", "footer"] as const) {
       const items: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
       if (Array.isArray(items) && (items.length > UI_VIEW_MAX_NODES || !items.every(item => visit(item, depth + 1)))) return false;
@@ -64,34 +91,70 @@ export const uiShowSchema = z.unknown().superRefine((value, context) => {
   else if (new TextEncoder().encode(JSON.stringify(value)).length > UI_LIMITS.bytes) {
     context.addIssue({ code: "custom", message: "UI interaction exceeds the size limit." });
   }
-}).pipe(surface);
+}).pipe(uiSurfaceSchema);
 
 /** Compile once per request. The layout stores references, never a second copy of field data. */
-export function composeUiForm(value: unknown): UiFormDefinition {
+export function composeUiForm(value: unknown, watchEvents = false): UiFormDefinition {
   const root = uiShowSchema.parse(value, { jitless: true });
   const fields: Record<string, unknown>[] = [];
   const controls = new Map<string, UiControl>();
+  const inline: UiButton[] = [];
+  const clickTargets = new Set<string>();
   function slot(node: UiBody): UiSlot {
-    if (node.type === "Stack" || node.type === "Inline" || node.type === "Section") {
+    if (node.type === "Menu" && "items" in node) {
+      if (!watchEvents) throw new Error("Action menus require onEvent.");
+      return node;
+    }
+    if (node.type === "Button") {
+      if (node.action === "cancel") {
+        if (node.requires || node.intent) throw new Error("Cancel cannot submit or require fields.");
+        return node;
+      }
+      const intent = node.intent ?? (watchEvents ? "action" : "submit");
+      if (intent === "submit") inline.push(node);
+      else {
+        if (!watchEvents || node.requires) throw new Error("Action buttons require onEvent and cannot require fields.");
+        const key = node.id ?? node.action;
+        if (clickTargets.has(key)) throw new Error("Duplicate button event target: " + key);
+        clickTargets.add(key);
+      }
+      return { ...node, intent };
+    }
+    if (watchEvents && (node.type === "Tabs" || node.type === "Pagination") && node.value !== undefined && !node.id) {
+      throw new Error("Controlled navigation requires a component id.");
+    }
+    if (node.type === "Tabs") {
+      return { ...node, children: node.children.map(panel => ({ ...panel, children: panel.children.map(slot) })) };
+    }
+    if ("children" in node && node.type !== "Trace") {
       return { ...node, children: node.children.map(slot) };
     }
     if (!("name" in node)) return node;
-    const { name: id, label, description, required = true, defaultValue } = node;
+    const { name: id, label, description, required = true } = node;
     controls.set(id, node);
-    const common = { id, label, description, required };
+    const common = { id, label, description, required: required || !!node.rules?.some(rule => rule.required) };
     if ("options" in node) {
+      const { defaultValue } = node;
       const type = node.type === "CheckboxGroup" ? "checkbox" : node.type === "RadioGroup" ? "radio" : "select";
       fields.push({ ...common, type, options: node.options,
         default: typeof defaultValue === "string" ? [defaultValue] : defaultValue,
         ...(type === "select" ? { multiple: node.type === "MultiSelect", placeholder: "placeholder" in node ? node.placeholder : undefined } : {}) });
+    } else if (node.type === "NumberInput" || node.type === "PasswordInput" || node.type === "SearchInput") {
+      fields.push({ ...common, type: "input", placeholder: node.placeholder, default: node.type === "PasswordInput" ? undefined : node.defaultValue?.toString() });
+    } else if (node.type === "Switch" || node.type === "Slider") {
+      fields.push({ ...common, type: "input", default: String(node.defaultValue ?? (node.type === "Switch" ? false : node.min ?? 0)) });
     } else {
-      fields.push({ ...common, type: "input", default: defaultValue, multiline: node.type !== "Input", placeholder: node.placeholder });
+      fields.push({ ...common, type: "input", default: node.defaultValue, multiline: node.type !== "Input", placeholder: node.placeholder });
     }
     return { type: "Field", name: id };
   }
   const layout = root.children.map(slot);
   const cancel = root.footer?.filter(button => button.action === "cancel") ?? [];
-  const submit = root.footer?.filter(button => button.action !== "cancel");
+  const footer = root.footer?.filter(button => button.action !== "cancel") ?? [];
+  if (root.footer?.some(button => button.intent === "action" || (button.action === "cancel" && button.intent))) {
+    throw new Error("Footer buttons submit or cancel.");
+  }
+  const submit = root.footer || inline.length ? [...footer, ...inline] : undefined;
   if (cancel.length > 1 || cancel[0]?.requires?.length || (cancel[0]?.variant && cancel[0].variant !== "ghost")) {
     throw new Error("Use at most one ghost cancel button without requirements.");
   }
@@ -105,25 +168,65 @@ export function composeUiForm(value: unknown): UiFormDefinition {
     actions: submit?.map(button => ({ id: button.action, label: button.label, description: button.description,
       primary: button.variant === "primary", requires: button.requires }))
   });
+  if (root.id) form.componentId = root.id;
+  if (cancel[0]) form.cancelButton = cancel[0];
   for (const field of form.fields) {
     const control = controls.get(field.id)!;
-    if (field.type === "input" && control.type === "CodeEditor") {
-      field.editor = { language: control.language ?? "plaintext", readOnly: control.readOnly ?? false };
+    if (control.rules) {
+      if (["Switch", "Slider", "NumberInput"].includes(control.type) &&
+        control.rules.some(rule => rule.minLength !== undefined || rule.maxLength !== undefined)) {
+        throw new Error("Length rules require text or choice fields.");
+      }
+      field.rules = control.rules;
+    }
+    if (control.id) field.componentId = control.id;
+    if (watchEvents) field.componentType = control.type;
+    if (field.type === "input" && control.type === "Editor") {
+      const { mode, lineNumbers, wordWrap, height, tabSize } = control;
+      field.editor = { mode, language: control.language, readOnly: control.readOnly ?? false,
+        ...(lineNumbers !== undefined && { lineNumbers }), ...(wordWrap !== undefined && { wordWrap }),
+        ...(height && { height }), ...(tabSize && { tabSize }) };
+    }
+    if (field.type === "input" && control.type === "PasswordInput") field.secret = true;
+    if (field.type === "input" && control.type === "SearchInput") field.search = true;
+    if (field.type === "input" && control.type === "NumberInput") {
+      const { min, max, step } = control;
+      if (min !== undefined && max !== undefined && min > max) throw new Error("Invalid NumberInput bounds.");
+      field.scalar = { type: "NumberInput", min, max, step };
+      if (field.default !== undefined) scalarValue(field.scalar, field.default);
+    }
+    if (field.type === "input" && control.type === "Switch") field.scalar = { type: "Switch" };
+    if (field.type === "input" && control.type === "Slider") {
+      const { min = 0, max = 100, step = 1 } = control;
+      if (!(min < max) || !Number.isFinite((max - min) / step) || step > max - min) throw new Error("Invalid slider bounds.");
+      field.scalar = { type: "Slider", min, max, step };
+      scalarValue(field.scalar, field.default ?? String(min));
+    }
+    if (field.type === "select" && control.type === "Menu") {
+      field.menu = true;
+      field.searchable = false;
     }
     if (control.hidden) field.hidden = true;
     if (control.disabled) field.disabled = true;
     if (field.type === "select" && "searchable" in control && control.searchable !== undefined) field.searchable = control.searchable;
   }
   for (const [index, action] of form.actions.entries()) {
-    const variant = submit?.[index]?.variant;
-    if (variant) action.variant = variant;
+    const button = submit?.[index];
+    if (!button) continue;
+    if (button.variant) action.variant = button.variant;
+    if (button.id) action.componentId = button.id;
+    if (button.disabled) action.disabled = true;
+    if (button.loading) action.loading = true;
+    if (button.icon) action.icon = button.icon;
+    if (button.iconOnly) action.iconOnly = true;
+    if (index >= footer.length) action.inline = true;
   }
   return layout.length ? { ...form, layout } : form;
 }
 
 export interface UiShowResult {
   kind: "ui"; type: "show"; status: "submitted" | "cancelled"; action: string;
-  values: Record<string, string | string[]>;
+  values: Record<string, string | string[] | boolean | number>;
 }
 
 /** Only validated answers reach this projection. Cancel never exports drafts. */
@@ -133,7 +236,9 @@ export function uiShowResult(form: UiFormDefinition, result: UiFormResult): UiSh
     for (const field of form.fields) {
       const answer = uiFieldAnswer(result.answers, field.id);
       if (!answer) continue;
-      if (answer.type === "input") values[field.id] = answer.value;
+      if (answer.type === "input") {
+        values[field.id] = field.type === "input" && field.scalar ? scalarValue(field.scalar, answer.value) : answer.value;
+      }
       else if (field.type !== "input" && isMultiField(field)) values[field.id] = answer.selected;
       else if (answer.selected[0] !== undefined) values[field.id] = answer.selected[0];
     }

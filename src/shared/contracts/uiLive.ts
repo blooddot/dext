@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { UI_LIMITS, uiOptionsSchema, type UiFormDefinition } from "./uiForm.js";
-import type { UiShowResult } from "./uiComposition.js";
+import { uiButtonIcon, type UiControl, type UiShowResult } from "./uiComposition.js";
 
 export const actionPatch = z.strictObject({
+  icon: uiButtonIcon.optional(),
   label: z.string().regex(/\S/).max(UI_LIMITS.label).optional(),
-  disabled: z.boolean().optional()
-}).refine(value => value.label !== undefined || value.disabled !== undefined, "Empty action update.");
+  disabled: z.boolean().optional(), loading: z.boolean().optional()
+}).refine(value => Object.values(value).some(prop => prop !== undefined), "Empty action update.");
 
 export const uiFieldPatch = z.strictObject({
-  value: z.union([z.string().max(UI_LIMITS.text), z.array(z.string().max(UI_LIMITS.label)).max(UI_LIMITS.options), z.null()]).optional(),
+  value: z.union([z.boolean(), z.number(), z.string().max(UI_LIMITS.text), z.array(z.string().max(UI_LIMITS.label)).max(UI_LIMITS.options), z.null()]).optional(),
   options: uiOptionsSchema.optional(),
   hidden: z.boolean().optional(), disabled: z.boolean().optional(), required: z.boolean().optional()
 }).refine(patch => Object.values(patch).some(value => value !== undefined), "Empty field update.");
@@ -16,16 +17,37 @@ export const uiFieldPatches = z.record(z.string().min(1).max(128), uiFieldPatch)
 export type UiFieldPatch = z.infer<typeof uiFieldPatch>;
 export interface UiChangeEvent {
   name: string;
-  value: string | string[] | undefined;
+  value: UiShowResult["values"][string] | undefined;
   values: UiShowResult["values"];
 }
 
+export type UiComponentEvent =
+  | { type: "rowClick"; component: "Table"; id: string; value: string | number }
+  | { type: "selectionChange"; component: "Table"; id: string; value: (string | number)[] }
+  | { type: "sort"; component: "Table"; id: string; value: string; direction: "asc" | "desc" }
+  | { type: "pageChange"; component: "Table"; id: string; value: number }
+  | { type: "select"; component: "FileTree" | "Tree"; id: string; value: string }
+  | { type: "expand"; component: "Tree"; id: string; value: boolean }
+  | { type: "action"; component: "Menu"; id: string; action: string }
+  | { type: "preview"; component: "Image"; id: string }
+  | { type: "play" | "pause" | "ended"; component: "Video"; id: string }
+  | { type: "click"; component: "Button"; id: string; action: string }
+  | { type: "change"; component: "Tabs"; id: string; value: string }
+  | { type: "change"; component: "Pagination"; id: string; value: number }
+  | { type: "change"; component: Exclude<UiControl["type"], "PasswordInput">; id: string; name: string; value: UiChangeEvent["value"] };
+
 export type UiActionPatch = z.infer<typeof actionPatch>;
 export interface UiLiveControls {
+  getValues(): Promise<UiShowResult["values"]>;
+  validate(): Promise<boolean>;
+  validateField(name: string): Promise<boolean>;
+  focus(name: string): Promise<void>;
+  resetFields(names?: string[]): void;
+  updateComponent(id: string, patch: Record<string, unknown>): void;
   update(action: string, props: UiActionPatch): void;
   updateField(name: string, patch: UiFieldPatch): void;
   updateFields(fields: Record<string, UiFieldPatch>): void;
-  setValues(values: Record<string, string | string[] | null>): void;
+  setValues(values: Record<string, UiFieldPatch["value"]>): void;
   reset(): void;
   setStatus(text: string): void;
   setErrors(errors: Record<string, string>): void;
@@ -37,6 +59,9 @@ export interface UiLiveHandle extends UiLiveControls {
 }
 
 export interface UiLiveHandlers {
+  onOpen?(view: UiLiveControls): void | Promise<void>;
+  onClose?(result: UiShowResult | undefined): void | Promise<void>;
+  onEvent?(event: UiComponentEvent, view: UiLiveControls): void | Promise<void>;
   /** Return "submit" to commit just this event. Other actions keep the view open. */
   onAction?(event: UiShowResult, view: UiLiveControls): void | "submit" | Promise<void | "submit">;
   onChange?(event: UiChangeEvent, view: UiLiveControls): void | Promise<void>;
@@ -48,7 +73,7 @@ export function updateUiAction(form: UiFormDefinition, id: string, props: UiActi
   const action = form.actions.find(item => item.id === id);
   if (!action) throw new Error(`Unknown form action: ${id}`);
   const patch = actionPatch.parse(props, { jitless: true });
-  const updated = { ...action, label: patch.label ?? action.label, disabled: patch.disabled ?? action.disabled ?? false };
+  const updated = { ...action, ...(patch.icon !== undefined && { icon: patch.icon }), ...(patch.loading !== undefined && { loading: patch.loading }), label: patch.label ?? action.label, disabled: patch.disabled ?? action.disabled ?? false };
   return {
     ...form, submit_label: action.primary ? updated.label : form.submit_label,
     actions: form.actions.map(item => item === action ? updated : item)

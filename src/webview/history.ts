@@ -1,14 +1,16 @@
 import "../platform/browser/webviewValidation.js";
 import "./historyFork.js";
+import "./diagrams.js";
 import type { HistorySearchHit } from "../features/conversations/contracts/history.js";
 import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
-import { Button } from "../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../shared/lib/ui/pageControls.js";
 
 /** Snippets include user and agent text. Only the matched range gets markup. */
 function historyMatches(hits: readonly HistorySearchHit[], needle: string, select: (turnId: string) => void): HTMLElement {
   const adapter = domUiAdapter(document);
   const results = adapter.element("div", { class: "history-hits" }, []);
-  const more = Button(adapter, {}, ["Show more matches"]);
+  const more = renderUiButton(adapter, ui.Button({ action: "more", label: "Show more matches" }));
   let count = 0;
   function append(): void {
     more.remove();
@@ -19,8 +21,9 @@ function historyMatches(hits: readonly HistorySearchHit[], needle: string, selec
       const parts = index < 0 ? [text] : [
         text.slice(0, index), adapter.element("mark", {}, [text.slice(index, end)]), text.slice(end)
       ];
-      const button = Button(adapter, { class: "history-hit", title: text }, [
-        adapter.element("strong", {}, ["Turn " + hit.number]), adapter.element("span", {}, parts)
+      const match = ui.Button({ action: "reveal", label: "Turn " + hit.number, description: text });
+      const button = renderUiButton(adapter, match, { class: "history-hit" }, [
+        adapter.element("strong", {}, [match.label]), adapter.element("span", {}, parts)
       ]);
       button.addEventListener("click", () => select(hit.turnId));
       results.append(button);

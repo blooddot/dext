@@ -1,9 +1,10 @@
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 
 export function createInputNotificationView(respond: (id: string, open: boolean) => void): (ids: string[]) => void {
-  const ui = domUiAdapter(document);
-  const stack = ui.element("div", { class: "input-notifications", popover: "manual", "aria-live": "polite" }, []);
+  const adapter = domUiAdapter(document);
+  const stack = adapter.element("div", { class: "input-notifications", popover: "manual", "aria-live": "polite" }, []);
   const rows = new Map<string, HTMLElement>();
 
   function position(): void {
@@ -31,9 +32,10 @@ export function createInputNotificationView(respond: (id: string, open: boolean)
     }
     for (const id of ids) {
       if (rows.has(id)) continue;
-      const open = Button(ui, { class: "input-notification-open" }, ["View question"]);
-      const close = Button(ui, { class: "codicon codicon-close", "aria-label": "Dismiss notification", title: "Dismiss notification" });
-      const row = ui.element("div", { class: "input-notification" }, ["AI needs your response.", open, close]);
+      const open = renderUiButton(adapter, ui.Button({ action: "open", label: "View question" }), { class: "input-notification-open" });
+      const close = renderUiButton(adapter, ui.Button({ action: "dismiss", label: "Dismiss notification", iconOnly: true, icon: "close" }),
+        { class: "codicon codicon-close" }, []);
+      const row = adapter.element("div", { class: "input-notification" }, ["AI needs your response.", open, close]);
       const finish = (accepted: boolean) => {
         row.remove();
         respond(id, accepted);

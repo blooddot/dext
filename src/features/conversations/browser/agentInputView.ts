@@ -1,9 +1,10 @@
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
-import type { UiFormChange, UiFormAnswers, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { UiQueryResponse, UiComponentResponse, UiFormChange, UiFormAnswers, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import {
   agentFormAnswers, agentInputCard, interactionCardClass, renderInteractionAnswer, renderInteractionHistory, type InteractionCard
 } from "../presentation/uiInteractionPresentation.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import type { CreateReferenceField } from "../../../platform/browser/ui/interactionControls.js";
@@ -31,7 +32,7 @@ export class AgentInputView {
   private history?: ReturnType<typeof renderInteractionHistory<HTMLElement>>;
   private readonly drafts = new Map<string, UiFormAnswers>();
   constructor(private readonly respond: (requestId: string, answers: AgentInputAnswers | null) => void,
-    private readonly respondUi: (state: UiInteractionState, result: UiFormResult | UiFormChange) => void = () => {},
+    private readonly respondUi: (state: UiInteractionState, result: UiFormResult | UiFormChange | UiComponentResponse | UiQueryResponse) => void = () => {},
     private readonly scope = "", private readonly store?: InteractionDraftStore, private readonly createReferenceField?: CreateReferenceField) {}
   /** Returns whether this state newly put an answerable card on screen. The
    * caller uses that to bring a request the reader has never seen into view;
@@ -50,9 +51,7 @@ export class AgentInputView {
       previous.live = state;
       previous.form = state.form;
       previous.send = result => this.respondUi(state, result);
-      previous.control?.syncFields(state.form, state.fieldUpdates);
-      previous.control?.setStatus(state.feedback ?? "");
-      previous.control?.syncActions(state.form.actions, state.busy, state.fieldErrors);
+      previous.control?.syncLive(state);
       return false;
     }
     if (state.revision !== undefined && state.status !== "waiting") {
@@ -78,6 +77,24 @@ export class AgentInputView {
     this.running = running;
     for (const card of this.cards.values()) if (card.status === "waiting") this.render(card);
   }
+  get hasControls(): boolean {
+    for (const card of this.cards.values()) if (card.control) return true;
+    return false;
+  }
+
+  /** Discard only this rendering. A running request and its public draft survive in the host and sidebar. */
+  dispose(): void {
+    for (const card of this.cards.values()) {
+      card.dialog?.close();
+      card.control?.disable();
+      card.element.onkeydown = null;
+    }
+    this.cards.clear();
+    this.drafts.clear();
+    delete this.history;
+    this.element.replaceChildren();
+  }
+
   suspend(): void { for (const card of this.cards.values()) { card.control?.suspend(); card.dialog?.close(); } }
   focusRequest(kind: "agent" | "ui", requestId: string): boolean {
     const card = this.cards.get(`${kind}:${requestId}`);
@@ -108,6 +125,7 @@ export class AgentInputView {
         this.put({ ...card, status: result.status, answers, action: result.action, element: this.adapter.element("section", {}, []) });
       }, draft, save, this.createReferenceField);
       if (card.live) {
+        form.onQuery = response => this.respondUi(card.live!, response);
         form.onAction = result => {
           // Lock immediately, even before the host acknowledges this revision.
           form.syncActions(card.form.actions, true);
@@ -117,23 +135,25 @@ export class AgentInputView {
           form.syncActions(card.form.actions, true);
           this.respondUi(card.live!, change);
         };
-        form.syncFields(card.form, card.live.fieldUpdates, draft);
-        form.setStatus(card.live.feedback ?? "");
-        form.syncActions(card.form.actions, card.live.busy, card.live.fieldErrors);
+        if (card.live.watchEvents) form.onEvent = event => {
+          form.syncActions(card.form.actions, true);
+          this.respondUi(card.live!, event);
+        };
+        form.syncLive(card.live, draft);
       }
       card.control = form;
       if (card.form.presentation === "dialog") {
         const dialog = new InteractionDialog(form); card.dialog = dialog;
-        const reopen = Button(adapter, {}, [card.form.title]);
+        const reopen = renderUiButton(adapter, ui.Button({ action: "open", label: card.form.title }));
         reopen.addEventListener("click", () => dialog.open());
         card.element.append(reopen, dialog.element); queueMicrotask(() => dialog.open());
       } else {
-        const close = Button(adapter, { class: "interaction-close", "aria-label": "Close interaction" }, ["×"]);
+        const close = renderUiButton(adapter, ui.Button({ action: "cancel", label: "×" }), { class: "interaction-close", "aria-label": "Close interaction" });
         close.addEventListener("click", () => form.cancel());
         const fullscreen = interactionFullscreen(card.element);
         card.element.append(fullscreen, close, form.element);
         card.element.onkeydown = (event) => {
-          if (event.key !== "Escape") return;
+          if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || card.element.querySelector(":popover-open")) return;
           event.preventDefault();
           // Escape leaves fullscreen first so a maximized form is not cancelled by habit.
           if (card.element.classList.contains("interaction-fullscreen")) { fullscreen.click(); return; }

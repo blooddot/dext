@@ -38,7 +38,7 @@ try {
     await evaluate("new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
   };
   const artifacts = resolve(".tmp-tb/interaction-ui"); await mkdir(artifacts, { recursive: true });
-  const bundle = await build({ stdin: { contents: 'export { patchUiFields, resetUiFields } from "./src/shared/lib/ui/liveFields.ts"; export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
+  const bundle = await build({ stdin: { contents: 'export { openLiveRequest } from "./src/shared/lib/ui/liveUiRequest.ts"; export { editAgentSettings } from "./src/webview/agentSettings.ts"; export { registerEditor } from "./src/platform/browser/ui/interactionControls.ts"; export { registerMarkdownImages } from "./src/platform/browser/markdownImages.ts"; export { patchUiFields, resetUiFields } from "./src/shared/lib/ui/liveFields.ts"; export { ui } from "./src/shared/lib/ui/uiComponents.ts"; export { composeUiForm } from "./src/shared/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
   await evaluate(bundle.outputFiles[0].text);
   // Mermaid is a separate lazy bundle. This harness has no server, so evaluate it
   // once and let `markdownDiagrams.ts` use the renderer it installs on globalThis;
@@ -47,7 +47,7 @@ try {
   await evaluate(mermaidBundle.outputFiles[0].text);
   // A form answer is the Composer's chip surface, so the check needs the real
   // editor and the styles Monaco ships with it.
-  const referenceBundle = await build({ stdin: { contents: 'export { ReferenceField } from "./src/webview/referenceField.ts";', resolveDir: process.cwd() }, bundle: true, write: false, outdir: "dist/webview-check", platform: "browser", format: "iife", globalName: "ReferenceUI", target: "es2022", minify: true, logLevel: "silent", loader: { ".ttf": "file" }, assetNames: "assets/[name]-[hash]" });
+  const referenceBundle = await build({ stdin: { contents: 'export { createMonacoField } from "./src/webview/codeEditorField.ts"; export { monaco } from "./src/webview/monacoEnvironment.ts"; export { ReferenceField } from "./src/webview/referenceField.ts";', resolveDir: process.cwd() }, bundle: true, write: false, outdir: "dist/webview-check", platform: "browser", format: "iife", globalName: "ReferenceUI", target: "es2022", minify: true, logLevel: "silent", loader: { ".ttf": "file" }, assetNames: "assets/[name]-[hash]" });
   const referenceScript = referenceBundle.outputFiles.find((file) => file.path.endsWith(".js"));
   const referenceStyles = referenceBundle.outputFiles.find((file) => file.path.endsWith(".css"));
   await evaluate(referenceScript.text);
@@ -593,6 +593,164 @@ try {
   });
   assert.equal(await evaluate("document.activeElement.id"), "previous");
   assert.equal(await evaluate("!document.querySelector('dialog.interaction-dialog') && replies.length === localReplies"), true);
+  // Exercise nested fields through the same local form and real keyboard handlers.
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    window.preferences = ui.open(ui.Dialog({ title: 'Preferences', children: [
+      ui.Tabs({label:'Settings', children:[
+        ui.Tab({title:'Build',children:[
+          ui.Flex({gap:8,justify:'space-between',align:'center',children:[
+            ui.FlexItem({grow:1,basis:0,children:[ui.Text({text:'One'})]}),
+            ui.FlexItem({grow:2,basis:0,children:[ui.Text({text:'Two'})]})
+          ]}),
+          ui.Switch({name:'fast',label:'Fast'}),
+          ui.Toolbar({label:'Target',children:[ui.Menu({name:'mode',label:'Mode',options:['Debug','Release']})]})
+        ]}),
+        ui.Tab({title:'Details',children:[
+          ui.Disclosure({title:'Speed',children:[ui.Slider({name:'speed',label:'Speed',min:1,max:5,defaultValue:2})]}),
+          ui.Progress({label:'Progress',value:20}), ui.Tooltip({label:'Why',text:'Help text'}),
+          ui.Table({label:'Checks',columns:['Name','Pass'],rows:[['TypeScript',true]]})
+        ]})
+      ]})
+    ]}));
+    window.prefs = preferences.element;
+    window.tabs = Array.from(prefs.querySelectorAll('[role=tab]'));
+    window.menu = prefs.querySelector('[aria-haspopup=menu]');
+  }`);
+  assert.equal(await evaluate(`prefs.querySelectorAll('[role=menuitemradio]').length`), 0);
+  assert.equal(await evaluate(`{const [a,b]=prefs.querySelectorAll('[data-ui=flex-item]');Math.abs(b.offsetWidth-2*a.offsetWidth)<=2 && a.offsetWidth>0}`), true);
+  await evaluate(`prefs.querySelector('[role=switch]').click(); menu.focus()`);
+  await key("ArrowDown", 40);
+  assert.equal(await evaluate(`prefs.querySelectorAll('[role=menuitemradio]').length`), 2);
+  await key("ArrowDown", 40); await key("Enter", 13);
+  assert.equal(await evaluate("menu.textContent"), "Release");
+  await evaluate("tabs[0].focus()");
+  await key("ArrowRight", 39);
+  assert.equal(await evaluate("tabs[1]===document.activeElement && !document.getElementById(tabs[1].getAttribute('aria-controls')).hidden"), true);
+  await evaluate(`prefs.querySelector('summary').click(); prefs.querySelector('input[type=range]').focus()`);
+  await key("ArrowRight", 39);
+  assert.equal(await evaluate("prefs.querySelector('output').textContent"), "3");
+  await evaluate("prefs.querySelector('dext-ui-tooltip').focus()");
+  assert.equal(await evaluate("!!prefs.querySelector('[role=tooltip]:popover-open')"), true);
+  await key("Escape", 27);
+  assert.equal(await evaluate("prefs.open && !prefs.querySelector(':popover-open')"), true);
+  await evaluate("preferences.setValues({fast:false,speed:5});tabs[0].click();preferences.setErrors({speed:'Check speed'})");
+  assert.equal(await evaluate(`prefs.querySelector('input[type=range]').getClientRects().length>0 && prefs.querySelector('output').textContent==='5'`), true);
+  await evaluate(`preferences.setErrors({});prefs.querySelector('.interaction-primary').click()`);
+  assert.deepEqual(await evaluate(`Promise.race([preferences.closed.then(result=>result?.values),new Promise(done=>setTimeout(()=>done("timeout"),3000))])`),
+    {fast:false,speed:5,mode:"Release"});
+  console.log("PASS Flex proportions, lazy menu, roving tabs, scalar controls, live updates and hidden-panel validation");
+
+  await evaluate(`{
+    const ui=InteractionUI.dialogUi;
+    window.edits=[];
+    window.grouped=ui.open(ui.Dialog({title:"Grid",children:[
+      ui.Grid({minColumnWidth:185,children:[
+        ui.Card({title:"Profile",children:[ui.SearchInput({name:"term",label:"Filter",required:false})]}),
+        ui.Box({padding:"sm",children:[ui.PasswordInput({name:"key",label:"Key"})]})
+      ]}),
+      ui.Pagination({label:"Details",pageSize:1,children:[
+        ui.Popover({label:"Help",children:[ui.Text({text:"Hello"})]}),
+        ui.Drawer({label:"Options",children:[ui.NumberInput({name:"count",label:"Count",step:0.5,min:0,max:2,defaultValue:1})]})
+      ]}),
+      ui.Toast({text:"Ready"})
+    ]}),{onChange:e=>{edits.push(e)}});
+    window.group=grouped.element;
+    window.grid=group.querySelector('[data-ui=grid]');
+    window.help=group.querySelector('dext-ui-overlay > button');
+    window.drawer=group.querySelector('[data-drawer] > button');
+    window.nextPage=group.querySelector('[aria-label="Next page"]');
+  }`);
+  assert.equal(await evaluate("grid.children[1].offsetTop>grid.children[0].offsetTop && grid.scrollWidth<=grid.clientWidth"),true);
+  await send("Emulation.setDeviceMetricsOverride", { width: 880, height: 640, deviceScaleFactor: 1, mobile: false });
+  assert.equal(await evaluate("grid.children[1].offsetTop===grid.children[0].offsetTop"),true);
+  await fillField("group.querySelector('input[type=password]')","sensitive");
+  await fillField("group.querySelector('input[type=search]')","filter");
+  assert.equal(await evaluate("edits.length>0 && !JSON.stringify(edits).includes('sensitive')"),true);
+  await evaluate("help.focus()");
+  await key("Enter", 13);
+  assert.equal(await evaluate("group.querySelector(':popover-open')?.getBoundingClientRect().height>20"),true);
+  await key("Escape", 27);
+  assert.equal(await evaluate("group.open && !group.querySelector(':popover-open')"),true);
+  await evaluate("nextPage.click();drawer.click()");
+  await fillField("group.querySelector('input[type=number]')","0.5");
+  await key("Escape", 27);
+  await evaluate(`group.querySelector('[aria-label="Previous page"]').click();grouped.setErrors({count:"Check number"})`);
+  assert.equal(await evaluate(`group.querySelector('[data-drawer] > :popover-open input')?.value`),"0.5");
+  await evaluate(`grouped.setErrors({});grouped.setValues({count:0});group.querySelector('[data-drawer] header button').click();
+    group.querySelector('dext-ui-toast button').click()`);
+  assert.equal(await evaluate("group.querySelector('dext-ui-toast').hidden"),true);
+  await evaluate("group.querySelector('.interaction-primary').click()");
+  assert.deepEqual(await evaluate(`Promise.race([grouped.closed.then(result=>result?.values),new Promise(done=>setTimeout(()=>done("timeout"),3000))])`),
+    {term:"filter",key:"sensitive",count:0});
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+  console.log("PASS responsive Grid, page and overlay keyboard navigation, validation, numeric updates and password isolation");
+
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    window.eventsSeen = [];
+    window.panel = ui.open(ui.Dialog({title:"Components",children:[
+      ui.Toolbar({label:"Actions",children:[ui.Button({id:"run",action:"build",label:"Run",icon:"play"})]}),
+      ui.Input({name:"name",id:"entry",label:"Name"}),
+      ui.Progress({id:"bar",label:"Progress",value:0}),
+      ui.Tabs({id:"tabs",label:"Mode",value:"a",children:[
+        ui.Tab({title:"A",value:"a",children:[]}), ui.Tab({title:"B",value:"b",children:[]})
+      ]}),
+      ui.Pagination({id:"pages",label:"Pages",pageSize:1,defaultValue:2,children:[ui.Text({text:"First"}),ui.Text({text:"Second"})]}),
+      ui.Button({id:"commit",intent:"submit",action:"save",label:"Save"})
+    ]}),{
+      onOpen(view){eventsSeen.push("open");view.updateComponent("bar",{value:10})},
+      onEvent(event,view){
+        eventsSeen.push([event.id,event.value ?? event.action]);
+        if(event.id==="run") view.updateComponent("bar",{value:50});
+      },
+      onClose(result){eventsSeen.push(result.status)}
+    });
+    window.surface=panel.element;
+    window.runButton=surface.querySelector('[data-ui=toolbar] button');
+    window.commitButton=surface.querySelector('[type=submit]');
+    window.editorInput=surface.querySelector('input');
+    window.navTabs=surface.querySelectorAll('[role=tab]');
+  }`);
+  assert.deepEqual(await evaluate("[runButton.disabled,commitButton.disabled,surface.querySelector('progress').value]"),[false,true,10]);
+  await evaluate("runButton.focus()");
+  await key("Enter",13);
+  assert.deepEqual(await evaluate("[surface.open,surface.querySelector('progress').value,eventsSeen]"),[true,50,["open",["run","build"]]]);
+  await evaluate("panel.updateComponent('run',{icon:'debug-stop',label:'Stop'})");
+  assert.deepEqual(await evaluate("[document.activeElement===runButton,runButton.textContent,runButton.firstElementChild.className]"),
+    [true,"Stop","codicon codicon-debug-stop"]);
+  await fillField("editorInput","draft");
+  await evaluate(`editorInput.setSelectionRange(1,4);panel.updateComponent("bar",{value:80});panel.updateComponent("run",{loading:true})`);
+  assert.deepEqual(await evaluate("[document.activeElement===editorInput,editorInput.value,editorInput.selectionStart,editorInput.selectionEnd,runButton.disabled,runButton.getAttribute('aria-busy')]"),
+    [true,"draft",1,4,true,"true"]);
+  await evaluate("navTabs[1].click()");
+  assert.deepEqual(await evaluate("[eventsSeen.at(-1),navTabs[0].getAttribute('aria-selected')]"),[["tabs","b"],"true"]);
+  await evaluate("panel.updateComponent('tabs',{value:'b'});surface.querySelector('[aria-label=\"Previous page\"]').click()");
+  assert.deepEqual(await evaluate("[eventsSeen.at(-1),navTabs[1].getAttribute('aria-selected'),surface.querySelector('[data-ui-page]').hidden]"),[["pages",1],"true",false]);
+  await evaluate("panel.reset()");
+  assert.deepEqual(await evaluate("[editorInput.value,runButton.disabled,navTabs[0].getAttribute('aria-selected'),surface.querySelector('[data-ui-page]').hidden]"),["",false,"true",true]);
+  await evaluate("panel.updateComponent('entry',{value:'ready'});commitButton.click()");
+  assert.equal(await evaluate("Promise.race([panel.closed.then(result=>result.action),new Promise(done=>setTimeout(()=>done('timeout'),3000))])"),"save");
+  assert.deepEqual(await evaluate("eventsSeen.slice(-2)"),[["commit","save"],"submitted"]);
+  console.log("PASS body actions, focus and selection retention, controlled tabs, local pagination, reset and lifecycle");
+
+  for (const identified of [false, true]) {
+    const { initial, edited, restored, explicit, afterTitle } = await evaluate(`(${checkReset.toString()})(${identified})`);
+    assert.deepEqual(initial, ["First", false, false, false, "Z", true]);
+    assert.deepEqual(edited, ["Second", true, true, true, "A", false]);
+    if (identified) {
+      assert.equal(afterTitle, true, "renaming a disclosure preserves the user's open state");
+      assert.deepEqual(explicit, [false, false], "explicit close wins even when the declaration already said false");
+    }
+    assert.deepEqual(restored, initial, "reset restores local state with and without public IDs");
+  }
+  for (const action of ["replace", "reuse", "unrelated", "reset", "cancel"]) {
+    const result = await evaluate(`(${checkQueuedRows.toString()})(${JSON.stringify(action)})`);
+    assert.deepEqual(result.events, action === "unrelated" ? ["click", "rowClick"] : ["click"], action);
+    assert.deepEqual(result.disabled, action === "cancel" ? [] : [false, false], action);
+  }
+  console.log("PASS anonymous reset, explicit close, stale and retained row events, cancellation and unlock");
+
   // Local and hosted views share submission, cancellation and busy rules.
   await evaluate(`{
     const ui=InteractionUI.dialogUi;
@@ -615,6 +773,46 @@ try {
     const handle=InteractionUI.dialogUi.open(confirmView,{onCancel:()=>{throw new Error("unexpected cancellation")}});
     handle.close();awaitClosed(handle).then(result=>result===undefined);
   }`),true);
+  await evaluate(`{
+    window.profiles=[{id:"native",label:"Native",command:"native",models:"default"},
+      {id:"discovered",label:"Discover",command:"discover"}];
+    window.settingsResult=InteractionUI.editAgentSettings(profiles);
+    window.settingsDialog=document.querySelector("dialog[open]");
+    window.setting=name=>settingsDialog.querySelector('input[aria-label="'+name+'"]');
+    window.selectAgent=index=>{
+      settingsDialog.querySelector(".interaction-select > button").click();
+      settingsDialog.querySelectorAll("[role=option]")[index].click();
+    };
+  }`);
+  await fillField('setting("CLI command")',"local-draft");
+  await evaluate("selectAgent(1)");
+  assert.deepEqual(await evaluate(`[setting("CLI command").value,setting("Supported models").closest("fieldset").hidden]`),["discover",true]);
+  await evaluate("selectAgent(0)");
+  assert.deepEqual(await evaluate(`[setting("CLI command").value,setting("Supported models").value]`),["local-draft","default"]);
+  await writeFile(join(artifacts, "agent-settings.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+  await fillField('setting("Supported models")',", ,");
+  await evaluate("settingsDialog.querySelector('.interaction-primary').click()");
+  assert.equal(await evaluate(`settingsDialog.open && setting("Supported models").getAttribute("aria-invalid")==="true"`),true);
+  await fillField('setting("Supported models")',"one, two");
+  await evaluate("settingsDialog.querySelector('.interaction-primary').click()");
+  assert.deepEqual(await evaluate("settingsResult"),{id:"native",command:"local-draft",models:"one, two"});
+  const reopenSettings = () => evaluate(`{
+    window.settingsResult=InteractionUI.editAgentSettings(profiles);
+    window.settingsDialog=document.querySelector("dialog[open]");
+    void 0;
+  }`);
+  await reopenSettings();
+  await fillField('setting("Supported models")',"");
+  await evaluate("settingsDialog.querySelector('.interaction-primary').click()");
+  assert.deepEqual(await evaluate("settingsResult"),{id:"native",command:"native",models:""});
+  await reopenSettings();
+  await evaluate("selectAgent(1);settingsDialog.querySelector('.interaction-primary').click()");
+  assert.deepEqual(await evaluate("settingsResult"),{id:"discovered",command:"discover"});
+  await reopenSettings();
+  await key("Escape",27);
+  assert.equal(await evaluate("settingsResult.then(value=>value===undefined)"),true);
+  console.log("PASS Agent settings profile drafts, discovery, validation, submit and cancel");
+
   // Exercise the same managed dialog as the sidebar, with deterministic host replies.
   await evaluate(`window.mcpPosts=[];window.mcp=new InteractionUI.McpAssistantView({
     post:message=>mcpPosts.push(message),beforeOpen:()=>{}
@@ -624,11 +822,13 @@ try {
   assert.equal(await evaluate(`document.activeElement===docInput && docInput.maxLength===80000 && !assistant.querySelector('form form')`), true);
   assert.equal(await evaluate(`{const r=assistant.getBoundingClientRect();r.left>=0 && r.right<=innerWidth}`), true);
   await writeFile(join(artifacts, "mcp-start.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
-  await evaluate(`docInput.value='Example';act();window.firstId=mcpPosts[0].requestId`);
+  await evaluate(`docInput.value='x'.repeat(80000);act();window.firstId=mcpPosts[0].requestId`);
   await key("Escape",27);
+  assert.equal(await evaluate("mcpPosts[0].document.length"), 80000);
+  await evaluate("docInput.value='Example'");
   await evaluate(`mcp.updateExecution(firstId,true);act()`);
   assert.deepEqual(await evaluate("mcpPosts.map(x=>x.type)"), ["generateMcp", "stopExecution"]);
-  assert.equal(await evaluate("assistant.open && mcpPosts[1].turnId===firstId"), true);
+  assert.deepEqual(await evaluate("[assistant.open, mcpPosts[1].turnId===firstId, assistant.isConnected]"), [true,true,true]);
   await evaluate(`mcp.updateExecution(firstId,false);act();window.req=mcpPosts.at(-1).requestId;
     window.draftServer={name:'docs',transport:'http',url:'https://example.test'};
     mcp.generated(firstId,draftServer);
@@ -637,7 +837,7 @@ try {
   await evaluate(`mcp.generated(req,draftServer);mcp.toolsDiscovered(req,[{name:'read'},{name:'write'}]);
     mcp.updateExecution(req,false);
     assistant.querySelector('input[value=global]').click();`);
-  assert.equal(await evaluate(`{const process=assistant.querySelector('.mcp-assistant-process summary span:nth-child(2)');
+  assert.equal(await evaluate(`{const process=assistant.querySelector('.mcp-assistant-process summary span:first-child');
     const submit=assistant.querySelector('.interaction-primary').getBoundingClientRect();
     process.getBoundingClientRect().height<30 && submit.top>=0 && submit.bottom<=innerHeight}`), true, "review action and process heading fit a narrow viewport");
   await writeFile(join(artifacts, "mcp-review.png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
@@ -673,6 +873,16 @@ try {
   assert.equal(await evaluate("assistant.open && mcpPosts.at(-1).requestId!==saveId"), true);
   await evaluate(`mcp.created(mcpPosts.at(-1).requestId);mcp.open()`);
   assert.equal(await evaluate(`!assistant.isConnected && document.querySelector('.mcp-assistant-dialog textarea').value===''`), true);
+  await evaluate(`{
+    const next=document.querySelector('.mcp-assistant-dialog');
+    next.querySelector('textarea').value='Large tool list';
+    next.querySelector('.interaction-primary').click();
+    const id=mcpPosts.at(-1).requestId;
+    mcp.generated(id,draftServer);
+    mcp.toolsDiscovered(id,Array.from({length:1000},(_,i)=>({name:'tool-'+i})));
+    mcp.updateExecution(id,false);
+  }`);
+  assert.equal(await evaluate(`document.querySelectorAll('.mcp-assistant-tools input:checked').length`),1000);
   await key("Escape", 27);
   assert.equal(await evaluate(`!document.querySelector('.mcp-assistant-dialog')`), true);
   // A field answer is text, so dropped files and pasted images both arrive as
@@ -764,10 +974,168 @@ try {
   assert.ok(ime.visibleText.includes("hou"), "composition text stays visible in the editor");
   await send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
   await evaluate(`new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done))).then(()=>plainForm.element.remove())`);
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    InteractionUI.registerMarkdownImages({postMessage({source,video}){
+      if (!video) window.postMessage({type:"markdownImage",source,uri:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},"*");
+    }});
+    InteractionUI.registerEditor(ReferenceUI.createMonacoField);
+    window.observed=[];
+    window.dataView=ui.open(ui.Dialog({title:"Release",children:[
+      ui.Input({name:"name",label:"Name",defaultValue:"main",rules:[{minLength:3,message:"Too short"}]}),
+      ui.PasswordInput({name:"password",label:"Secret"}),
+      ui.Menu({id:"tools",label:"Tools",items:[{action:"save",group:"File",submenu:"Export",label:"Save",icon:"save",checked:"mixed",description:"<all>"}]}),
+      ui.Table({id:"rows",label:"Builds",columns:[{key:"age",title:"Age",sortable:true}],rowKey:"id",
+        dataSource:[{id:"a",age:11},{id:"b",age:2}],selectable:true,pagination:{pageSize:1}}),
+      ui.Tree({id:"branch",title:"Root",selectable:true,children:[]}),
+      ui.FileTree({id:"files",label:"Files",paths:["src/index.ts"],selectable:true}),
+      ui.Image({id:"image",src:"preview.png",alt:"Preview",preview:true}),
+      ui.Video({id:"clip",src:"clip.mp4",label:"Clip"}),
+      ui.Editor({mode:"code",name:"code",label:"Code",height:128,lineNumbers:false,wordWrap:false,tabSize:3,required:false})
+    ]}),{onEvent(event){observed.push([event.type,event.value ?? event.action ?? event.id]);}});
+    window.dataRoot=dataView.element;
+    window.pick=selector=>dataRoot.querySelector(selector);
+    window.nameInput=dataView.field("name").querySelector("input");
+    window.secretInput=pick("input[type=password]");
+    nameInput.value="ab";secretInput.value="private";
+  }`);
+  assert.deepEqual(await evaluate("(async()=>[await dataView.validate(),await dataView.validateField('name'),await dataView.getValues()])()"),[false,false,{name:"ab"}]);
+  assert.equal(await evaluate("dataRoot.innerText.includes('Too short')"),true);
+  assert.equal(await evaluate("dataView.focus('name').then(()=>document.activeElement===nameInput)"),true);
+  assert.deepEqual(await evaluate("dataView.resetFields(['name']);[nameInput.value,secretInput.value]"),["main","private"]);
+  assert.equal(await evaluate("dataView.validate()"),true);
+  assert.deepEqual(await evaluate(`(async()=>{
+    await dataView.focus("code");
+    const editor = ReferenceUI.monaco.editor.getEditors().find(editor=>dataRoot.contains(editor.getDomNode()));
+    const options = ReferenceUI.monaco.editor.EditorOption;
+    return [editor.hasTextFocus(),editor.getOption(options.lineNumbers).renderType,
+      editor.getOption(options.wordWrap),editor.getModel().getOptions().tabSize,pick(".interaction-code-editor").style.height];
+  })()`),[true,0,"off",3,"128px"]);
+  await evaluate("pick('th button').click()");
+  assert.deepEqual(await evaluate("[pick('tbody').innerText.trim(),observed.at(-1)]"),["2",["sort","age"]]);
+  await evaluate("pick('tbody input').click()");
+  await evaluate(`pick('nav [aria-label="Next page"]').click()`);
+  await evaluate("pick('tbody input').click()");
+  assert.deepEqual(await evaluate("observed.slice(-3)"),[["selectionChange",["b"]],["pageChange",2],["selectionChange",["b","a"]]]);
+  await evaluate("dataView.updateComponent('rows',{dataSource:[{id:'new',age:5}]});pick('tbody tr').focus()");
+  await key("Enter",13);
+  assert.deepEqual(await evaluate("observed.at(-1)"),["rowClick","new"]);
+  await evaluate("pick('dext-ui-overlay > button').click();pick('[popover] summary').click()");
+  assert.deepEqual(await evaluate("[pick('[data-menu-action]').getAttribute('aria-pressed'),pick('[data-menu-action] small').textContent]"),
+    ["mixed","<all>"]);
+  await evaluate("pick('[data-menu-action] .codicon-save').click()");
+  assert.deepEqual(await evaluate("observed.at(-1)"),["action","save"]);
+  await evaluate("pick('[data-file]').click()");
+  assert.deepEqual(await evaluate("observed.at(-1)"),["select","src/index.ts"]);
+  await evaluate(`[...dataRoot.querySelectorAll("summary")].find(s=>s.textContent==="Root").click()`);
+  assert.equal(await evaluate(`new Promise(done=>{const check=()=>observed.some(([name])=>name==="expand")?done(true):requestAnimationFrame(check);check();setTimeout(()=>done(false),3000)})`),true);
+  assert.deepEqual(await evaluate("observed.slice(-2)"),[["select","Root"],["expand",true]]);
+  await evaluate(`{const clip=document.createElement('video');pick('[data-kind=Video]').append(clip);clip.dispatchEvent(new Event("play"));pick('[data-preview]').scrollIntoView()}`);
+  assert.deepEqual(await evaluate("observed.at(-1)"),["play","clip"]);
+  assert.equal(await evaluate(`new Promise(done=>{const check=()=>pick("[data-preview] img[role=button]")?done(true):requestAnimationFrame(check);check();setTimeout(()=>done(false),3000)})`),true);
+  await evaluate("pick('[data-preview] img').focus()");
+  await key("Enter",13);
+  assert.deepEqual(await evaluate("[!!document.querySelector('.ui-image-preview[open]'),observed.at(-1)]"),[true,["preview","image"]]);
+  await evaluate("dataView.close()");
+  assert.equal(await evaluate("!!document.querySelector('.ui-image-preview')"),false);
+  console.log("PASS live queries, scoped reset and focus, menu actions, keyed table sorting, selection, paging and replacement, tree events and image preview");
+
   console.log("PASS: shared fields, dropdown keyboard and bounds, radio/checkbox keyboard, forms, action requirements in inline/dialog forms, fullscreen/restore toggle in inline/dialog forms, dropped files and pasted images in a form field, IME composition in a form answer, reference chips and Ctrl+Shift+V literal paste in single- and multiline answers, Markdown reports and HTTPS images under CSP, Mermaid flowcharts/classes and error recovery under CSP, duplicate submission, draft reconstruction, modal Escape/focus, native answers/secrets, 320px dark/light/contrast, MCP dialog. Screenshots: .tmp-tb/interaction-ui");
 } finally {
   try { await shutdown?.(); } catch {}
   socket?.close(); browser.kill();
   await new Promise((done) => setTimeout(done, 300));
   await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((error) => console.warn(`Temporary browser profile cleanup: ${error.message}`));
+}
+
+async function checkReset(identified) {
+  const ui = InteractionUI.dialogUi;
+  const id = name => identified ? { id: name } : {};
+  const view = ui.open(ui.Dialog({ title: "Reset", children: [
+    ui.Tabs({ ...id("tab"), label: "Tab", children: ["First", "Second"].map(title => ui.Tab({ title, children: [] })) }),
+    ui.Disclosure({ ...id("details"), title: "Details", open: false, children: [ui.Text({ text: "Text" })] }),
+    ui.Tree({ ...id("tree"), title: "Tree", open: false, children: [ui.Text({ text: "Node" })] }),
+    ui.Pagination({ ...id("pages"), label: "Pages", pageSize: 1, defaultValue: 2,
+      children: [ui.Text({ text: "One" }), ui.Text({ text: "Two" })] }),
+    ui.Toast({ ...id("notice"), text: "Done" }),
+    ui.Table({ ...id("items"), label: "List", rowKey: "name", columns: [{key:"name",title:"Name",sortable:true}],
+      dataSource: [{name:"Z"}, {name:"A"}] })
+  ] }), { onEvent() {} });
+  const root = view.element;
+  const open = () => [...root.querySelectorAll("details")].map(item => item.open);
+  const state = () => [root.querySelector("[role=tab][aria-selected=true]").textContent, ...open(),
+    root.querySelector("dext-ui-toast").hidden, root.querySelector("tbody td").textContent,
+    root.querySelector("[data-ui-page]").hidden];
+  try {
+    const initial = state();
+    root.querySelectorAll("[role=tab]")[1].click();
+    for (const details of root.querySelectorAll("details")) details.open = true;
+    root.querySelector('[aria-label="Previous page"]').click();
+    root.querySelector("dext-ui-toast button").click();
+    root.querySelector("th button").click();
+    const edited = state();
+    if (identified) view.updateComponent("details", { title: "Renamed" });
+    const afterTitle = open()[0];
+    if (identified) {
+      view.updateComponent("details", { open: false });
+      view.updateComponent("tree", { open: false });
+    }
+    const explicit = open();
+    view.reset();
+    const restored = state();
+    view.reset();
+    return { initial, edited, explicit, afterTitle, restored };
+  } finally { view.close(); await view.closed; }
+}
+
+async function checkQueuedRows(action) {
+  const { ui, composeUiForm, openLiveRequest, AgentInputView } = InteractionUI;
+  const form = composeUiForm(ui.Form({ title: "Results", children: [
+    ui.Button({ action: "refresh", label: "Refresh" }),
+    ui.Progress({ id: "progress", value: 0, label: "Progress" }),
+    ui.Table({ id: "rows", label: "Rows", columns: [{ key: "name", title: "Name" }],
+      rowKey: "id", dataSource: [{ id: "old", name: "Old" }] })
+  ], footer: [ui.Button({ action: "save", label: "Save" })] }), true);
+  const events = [];
+  const gate = Promise.withResolvers();
+  const complete = Promise.withResolvers();
+  const cards = new AgentInputView(() => {}, (state, response) => {
+    queueMicrotask(() => {
+      try {
+        if (!request.respond(response, state.revision)) complete.reject(new Error("Rejected stale row"));
+      } catch (error) { complete.reject(error); }
+    });
+  });
+  cards.setRunning(true);
+  document.body.append(cards.element);
+  const request = openLiveRequest({ form, status: "waiting" }, {
+    async onEvent(event, view) {
+      events.push(event.type);
+      if (event.type !== "click") return;
+      await gate.promise;
+      if (action === "reset") view.reset();
+      else if (action === "unrelated") view.updateComponent("progress", { value: 100 });
+      else if (action !== "cancel") view.updateComponent("rows", { dataSource: [{ id: action === "reuse" ? "old" : "new", name: "New" }] });
+    }
+  }, undefined, state => {
+    cards.updateUi(structuredClone({ ...state, requestId: "request", turnId: "turn", sessionId: "session" }));
+    if (state.status !== "waiting" || (state.busy === false && (action !== "unrelated" || events.length === 2))) complete.resolve();
+  }, () => {});
+  const timeout = setTimeout(() => complete.reject(new Error("Queued event did not settle: " + action)), 3000);
+  try {
+    request.start();
+    cards.element.querySelector("form button").click();
+    cards.element.querySelector("tbody td").click();
+    if (action === "cancel") cards.element.querySelector('[aria-label="Close interaction"]').click();
+    gate.resolve();
+    await complete.promise;
+    return { events, disabled: [...cards.element.querySelectorAll("form button")].map(b => b.disabled) };
+  } finally {
+    clearTimeout(timeout);
+    gate.resolve();
+    request.handle.close();
+    await request.handle.closed;
+    cards.dispose();
+    cards.element.remove();
+  }
 }

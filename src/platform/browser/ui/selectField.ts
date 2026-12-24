@@ -1,5 +1,6 @@
 import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
 import { Input } from "../../../shared/lib/ui/input/formComponents.js";
+import { Menu, MenuItem, MenuTrigger } from "../../../shared/lib/ui/navigation/navigationComponents.js";
 import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
 import { interactionOptionDescription, type FieldControl } from "./interactionControls.js";
 import { domUiAdapter } from "../domUiAdapter.js";
@@ -12,13 +13,13 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
   const element = adapter.element("div", { class: "interaction-select" }, []);
   const selected = new Set(draft && draft.type !== "input" ? draft.selected : field.default ?? []);
   const id = `interaction-list-${++popupId}`;
-  const trigger = Button(adapter, {
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": field.label, "aria-controls": id
+  const attrs = { "aria-label": field.label };
+  const trigger = field.menu ? MenuTrigger(adapter, id, attrs, []) : Button(adapter, {
+    "aria-haspopup": "listbox", "aria-expanded": "false", ...attrs, "aria-controls": id
   });
   const popup = adapter.element("div", { class: "interaction-select-popup", popover: "manual" }, []);
-  const list = adapter.element("div", {
-    id, role: "listbox",
-    "aria-label": field.label, "aria-multiselectable": field.multiple ? "true" : false
+  const list = field.menu ? Menu(adapter, field.label, { id, hidden: false }) : adapter.element("div", {
+    id, role: "listbox", ...attrs, "aria-multiselectable": field.multiple ? "true" : false
   }, []);
   const options: HTMLButtonElement[] = [];
   const search = (field.searchable ?? field.options.length > SEARCH_THRESHOLD) ? Input(adapter, {
@@ -52,7 +53,7 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
     trigger.textContent = labels.length > 1 ? `${labels.length} selected` : labels[0] || field.placeholder || "Select…";
     trigger.title = labels.join(", ") || trigger.textContent;
     trigger.setAttribute("aria-description", trigger.title);
-    options.forEach((option) => option.setAttribute("aria-selected", String(selected.has(option.value))));
+    options.forEach((option) => option.setAttribute(field.menu ? "aria-checked" : "aria-selected", String(selected.has(option.value))));
   };
   function onScroll(event: Event): void {
     if (event.target instanceof Node && event.target.contains(trigger)) position();
@@ -70,6 +71,7 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
   }
   const open = (): void => {
     if (opened) return; opened = true;
+    if (!options.length) populate();
     if (search) { search.value = ""; filter(); }
     position();
     if (!opened) return;
@@ -81,15 +83,21 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
     popup.showPopover(); trigger.setAttribute("aria-expanded", "true");
     (options.find((option) => selected.has(option.value)) ?? options[0])?.focus();
   };
-  for (const option of field.options) {
-    const item = Button(adapter, { value: option.value, role: "option", tabindex: "-1" },
-      [option.label, ...interactionOptionDescription(option.description)]) as HTMLButtonElement;
-    item.addEventListener("click", () => {
-      if (!field.multiple) selected.clear();
-      if (field.multiple && selected.has(option.value)) selected.delete(option.value); else selected.add(option.value);
-      refresh(); change(); if (!field.multiple) close();
-    });
-    options.push(item); list.append(item);
+  function populate(): void {
+    for (const option of field.options) {
+      const children = [option.label, ...interactionOptionDescription(option.description)];
+      const item = (field.menu
+        ? MenuItem(adapter, { value: option.value, role: "menuitemradio" }, children)
+        : Button(adapter, { value: option.value, role: "option", tabindex: "-1" }, children)) as HTMLButtonElement;
+      item.addEventListener("click", () => {
+        if (!field.multiple) selected.clear();
+        if (field.multiple && selected.has(option.value)) selected.delete(option.value); else selected.add(option.value);
+        refresh(); change(); if (!field.multiple) close();
+      });
+      options.push(item);
+      list.append(item);
+    }
+    refresh();
   }
   popup.addEventListener("keydown", (event) => {
     if (event.isComposing) return;

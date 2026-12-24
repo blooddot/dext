@@ -1,8 +1,11 @@
-import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import { InteractionComponents, syncButton } from "./interactionComponents.js";
+import { registerUiNavigation, revealUiField } from "./navigation.js";
+import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
 import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
-import { createCodeEditor, interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
+import { scalarControl, createEditor, interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
 import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
 import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
@@ -12,12 +15,18 @@ import { domUiAdapter } from "../domUiAdapter.js";
 
 let fieldErrorId = 0;
 
-function fieldIssue(answer: UiFieldAnswer, required: boolean): { message: string; missing: boolean } | undefined {
+function fieldIssue(answer: UiFieldAnswer, field: UiField): { message: string; missing: boolean } | undefined {
   const text = answer.type === "input" ? answer.value : "custom" in answer ? answer.custom : undefined;
   if (text && text.length > UI_LIMITS.text) {
     return { message: `Use at most ${UI_LIMITS.text} characters (${text.length} entered).`, missing: false };
   }
-  if (!required || text?.trim() || (answer.type !== "input" && answer.selected.length)) return;
+  const rule = uiRuleIssue(field, answer);
+  if (rule) return { message: rule, missing: !text?.trim() && (answer.type === "input" || !answer.selected.length) };
+  if (text && field.type === "input" && field.scalar) {
+    try { scalarValue(field.scalar, text); }
+    catch (error) { return { message: error instanceof Error ? error.message : "Invalid number.", missing: false }; }
+  }
+  if (!field.required || text?.trim() || (answer.type !== "input" && answer.selected.length)) return;
   return { message: answer.type === "input" ? "Enter a value." : "Select an option.", missing: true };
 }
 
@@ -27,6 +36,25 @@ export class InteractionForm {
   onAction?: (result: UiFormResult) => void;
   onCancel?: () => void;
   onChange?: (change: UiFormChange) => void;
+  onQuery?: (response: UiQueryResponse) => void;
+  private queryId = 0;
+  private readonly touched = new Set<string>();
+  private readonly invalid = new Set<string>();
+  onEvent?: (event: UiComponentResponse) => void;
+  private readonly componentEvents = new Map<string, { event: UiComponentResponse; version: number }>();
+  private componentUpdates: UiInteractionState["componentUpdates"];
+  private resetRevision = 0;
+  private componentVersion(id: string): number {
+    const updates = this.componentUpdates;
+    return updates && Object.hasOwn(updates, id) ? updates[id]!.revision : this.resetRevision;
+  }
+  private readonly components = new InteractionComponents(event => {
+    if (!this.onEvent || this.inactive) return false;
+    this.componentEvents.set(JSON.stringify([event.id, event.event]), { event, version: this.componentVersion(event.id) });
+    this.flushChanges();
+    return true;
+  }, () => this.cancel());
+  private cancelButton?: HTMLButtonElement;
   private readonly changes = new Set<string>();
   private readonly updates = new Map<string, UiFieldUpdate>();
   private readonly mount: (field: UiField, answer?: UiFieldAnswer) => HTMLFieldSetElement;
@@ -63,22 +91,24 @@ export class InteractionForm {
     // when it disables every submit button.
     let attempted: string | undefined;
     const fieldErrors = new Map<string, HTMLElement>();
-    const touched = new Set<string>();
+    const touched = this.touched;
     const actionButtons = this.actionButtons;
     const reason = (cause: unknown): string => cause instanceof Error ? cause.message : "Check your answers.";
     const showFieldErrors = (answers: UiFormAnswers): boolean => {
-      let invalid = false;
+      this.invalid.clear();
       for (const field of definition.fields) {
         const active = !field.hidden && !field.disabled;
-        const issue = active ? fieldIssue(answers[field.id]!, field.required) : undefined;
+        const input = this.controls.get(field.id)!.element;
+        const issue = active && input instanceof HTMLInputElement && input.validity.badInput
+          ? { message: "Enter a number.", missing: false }
+          : active ? fieldIssue(answers[field.id]!, field) : undefined;
         const reported = active ? this.errors.get(field.id) : undefined;
-        if (issue || reported) invalid = true;
+        if (issue || reported) this.invalid.add(field.id);
         const message = issue && (!issue.missing || attempted || touched.has(field.id)) ? issue.message : reported ?? "";
         const feedback = fieldErrors.get(field.id)!;
         if (feedback.textContent === message) continue;
         feedback.textContent = message;
-        const control = this.controls.get(field.id)!.element;
-        const target = control.querySelector("[aria-haspopup=listbox], textarea, input[type=password]") ?? control;
+        const target = input.querySelector("[aria-haspopup], textarea, input[type=password], input[role=switch], input[type=range]") ?? input;
         if (message) {
           target.setAttribute("aria-invalid", "true");
           target.setAttribute("aria-errormessage", feedback.id);
@@ -87,7 +117,7 @@ export class InteractionForm {
           target.removeAttribute("aria-errormessage");
         }
       }
-      return invalid;
+      return this.invalid.size > 0;
     };
     let answers: UiFormAnswers = {};
     const refresh = (fieldId?: string): void => {
@@ -162,12 +192,15 @@ export class InteractionForm {
         const valid = new Set(field.options.map(item => item.value));
         answer = { ...answer, selected: answer.selected.filter(item => valid.has(item)) };
       }
-      if (field.type === "input" && field.editor && !field.secret && createCodeEditor) {
-        control = createCodeEditor(field, answer?.type === "input" ? answer.value : field.default ?? "", changed);
+      if (field.type === "input" && field.scalar && field.scalar.type !== "NumberInput") {
+        control = scalarControl(field.label, field.scalar, answer?.type === "input" ? answer.value : field.default!, changed);
+      } else if (field.type === "input" && field.editor && !field.secret && createEditor) {
+        const node = ui.Editor({ name: field.id, label: field.label, placeholder: field.placeholder, ...field.editor });
+        control = createEditor(node, answer?.type === "input" ? answer.value : field.default ?? "", changed);
       } else if (field.type === "input") {
         const initial = answer?.type === "input" ? answer.value : field.default ?? "";
         // A secret never leaves the native control, so it cannot be projected.
-        const reference = field.secret || field.editor ? undefined : createReferenceField?.({
+        const reference = field.secret || field.search || field.scalar || field.editor ? undefined : createReferenceField?.({
           value: initial, ...(field.placeholder ? { placeholder: field.placeholder } : {}),
           ariaLabel: field.label, required: field.required, multiline: Boolean(field.multiline), onChange: changed
         });
@@ -176,8 +209,10 @@ export class InteractionForm {
             disable: () => reference.disable() };
         } else {
           const multiline = Boolean(field.multiline && !field.secret);
-          const input = interactionTextInput(field.label, initial, field.placeholder ?? "", {
-            readonly: field.editor?.readOnly ?? false, type: !multiline && (field.secret ? "password" : "text"), "aria-required": String(field.required)
+          const numeric = field.scalar?.type === "NumberInput" ? field.scalar : undefined;
+          const input = interactionTextInput(field.label, field.secret ? "" : initial, field.placeholder ?? "", {
+            ...(numeric ? { min: numeric.min?.toString() ?? false, max: numeric.max?.toString() ?? false, step: numeric.step?.toString() ?? "any" } : {}),
+            readonly: field.editor?.readOnly ?? false, type: !multiline && (field.secret ? "password" : numeric ? "number" : field.search ? "search" : "text"), "aria-required": String(field.required)
           }, multiline);
           input.addEventListener("input", changed);
           control = { element: input, read: () => ({ type: "input", value: input.value }), clearSecret: () => { if (field.secret) input.value = ""; } };
@@ -190,7 +225,8 @@ export class InteractionForm {
       return fieldset;
     };
     const fieldsets = definition.fields.map(field => this.mount(field, uiFieldAnswer(draft, field.id)));
-    list.append(...renderUiFields(adapter, definition, fieldsets));
+    registerUiNavigation();
+    list.append(...renderUiFields(adapter, definition, fieldsets, (node, element) => this.components.bind(node, element)));
     if (review) {
       if (total > REVIEW_FILTER_THRESHOLD) {
         const search = interactionTextInput("Filter options", "", "Filter by name, description or path", { type: "search" });
@@ -214,6 +250,10 @@ export class InteractionForm {
     const actions = element("div", { class: "interaction-actions" }, []);
     if (definition.show_cancel) {
       const cancel = Button(adapter, { class: "interaction-button interaction-cancel" }, [definition.cancel_label]);
+      if (cancel instanceof HTMLButtonElement) {
+        this.cancelButton = cancel;
+        if (definition.cancelButton) syncButton(cancel, definition.cancelButton);
+      }
       cancel.addEventListener("click", () => this.cancel()); actions.append(cancel);
     }
     // Primary last so it reads as the rightmost choice, and the only submit button
@@ -223,14 +263,17 @@ export class InteractionForm {
       const promoted = action.primary && primary === undefined;
       if (promoted) primary = action.id;
       const primaryStyle = action.variant ? action.variant === "primary" : promoted;
-      const button = Button(adapter, {
+      const button = this.components.submits.get(action.id) ?? Button(adapter, {
         type: promoted ? "submit" : "button", class: `interaction-button${primaryStyle ? " interaction-primary" : ""}`,
         "data-variant": action.variant ?? false,
         title: action.description || false
       }, [action.label]) as HTMLButtonElement;
+      syncButton(button, action);
+      if (action.disabled || action.loading) this.lockedActions.add(action.id);
+      if (promoted) button.type = "submit";
       if (!promoted) button.addEventListener("click", () => submit(action.id));
       actionButtons.set(action.id, button);
-      actions.append(button);
+      if (!action.inline) actions.append(button);
     }
     this.feedback = element("div", { class: "interaction-feedback", role: "status" }, []);
     head.after(this.feedback);
@@ -245,7 +288,15 @@ export class InteractionForm {
   /** Keep one pending change per edited field. Re-read the current draft after
    * each callback, including any option changes it made. */
   private flushChanges(): void {
-    if (!this.onChange || this.editsDuringAction || this.inactive) return;
+    if (this.editsDuringAction || this.inactive) return;
+    for (const [id, { event, version }] of this.componentEvents) {
+      this.componentEvents.delete(id);
+      // An old row or menu item may no longer exist, even if the new data reuses its key.
+      if (version !== this.componentVersion(event.id)) continue;
+      this.onEvent?.(event);
+      if (this.editsDuringAction) return;
+    }
+    if (!this.onChange) return;
     for (const name of this.changes) {
       this.changes.delete(name);
       const field = this.definition.fields.find(item => item.id === name);
@@ -256,6 +307,45 @@ export class InteractionForm {
       this.onChange({ kind: "ui", type: "form", status: "changed", name, answers });
       if (this.editsDuringAction) break;
     }
+  }
+
+  syncLive(state: Omit<UiInteractionState, "sessionId" | "turnId" | "requestId">, restored?: UiFormAnswers): void {
+    if (this.inactive) return;
+    this.syncFields(state.form, state.fieldUpdates, restored);
+    this.setStatus(state.feedback ?? "");
+    if (this.cancelButton && state.form.cancelButton) syncButton(this.cancelButton, state.form.cancelButton);
+    this.componentUpdates = state.componentUpdates;
+    this.resetRevision = state.resetRevision ?? 0;
+    this.components.sync(state);
+    this.syncActions(state.form.actions, state.busy, state.fieldErrors);
+    const query = state.query;
+    if (query && query.id > this.queryId && this.onQuery) {
+      this.queryId = query.id;
+      // Let an initially restored card join the document before requesting focus.
+      queueMicrotask(() => {
+        if (this.inactive) return;
+        const response: UiQueryResponse = { kind: "ui", type: "form", status: "query", id: query.id };
+        if (query.op === "values") response.answers = this.publicDraft(this.read());
+        else if (query.op === "focus") response.valid = this.focusField(query.name!);
+        else {
+          for (const field of this.definition.fields) if (!query.name || field.id === query.name) this.touched.add(field.id);
+          this.refresh();
+          response.valid = query.name ? !this.invalid.has(query.name) : !this.invalid.size;
+        }
+        this.onQuery?.(response);
+      });
+    }
+  }
+
+  private focusField(name: string): boolean {
+    const field = this.field(name);
+    const control = this.controls.get(name)!;
+    revealUiField(field);
+    const target = control.element;
+    if (control.focus) control.focus();
+    else if (target.matches("input,textarea,button")) target.focus();
+    else target.querySelector<HTMLElement>("textarea, input:enabled, button:enabled, [contenteditable=true]")?.focus();
+    return field.contains(document.activeElement);
   }
 
   syncFields(form: UiFormDefinition, updates: UiInteractionState["fieldUpdates"], restored?: UiFormAnswers): void {
@@ -275,6 +365,7 @@ export class InteractionForm {
         && !this.editsDuringAction?.has(field.id) && !uiFieldAnswer(restored, field.id);
       const answer = explicit ? update.value!.answer : control.read();
       if (explicit) this.changes.delete(field.id);
+      if (update.reset && explicit) this.touched.delete(field.id);
       this.errors.delete(field.id);
       const prior = before[index]!;
       // A visibility or availability change needs no editor reconstruction.
@@ -298,6 +389,8 @@ export class InteractionForm {
     }
   }
 
+  component(id: string): HTMLElement { return this.components.elementFor(id); }
+
   field(name: string): HTMLFieldSetElement {
     const field = this.controls.get(name)?.element.closest("fieldset");
     if (!field) throw new Error(`Unknown form field: ${name}`);
@@ -311,17 +404,22 @@ export class InteractionForm {
     this.errors = new Map(Object.entries(messages).filter(([name]) => !this.editsDuringAction?.has(name)));
     this.refresh();
     if (this.errors.size) {
-      this.element.querySelector(".interaction-field-error:not(:empty)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const first = this.element.querySelector<HTMLElement>(".interaction-field-error:not(:empty)");
+      if (first) {
+        revealUiField(first);
+        first.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     }
   }
   syncActions(actions: UiFormDefinition["actions"], busy = false, errors?: UiInteractionState["fieldErrors"]): void {
     if (this.inactive) return;
+    this.components.setBusy(busy);
     this.definition.actions = actions;
     this.lockedActions.clear();
     for (const action of actions) {
       const button = this.actionButtons.get(action.id)!;
-      if (button.textContent !== action.label) button.textContent = action.label;
-      if (busy || action.disabled) this.lockedActions.add(action.id);
+      syncButton(button, action);
+      if (busy || action.disabled || action.loading) this.lockedActions.add(action.id);
     }
     if (errors && errors.revision !== this.errorRevision) {
       this.errorRevision = errors.revision;
@@ -334,7 +432,7 @@ export class InteractionForm {
     }
   }
   get firstFieldControl(): HTMLElement | null {
-    return this.element.querySelector<HTMLElement>(":is(input, textarea, select, button[aria-haspopup=listbox]):enabled:not([hidden] *)");
+    return this.element.querySelector<HTMLElement>(":is(input, textarea, select, button[aria-haspopup]):enabled:not([hidden] *)");
   }
   private read(): UiFormAnswers { return Object.fromEntries([...this.controls].map(([id, control]) => [id, control.read()])); }
   private publicDraft(answers: UiFormAnswers): UiFormAnswers {
@@ -350,7 +448,11 @@ export class InteractionForm {
     this.disable(); this.respond(result);
   }
   disable(): void {
+    if (this.inactive) return;
     this.inactive = true;
+    this.components.dispose();
+    this.componentEvents.clear();
+    this.changes.clear();
     for (const control of this.controls.values()) control.disable?.();
     for (const input of this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("input,button,textarea")) input.disabled = true;
     this.suspend();

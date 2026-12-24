@@ -1,3 +1,5 @@
+import { componentEvent } from "../src/shared/lib/ui/liveComponents.js";
+import { publicInteractionState } from "../src/features/conversations/presentation/uiInteractionPresentation.js";
 import { expect, it, vi } from "vitest";
 import { composeUiForm, uiShowSchema } from "../src/shared/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/contracts/uiView.js";
@@ -6,7 +8,9 @@ import { patchUiFields, resetUiFields, uiChangeEvent } from "../src/shared/lib/u
 import { UI_LIMITS, validateUiAnswers } from "../src/shared/contracts/uiForm.js";
 import { interactionUi, selectionReviewUi } from "../src/shared/lib/ui/interactionUi.js";
 import { ui } from "../src/shared/lib/ui/uiComponents.js";
-import { renderUiFields, uiViewText } from "../src/shared/lib/ui/uiViewPresentation.js";
+import { openLiveRequest } from "../src/shared/lib/ui/liveUiRequest.js";
+import { renderUiView, renderUiFields, uiViewText } from "../src/shared/lib/ui/uiViewPresentation.js";
+import { renderFeedback } from "../src/shared/lib/ui/feedback/feedbackComponents.js";
 import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 
@@ -15,15 +19,174 @@ const scope = ui.Select({ label: "Scope", name: "scope", options: ["Global", "Lo
 const save = ui.Button({ label: "Save", action: "save", variant: "primary" });
 const cancel = ui.Button({ label: "Cancel", action: "cancel" });
 
+function liveComponents() {
+  const form = composeUiForm(ui.Dialog({ title, children: [
+    ui.Toolbar({ label: "Tools", children: [ui.Button({ id: "build", action: "run", label: "Build" })] }),
+    ui.Progress({ id: "progress", label: "Progress", max: 10 }),
+    ui.Table({ id: "table", label: "Results", columns: ["Status"], rows: [] }),
+    ui.Image({ id: "image", alt: "Preview", src: "a.png" }),
+    ui.Input({ id: "editor", name: "text", label: "Text" }),
+    ui.PasswordInput({ id: "secret", name: "password", label: "Password" }),
+    ui.Tabs({ id: "tab", label: "Tabs", defaultValue: "one", children: [
+      ui.Tab({ title: "One", value: "one", children: [] }), ui.Tab({ title: "Two", value: "two", children: [] })
+    ] }),
+    ui.Pagination({ id: "page", label: "Results", pageSize: 1, children: [ui.Text({ text: "1" }), ui.Text({ text: "2" })] })
+  ], footer: [ui.Button({ id: "commit", label: "Save", action: "save" })] }), true);
+  const publish = vi.fn();
+  const release = vi.fn();
+  const onEvent = vi.fn();
+  const onClose = vi.fn();
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent, onClose }, undefined, publish, release);
+  request.start();
+  return { ...request, form, publish, release, onEvent, onClose };
+}
+
+it("tracks explicit patches across coalesced snapshots and resets versions with the original form", async () => {
+  const form = composeUiForm(ui.Form({ title, children: [
+    ui.Disclosure({ id: "details", title: "Details", open: false, children: [ui.Text({ text: "a" })] }),
+    ui.Table({ id: "rows", label: "Rows", columns: ["Task"], rows: [["a"]] })
+  ], footer: [ui.Button({ id: "finish", action: "save", label: "Save" })] }), true);
+  const publish = vi.fn();
+  const { handle, start } = openLiveRequest({ form, status: "waiting" }, {}, undefined, publish, () => {});
+  start();
+  handle.updateComponent("details", { open: false });
+  handle.updateComponent("details", { title: "New" });
+  handle.updateComponent("rows", { rows: [["b"]] });
+  handle.updateComponent("finish", { icon: "save" });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    layoutRevision: 3, componentUpdates: { details: { revision: 2, openRevision: 1 }, rows: { revision: 3 } },
+    form: expect.objectContaining({ actions: [expect.objectContaining({ icon: "save" })] })
+  }));
+  handle.reset();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ componentUpdates: {}, resetRevision: 5, form }));
+  handle.close();
+  await handle.closed;
+  expect(publish).toHaveBeenLastCalledWith(expect.not.objectContaining({ componentUpdates: expect.anything() }));
+});
+
+it("validates an inline submit and replays the last button label without a live control or DOM id", async () => {
+  const form = composeUiForm(ui.Form({ title, children: [
+    ui.Input({ name: "note", label: "Note" }),
+    ui.Button({ id: "commit", label: "Submit", action: "save", intent: "submit" })
+  ] }));
+  let current = form;
+  const request = openLiveRequest({ form, status: "waiting" }, {}, undefined, state => { current = state.form; }, () => {});
+  request.start();
+  request.handle.updateComponent("commit", { label: "Confirm" });
+  const submission = { kind: "ui", type: "form", status: "submitted", action: "save", answers: {} };
+  expect(() => request.respond(submission, 1)).toThrow("Note: an answer is required");
+  request.respond({ ...submission, answers: { note: { type: "input", value: "OK" } } }, 1);
+  await expect(request.handle.closed).resolves.toMatchObject({ action: "save", values: { note: "OK" } });
+  const html = renderUiFields(htmlUiAdapter, current, [{ html: "OK" }])[0]!.html;
+  expect(html).toContain("Confirm");
+  expect(html).not.toMatch(/<button|id="commit"/);
+});
+
+it("releases a failed open once and settles after the close callback", async () => {
+  const calls: string[] = [];
+  const request = openLiveRequest({ form: composeUiForm(ui.Dialog({ title, children: [] })), status: "waiting" }, {
+    onOpen() { throw new Error("initialization failed"); },
+    onClose() { calls.push("close"); }
+  }, undefined, state => calls.push(state.status), () => calls.push("release"));
+  request.start();
+  await expect(request.handle.closed).rejects.toThrow("initialization failed");
+  request.handle.close();
+  expect(calls).toEqual(["waiting", "release", "closed", "close"]);
+});
+
+it("rejects duplicate ids across body and footer and ambiguous tab values", () => {
+  expect(() => composeUiForm({ type: "Dialog", title, children: [{ ...scope, id: "x" }], footer: [{ ...save, id: "x" }] }))
+    .toThrow("Duplicate UI component id");
+  const panel = ui.Tab({ title, value: "one", children: [] });
+  expect(() => composeUiForm(ui.Form({ title, children: [ui.Tabs({ label: title, children: [panel, panel] })] }))).toThrow("unique tab values");
+});
+
+it.each<[string, Record<string, unknown>, string]>([
+  ["unknown", { text: "missing" }, "Unknown UI component"],
+  ["progress", { value: 11 }, "Progress exceeds max"],
+  ["progress", { type: "Text" }, "Invalid component update"],
+  ["progress", { children: [] }, "Invalid component update"],
+  ["table", { rows: [[1, 2]] }, "Table rows must match"],
+  ["image", { src: "https://example.org/a.png" }, "local workspace"],
+  ["tab", { value: "missing" }, "one valid value"],
+  ["page", { value: 3 }, "one valid page"],
+  ["secret", { value: "private" }, "Cannot update a secret field"],
+  ["build", { action: "other" }, "Invalid component update"],
+  ["table", { rows: [["x".repeat(UI_LIMITS.bytes)]] }, "size limit"]
+])("rejects invalid %s updates before publishing a revision, case %#", (id, patch, error) => {
+  const { handle, publish } = liveComponents();
+  expect(() => handle.updateComponent(id, patch)).toThrow(error);
+  expect(publish).toHaveBeenCalledTimes(1);
+  handle.close();
+});
+
+it("updates display, navigation, fields and buttons then resets without mutating earlier snapshots", async () => {
+  const { handle, form, publish, release, onClose, onEvent } = liveComponents();
+  const original = structuredClone(form);
+  handle.updateComponent("editor", { value: "edited" });
+  handle.updateComponent("commit", { loading: true });
+  handle.updateComponent("build", { disabled: true });
+  handle.updateComponent("progress", { value: 5 });
+  handle.updateComponent("image", { src: "next.png" });
+  handle.updateComponent("table", { rows: [["OK"]] });
+  handle.updateComponent("page", { value: 2 });
+  handle.updateComponent("tab", { value: "two" });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    revision: 8, fieldUpdates: { text: { revision: 1, value: { revision: 1, answer: { type: "input", value: "edited" } } } },
+    form: expect.objectContaining({ actions: [expect.objectContaining({ id: "save", loading: true })],
+      layout: expect.arrayContaining([expect.objectContaining({ id: "progress", value: 5 }),
+        expect.objectContaining({ id: "image", src: "next.png" }), expect.objectContaining({ rows: [["OK"]] }),
+        expect.objectContaining({ id: "page", value: 2 }), expect.objectContaining({ id: "tab", value: "two" })]) })
+  }));
+  expect(onEvent).not.toHaveBeenCalled();
+  expect(form).toEqual(original);
+  handle.reset();
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ form, resetRevision: 9 }));
+  handle.close();
+  handle.close();
+  await expect(handle.closed).resolves.toBeUndefined();
+  expect(release).toHaveBeenCalledOnce();
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(() => handle.updateComponent("progress", { value: 1 })).toThrow("UI view is closed");
+});
+
+it("rejects stale, forged and locked component clicks and excludes drafts from event data", async () => {
+  const { handle, respond, onEvent } = liveComponents();
+  const click = { kind: "ui", type: "form", status: "event", id: "build" };
+  handle.updateComponent("build", { loading: true });
+  expect(respond(click, 0)).toBe(false);
+  expect(() => respond(click, 1)).toThrow("Invalid component event");
+  expect(() => respond({ ...click, id: "commit" }, 1)).toThrow("Invalid component event");
+  expect(() => respond({ ...click, id: "page", value: 3 }, 1)).toThrow("Invalid component event");
+  handle.updateComponent("build", { loading: false });
+  expect(respond(click, 2)).toBe(true);
+  expect(onEvent).toHaveBeenCalledWith({ type: "click", component: "Button", id: "build", action: "run" }, handle);
+  expect(respond(click, 3)).toBe(false);
+  handle.close();
+  await handle.closed;
+});
+
+it.each([
+  ui.Badge({ text: "<Build>", tone: "info", status: "completed" }),
+  ui.Empty({ text: "<No results>" })
+])("renders the same escaped $type locally and in a recorded script tree", node => {
+  const local = renderFeedback(htmlUiAdapter, node);
+  const recorded = renderUiView(htmlUiAdapter, { kind: "view", nodes: [node] });
+
+  expect(local.html).toContain("&lt;");
+  expect(recorded?.html).toContain(local.html);
+  expect(renderUiView(htmlUiAdapter, { kind: "view", nodes: [{ ...node, class: "private" }] })).toBeUndefined();
+});
+
 it("composes an inline form with ordered layout slots and inert HTML replay", () => {
-  const row = ui.Inline({ children: [ui.Text({ text: "Before" }), scope, ui.Code({ text: "<after>" })] });
+  const row = ui.Inline({ children: [ui.Text({ text: "Before" }), ui.Separator(), scope, ui.Code({ text: "<after>" })] });
   const view = ui.Form({ title, children: [ui.Section({ title: "Settings", children: [row] })], footer: [cancel, save] });
   const form = composeUiForm(view);
   const [body] = renderUiFields(htmlUiAdapter, form, [{ html: "<span>Local</span>" }]);
 
   expect(form).toMatchObject({ presentation: "inline", show_cancel: true, actions: [{ id: "save", primary: true }],
     fields: [{ id: "scope", type: "select", default: ["Local"], searchable: false }] });
-  expect(body!.html).toMatch(/Settings.*Before.*Local.*&lt;after&gt;/);
+  expect(body!.html).toMatch(/Settings.*Before.*<hr>.*Local.*&lt;after&gt;/);
   expect(body!.html).not.toMatch(/<input|<select|<button/);
   expect(uiRenderArgumentsSchema.safeParse({ nodes: [row] }).success).toBe(false);
   expect(Object.keys(ui)).toEqual(expect.arrayContaining(UI_VIEW_NODE_TYPES));
@@ -146,11 +309,11 @@ it("replays local media and canvas as inert descriptions and submits only litera
       { type: "text", text: '<img src="x">', color: "#112233", x: 0, y: 10 }
     ] })
   ];
-  const code = ui.CodeEditor({ name: "source", label: "Source", language: "typescript", defaultValue: "@src/a.ts" });
+  const code = ui.Editor({ mode: "code", name: "source", label: "Source", language: "typescript", defaultValue: "@src/a.ts" });
   const dialog = ui.Dialog({ title, children: [...nodes, code] });
   const form = composeUiForm(dialog);
   const html = renderUiFields(htmlUiAdapter, form, [{ html: "code" }])[0]!.html;
-  expect(form.fields).toMatchObject([{ id: "source", type: "input", editor: { language: "typescript", readOnly: false } }]);
+  expect(form.fields).toMatchObject([{ id: "source", type: "input", editor: { mode: "code", language: "typescript", readOnly: false } }]);
   expect(html).toContain('data-source="assets/shot 1.png"');
   expect(html).toContain('data-kind="Video"');
   expect(html).not.toContain("<img");
@@ -158,6 +321,23 @@ it("replays local media and canvas as inert descriptions and submits only litera
   const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted",
     answers: { source: { type: "input", value: "中文@src/a.ts" } } }) });
   expect((await host.show(dialog)).values).toEqual({ source: "中文@src/a.ts" });
+});
+
+it.each(["text", "code"] as const)("keeps %s editor options and literal content in a live form", mode => {
+  const source = "@src/file.ts\n第二行";
+  const editor = ui.Editor({ mode, name: "notes", label: "Notes", defaultValue: source,
+    lineNumbers: false, wordWrap: true, height: 144, tabSize: 4, readOnly: true });
+  const form = composeUiForm(ui.Form({ title, children: [editor] }), true);
+
+  expect(form.fields).toMatchObject([{ type: "input", componentType: "Editor", default: source, multiline: true,
+    editor: { mode, lineNumbers: false, wordWrap: true, height: 144, tabSize: 4, readOnly: true } }]);
+});
+
+it.each([{}, { mode: "markdown" }, { type: "CodeEditor" }])("rejects invalid editor declarations %j", props => {
+  const field = { type: "Editor", name: "notes", label: "Notes", ...props };
+  const result = uiShowSchema.safeParse({ type: "Form", title, children: [field] });
+
+  expect(result.error?.issues[0]?.path).toEqual(["children", 0]);
 });
 
 it.each([
@@ -172,3 +352,294 @@ it.each([
   expect(uiRenderArgumentsSchema.safeParse({ nodes: [node] }).success).toBe(false);
   expect(uiShowSchema.safeParse(ui.Dialog({ title, children: [node] })).success).toBe(false);
 });
+
+it("keeps nested tab field slots and boolean and numeric answers through live patches and submission", async () => {
+  const view = ui.Dialog({ title, children: [ui.Tabs({ label: "Pages", children: [
+    ui.Tab({ title: "Build", children: [ui.Flex({ wrap: true, align: "center", children: [
+      ui.FlexItem({ grow: 2, basis: "60%", children: [ui.Switch({ name: "run", label: "Run" })] }),
+      ui.Disclosure({ title: "More", children: [ui.Slider({ name: "speed", label: "Speed", min: 0, max: 1, step: 0.1 })] })
+    ] })] }),
+    ui.Tab({ title: "Target", children: [ui.Toolbar({ label: "Scope", children: [
+      ui.Menu({ name: "item", label: "Item", options: ["A", "B"] })
+    ] })] })
+  ] })] });
+  const form = composeUiForm(view);
+  const patch = patchUiFields({ form }, { run: { value: true }, speed: { value: 0.3 }, item: { value: "B" } }, 1);
+  const answers = Object.fromEntries(Object.entries(patch.fieldUpdates!).map(([key, update]) => [key, update.value!.answer]));
+  const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted", answers }) });
+  const html = renderUiFields(htmlUiAdapter, form, ["Run", "Speed", "B"].map(html => ({ html })))[0]!.html;
+  expect(html).toMatch(/role="tablist".*flex:2 1 60%.*Run.*<details.*Speed.*B/);
+  expect(uiChangeEvent(form, { kind: "ui", type: "form", status: "changed", name: "run", answers })).toMatchObject({ value: true });
+  expect((await host.show(view)).values).toEqual({ run: true, speed: 0.3, item: "B" });
+  expect(() => patchUiFields({ form }, { speed: { value: 0.35 } }, 2)).toThrow("step");
+  expect(() => patchUiFields({ form }, { run: { value: "false" } }, 2)).toThrow("Invalid value type");
+  expect(() => validateUiAnswers(form, { ...answers, speed: { type: "input", value: "9" } })).toThrow("range");
+});
+
+it("renders text-only table cells and includes every tab in the plain-text copy", () => {
+  const nodes = [ui.Tabs({ label: "Report", selected: 1, children: [
+    ui.Tab({ title: "Data", children: [ui.Table({ label: "Stats", columns: ["<Key>", "Count"], rows: [["<img>", 1]] })] }),
+    ui.Tab({ title: "More", children: [ui.Progress({ label: "Done", value: 4, max: 8 }), ui.Tooltip({ label: "Help", text: "Details" })] })
+  ] })];
+  const payload = { kind: "view", nodes };
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+  expect(html).toContain('<th scope="col">&lt;Key&gt;</th>');
+  expect(html).toContain("<td>&lt;img&gt;</td>");
+  expect(uiViewText(payload)).toContain("Data\nStats\n<Key>\tCount\n<img>\t1\nMore\nDone 4 / 8\nHelp: Details");
+});
+
+it.each([
+  { type: "Grid", columns: 2, minColumnWidth: 120, children: [] },
+  { type: "Grid", columns: 0, children: [] },
+  { type: "ScrollArea", label: title, maxHeight: 0, children: [] },
+  { type: "Pagination", label: title, pageSize: 0, children: [] },
+  { type: "Skeleton", label: title, lines: 13 },
+  { type: "FileTree", label: title, paths: ["../a"] },
+  { type: "FileTree", label: title, paths: ["a/".repeat(32) + "b"] },
+  { type: "Diff", label: title, patch: "\n".repeat(4096) },
+  { type: "Diff", label: title, patch: "+line", mode: "unknown" },
+  { type: "FlexItem", basis: "0;display:none", children: [] },
+  { type: "Flex", gap: -2, children: [] },
+  { type: "Tabs", label: "Tabs", selected: 1, children: [{ type: "Tab", title, children: [] }] },
+  { type: "Tab", title, children: [] },
+  { type: "Table", label: "Stats", columns: ["A"], rows: [["A", "B"]] },
+  { type: "Progress", label: "Done", value: 101 }
+])("rejects malformed $type in both read-only and interactive layouts", node => {
+  expect(uiRenderArgumentsSchema.safeParse({ nodes: [node] }).success).toBe(false);
+  expect(uiShowSchema.safeParse({ type: "Dialog", title, children: [node] }).success).toBe(false);
+});
+
+it("aligns split patch rows across hunks and files while preserving the original text for export", () => {
+  const patch = ["--- a/one", "+++ b/one", "@@ -1,3 +1,2 @@", " same", "--- old", "-extra",
+    "+++ <new>", "\\ No newline at end of file", "--- /dev/null", "+++ b/two", "@@ -0,0 +1 @@", "+new file"].join("\n");
+  const payload = { kind: "view", nodes: [ui.Diff({ label: "Changes", patch, mode: "side-by-side" })] };
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+
+  expect(html).toContain('<td data-diff-line="context"> same</td><td data-diff-line="context"> same</td>');
+  expect(html).toContain('<td data-diff-line="remove">--- old</td><td data-diff-line="add">+++ &lt;new&gt;\n\\ No newline at end of file</td>');
+  expect(html).toContain('<td data-diff-line="remove">-extra</td><td data-diff-line="empty"></td>');
+  expect(html).toContain('<td data-diff-line="empty"></td><td data-diff-line="add">+new file</td>');
+  expect(html.match(/colspan="2"/g)).toHaveLength(6);
+  expect(uiViewText(payload)).toBe("Changes\n" + patch);
+});
+
+it("renders grouped data and all pages as escaped HTML and plain text without touching files", () => {
+  const payload = { kind: "view", nodes: [
+    ui.Grid({ columns: 2, children: [
+      ui.Card({ title, children: [ui.Box({ border: true, children: [ui.KeyValue({ label: "Count", value: 0 })] })] }),
+      ui.ScrollArea({ label: "Logs", children: [
+        ui.Pagination({ label: "Pages", pageSize: 1, children: [
+          ui.Tree({ title: "Reports", children: [ui.List({ ordered: true, children: [
+            ui.Diff({ label: "Patch", patch: "@@ test\n-old\n+<img>" }), ui.TerminalOutput({ label: "Log", text: "<script>" })
+          ] })] }),
+          ui.Drawer({ label: "Files", children: [ui.FileTree({ label: "Root", paths: ["src/a", "src\\b"] })] })
+        ] })
+      ] })
+    ] }),
+    ui.Popover({ label: "Status", children: [ui.Skeleton({ label: "Loading" }), ui.Toast({ text: "Done" })] })
+  ] };
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+  expect(html).toContain("repeat(2, minmax(0, 1fr))");
+  expect(html).toContain('data-diff-line="add"');
+  expect(html).toContain("&lt;script&gt;");
+  expect(html).not.toContain("<img>");
+  expect(html.match(/<summary>src<\/summary>/g)).toHaveLength(1);
+  expect(uiViewText(payload)).toContain("Count: 0\nLogs\nPages\nReports\nPatch\n@@ test\n-old\n+<img>\nLog\n<script>\nFiles\nRoot\nsrc/a\nsrc\\b");
+});
+
+it("does not invoke getters in a file tree when inspecting read-only output", () => {
+  const getter = vi.fn(() => "src/a");
+  const paths = Object.defineProperty([], "0", { get: getter, enumerable: true });
+  expect(uiRenderArgumentsSchema.safeParse({ nodes: [{ type: "FileTree", label: title, paths }] }).success).toBe(false);
+  expect(getter).not.toHaveBeenCalled();
+});
+
+it("returns passwords only on submission and excludes them from live changes, patches and history", async () => {
+  const view = ui.Dialog({ title, children: [ui.Grid({ children: [
+    ui.PasswordInput({ name: "key", label: "Key" }),
+    ui.SearchInput({ name: "query", label: "Query", required: false }),
+    ui.NumberInput({ name: "amount", label: "Amount", min: -1, max: 1, step: 0.25, required: false })
+  ] })] });
+  const form = composeUiForm(view);
+  const answers = { key: { type: "input", value: "private" }, amount: { type: "input", value: "0" } } as const;
+  const change = { kind: "ui", type: "form", status: "changed", name: "amount", answers };
+  expect(uiChangeEvent(form, change)).toEqual({ name: "amount", value: 0, values: { amount: 0 } });
+  expect(() => uiChangeEvent(form, { ...change, name: "key" })).toThrow("Invalid change target");
+  expect(() => patchUiFields({ form }, { key: { value: "private" } }, 1)).toThrow("Cannot update a secret field");
+  expect(publicInteractionState({ sessionId: "s", turnId: "t", requestId: "r", status: "submitted", answers, form }).answers)
+    .toEqual({ amount: answers.amount });
+  expect(patchUiFields({ form }, { amount: { value: null } }, 1).fieldUpdates?.amount?.value?.answer).toEqual({ type: "input", value: "" });
+  expect(validateUiAnswers(form, { ...answers, amount: { type: "input", value: "" } })).toEqual({ key: answers.key });
+  expect(() => patchUiFields({ form }, { amount: { value: 1.1 } }, 1)).toThrow("range");
+  expect(() => patchUiFields({ form }, { amount: { value: 0.3 } }, 1)).toThrow("step");
+  const host = interactionUi({ form: async () => ({ kind: "ui", type: "form", status: "submitted", answers }) });
+  expect((await host.show(view)).values).toEqual({ key: "private", amount: 0 });
+});
+
+it("rejects prefilled passwords, reversed bounds and invalid numeric defaults", () => {
+  const field = { name: "x", label: title };
+  expect(uiShowSchema.safeParse({ type: "Dialog", title, children: [{ type: "PasswordInput", ...field, defaultValue: "secret" }] }).success).toBe(false);
+  expect(() => composeUiForm(ui.Dialog({ title, children: [ui.NumberInput({ ...field, min: 2, max: 1 })] }))).toThrow("bounds");
+  expect(() => composeUiForm(ui.Dialog({ title, children: [ui.NumberInput({ ...field, defaultValue: 0.1, step: 1 })] }))).toThrow("step");
+});
+
+const keyed = ui.Table({
+  id: "builds", label: "Versions", columns: [{ key: "name", title: "Name", sortable: true }], rowKey: "id",
+  dataSource: [{ id: 0, name: "Alpha" }, { id: "b", name: "<beta>" }], selectable: true, pagination: { pageSize: 1 }
+});
+const tools = ui.Menu({ id: "tools", label: "Tools", items: [
+  { label: "Export", action: "export", group: "Data", submenu: "Options" }, { label: "Delete", action: "delete", disabled: true }
+] });
+const dataForm = composeUiForm(ui.Form({ title, children: [
+  keyed, tools, ui.Tree({ title, id: "root", selectable: true, children: [] }),
+  ui.FileTree({ id: "files", label: "Files", paths: ["a.ts"], selectable: true }),
+  ui.Image({ id: "cover", src: "cover.png", alt: "Cover", preview: true }),
+  ui.Video({ id: "video", label: "Demo", src: "demo.mp4" })
+] }), true);
+
+it("copies all pages in column order and replays a keyed table without action controls", () => {
+  const payload = { kind: "view", nodes: [keyed] };
+  expect(uiViewText(payload)).toBe("Versions\nName\nAlpha\n<beta>");
+  const html = renderUiFields(htmlUiAdapter, dataForm, [])[0]!.html;
+  expect(html).toContain("<td>&lt;beta&gt;</td>");
+  expect(html).not.toMatch(/data-menu-action|type="checkbox"|data-file=/);
+  expect(() => composeUiForm(ui.Dialog({ title, children: [tools] }))).toThrow("Action menus require onEvent");
+});
+
+it("rejects accessors on structured columns and rows before evaluating them", () => {
+  const read = vi.fn(() => "unexpected");
+  for (const patch of [{ columns: [Object.defineProperty({}, "title", { get: read })] },
+    { dataSource: [Object.defineProperty({}, "id", { get: read })] }]) {
+    expect(uiRenderArgumentsSchema.safeParse({ nodes: [{ ...keyed, ...patch }] }).success).toBe(false);
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+  { dataSource: [{ id: 1 }] }, { dataSource: [{ id: 0, name: "a" }, { id: 0, name: "b" }] },
+  { columns: ["Name"] }, { columns: [...keyed.columns, ...keyed.columns] }, { rows: [] },
+  { pagination: { pageSize: 0 } }, { rowKey: "toString" }
+])("rejects inconsistent keyed table data %j", patch => {
+  expect(uiRenderArgumentsSchema.safeParse({ nodes: [{ ...keyed, ...patch }] }).success).toBe(false);
+  expect(uiShowSchema.safeParse({ type: "Form", title, children: [{ ...keyed, ...patch }] }).success).toBe(false);
+});
+
+const eventResponse = { kind: "ui", type: "form", status: "event" };
+it.each([
+  { id: "builds", event: "sort", direction: "asc", value: "name" }, { id: "builds", event: "pageChange", value: 2 },
+  { id: "builds", event: "selectionChange", value: [0, "b"] }, { id: "builds", event: "rowClick", value: 0 },
+  { id: "root", event: "select", value: title }, { id: "root", event: "expand", value: false },
+  { id: "files", event: "select", value: "a.ts" }, { id: "tools", event: "action", value: "export" },
+  { id: "video", event: "play" }, { id: "video", event: "pause" }, { id: "video", event: "ended" },
+  { id: "cover", event: "preview" }
+])("accepts a matching $id $event event", input => {
+  const event = componentEvent(dataForm, { ...eventResponse, ...input });
+  expect(event).toMatchObject({ type: input.event, id: input.id });
+  if ("value" in input) expect(event).toHaveProperty(input.event === "action" ? "action" : "value", input.value);
+});
+
+it.each([
+  { id: "builds", event: "sort", direction: "asc", value: "id" }, { id: "builds", event: "pageChange", value: 3 },
+  { id: "builds", event: "selectionChange", value: [0, 0] }, { id: "builds", event: "rowClick", value: "0" },
+  { id: "files", event: "select", value: "missing.ts" }, { id: "tools", event: "action", value: "delete" },
+  { id: "video", event: "preview" }, { id: "cover", event: "preview", value: true }
+])("rejects a forged $id $event payload", input => {
+  expect(() => componentEvent(dataForm, { ...eventResponse, ...input })).toThrow("Invalid component event");
+});
+
+it("validates code points and selection counts on submission but allows incomplete drafts", () => {
+  const form = composeUiForm(ui.Dialog({ title, children: [
+    ui.Input({ name: "who", label: "Name", rules: [{ required: true, message: "Missing" }, { minLength: 2, maxLength: 2, message: "Two characters" }] }),
+    ui.MultiSelect({ name: "tags", label: "Tags", options: ["A", "B"], required: false, rules: [{ minLength: 2, message: "Choose two" }] })
+  ] }));
+  expect(() => validateUiAnswers(form, {})).toThrow("Missing");
+  const draft = { who: { type: "input", value: "😀" } };
+  expect(validateUiAnswers(form, draft, undefined, true)).toEqual(draft);
+  expect(() => validateUiAnswers(form, draft)).toThrow("Two characters");
+  const answer = { who: { type: "input", value: "😀a" } };
+  expect(validateUiAnswers(form, answer)).toEqual(answer);
+  expect(() => validateUiAnswers(form, { ...answer, tags: { type: "select", selected: ["A"] } })).toThrow("Choose two");
+});
+
+it("serializes draft queries, excludes secrets and ignores replies to earlier requests", async () => {
+  const { handle, respond, publish } = liveComponents();
+  const values = handle.getValues();
+  const valid = handle.validate();
+  await Promise.resolve();
+  const reply = { kind: "ui", type: "form", status: "query", id: 1 };
+  expect(respond({ ...reply, answers: { text: { type: "input", value: "abc" }, password: { type: "input", value: "secret" } } }, 1)).toBe(true);
+  await expect(values).resolves.toEqual({ text: "abc" });
+  expect(publish.mock.lastCall?.[0]).toMatchObject({ query: { op: "validate", id: 2 } });
+  expect(respond({ ...reply, valid: true }, 2)).toBe(false);
+  expect(respond({ ...reply, valid: false, id: 2 }, 2)).toBe(true);
+  await expect(valid).resolves.toBe(false);
+  await expect(handle.focus("absent")).rejects.toThrow("Unknown or inactive form field");
+  expect(() => handle.resetFields(["text", "text"])).toThrow("unique field names");
+  expect(() => handle.resetFields(["missing"])).toThrow("Unknown form field");
+  handle.close();
+});
+
+it("releases pending queries on timeout and view closure", async () => {
+  vi.useFakeTimers();
+  try {
+    const { handle } = liveComponents();
+    const timed = expect(handle.getValues()).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(10000);
+    await timed;
+    const pending = expect(handle.validate()).rejects.toThrow("view is closed");
+    await Promise.resolve();
+    handle.close();
+    await pending;
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it("preserves disclosure children and validates metadata updates and icon-only labels", () => {
+  const form = composeUiForm(ui.Dialog({ title, children: [
+    ui.Disclosure({ id: "process", title: "Process", children: [scope] }),
+    ui.Button({ label: "Refresh", icon: "refresh", iconOnly: true, action: "refresh" })
+  ] }), true);
+  let latest = form;
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent: vi.fn() }, undefined,
+    state => { latest = state.form; }, () => {});
+  request.start();
+  request.handle.updateComponent("process", { open: true, meta: "<ready>", title: "Steps" });
+  const rendered = renderUiFields(htmlUiAdapter, latest, [{ html: "Local" }])[0]!.html;
+  expect(rendered).toContain("Steps");
+  expect(rendered).toContain("&lt;ready&gt;");
+  expect(rendered).toContain("Local");
+  expect(() => request.handle.updateComponent("process", { hidden: true })).toThrow("Invalid disclosure update");
+  expect(() => request.handle.updateComponent("process", { meta: 3 })).toThrow("expected string");
+  request.handle.reset();
+  expect(latest.layout?.[0]).toEqual(form.layout?.[0]);
+  request.handle.close();
+  expect(uiShowSchema.safeParse(ui.Dialog({ title, footer: [
+    ui.Button({ label: "Missing icon", action: "save", iconOnly: true })
+  ], children: [] })).success).toBe(false);
+});
+
+it("keeps validated icons through live footer changes and resets them on reset", () => {
+  const form = composeUiForm(ui.Dialog({ title, children: [], footer: [
+    ui.Button({ id: "execute", action: "run", label: "Run", icon: "play", iconOnly: true })
+  ] }), true);
+  let latest = form;
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent: vi.fn() }, undefined,
+    state => { latest = state.form; }, () => {});
+  request.start();
+  request.handle.updateComponent("execute", { label: "Stop", icon: "debug-stop" });
+  expect(latest.actions[0]).toMatchObject({ label: "Stop", icon: "debug-stop", iconOnly: true });
+  expect(() => request.handle.updateComponent("execute", { icon: "play extra" })).toThrow(/icon/);
+  expect(latest.actions[0]!.icon).toBe("debug-stop");
+  request.handle.reset();
+  expect(latest.actions[0]).toMatchObject({ label: "Run", icon: "play" });
+  request.handle.close();
+});
+
+it.each([{ icon: "save other" }, { checked: "all" }, { description: 1 }])(
+  "rejects malformed action menu properties %j", props => {
+    const parsed = uiShowSchema.safeParse({ type: "Dialog", title, children: [
+      { type: "Menu", id: "tools", label: "Tools", items: [{ label: "Open", action: "open", ...props }] }
+    ] });
+    expect(parsed.success).toBe(false);
+  }
+);

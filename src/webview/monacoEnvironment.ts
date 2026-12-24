@@ -1,3 +1,5 @@
+import type { UiEditor } from "../shared/contracts/uiComposition.js";
+import { applyMonacoTheme } from "./monacoTheme.js";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import "./monacoLanguages.js";
 // The composer is a TypeScript editor. Monaco fires `requestRichLanguageFeatures`
@@ -33,10 +35,41 @@ import "monaco-editor/editor/common/services/treeViewsDndService.js";
 export { monaco };
 export { initializeMonacoWorkers } from "./monacoWorkers.js";
 
-export function createMonacoEditor(parent: HTMLElement, options: monaco.editor.IStandaloneEditorConstructionOptions): monaco.editor.IStandaloneCodeEditor {
-  return monaco.editor.create(parent, {
+/** Use the same settings on creation and in-place text/code switches. */
+export function editorOptions(node: UiEditor): monaco.editor.IStandaloneEditorConstructionOptions & { language: string } {
+  const code = node.mode === "code";
+  return {
+    language: code ? node.language ?? "plaintext" : "plaintext", ariaLabel: node.label, readOnly: !!node.readOnly,
+    wordWrap: (node.wordWrap ?? !code) ? "on" : "off",
+    lineNumbers: (node.lineNumbers ?? code) ? "on" : "off",
+    ...(node.placeholder && { placeholder: node.placeholder }),
+    ...(node.tabSize && { tabSize: node.tabSize, detectIndentation: false })
+  };
+}
+
+/** Shared editable surface. Callers own commands, references and the model's lifetime. */
+export function Editor(parent: HTMLElement, node: UiEditor, options: monaco.editor.IStandaloneEditorConstructionOptions & {
+  autoHeight?: boolean;
+} = {}): monaco.editor.IStandaloneCodeEditor {
+  const { autoHeight, ...settings } = options;
+  const editor = monaco.editor.create(parent, {
     // Keep the textarea input path for Webview clipboard and IME events.
     automaticLayout: true, editContext: false, minimap: { enabled: false },
-    scrollBeyondLastLine: false, folding: false, ...options
+    scrollBeyondLastLine: false, folding: false, stickyScroll: { enabled: false },
+    glyphMargin: false, renderLineHighlight: "none", hideCursorInOverviewRuler: true,
+    wordBasedSuggestions: "off", lineNumbersMinChars: 3,
+    ...(autoHeight && { lineHeight: 24, padding: { top: 8, bottom: 8 } }),
+    ...settings, ...editorOptions(node)
   });
+  if (autoHeight) {
+    // Monaco reports content without the border. The surface CSS sets the floor and cap.
+    const resize = (height: number) => {
+      const next = (height + 2) + "px";
+      if (height > 0 && parent.style.height !== next) parent.style.height = next;
+    };
+    editor.onDidContentSizeChange(event => resize(event.contentHeight));
+    resize(editor.getContentHeight());
+  } else if (node.height) parent.style.height = node.height + "px";
+  applyMonacoTheme(editor);
+  return editor;
 }

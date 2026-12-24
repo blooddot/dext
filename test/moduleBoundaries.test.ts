@@ -39,6 +39,18 @@ describe("shared UI construction", () => {
       `${file}: line 2: use the shared UI component for ${tag}`);
   });
 
+  it.each([
+    ["input/nativeControls", "Button", "Button"],
+    ["input/nativeControls", "IconButton", "Button"],
+    ["input/formComponents", "Textarea", "Textarea"],
+    ["navigation/navigationComponents", "Tab", "Tab"]
+  ])("reports direct page imports of %s/%s even under an alias", (path, name, builder) => {
+    const file = "src/features/example/browser/view.ts";
+    const source = `import { ${name} as Native } from "../../../shared/lib/ui/${path}.js";`;
+    expect(checkModuleBoundaries({ [file]: source })).toContain(
+      `${file}: line 1: use ui.${builder} with its page renderer`);
+  });
+
   it("allows control implementations, shared calls, selectors and layout", () => {
     expect(checkModuleBoundaries({
       "src/platform/browser/ui/media.ts": 'document.createElement("video")',

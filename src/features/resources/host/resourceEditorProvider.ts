@@ -4,9 +4,10 @@ import { editorTabKey } from "../../../platform/editor-tabs/editorTabTypes.js";
 import type { ApiCallable, ApiDataSourceOptions, FileResourceDataSourceOptions, ResourceEditorDataSource, ResourceEditorProviderOptions, ResourceEditorShowResult, ResourceEntry } from "../contracts/resourceDocuments.js";
 import { RESOURCE_DIRECTORIES, resourceDirectorySegments, type ResourceKind, type ResourceScope } from "../contracts/resourceSession.js";
 import { filterResourceEntries, resourceEntryId } from "../presentation/resourceDocuments.js";
-import { UI_VIEW_NODE_TYPES } from "../../../shared/contracts/uiView.js";
+import { uiDisplaySchemas } from "../../../shared/contracts/uiView.js";
 
-const UI_RENDER_TYPES = new Set(["UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", ...UI_VIEW_NODE_TYPES.map((name) => `Ui${name}`)]);
+const UI_RENDER_TYPES = new Set(["UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiTableColumn", "UiTablePage",
+  ...uiDisplaySchemas.map(schema => `Ui${schema.shape.type.value}`)]);
 
 
 /**
@@ -216,7 +217,7 @@ function liveUiEntry(reference: ApiReferenceCatalog | undefined): ResourceEntry[
       signature: `ui.${open.signature}`, typeParameters: "<const T extends UiSurface>",
       parameters: [
         { name: "view", type: "T", required: true, description: "A ui.Form or ui.Dialog with named fields and actions." },
-        { name: "handlers", type: "UiLiveHandlers<T>", required: false, description: 'Use onChange to update related fields. Return "submit" from onAction to finish. Without onAction, the first valid action submits. onCancel runs only on user cancellation.' }
+        { name: "handlers", type: "UiLiveHandlers<T>", required: false, description: 'Use onEvent for component interactions, onChange for field drafts and onOpen/onClose for lifecycle callbacks. Return "submit" from onAction to finish. Without onAction, the first valid action submits. onCancel runs only on user cancellation.' }
       ],
       returnType: "Promise<UiLiveHandle<T>>"
     },
@@ -249,8 +250,16 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
           'const result = await ui.show(ui.Dialog({',
           '  title: "Project settings",',
           '  children: [',
-          '    ui.Input({ name: "task", label: "Task name" }),',
-          '    ui.Select({ name: "scope", label: "Scope", options: ["Project", "Global"] })',
+          '    ui.Grid({ minColumnWidth: 180, children: [',
+          '      ui.Input({ name: "task", label: "Task name" }),',
+          '      ui.NumberInput({ name: "workers", label: "Workers", min: 1, max: 16, step: 1, defaultValue: 2 })',
+          '    ] }),',
+          '    ui.Flex({ gap: "md", wrap: true, align: "center", children: [',
+          '      ui.FlexItem({ grow: 1, basis: 180, children: [',
+          '        ui.Menu({ name: "scope", label: "Scope", options: ["Project", "Global"] })',
+          '      ] }),',
+          '      ui.Switch({ name: "checks", label: "Run checks", defaultValue: true })',
+          '    ] })',
           '  ]',
           '}));',
           'if (result.status === "submitted") {',
@@ -266,7 +275,14 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
         return { entry: { ...entry, ...(apiTypes?.length ? { apiTypes } : {}), apiExample }, content: "" };
       }
       if (entry.name !== "ui.render") return { entry, content: "" };
-      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name) || name.startsWith("UiCanvas"));
+      // The interactive Table example is specific to ui.open, not read-only rendering.
+      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name) || name.startsWith("UiCanvas"))
+        .map(member => {
+          if (member.name !== "UiTable" || !member.example) return member;
+          const display = { ...member };
+          delete display.example;
+          return display;
+        });
       return {
         entry: {
           ...entry,

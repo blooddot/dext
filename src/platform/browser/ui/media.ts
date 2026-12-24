@@ -1,3 +1,47 @@
+import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { Dialog } from "../../../shared/lib/ui/overlay/dialog.js";
+import { domUiAdapter } from "../domUiAdapter.js";
+
+/** Preview reuses the resolved local URL and closes when its media node is replaced. */
+export function enablePreview(target: HTMLElement, image: HTMLImageElement, signal: AbortSignal): void {
+  const adapter = domUiAdapter(target.ownerDocument);
+  image.tabIndex = 0;
+  image.setAttribute("role", "button");
+  image.setAttribute("aria-haspopup", "dialog");
+  image.title = "Preview image";
+  const open = (): void => {
+    const copy = createImage(image.alt, image.ownerDocument, image.src);
+    const close = Button(adapter, { "aria-label": "Close preview" }, ["×"]);
+    const zoom = Button(adapter, { "aria-pressed": "false" }, ["100%"]);
+    const dialog = Dialog(adapter, { label: image.alt }, [
+      adapter.element("header", {}, [image.alt, zoom, close]), adapter.element("div", {}, [copy])
+    ], { class: "ui-image-preview" }) as HTMLDialogElement;
+    zoom.onclick = () => {
+      const full = copy.classList.toggle("full-size");
+      zoom.setAttribute("aria-pressed", String(full));
+      zoom.textContent = full ? "Fit" : "100%";
+    };
+    const dismiss = (): void => {
+      signal.removeEventListener("abort", dismiss);
+      dialog.close();
+      dialog.remove();
+    };
+    close.onclick = dismiss;
+    dialog.onclose = dismiss;
+    dialog.onclick = event => { if (event.target === dialog) dismiss(); };
+    signal.addEventListener("abort", dismiss, { once: true });
+    target.ownerDocument.body.append(dialog);
+    dialog.showModal();
+    target.dispatchEvent(new Event("ui-preview"));
+  };
+  image.addEventListener("click", open, { signal });
+  image.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    open();
+  }, { signal });
+}
+
 export function createImage(alt: string, owner = document, source?: string): HTMLImageElement {
   const image = owner.createElement("img");
   image.alt = alt;

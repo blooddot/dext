@@ -1,7 +1,10 @@
-import type { UiFieldAnswer, UiInputField } from "../../../shared/contracts/uiForm.js";
+import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
+import type { UiFieldAnswer, UiScalar } from "../../../shared/contracts/uiForm.js";
+import type { UiEditor } from "../../../shared/contracts/uiComposition.js";
 import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
 import { domUiAdapter } from "../domUiAdapter.js";
-import { Field, Input, Textarea } from "../../../shared/lib/ui/input/formComponents.js";
+import { renderSlider, renderTextControl } from "../../../shared/lib/ui/pageControls.js";
+import { Field } from "../../../shared/lib/ui/input/formComponents.js";
 
 export type CreateReferenceField = (options: InteractionReferenceFieldOptions) => InteractionReferenceField;
 
@@ -21,12 +24,13 @@ export interface InteractionReferenceField {
   disable(): void;
 }
 
-/** The sidebar supplies Monaco. Static history and other Webviews keep their lightweight renderer. */
-export type CodeEditorFactory = (field: UiInputField, initial: string, change: () => void) => FieldControl;
-export let createCodeEditor: CodeEditorFactory | undefined;
-export function registerCodeEditor(create: CodeEditorFactory): void { createCodeEditor = create; }
+/** The sidebar and UI Kit supply Monaco. Static history keeps its lightweight renderer. */
+export type EditorFactory = (node: UiEditor, initial: string, change: () => void) => FieldControl;
+export let createEditor: EditorFactory | undefined;
+export function registerEditor(create: EditorFactory): void { createEditor = create; }
 
 export interface FieldControl {
+  focus?(): void;
   setText?(text: string): void;
   element: HTMLElement;
   read(): UiFieldAnswer;
@@ -45,8 +49,9 @@ export function interactionTextInput(
   label: string, value: string, placeholder: string, attributes: ComponentAttributes = {}, multiline = false
 ): HTMLInputElement | HTMLTextAreaElement {
   const adapter = domUiAdapter(document);
-  const properties = { autocomplete: "off", maxlength: "20000", "aria-label": label, placeholder, ...attributes };
-  const control = (multiline ? Textarea(adapter, properties) : Input(adapter, properties)) as HTMLInputElement | HTMLTextAreaElement;
+  const control = renderTextControl(adapter, {
+    type: multiline ? "Textarea" : attributes.type === "search" ? "SearchInput" : "Input", label, placeholder
+  }, { autocomplete: "off", maxlength: "20000", ...attributes }) as HTMLInputElement | HTMLTextAreaElement;
   control.value = value;
   return control;
 }
@@ -54,4 +59,25 @@ export function interactionTextInput(
 export function interactionOptionDescription(description?: string): HTMLElement[] {
   const { element } = domUiAdapter(document);
   return description ? [element("small", {}, [description])] : [];
+}
+
+export function scalarControl(label: string, spec: Exclude<UiScalar, { type: "NumberInput" }>, initial: string, change: () => void): FieldControl {
+  const adapter = domUiAdapter(document);
+  const input = (spec.type === "Switch" ? Checkbox(adapter, { role: "switch", "aria-label": label })
+    : renderSlider(adapter, { label, ...spec })
+  ) as HTMLInputElement;
+  const display = adapter.element("output", { "aria-hidden": "true" }, []);
+  const element = adapter.element("div", { "data-ui": "scalar" }, spec.type === "Slider" ? [input, display] : [input]);
+  const refresh = (): void => { if (spec.type === "Slider") display.textContent = input.value; };
+  const setText = (value: string): void => {
+    if (spec.type === "Switch") input.checked = value === "true";
+    else input.value = value;
+    refresh();
+  };
+  setText(initial);
+  input.addEventListener("input", () => { refresh(); change(); });
+  return {
+    element, setText, clearSecret() {},
+    read: () => ({ type: "input", value: spec.type === "Switch" ? String(input.checked) : input.value })
+  };
 }

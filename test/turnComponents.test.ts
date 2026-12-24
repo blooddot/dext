@@ -7,7 +7,8 @@ import {
 } from "../src/features/conversations/presentation/processComponents.js";
 import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
 import { domUiAdapter } from "../src/platform/browser/domUiAdapter.js";
-import { Badge, Spinner } from "../src/shared/lib/ui/feedback/feedbackComponents.js";
+import { Spinner, renderFeedback } from "../src/shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../src/shared/lib/ui/uiComponents.js";
 import { Code, CodeBlock, Markdown, Separator, Text } from "../src/shared/lib/ui/content/contentComponents.js";
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
@@ -53,10 +54,10 @@ function presentation<E>(adapter: MarkupAdapter<E>, interactive: boolean): E {
     Separator(adapter),
     literal,
     Code(adapter, literal),
-    CodeBlock(adapter, literal),
-    Badge(adapter, "Completed", { "data-status": "completed" }),
+    CodeBlock(adapter, ui.CodeBlock({ code: literal })),
+    renderFeedback(adapter, ui.Badge({ text: "Completed", status: "completed" })),
     Spinner(adapter, {}, "Loading"),
-    Markdown(adapter, "[label](file:///example.md) [bad](javascript:alert%281%29) ![alt < &](https://example.org/image.png)\n\n" + literal,
+    Markdown(adapter, ui.Markdown({ source: "[label](file:///example.md) [bad](javascript:alert%281%29) ![alt < &](https://example.org/image.png)\n\n" + literal }),
       { trustedLinks: interactive })
   ]);
 }
@@ -69,10 +70,10 @@ function planFixture<E>(adapter: MarkupAdapter<E>, interactive: boolean): E {
   const task = TraceLine(adapter, [
     TraceIcon(adapter, "check"),
     TraceTitle(adapter, [
-      Markdown(adapter, "**Check** the output.", { trustedLinks: true }),
+      Markdown(adapter, ui.Markdown({ source: "**Check** the output." }), { trustedLinks: true }),
       TraceDescription(adapter, ["verify: npm test"], { class: "agent-todo-verify" }, "div")
     ], { class: "agent-todo-text" }, "div"),
-    Badge(adapter, "Completed", { class: "agent-todo-status" })
+    renderFeedback(adapter, ui.Badge({ text: "Completed" }), { class: "agent-todo-status" })
   ], { class: "agent-todo-item", "data-status": "completed" });
   const phase = TraceCollapsible(adapter, TraceCollapsibleTrigger(adapter, [
     TraceIcon(adapter, "chevron-right"), TraceTitle(adapter, ["Build"]), TraceDescription(adapter, ["1/1"])
@@ -94,11 +95,11 @@ function planFixture<E>(adapter: MarkupAdapter<E>, interactive: boolean): E {
 function traceFixture<E>(adapter: MarkupAdapter<E>, interactive: boolean): E {
   const details = TraceCollapsible(adapter, TraceCollapsibleTrigger(adapter, [
     TraceIcon(adapter, "chevron-right"), TraceTitle(adapter, ["example.ts"]), TraceDescription(adapter, ["2:3"])
-  ]), TraceCollapsibleContent(adapter, [CodeBlock(adapter, "const value = 1;")]), { class: "agent-result-reference" });
+  ]), TraceCollapsibleContent(adapter, [CodeBlock(adapter, ui.CodeBlock({ code: "const value = 1;" }))]), { class: "agent-result-reference" });
   const json = TraceCollapsible(adapter, TraceCollapsibleTrigger(adapter, [
     TraceIcon(adapter, "chevron-right"), TraceTitle(adapter, ["JSON"]),
     adapter.element("button", { disabled: !interactive }, ["Copy"])
-  ]), TraceCollapsibleContent(adapter, [CodeBlock(adapter, '{"value":1}')]), { class: "json-disclosure", open: true });
+  ]), TraceCollapsibleContent(adapter, [CodeBlock(adapter, ui.CodeBlock({ code: '{"value":1}' }))]), { class: "json-disclosure", open: true });
   const process = TraceCollapsible(adapter, TraceCollapsibleTrigger(adapter, [
     TraceIcon(adapter, "terminal"), TraceTitle(adapter, ["Ran 1 command"]), TraceDescription(adapter, ["10ms"])
   ]), TraceCollapsibleContent(adapter, [Trace(adapter, [
@@ -190,8 +191,8 @@ describe("shared view primitives", () => {
   it("preserves the trusted Markdown host's fenced-code copy control", () => {
     const source = "```ts\nconst n = 1;\n```";
     const options = { trustedLinks: true, copyCode: true };
-    const staticMarkup = Markdown(htmlUiAdapter, source, options).html;
-    const dom = Markdown(domUiAdapter(parsedDocument()), source, options);
+    const staticMarkup = Markdown(htmlUiAdapter, ui.Markdown({ source }), options).html;
+    const dom = Markdown(domUiAdapter(parsedDocument()), ui.Markdown({ source }), options);
     expect(comparableStructure(staticMarkup)).toEqual([serializeOuter(dom as unknown as ParsedElement)]);
     expect(staticMarkup).toContain('class="markdown-code-copy codicon codicon-copy"');
     expect(staticMarkup).toContain('class="language-ts"');

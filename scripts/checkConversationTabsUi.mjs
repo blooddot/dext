@@ -78,7 +78,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#conversation-tabs [role=tab]')].map(tab=>[
     tab.textContent,tab.parentElement.querySelector('button:last-child').getAttribute('aria-label')
   ])`), [['Active conversation','Close Active conversation'],['Pinned idle','Unpin Pinned idle']]);
-  await evaluate('tabs(true)');await settle();
+  await evaluate(`window.focusedTab=document.querySelector('.conversation-tab[data-session-id="pinned"] [role=tab]');
+    focusedTab.focus();tabs(true)`);
+  await settle();
+  assert.equal(await evaluate("focusedTab.isConnected && document.activeElement===focusedTab"), true,
+    "a running-state change on another tab keeps the focused tab mounted");
   assert.deepEqual(await tabIds(), initialIds, 'tab IDs survive rerendering');
   assert.deepEqual(await states(), [{ running:true,spinner:true,action:false,disabled:true },idle], 'only the executing conversation shows an activity indicator');
   await evaluate(`document.querySelector('.conversation-tab-close').click()`);
@@ -206,5 +210,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'conversations',sessions:[],activeId:'',selection,planStatus:'new',hostInitiated:true})`);
   assert.equal(await evaluate(`document.querySelector('#conversation-tabs').getBoundingClientRect().width`), 0);
   assert.equal(await evaluate(`document.getElementById('result-section').hasAttribute('aria-labelledby')`), false);
+  await click('#code-editor');
+  await send('Input.insertText', { text: '// keep draft' });
+  const snippet = 'await ui.render(ui.Separator());';
+  const example = { type: 'insertUiExample', code: 'import { ui } from "dext";\n' + snippet, snippet };
+  for (let i = 0; i < 2; i++) {
+    await evaluate(`host(${JSON.stringify(example)})`);
+    await settle();
+  }
+  const draft = (await input()).replaceAll('\u00a0',' ');
+  assert.ok(draft.includes('keep draft'), draft);
+  assert.equal(draft.split('import').length, 2, draft);
+  assert.equal(draft.split('ui.Separator').length, 3, draft);
   console.log('PASS rounded tab background, aligned and scrollable tabs, roles, focus, running state, close/pin, drafts and dragging');
 });

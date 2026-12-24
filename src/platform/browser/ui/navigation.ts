@@ -1,0 +1,151 @@
+let nextTabGroup = 0;
+
+/** Both History HTML and live DOM contain the same markup. Assign unique ARIA
+ * references when a group joins this document, including restored fragments. */
+export function registerUiNavigation(): void {
+  if (customElements.get("dext-ui-tabs")) return;
+  customElements.define("dext-ui-toast", class extends HTMLElement {
+    connectedCallback(): void {
+      const close = this.querySelector("button");
+      if (close) close.onclick = () => { this.hidden = true; };
+    }
+  });
+  customElements.define("dext-ui-pages", class extends HTMLElement {
+    private events?: AbortController;
+    connectedCallback(): void {
+      const nav = this.querySelector(":scope > nav");
+      if (!nav) return;
+      const pages = [...this.querySelectorAll<HTMLElement>(":scope > [data-ui-page]")];
+      const [previous, next] = nav.querySelectorAll("button");
+      const status = nav.querySelector("span");
+      if (!status || !previous || !next || pages.length < 2) return;
+      let current = Math.max(0, pages.findIndex(page => !page.hidden));
+      const show = (index: number): void => {
+        if (index === current || !pages[index]) return;
+        pages[current]!.hidden = true;
+        current = index;
+        pages[index].hidden = false;
+        status.textContent = `${current + 1} / ${pages.length}`;
+        const focused = document.activeElement;
+        previous.disabled = current === 0;
+        next.disabled = current === pages.length - 1;
+        if (focused === previous && previous.disabled) next.focus();
+        if (focused === next && next.disabled) previous.focus();
+      };
+      const request = (index: number): void => {
+        if (this.dispatchEvent(new CustomEvent("ui-select", { detail: index, cancelable: true }))) show(index);
+      };
+      previous.onclick = () => request(current - 1);
+      next.onclick = () => request(current + 1);
+      this.events = new AbortController();
+      const { signal } = this.events;
+      this.addEventListener("ui-set", event => {
+        if (event instanceof CustomEvent && typeof event.detail === "number") show(event.detail);
+      }, { signal });
+      pages.forEach((page, index) => page.addEventListener("ui-reveal", () => show(index), { signal }));
+    }
+    disconnectedCallback(): void { this.events?.abort(); }
+  });
+  customElements.define("dext-ui-overlay", class extends HTMLElement {
+    connectedCallback(): void {
+      const trigger = this.querySelector<HTMLButtonElement>(":scope > button");
+      const panel = this.querySelector<HTMLElement>(":scope > [popover]");
+      const close = panel?.querySelector("header > button");
+      if (!trigger || !panel || !(close instanceof HTMLButtonElement)) return;
+      trigger.popoverTargetElement = panel;
+      close.popoverTargetElement = panel;
+      close.popoverTargetAction = "hide";
+      close.autofocus = true;
+      panel.ontoggle = () => trigger.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
+    }
+  });
+  customElements.define("dext-ui-tabs", class extends HTMLElement {
+    connectedCallback(): void {
+      if (this.dataset.bound) return;
+      const list = this.querySelector<HTMLElement>(":scope > [role=tablist]");
+      if (!list) return;
+      this.dataset.bound = "true";
+      const id = "ui-tabs-" + ++nextTabGroup;
+      const tabs = [...list.querySelectorAll<HTMLButtonElement>(":scope > [role=tab]")];
+      const panels = [...this.querySelectorAll<HTMLElement>(":scope > [role=tabpanel]")];
+      const select = (selected: number): void => {
+        tabs.forEach((tab, i) => {
+          tab.tabIndex = i === selected ? 0 : -1;
+          tab.setAttribute("aria-selected", String(i === selected));
+          panels[i]!.hidden = i !== selected;
+        });
+      };
+      const request = (index: number): void => {
+        if (tabs[index]?.getAttribute("aria-selected") === "true") return;
+        if (this.dispatchEvent(new CustomEvent("ui-select", { detail: index, cancelable: true }))) select(index);
+      };
+      this.addEventListener("ui-set", event => {
+        if (event instanceof CustomEvent && typeof event.detail === "number") select(event.detail);
+      });
+      tabs.forEach((tab, i) => {
+        const panel = panels[i]!;
+        tab.id = id + "-tab-" + i;
+        panel.id = id + "-panel-" + i;
+        tab.setAttribute("aria-controls", panel.id);
+        panel.setAttribute("aria-labelledby", tab.id);
+        tab.addEventListener("click", () => request(i));
+        tab.addEventListener("keydown", event => {
+          if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+            event.key === "ArrowLeft" ? (i + tabs.length - 1) % tabs.length :
+            event.key === "ArrowRight" ? (i + 1) % tabs.length : -1;
+          if (target < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          request(target);
+          tabs[target]!.focus();
+        });
+      });
+    }
+  });
+  customElements.define("dext-ui-tooltip", class extends HTMLElement {
+    connectedCallback(): void {
+      const tip = this.querySelector<HTMLElement>("[role=tooltip]");
+      if (!tip) return;
+      const hide = (): void => {
+        if (tip.matches(":popover-open")) tip.hidePopover();
+      };
+      const show = (): void => {
+        if (!this.isConnected || tip.matches(":popover-open")) return;
+        tip.showPopover();
+        const rect = this.getBoundingClientRect();
+        tip.style.left = Math.max(8, Math.min(rect.left, innerWidth - tip.offsetWidth - 8)) + "px";
+        const top = rect.bottom + tip.offsetHeight + 8 <= innerHeight ? rect.bottom : rect.top - tip.offsetHeight;
+        tip.style.top = Math.max(8, top) + "px";
+      };
+      this.onfocus = this.onmouseenter = show;
+      this.onmouseleave = () => { if (!this.matches(":focus-visible")) hide(); };
+      this.onblur = hide;
+      this.onkeydown = event => {
+        if (event.key !== "Escape" || !tip.matches(":popover-open")) return;
+        hide();
+        event.preventDefault();
+        event.stopPropagation();
+      };
+    }
+  });
+}
+
+export function revealUiField(field: HTMLElement): void {
+  const ancestors: HTMLElement[] = [];
+  for (let parent = field.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
+  for (const parent of ancestors.reverse()) {
+    if (parent.hidden && parent.hasAttribute("data-ui-page")) {
+      parent.dispatchEvent(new Event("ui-reveal"));
+    }
+    if (parent.parentElement?.localName === "dext-ui-overlay" && !parent.matches(":popover-open") && parent.isConnected) {
+      parent.parentElement.querySelector("button")?.click();
+    }
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+    if (parent.hidden && parent.parentElement?.localName === "dext-ui-tabs") {
+      const panels = parent.parentElement.querySelectorAll(":scope > [role=tabpanel]");
+      const index = [...panels].indexOf(parent);
+      if (index >= 0) parent.parentElement.dispatchEvent(new CustomEvent("ui-set", { detail: index }));
+    }
+  }
+}

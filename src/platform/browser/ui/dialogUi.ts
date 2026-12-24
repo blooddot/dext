@@ -33,17 +33,16 @@ function form(definition: UiFormDefinition): Promise<UiFormResult> {
 
 /** The browser adapter shares revisions, action dispatch and terminal results
  * with hosted views. Native dialog affordances stay local to the Webview. */
-function open(view: UiSurface & { type: "Dialog" }, handlers: UiLiveHandlers = {}, canCancel?: () => boolean) {
-  const form = composeUiForm(view);
+function open(view: UiSurface & { type: "Dialog" }, handlers: UiLiveHandlers = {}, canCancel?: () => boolean,
+  local?: { className: string; regions: Record<string, { className?: string; content?: HTMLElement; mount?: (root: HTMLElement) => void }> }) {
+  const form = composeUiForm(view, !!handlers.onEvent);
   let revision = 0;
   const content = new InteractionForm(form, result => request.respond(result, revision));
   const dialog = new InteractionDialog(content);
   const request = openLiveRequest({ form, status: "waiting" }, handlers, undefined, state => {
     revision = state.revision!;
     if (state.status !== "waiting") return;
-    content.syncFields(state.form, state.fieldUpdates);
-    content.setStatus(state.feedback ?? "");
-    content.syncActions(state.form.actions, state.busy, state.fieldErrors);
+    content.syncLive(state);
   }, () => {
     content.disable();
     dialog.close();
@@ -55,10 +54,21 @@ function open(view: UiSurface & { type: "Dialog" }, handlers: UiLiveHandlers = {
   dialog.element.addEventListener("click", event => {
     if (event.target === dialog.element) content.cancel();
   });
-  if (handlers.onChange) content.onChange = change => request.respond(change, revision);
+  if (handlers.onEvent) content.onEvent = event => request.respond(event, revision);
+  if (handlers.onChange || handlers.onEvent) content.onChange = change => request.respond(change, revision);
+  content.onQuery = response => request.respond(response, revision);
   content.onAction = result => request.respond(result, revision);
-  request.start();
+  if (local) {
+    dialog.element.classList.add(local.className);
+    for (const [id, region] of Object.entries(local.regions)) {
+      const root = content.component(id);
+      if (region.className) root.classList.add(region.className);
+      if (region.content) root.append(region.content);
+      region.mount?.(root);
+    }
+  }
   mount(dialog);
+  request.start();
   return {
     ...request.handle,
     element: dialog.element,

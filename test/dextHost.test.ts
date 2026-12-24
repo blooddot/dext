@@ -270,7 +270,7 @@ describe("Dext kernel host", () => {
     const response = await kernel.runSource(source, { execution: { ui: {
       form: async form => {
         expect(form.layout?.map(node => node.type)).toEqual(["Image", "Video", "Canvas", "Field"]);
-        expect(form.fields).toMatchObject([{ id: "config", editor: { language: "javascript" } }]);
+        expect(form.fields).toMatchObject([{ id: "config", editor: { mode: "code", language: "javascript" } }]);
         return { kind: "ui", type: "form", status: "submitted", action: "confirm",
           answers: { config: { type: "input", value: "const start = 6;" } } };
       }
@@ -467,6 +467,45 @@ describe("Dext kernel host", () => {
     expect(result.steps?.[2]?.stream?.text).toContain("UI tree exceeds 32 levels.");
     const view = result.executions[0]?.result;
     expect(view?.kind === "view" && JSON.stringify(view.nodes).match(/"type":/g)).toHaveLength(32);
+  });
+
+  it("returns a password to the caller but redacts it in the kernel step and execution history", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const response = await kernel.runSource(`
+      import { ui } from "dext";
+      const result = await ui.show(ui.Dialog({title:"Publish", children:[ui.Card({title:"Credentials",children:[
+        ui.PasswordInput({name:"token",label:"Token"}), ui.NumberInput({name:"limit",label:"Limit"})
+      ]})]}));
+      if (result.status === "submitted") {
+        await ui.render(ui.KeyValue({label:"Length",value:result.values.token.length}));
+      }`, { execution: { ui: {
+      form: async () => ({ kind: "ui", type: "form", status: "submitted", action: "submit", answers: {
+        token: { type: "input", value: "private-token" }, limit: { type: "input", value: "0" }
+      } })
+    } } });
+    expect(response.executions[0]?.result).toMatchObject({ values: { limit: 0 } });
+    expect(response.executions[1]?.result).toMatchObject({ nodes: [{ type: "KeyValue", value: 13 }] });
+    expect(JSON.stringify(response)).not.toContain("private-token");
+  });
+
+  it("returns typed menu, switch and slider results to a workflow nested in tabs", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const source = await readFile("docs/examples/ui-flex-dialog.ts", "utf8");
+    const response = await kernel.runSource(source, { execution: { ui: {
+      form: async form => {
+        expect(form.fields.map(field => field.id)).toEqual(["target", "optimize", "quality"]);
+        return { kind: "ui", type: "form", status: "submitted", action: "submit", answers: {
+          target: { type: "select", selected: ["Web"] }, optimize: { type: "input", value: "false" },
+          quality: { type: "input", value: "0" }
+        } };
+      }
+    } } });
+    expect(response.executions[0]?.result).toMatchObject({ values: { target: "Web", optimize: false, quality: 0 } });
+    expect(response.executions[1]?.result).toMatchObject({ nodes: [{ text: "Web · 关闭优化 · 0%" }] });
   });
 
   it("renders two full canvases without charging their shapes against the component limit", { timeout: 30000 }, async () => {

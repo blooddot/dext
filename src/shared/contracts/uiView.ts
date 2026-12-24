@@ -10,16 +10,17 @@ export const UI_VIEW_GAPS = ["sm", "md", "lg"] as const;
 export const UI_VIEW_LAYOUT_DEFAULTS = { Stack: { gap: "md" }, Inline: { gap: "sm", wrap: true } } as const;
 export const UI_VIEW_ICONS = [
   "check", "terminal", "diff", "file-media", "circle-small-filled", "chevron-right",
-  "checklist", "debug-pause", "circle-large-outline", "info", "warning", "error"
+  "checklist", "debug-pause", "circle-large-outline", "info", "warning", "error", "globe", "plug", "fold"
 ] as const;
 
+export const uiId = z.string().min(1).max(128).refine(value => value.trim() === value, "Invalid component id.").optional();
 const status = z.enum(UI_VIEW_STATUSES).optional();
 const tone = z.enum(UI_VIEW_TONES).optional();
 const text = z.string();
 const traceLeaves = [
-  z.strictObject({ type: z.literal("TraceIcon"), icon: z.enum(UI_VIEW_ICONS) }),
-  z.strictObject({ type: z.literal("TraceTitle"), text }),
-  z.strictObject({ type: z.literal("TraceDescription"), text, tone })
+  z.strictObject({ type: z.literal("TraceIcon"), id: uiId, icon: z.enum(UI_VIEW_ICONS) }),
+  z.strictObject({ type: z.literal("TraceTitle"), id: uiId, text }),
+  z.strictObject({ type: z.literal("TraceDescription"), id: uiId, text, tone })
 ] as const;
 const mediaPath = (extension: RegExp) => z.string().trim().min(1).max(8192)
   .refine(path => !Array.from(path).some(char => char.charCodeAt(0) < 32) && !/^(?![a-z]:[\\/])[a-z][a-z0-9+.-]*:|^[\\/]{2}|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(path)
@@ -35,64 +36,182 @@ const drawing = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), ...shape, text: caption, fontSize: z.int().min(6).max(128).optional() })
 ]);
 export const canvasSchema = z.strictObject({
-  type: z.literal("Canvas"), label: caption, width: size, height: size, shapes: z.array(drawing).max(512)
+  type: z.literal("Canvas"), id: uiId, label: caption, width: size, height: size, shapes: z.array(drawing).max(512)
 });
+const cell = z.union([z.string(), z.number(), z.boolean()]);
+const key = caption.refine(key => !["__proto__", "constructor", "prototype"].includes(key));
+export const tableColumn = z.strictObject({ key, title: caption, sortable: z.boolean().optional() });
+export const tablePage = z.strictObject({ pageSize: z.int().min(1).max(500) });
+const table = z.strictObject({
+  type: z.literal("Table"), id: uiId, label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
+  rows: z.array(z.array(cell).max(32)).max(500).optional(),
+  rowKey: key.optional(), dataSource: z.array(z.record(key, cell)).max(500).optional(),
+  selectable: z.boolean().optional(), pagination: tablePage.optional()
+}).refine(({ columns, rows, rowKey, dataSource }) => {
+  if (rows) return !dataSource && !rowKey && columns.every(column => typeof column === "string") &&
+    rows.length * columns.length <= 4096 && rows.every(row => row.length === columns.length);
+  if (!dataSource || !rowKey || columns.some(column => typeof column === "string")) return false;
+  const keys = new Set(columns.map(column => typeof column === "string" ? column : column.key));
+  if (keys.size !== columns.length) return false;
+  const ids = new Set<string | number>();
+  let cells = 0;
+  return dataSource.every(row => {
+    const id = row[rowKey];
+    const count = Object.keys(row).length;
+    cells += count;
+    if (cells > 4096 || count > 33 || !Object.hasOwn(row, rowKey) ||
+        !(typeof id === "number" || (typeof id === "string" && id.trim() && id.length <= 2000)) || ids.has(id)) return false;
+    ids.add(id);
+    return [...keys].every(key => Object.hasOwn(row, key));
+  });
+}, "Table rows must match the columns and contain at most 4096 cells in total. Use unique column and row keys with dataSource.");
+export type UiTable = z.infer<typeof table>;
+
+export function tableKeys(table: UiTable): (string | number)[] {
+  return table.dataSource?.map(row => row[table.rowKey!] as string | number) ?? table.rows!.map((_, index) => index);
+}
+
+export function tableRows(table: UiTable) {
+  return table.rows ?? table.dataSource!.map(row => table.columns.map(column => row[typeof column === "string" ? column : column.key]!));
+}
+
+export function tableTitles(table: UiTable) {
+  return table.columns.map(column => typeof column === "string" ? column : column.title);
+}
+const progress = z.strictObject({
+  type: z.literal("Progress"), id: uiId, label: caption, value: z.number().nonnegative().optional(), max: z.number().positive().optional()
+}).refine(p => p.value === undefined || p.value <= (p.max ?? 100), "Progress exceeds max.");
+const fileTree = z.strictObject({
+  type: z.literal("FileTree"), id: uiId, label: caption,
+  selectable: z.boolean().optional(), paths: z.array(caption).max(500)
+}).refine(tree => {
+  let segments = 0;
+  return tree.paths.every(path => {
+    const parts = path.split(/[\\/]/);
+    segments += parts.length;
+    return parts.length <= 32 && segments <= 2048 && parts.every(part => !!part.trim() && part !== "." && part !== "..");
+  });
+}, "Use relative file paths with up to 32 levels and 2048 segments in total.");
 const contentLeaves = [
-  z.strictObject({ type: z.literal("Image"), src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption }),
-  z.strictObject({ type: z.literal("Video"), src: mediaPath(/\.(mp4|webm|ogv)$/i), label: caption }),
+  fileTree,
+  z.strictObject({ type: z.literal("KeyValue"), id: uiId, label: caption, value: cell }),
+  z.strictObject({ type: z.literal("Toast"), id: uiId, text: caption, tone }),
+  z.strictObject({ type: z.literal("Skeleton"), id: uiId, label: caption, lines: z.int().min(1).max(12).optional() }),
+  z.strictObject({ type: z.literal("Diff"), id: uiId, label: caption, mode: z.enum(["inline", "side-by-side"]).optional(),
+    patch: text.refine(patch => patch.split("\n").length <= 4096) }),
+  z.strictObject({ type: z.literal("TerminalOutput"), id: uiId, label: caption, text }),
+  table, progress, z.strictObject({ type: z.literal("Tooltip"), id: uiId, label: caption, text: caption }),
+  z.strictObject({ type: z.literal("Image"), id: uiId, src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption, preview: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("Video"), id: uiId, src: mediaPath(/\.(mp4|webm|ogv)$/i), label: caption }),
   canvasSchema,
-  z.strictObject({ type: z.literal("Text"), text, tone }),
-  z.strictObject({ type: z.literal("Markdown"), source: text }),
-  z.strictObject({ type: z.literal("Code"), text }),
-  z.strictObject({ type: z.literal("CodeBlock"), code: text }),
-  z.strictObject({ type: z.literal("Separator") }),
-  z.strictObject({ type: z.literal("Badge"), text, status, tone }),
-  z.strictObject({ type: z.literal("Spinner"), label: z.string().regex(/\S/, "A Spinner requires a visible name.") }),
-  z.strictObject({ type: z.literal("Alert"), text, tone })
+  z.strictObject({ type: z.literal("Text"), id: uiId, text, tone }),
+  z.strictObject({ type: z.literal("Markdown"), id: uiId, source: text }),
+  z.strictObject({ type: z.literal("Code"), id: uiId, text }),
+  z.strictObject({ type: z.literal("CodeBlock"), id: uiId, code: text }),
+  z.strictObject({ type: z.literal("Separator"), id: uiId }),
+  z.strictObject({ type: z.literal("Badge"), id: uiId, text, status, tone }),
+  z.strictObject({ type: z.literal("Spinner"), id: uiId, label: z.string().regex(/\S/, "A Spinner requires a visible name.") }),
+  z.strictObject({ type: z.literal("Alert"), id: uiId, text, tone })
 ] as const;
-const empty = z.strictObject({ type: z.literal("Empty"), text: text.regex(/\S/, "An Empty requires visible text.") });
+const empty = z.strictObject({ type: z.literal("Empty"), id: uiId, text: text.regex(/\S/, "An Empty requires visible text.") });
 const leaves = [...traceLeaves, ...contentLeaves] as const;
 
+export const FLEX_DIRECTIONS = ["row", "column", "row-reverse", "column-reverse"] as const;
+export const FLEX_ALIGN = ["start", "center", "end", "stretch", "baseline"] as const;
+export const FLEX_JUSTIFY = ["start", "center", "end", "space-between", "space-around", "space-evenly"] as const;
+const spacing = z.enum(UI_VIEW_GAPS);
+const gap = spacing.optional();
+const flexSettings = z.strictObject({
+  direction: z.enum(FLEX_DIRECTIONS).optional(), wrap: z.boolean().optional(),
+  align: z.enum(FLEX_ALIGN).optional(), justify: z.enum(FLEX_JUSTIFY).optional(),
+  gap: z.union([spacing, z.number().min(0).max(128)]).optional()
+});
+const itemSettings = z.strictObject({
+  grow: z.number().min(0).max(100).optional(), shrink: z.number().min(0).max(100).optional(),
+  basis: z.union([z.literal("auto"), z.number().min(0).max(8192), z.string().regex(/^(?:100|[1-9]?\d)%$/)]).optional(),
+  alignSelf: z.enum(FLEX_ALIGN).optional()
+});
+
+/** The display and form trees share container settings, with different child schemas. */
+export function groupSchemas<T extends z.ZodType>(children: T) {
+  return [
+    z.strictObject({ type: z.literal("Grid"), id: uiId, columns: z.int().min(1).max(12).optional(),
+      minColumnWidth: z.int().min(1).max(2048).optional(), gap, children })
+      .refine(grid => grid.columns === undefined || grid.minColumnWidth === undefined, "Choose columns or minColumnWidth."),
+    z.strictObject({ type: z.literal("Box"), id: uiId, padding: gap, gap, border: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Card"), id: uiId, title: caption, description: text.optional(), children }),
+    z.strictObject({ type: z.literal("ScrollArea"), id: uiId, label: caption, maxHeight: z.int().min(32).max(4096).optional(), children }),
+    z.strictObject({ type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Tree"), id: uiId, title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Pagination"), id: uiId, label: caption, pageSize: z.int().min(1).max(500).optional(),
+      value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
+      .refine(group => (group.value === undefined || group.defaultValue === undefined) &&
+        (group.value ?? group.defaultValue ?? 1) <= Math.max(1, Math.ceil(("children" in group && Array.isArray(group.children) ? group.children.length : 0) / (group.pageSize ?? 10))),
+      "Choose one valid page."),
+    z.strictObject({ type: z.literal("Popover"), id: uiId, label: caption, children }),
+    z.strictObject({ type: z.literal("Drawer"), id: uiId, label: caption, children }),
+    z.strictObject({ type: z.literal("Stack"), id: uiId, gap, children }),
+    z.strictObject({ type: z.literal("Inline"), id: uiId, gap, wrap: z.boolean().optional(), children }),
+    z.strictObject({
+      type: z.literal("Section"), id: uiId,
+      title: text.regex(/\S/, "A Section requires a visible title."),
+      description: text.optional(),
+      children
+    }),
+    flexSettings.extend({ type: z.literal("Flex"), id: uiId, children }),
+    itemSettings.extend({ type: z.literal("FlexItem"), id: uiId, children }),
+    z.strictObject({ type: z.literal("Toolbar"), id: uiId, label: caption, children }),
+    z.strictObject({ type: z.literal("Disclosure"), id: uiId, title: caption, meta: text.max(2000).optional(), open: z.boolean().optional(), children })
+  ] as const;
+}
+export function tabSchema<T extends z.ZodType>(children: T) {
+  return z.strictObject({ type: z.literal("Tab"), id: uiId, value: caption.optional(), title: caption, children });
+}
+export function tabsSchema<T extends z.ZodType<{ value?: string | undefined }>>(panel: T) {
+  return z.strictObject({
+    type: z.literal("Tabs"), id: uiId, label: caption, selected: z.int().nonnegative().optional(),
+    value: caption.optional(), defaultValue: caption.optional(), children: z.array(panel).min(1).max(32)
+  }).refine(group => {
+    const keys = group.children.map((tab, index) => tab.value ?? String(index));
+    const key = group.value ?? group.defaultValue;
+    return new Set(keys).size === keys.length && (group.selected ?? 0) < keys.length &&
+      [group.value, group.defaultValue, group.selected].filter(item => item !== undefined).length <= 1 &&
+      (key === undefined || keys.includes(key));
+  }, "Use unique tab values and one valid value, defaultValue or selected index.");
+}
 export type UiGap = typeof UI_VIEW_GAPS[number];
-export type UiTraceLine = {
-  type: "TraceLine";
-  status?: typeof UI_VIEW_STATUSES[number] | undefined;
-  tone?: typeof UI_VIEW_TONES[number] | undefined;
-  children: UiTraceLineChild[];
-};
-export type UiTrace = { type: "Trace"; ordered?: boolean | undefined; children: UiTraceLine[] };
+type GroupOptions = z.infer<ReturnType<typeof groupSchemas<z.ZodUnknown>>[number]>;
+export type UiGroup = GroupOptions & { children: UiLayoutChild[] };
+export type UiGroupProps<T extends UiGroup["type"]> = Omit<Extract<UiGroup, { type: T }>, "type" | "children">;
+export type UiTab = z.infer<ReturnType<typeof tabSchema<z.ZodUnknown>>> & { children: UiLayoutChild[] };
+export type UiTabs = Omit<z.infer<ReturnType<typeof tabsSchema<z.ZodType<{ value?: string | undefined }>>>>, "children"> & { children: UiTab[] };
+const traceProps = z.strictObject({ type: z.literal("Trace"), id: uiId, ordered: z.boolean().optional() });
+const lineProps = z.strictObject({ type: z.literal("TraceLine"), id: uiId, status, tone });
 export type UiTraceLineChild = UiTrace | z.infer<typeof leaves[number]>;
-export type UiStack = { type: "Stack"; gap?: UiGap | undefined; children: UiLayoutChild[] };
-export type UiInline = { type: "Inline"; gap?: UiGap | undefined; wrap?: boolean | undefined; children: UiLayoutChild[] };
-export type UiSection = { type: "Section"; title: string; description?: string | undefined; children: UiLayoutChild[] };
-export type UiEmpty = z.infer<typeof empty>;
-export type UiLayoutChild = UiStack | UiInline | UiSection | UiTrace | UiEmpty | z.infer<typeof contentLeaves[number]>;
+export type UiTraceLine = z.infer<typeof lineProps> & { children: UiTraceLineChild[] };
+export type UiTrace = z.infer<typeof traceProps> & { children: UiTraceLine[] };
+export type UiLayoutChild = UiGroup | UiTabs | z.infer<typeof uiContent[number]>;
 export type UiNode = UiLayoutChild | UiTraceLine | z.infer<typeof traceLeaves[number]>;
 
 const traceChildren: z.ZodType<UiTraceLine[]> = z.lazy(() => z.array(traceLine));
 const lineChildren: z.ZodType<UiTraceLineChild[]> = z.lazy(() => z.array(lineChild));
 const layoutChildren: z.ZodType<UiLayoutChild[]> = z.lazy(() => z.array(layoutChild));
-const trace = z.strictObject({ type: z.literal("Trace"), ordered: z.boolean().optional(), children: traceChildren });
-const traceLine = z.strictObject({ type: z.literal("TraceLine"), status, tone, children: lineChildren });
-const gap = z.enum(UI_VIEW_GAPS).optional();
-const stack = z.strictObject({ type: z.literal("Stack"), gap, children: layoutChildren });
-const inline = z.strictObject({ type: z.literal("Inline"), gap, wrap: z.boolean().optional(), children: layoutChildren });
-const section = z.strictObject({
-  type: z.literal("Section"),
-  title: text.regex(/\S/, "A Section requires a visible title."),
-  description: text.optional(),
-  children: layoutChildren
-});
+const trace = traceProps.extend({ children: traceChildren });
+const traceLine = lineProps.extend({ children: lineChildren });
+const tab = tabSchema(layoutChildren);
 const lineChild = z.discriminatedUnion("type", [trace, ...leaves]);
-export const uiLayouts = { stack, inline, section };
+export const uiGroups = groupSchemas(layoutChildren);
+const containers = [...uiGroups, tabsSchema(tab)] as const;
 export const uiContent = [empty, trace, ...contentLeaves] as const;
-const layoutChild = z.discriminatedUnion("type", [stack, inline, section, ...uiContent]);
-const node = z.discriminatedUnion("type", [trace, traceLine, ...leaves, stack, inline, section, empty]);
+const layoutChild = z.discriminatedUnion("type", [...containers, ...uiContent]);
+const node = z.discriminatedUnion("type", [trace, traceLine, ...leaves, ...containers, empty]);
 
 export const UI_VIEW_NODE_TYPES = node.options.map((option) => option.shape.type.value);
 export const UI_VIEW_LINE_CHILD_TYPES = lineChild.options.map((option) => option.shape.type.value);
 export const UI_VIEW_LAYOUT_CHILD_TYPES = layoutChild.options.map((option) => option.shape.type.value);
-const nodeFields = new Map<string, Set<string>>(node.options.map((option) => [
+export const uiDisplaySchemas = [...node.options, tab] as const;
+export const uiDisplayReferences = { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab };
+const nodeFields = new Map<string, Set<string>>(uiDisplaySchemas.map((option) => [
   option.shape.type.value, new Set(Object.keys(option.shape))
 ]));
 
@@ -102,6 +221,19 @@ function plainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object") return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === null || prototype === Object.prototype;
+}
+
+// Inspect untrusted row descriptors before Zod or JSON serialization can read getters.
+function denseItems(value: unknown, limit: number): unknown[] | undefined {
+  if (!Array.isArray(value) || value.length > limit || Object.getPrototypeOf(value) !== Array.prototype
+    || Reflect.ownKeys(value).length !== value.length + 1) return undefined;
+  const items: unknown[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const entry = Object.getOwnPropertyDescriptor(value, i);
+    if (!entry?.enumerable || !("value" in entry)) return undefined;
+    items.push(entry.value);
+  }
+  return items;
 }
 
 /** Bound the walk before Zod recurses and before serializing a malformed value. */
@@ -134,6 +266,38 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
         if (key === "children") {
           const nested = visit(value, depth + 1, fieldPath);
           if (nested) return nested;
+        } else if (type === "FileTree" && key === "paths") {
+          const paths = denseItems(value, 500);
+          if (!paths) return issue(fieldPath, "Invalid file paths.");
+          for (const path of paths) {
+            if (typeof path !== "string") return issue(fieldPath, "Expected a file path.");
+            characters += path.length;
+            if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
+          }
+        } else if (type === "Table" && ["columns", "rows", "dataSource", "pagination"].includes(key)) {
+          const rows = key === "pagination" ? [value] : denseItems(value, key === "columns" ? 32 : 500);
+          if (!rows) return issue(fieldPath, "Invalid table rows.");
+          for (const row of rows) {
+            let cells: unknown[] | undefined;
+            if (key === "rows") cells = denseItems(row, 32);
+            else if (key === "columns" && typeof row === "string") cells = [row];
+            else if (plainRecord(row)) {
+              cells = [];
+              for (const name of Reflect.ownKeys(row)) {
+                const prop = Object.getOwnPropertyDescriptor(row, name)!;
+                if (typeof name !== "string" || !prop.enumerable || !("value" in prop) || cells.length >= 33)
+                  return issue(fieldPath, "Invalid table property.");
+                cells.push(prop.value);
+                characters += name.length;
+              }
+            }
+            if (!cells) return issue(fieldPath, "Invalid table row.");
+            for (const cell of cells) {
+              if (typeof cell !== "string" && typeof cell !== "number" && typeof cell !== "boolean") return issue(fieldPath, "Invalid cell.");
+              characters += typeof cell === "string" ? cell.length : 1;
+              if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
+            }
+          }
         } else if (type === "Canvas" && key === "shapes") {
           if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype
             || value.length > 512 || Reflect.ownKeys(value).length !== value.length + 1) return issue(fieldPath, "Invalid canvas shapes.");
@@ -148,8 +312,8 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
               if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
             }
           }
-        } else if (typeof value !== "string" && typeof value !== "boolean" && !(type === "Canvas" && typeof value === "number")) {
-          return issue(fieldPath, "Expected a string or boolean UI field.");
+        } else if (typeof value !== "string" && typeof value !== "boolean" && typeof value !== "number") {
+          return issue(fieldPath, "Expected a scalar UI field.");
         }
       }
     }

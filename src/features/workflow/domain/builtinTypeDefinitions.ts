@@ -3,11 +3,15 @@
  * independent of the runtime TypeScript interfaces so editor features can
  * describe the language contract without exposing host-only fields.
  */
+import { z } from "zod";
+import { UI_COMPONENTS } from "../../../shared/lib/ui/uiComponents.js";
+import { uiActionMenu, menuItem, uiButton, uiControls } from "../../../shared/contracts/uiComposition.js";
+import { UI_OPTION_NAMES, uiRuleSchema, uiOptionSchema } from "../../../shared/contracts/uiForm.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
-  UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES, UI_VIEW_ICONS,
-  UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_STATUSES, UI_VIEW_TONES, UI_VIEW_MAX_DEPTH,
+  tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
+  UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_MAX_DEPTH,
   UI_VIEW_MAX_NODES, UI_VIEW_MAX_BYTES
 } from "../../../shared/contracts/uiView.js";
 export interface BuiltinTypeField {
@@ -26,90 +30,96 @@ export interface BuiltinTypeDefinition {
 
 /** These names are reserved for future consumers and never form part of ui.Node. */
 export const RESERVED_UI_TYPE_DEFINITIONS = [
-  "Table", "Progress", "Tooltip", "Popover", "Drawer", "Toast", "Breadcrumb",
-  "Slider", "Switch", "Avatar", "Skeleton", "Kbd"
+  "Breadcrumb", "Avatar", "Kbd"
 ].map((name) => ({ name, status: "reserved" as const }));
 
-const literals = (values: readonly string[]): string => values.map((value) => JSON.stringify(value)).join(" | ");
+const literals = (values: readonly (string | number)[]): string => values.map((value) => JSON.stringify(value)).join(" | ");
 type DisplayNodeName = typeof UI_VIEW_NODE_TYPES[number];
 const uiNodeAlias = (types: readonly DisplayNodeName[]): string => types.map((type) => `ui.${type}`).join(" | ");
-const layoutChildrenField = { name: "children", type: "list[ui.LayoutChild]", description: "Display children in declaration order. An empty array is allowed." };
-const displayText = { name: "text", type: "string" };
-const displayTone = { name: "tone", type: literals(UI_VIEW_TONES), optional: true };
-const displayStatus = { name: "status", type: literals(UI_VIEW_STATUSES), optional: true };
-const displayNodeDetails: Record<DisplayNodeName, Omit<BuiltinTypeDefinition, "name">> = {
-  Stack: { description: "A vertical sequence of display nodes.", fields: [
-    { name: "gap", type: "ui.Gap", optional: true, description: `Defaults to "${UI_VIEW_LAYOUT_DEFAULTS.Stack.gap}".` },
-    layoutChildrenField
-  ] },
-  Inline: { description: "A horizontal sequence that wraps by default.", fields: [
-    { name: "gap", type: "ui.Gap", optional: true, description: `Defaults to "${UI_VIEW_LAYOUT_DEFAULTS.Inline.gap}".` },
-    { name: "wrap", type: "boolean", optional: true, description: `Defaults to ${UI_VIEW_LAYOUT_DEFAULTS.Inline.wrap}.` },
-    layoutChildrenField
-  ] },
-  Section: { description: "A titled section. The first section heading is h3 and nested sections increment to h6.", fields: [
-    { name: "title", type: "string", description: "A non-empty visible heading." },
-    { name: "description", type: "string", optional: true, description: "Plain text below the heading. Omitted by default." },
-    layoutChildrenField
-  ] },
-  Empty: { description: "An explicitly empty state.", fields: [{ ...displayText, description: "A non-empty visible message." }] },
-  Trace: { description: "A list of process rows.", fields: [
-    { name: "ordered", type: "boolean", optional: true, description: "Defaults to false." },
-    { name: "children", type: "list[ui.TraceLine]", description: "Only TraceLine nodes are allowed directly inside a Trace." }
-  ] },
-  TraceLine: { description: "A process row. A standalone root row is supported for compatibility.", fields: [
-    { ...displayStatus, description: "Omitted by default." },
-    { ...displayTone, description: 'Defaults to "normal".' },
-    { name: "children", type: "list[ui.TraceLineChild]" }
-  ] },
-  TraceIcon: { description: "A decorative icon for a process row.", fields: [{ name: "icon", type: literals(UI_VIEW_ICONS) }] },
-  TraceTitle: { description: "The title of a process row.", fields: [displayText] },
-  TraceDescription: { description: "A description for a process row.", fields: [displayText, { ...displayTone, description: 'Defaults to "normal".' }] },
-  Text: { description: "A plain-text node.", fields: [displayText, { ...displayTone, description: 'Defaults to "normal".' }] },
-  Markdown: { description: "Read-only Markdown with inert links, images and raw HTML.", fields: [{ name: "source", type: "string" }] },
-  Image: { description: "Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments.", fields: [
-    { name: "src", type: "string" }, { name: "alt", type: "string" }
-  ] },
-  Video: { description: "Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview.", fields: [
-    { name: "src", type: "string" }, { name: "label", type: "string" }
-  ] },
-  Canvas: { description: "Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA.", fields: [
-    { name: "label", type: "string" }, { name: "width", type: "number" }, { name: "height", type: "number" },
-    { name: "shapes", type: "list[ui.CanvasShape]" }
-  ] },
-  Code: { description: "Inline code with literal text.", fields: [displayText] },
-  CodeBlock: { description: "Preformatted code with literal text. Script output keeps its copy control disabled.", fields: [{ name: "code", type: "string" }] },
-  Separator: { description: "A thematic break with no additional fields.", fields: [] },
-  Badge: { description: "A visible label for a task or general feedback.", fields: [displayText,
-    { ...displayStatus, description: "Task status. Omitted by default." },
-    { ...displayTone, description: "When omitted, the task status keeps its original appearance." }
-  ] },
-  Spinner: { description: "A read-only busy indicator.", fields: [{ name: "label", type: "string", description: "A non-empty visible name." }] },
-  Alert: { description: "A static feedback message.", fields: [displayText, { ...displayTone, description: 'Defaults to "info".' }] }
-};
-const displayNodeTypes: BuiltinTypeDefinition[] = UI_VIEW_NODE_TYPES.map((type) => ({
-  name: `ui.${type}`,
-  description: displayNodeDetails[type].description,
-  fields: [{ name: "type", type: JSON.stringify(type) }, ...displayNodeDetails[type].fields]
-}));
+const { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab } = uiDisplayReferences;
+const references = new Map<z.core.$ZodType, string>([
+  [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
+  [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
+  [lineChildren, "list[ui.TraceLineChild]"], [drawing, "ui.CanvasShape"], [tab, "ui.Tab"], [uiRuleSchema, "ui.Rule"], [uiOptionSchema, "ui.Option"]
+]);
 
-const shapeFields = [{ name: "x", type: "number" }, { name: "y", type: "number" }, { name: "color", type: "string" }];
+/** Stop at named recursive edges. Unknown schema kinds must fail generation, never widen to any. */
+function uiPropertyType(schema: z.core.$ZodType): string {
+  const reference = references.get(schema);
+  if (reference) return reference;
+  if (schema instanceof z.ZodOptional) return uiPropertyType(schema.unwrap());
+  if (schema instanceof z.ZodLiteral) return JSON.stringify(schema.value);
+  if (schema instanceof z.ZodString) return "string";
+  if (schema instanceof z.ZodNumber) return "number";
+  if (schema instanceof z.ZodBoolean) return "boolean";
+  if (schema instanceof z.ZodEnum) return literals(schema.options);
+  if (schema instanceof z.ZodRecord) return "dict[string, " + uiPropertyType(schema.valueType) + "]";
+  if (schema instanceof z.ZodArray) return `list[${uiPropertyType(schema.element)}]`;
+  if (schema instanceof z.ZodUnion) return schema.options.map(uiPropertyType).join(" | ");
+  throw new Error(`Unsupported UI schema: ${schema.constructor.name}`);
+}
+
+const fieldHelp: Record<string, string> = {
+  "Editor.mode": 'Use "text" for prose or "code" for source files.',
+  "Editor.language": 'Syntax highlighting in code mode. Defaults to "plaintext". Ignored in text mode.',
+  "Editor.lineNumbers": "Shown by default in code mode and hidden in text mode.",
+  "Editor.wordWrap": "Enabled by default in text mode and disabled in code mode.",
+  "Stack.gap": `Defaults to "${UI_VIEW_LAYOUT_DEFAULTS.Stack.gap}".`,
+  "Inline.gap": `Defaults to "${UI_VIEW_LAYOUT_DEFAULTS.Inline.gap}".`,
+  "Inline.wrap": `Defaults to ${UI_VIEW_LAYOUT_DEFAULTS.Inline.wrap}.`,
+  "Flex.gap": "Theme gap or 0–128 pixels.",
+  "Section.title": "A non-empty visible heading.",
+  "Section.description": "Plain text below the heading. Omitted by default.",
+  "Empty.text": "A non-empty visible message.",
+  "Trace.ordered": "Defaults to false.",
+  "Trace.children": "Only TraceLine nodes are allowed directly inside a Trace.",
+  "TraceLine.status": "Omitted by default.",
+  "TraceLine.tone": 'Defaults to "normal".',
+  "TraceDescription.tone": 'Defaults to "normal".',
+  "Text.tone": 'Defaults to "normal".',
+  "Badge.status": "Task status. Omitted by default.",
+  "Badge.tone": "When omitted, the task status keeps its original appearance.",
+  "Spinner.label": "A non-empty visible name.",
+  "Alert.tone": 'Defaults to "info".'
+};
+
+function uiFields(schema: z.ZodObject, component: string): BuiltinTypeField[] {
+  return Object.entries<z.core.$ZodType>(schema.shape).map(([name, prop]) => {
+    const type = uiPropertyType(prop);
+    const description = fieldHelp[`${component}.${name}`] ??
+      (type === "list[ui.LayoutChild]" ? "Display children in declaration order. An empty array is allowed." : undefined);
+    return { name, type, ...(prop instanceof z.ZodOptional && { optional: true }), ...(description && { description }) };
+  });
+}
+
+export const uiComponentTypes = [...uiDisplaySchemas, ...uiControls, uiButton].map(schema => {
+  const name = schema.shape.type.value;
+  return { name: `ui.${name}`, description: UI_COMPONENTS[name], fields: uiFields(schema, name) };
+});
+const drawingHelp = {
+  rect: "Filled rectangle.", circle: "Filled circle centered on x and y.",
+  line: "Straight line segment.", text: "Text starting at the given baseline."
+};
+const drawingTypes = drawing.options.map(schema => {
+  const shape = schema.shape.type.value;
+  return { name: `ui.Canvas${shape[0]!.toUpperCase()}${shape.slice(1)}`, description: drawingHelp[shape], fields: uiFields(schema, shape) };
+});
+const customFields: BuiltinTypeField[] = ["allow_custom", "custom_placeholder"].flatMap(legacy => {
+  const name = UI_OPTION_NAMES.get(legacy)!;
+  const type = legacy === "allow_custom" ? "boolean" : "string";
+  return [
+    { name, type, optional: true, description: "Available only for radio and checkbox." },
+    { name: legacy, type, optional: true, description: `@deprecated Use ${name}.` }
+  ];
+});
 const staticTypes: readonly BuiltinTypeDefinition[] = [
+  ...uiComponentTypes,
+  { name: "ui.Surface", description: "A dialog or inline form.", fields: BUILTIN_METHODS.find(method => method.id === "ui.show")!.input.map(field => ({
+    name: field.name, type: formatFieldType(field), ...(!field.required && { optional: true })
+  })) },
   { name: "ui.CanvasShape", description: "Declarative shape in canvas coordinates.", fields: [],
-    alias: "ui.CanvasRect | ui.CanvasCircle | ui.CanvasLine | ui.CanvasText" },
-  { name: "ui.CanvasRect", description: "Filled rectangle.", fields: [
-    { name: "type", type: '"rect"' }, ...shapeFields, { name: "width", type: "number" }, { name: "height", type: "number" }
-  ] },
-  { name: "ui.CanvasCircle", description: "Filled circle centered on x and y.", fields: [
-    { name: "type", type: '"circle"' }, ...shapeFields, { name: "radius", type: "number" }
-  ] },
-  { name: "ui.CanvasLine", description: "Straight line segment.", fields: [
-    { name: "type", type: '"line"' }, ...shapeFields, { name: "x2", type: "number" }, { name: "y2", type: "number" },
-    { name: "width", type: "number", optional: true }
-  ] },
-  { name: "ui.CanvasText", description: "Text starting at the given baseline.", fields: [
-    { name: "type", type: '"text"' }, ...shapeFields, displayText, { name: "fontSize", type: "number", optional: true }
-  ] },
+    alias: drawingTypes.map(shape => shape.name).join(" | ") },
+  ...drawingTypes,
   { name: "AskResult", description: "Text returned by Ask.", fields: [
     { name: "kind", type: '"ask"' }, { name: "text", type: "string" }
   ] },
@@ -153,9 +163,12 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
   { name: "Position", description: "A zero-based position in a text document.", fields: [
     { name: "line", type: "number" }, { name: "character", type: "number" }
   ] },
-  { name: "ui.Option", description: "A labelled option accepted by a selection field.", fields: [
-    { name: "value", type: "string" }, { name: "label", type: "string" }, { name: "description", type: "string", optional: true }
-  ] },
+  { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: uiFields(uiActionMenu, "ActionMenu") },
+  { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: uiFields(menuItem, "MenuItem") },
+  { name: "ui.TableColumn", description: "Keyed data column.", fields: uiFields(tableColumn, "TableColumn") },
+  { name: "ui.TablePage", description: "Rows per page, from 1 to 500.", fields: uiFields(tablePage, "TablePage") },
+  { name: "ui.Rule", description: "A text length, option count or required rule with a custom error.", fields: uiFields(uiRuleSchema, "Rule") },
+  { name: "ui.Option", description: "A labelled option accepted by a selection field.", fields: uiFields(uiOptionSchema, "Option") },
   { name: "ui.Action", description: "A submit button. The pressed button's ID is returned as the result's `action`.", fields: [
     { name: "id", type: "string" }, { name: "label", type: "string" }, { name: "description", type: "string", optional: true },
     { name: "primary", type: "boolean", optional: true, description: "Highlighted button and the one Enter submits. Defaults to the first action." },
@@ -163,10 +176,9 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
   ] },
   { name: "ui.Node", description: `A read-only display node accepted by ui.render. A tree accepts up to ${UI_VIEW_MAX_DEPTH} levels, ${UI_VIEW_MAX_NODES} nodes and ${UI_VIEW_MAX_BYTES} UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1].`,
     fields: [], alias: uiNodeAlias(UI_VIEW_NODE_TYPES) },
-  { name: "ui.LayoutChild", description: "A display node allowed inside a Stack, Inline or Section.",
+  { name: "ui.LayoutChild", description: "A display node allowed inside a layout container.",
     fields: [], alias: uiNodeAlias(UI_VIEW_LAYOUT_CHILD_TYPES) },
   { name: "ui.Gap", description: "Spacing between layout children.", fields: [], alias: literals(UI_VIEW_GAPS) },
-  ...displayNodeTypes,
   { name: "ui.TraceLineChild", description: "A read-only node that can appear inside a trace line.",
     fields: [], alias: uiNodeAlias(UI_VIEW_LINE_CHILD_TYPES) },
   { name: "ui.Field", description: "Base form field. The `type` discriminator selects a concrete field variant.", fields: [
@@ -175,18 +187,17 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
     { name: "options", type: "list[string | ui.Option]", optional: true, description: "Required for select, radio, and checkbox." },
     { name: "default", type: "string | list[string]", optional: true, description: "A string for input, otherwise selected option values." },
     { name: "multiple", type: "boolean", optional: true, description: "Available only for select." },
-    { name: "allow_custom", type: "boolean", optional: true, description: "Available only for radio and checkbox." },
-    { name: "custom_placeholder", type: "string", optional: true, description: "Available only for radio and checkbox." },
+    ...customFields,
     { name: "placeholder", type: "string", optional: true }, { name: "multiline", type: "boolean", optional: true, description: "Available only for input." }
   ] },
   { name: "ui.SelectField", description: "Selectable form field.", fields: [
     { name: "options", type: "list[string | ui.Option]" }, { name: "default", type: "list[string]", optional: true }, { name: "multiple", type: "boolean", optional: true }, { name: "placeholder", type: "string", optional: true }
   ] },
   { name: "ui.RadioField", description: "Single-choice field with an optional custom response.", fields: [
-    { name: "options", type: "list[string | ui.Option]" }, { name: "default", type: "list[string]", optional: true }, { name: "allow_custom", type: "boolean", optional: true }, { name: "custom_placeholder", type: "string", optional: true }
+    { name: "options", type: "list[string | ui.Option]" }, { name: "default", type: "list[string]", optional: true }, ...customFields
   ] },
   { name: "ui.CheckboxField", description: "Multiple-choice field with an optional custom response.", fields: [
-    { name: "options", type: "list[string | ui.Option]" }, { name: "default", type: "list[string]", optional: true }, { name: "allow_custom", type: "boolean", optional: true }, { name: "custom_placeholder", type: "string", optional: true }
+    { name: "options", type: "list[string | ui.Option]" }, { name: "default", type: "list[string]", optional: true }, ...customFields
   ] },
   { name: "ui.InputField", description: "Free-text form field.", fields: [
     { name: "default", type: "string", optional: true }, { name: "placeholder", type: "string", optional: true }, { name: "multiline", type: "boolean", optional: true }

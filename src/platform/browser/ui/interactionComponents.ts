@@ -1,0 +1,205 @@
+import { bindTable } from "./dataComponents.js";
+import type { UiButton, UiSlot } from "../../../shared/contracts/uiComposition.js";
+import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { UiNode } from "../../../shared/contracts/uiView.js";
+import { layoutNodes } from "../../../shared/lib/ui/liveComponents.js";
+import { renderUiNode } from "../../../shared/lib/ui/uiViewPresentation.js";
+import { domUiAdapter } from "../domUiAdapter.js";
+
+export function syncButton(button: HTMLButtonElement, props: UiButton | UiFormAction): void {
+  const icon = props.loading ? "loading" : props.icon;
+  const text = props.iconOnly ? "" : props.label;
+  if (props.iconOnly) {
+    if (button.getAttribute("aria-label") !== props.label) button.setAttribute("aria-label", props.label);
+    const title = props.description ?? props.label;
+    if (button.title !== title) button.title = title;
+  }
+  // Retain the focused control and its icon across keystrokes and live revisions.
+  if (button.textContent !== text) button.textContent = text;
+  const glyph = button.firstElementChild;
+  if (icon) {
+    const classes = "codicon codicon-" + icon + (props.loading ? " codicon-modifier-spin" : "");
+    const next = glyph ?? button.ownerDocument.createElement("i");
+    if (next.className !== classes) next.className = classes;
+    if (!glyph) {
+      next.setAttribute("aria-hidden", "true");
+      button.prepend(next);
+    }
+    if (button.dataset.icon !== icon) button.dataset.icon = icon;
+  } else if (glyph) {
+    glyph.remove();
+    delete button.dataset.icon;
+  }
+  if (props.loading) button.setAttribute("aria-busy", "true");
+  else if (button.hasAttribute("aria-busy")) button.removeAttribute("aria-busy");
+  const disabled = !!(props.disabled || props.loading);
+  if (button.disabled !== disabled) button.disabled = disabled;
+}
+
+interface Binding {
+  node: UiNode | UiSlot;
+  element: HTMLElement;
+  release?: AbortController;
+  open?: boolean;
+}
+
+/** Bind only live components. History uses the same renderer without listeners. */
+export class InteractionComponents {
+  readonly submits = new Map<string, HTMLButtonElement>();
+  private readonly bindings = new Map<string, Binding>();
+  // Anonymous stateful controls keep their own binding for reset. No generated ID crosses the API.
+  private readonly anonymous = new Set<Binding>();
+  private readonly buttons: Binding[] = [];
+  private layoutRevision = 0;
+  private resetRevision = 0;
+  private readonly events = new AbortController();
+
+  constructor(private readonly emit: (event: UiComponentResponse) => boolean, private readonly cancel: () => void) {}
+
+  bind(node: UiSlot | UiNode, element: HTMLElement): void {
+    const binding: Binding = { node, element };
+    if ("id" in node && node.id) this.bindings.set(node.id, binding);
+    else if (node.type === "Tabs" || node.type === "Pagination" || node.type === "Disclosure" || node.type === "Tree" ||
+      node.type === "Toast" || node.type === "Table" || node.type === "FileTree" || node.type === "Drawer" || node.type === "Popover") {
+      this.anonymous.add(binding);
+    }
+    if (!("children" in node) && node.type !== "Button" && (("id" in node && node.id) || this.anonymous.has(binding))) {
+      binding.release = new AbortController();
+    }
+    const { signal } = binding.release ?? this.events;
+    const notify = (event: NonNullable<UiComponentResponse["event"]>, value?: UiComponentResponse["value"], direction?: "asc" | "desc") => {
+      if ("id" in node && node.id) this.emit({ kind: "ui", type: "form", status: "event", id: node.id, event,
+        ...(value !== undefined && { value }), ...(direction && { direction }) });
+    };
+    if (node.type === "Table") bindTable(element, node, notify, signal);
+    if (node.type === "Menu" || (node.type === "FileTree" && node.selectable)) {
+      element.addEventListener("click", event => {
+        const target = event.target instanceof Element ? event.target.closest("button") : null;
+        if (!target || target.disabled || !element.contains(target)) return;
+        const { menuAction, file } = target.dataset;
+        if (menuAction) {
+          target.closest<HTMLElement>("[popover]")?.hidePopover();
+          notify("action", menuAction);
+        } else if (file) {
+          element.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+          target.setAttribute("aria-pressed", "true");
+          notify("select", file);
+        }
+      }, { signal });
+    }
+    if (node.type === "Tree" && element instanceof HTMLDetailsElement) {
+      binding.open = element.open;
+      element.addEventListener("toggle", () => {
+        if (element.open === binding.open) return;
+        binding.open = element.open;
+        notify("expand", element.open);
+      }, { signal });
+      if (node.selectable) element.querySelector("summary")!.addEventListener("click", () => {
+        const root = element.closest("form") ?? element;
+        root.querySelector("summary[aria-current]")?.removeAttribute("aria-current");
+        element.querySelector("summary")!.setAttribute("aria-current", "true");
+        notify("select", node.title);
+      }, { signal });
+    }
+    if (node.type === "Image" && node.id) element.addEventListener("ui-preview", () => notify("preview"), { signal });
+    if (node.type === "Video" && node.id) {
+      for (const type of ["play", "pause", "ended"] as const) element.addEventListener(type, event => {
+        if (event.target instanceof HTMLVideoElement) notify(type);
+      }, { capture: true, signal });
+    }
+    if (node.type === "Button" && element instanceof HTMLButtonElement) {
+      syncButton(element, node);
+      if (node.intent === "submit") this.submits.set(node.action, element);
+      else if (node.action === "cancel") element.addEventListener("click", this.cancel, { signal });
+      else {
+        this.buttons.push(binding);
+        element.addEventListener("click", () => {
+          this.emit({ kind: "ui", type: "form", status: "event", id: node.id ?? node.action });
+        }, { signal });
+      }
+    } else if ((node.type === "Tabs" || node.type === "Pagination") && node.id) {
+      const id = node.id;
+      element.addEventListener("ui-select", event => {
+        const current = binding.node;
+        if (!(event instanceof CustomEvent) || typeof event.detail !== "number" ||
+            (current.type !== "Tabs" && current.type !== "Pagination")) return;
+        const index = event.detail;
+        const value = current.type === "Tabs" ? current.children[index]?.value ?? String(index) : index + 1;
+        const handled = this.emit({ kind: "ui", type: "form", status: "event", id, value });
+        if (handled && current.value !== undefined) event.preventDefault();
+      }, { signal });
+    }
+  }
+
+  sync(state: Pick<UiInteractionState, "form" | "layoutRevision" | "resetRevision" | "componentUpdates">): void {
+    if (!state.layoutRevision || state.layoutRevision <= this.layoutRevision) return;
+    const previous = this.layoutRevision;
+    this.layoutRevision = state.layoutRevision;
+    const reset = (state.resetRevision ?? 0) > this.resetRevision;
+    this.resetRevision = state.resetRevision ?? 0;
+    // Snapshot the set because resetting a table replaces its binding.
+    if (reset) for (const binding of [...this.anonymous]) this.syncBinding(binding, binding.node, true, false);
+    for (const node of layoutNodes(state.form.layout ?? [])) {
+      if (!("id" in node) || !node.id || node.type === "Tab") continue;
+      const binding = this.bindings.get(node.id);
+      if (!binding) continue;
+      const updates = state.componentUpdates;
+      const update = updates && Object.hasOwn(updates, node.id) ? updates[node.id] : undefined;
+      if (!reset && (updates ? (update?.revision ?? 0) <= previous : binding.node === node)) continue;
+      this.syncBinding(binding, node, reset, (update?.openRevision ?? 0) > previous);
+    }
+  }
+
+  private syncBinding(binding: Binding, node: Binding["node"], reset: boolean, explicitOpen: boolean): void {
+    const { element, node: previous } = binding;
+    binding.node = node;
+    if (node.type === "Tabs" || node.type === "Pagination") {
+      if (node.value === undefined && !reset) return;
+      const value = node.value ?? node.defaultValue;
+      const index = node.type === "Pagination" ? (node.value ?? node.defaultValue ?? 1) - 1 :
+        node.selected ?? Math.max(0, node.children.findIndex((tab, i) => (tab.value ?? String(i)) === value));
+      element.dispatchEvent(new CustomEvent("ui-set", { detail: index }));
+    } else if (node.type === "Button" && element instanceof HTMLButtonElement) {
+      if (node.intent !== "submit") syncButton(element, node);
+    } else if (node.type === "Disclosure" && previous.type === "Disclosure" && element instanceof HTMLDetailsElement) {
+      if (reset || explicitOpen || node.open !== previous.open) element.open = !!node.open;
+      const summary = element.querySelector("summary")!;
+      if (previous.title !== node.title) summary.firstElementChild!.textContent = node.title;
+      if (previous.meta !== node.meta) summary.lastElementChild!.textContent = node.meta ?? "";
+    } else if (node.type === "Tree" && element instanceof HTMLDetailsElement && previous.type === "Tree") {
+      if (reset || explicitOpen || node.open !== previous.open) binding.open = element.open = !!node.open;
+      if (reset) element.querySelector("summary")?.removeAttribute("aria-current");
+    } else if (reset && (node.type === "Drawer" || node.type === "Popover")) {
+      element.querySelector<HTMLElement>(":scope > :popover-open")?.hidePopover();
+    } else if (!("children" in node) && (JSON.stringify(node) !== JSON.stringify(previous) ||
+        (reset && (node.type === "Table" || node.type === "FileTree" || node.type === "Toast")))) {
+      binding.release?.abort();
+      this.anonymous.delete(binding);
+      const replacement = renderUiNode(domUiAdapter(element.ownerDocument), node, undefined, (next, el) => this.bind(next, el));
+      element.replaceWith(replacement);
+    }
+  }
+
+  /** Local adapters can mount host-owned content without exposing DOM handles to scripts. */
+  elementFor(id: string): HTMLElement {
+    const binding = this.bindings.get(id);
+    if (!binding) throw new Error("Unknown local UI component: " + id);
+    return binding.element;
+  }
+
+  setBusy(busy: boolean): void {
+    for (const { node, element } of this.buttons) {
+      if (element instanceof HTMLButtonElement && node.type === "Button") element.disabled = !!(busy || node.disabled || node.loading);
+    }
+  }
+
+  dispose(): void {
+    this.events.abort();
+    for (const binding of this.bindings.values()) binding.release?.abort();
+    for (const binding of this.anonymous) binding.release?.abort();
+    this.anonymous.clear();
+    this.bindings.clear();
+    this.buttons.length = 0;
+    this.submits.clear();
+  }
+}

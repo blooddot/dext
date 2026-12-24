@@ -1,3 +1,4 @@
+import type { UiNode } from "../../../contracts/uiView.js";
 import type { Children, ComponentAttributes, UiRenderAdapter } from "../renderAdapter.js";
 export { Disclosure as TraceCollapsible, DisclosureTrigger as TraceCollapsibleTrigger } from "./disclosure.js";
 
@@ -37,4 +38,22 @@ export function TraceDescription<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>, attributes: ComponentAttributes = {}, tag = "span"
 ): E {
   return element(tag, attributes, children);
+}
+
+type TraceNode = Extract<UiNode, { type: "Trace" | "TraceLine" | "TraceIcon" | "TraceTitle" | "TraceDescription" }>;
+
+/** A live stream can supply mounted children, leaving the component identity intact. */
+export function renderTraceNode<E>(adapter: UiRenderAdapter<E>, node: TraceNode, attributes?: ComponentAttributes,
+  children: Children<E> = [], tag?: string): E {
+  switch (node.type) {
+    case "Trace": return Trace(adapter, children, attributes, tag ?? (node.ordered ? "ol" : "ul"));
+    case "TraceLine": return TraceLine(adapter, children, {
+      "data-status": node.status ?? false, "data-ui-tone": node.tone ?? false, ...attributes
+    }, tag);
+    case "TraceIcon": return TraceIcon(adapter, node.icon, attributes);
+    case "TraceTitle": return TraceTitle(adapter, [node.text], attributes ?? { "data-ui": "trace-title" });
+    case "TraceDescription": return TraceDescription(adapter, [node.text], attributes ?? {
+      "data-ui": "trace-description", "data-ui-tone": node.tone ?? "muted"
+    });
+  }
 }

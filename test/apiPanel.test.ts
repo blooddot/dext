@@ -43,6 +43,74 @@ const setup = () => {
 };
 
 describe("Resources editor tab", () => {
+  it("validates edited UI Kit code before copying or inserting and ignores stale actions", async () => {
+    const { host, manager, restorer } = setup();
+    const copyText = vi.fn(), insertExample = vi.fn(), postMessage = vi.fn();
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: dataSource(), scope: "project", copyText, insertExample });
+    const { key } = await provider.showList();
+    const panel = host.created[0]!.panel;
+    expect(panel.html).toContain('data-resource-open="ui:gallery"');
+    Object.assign(panel, { postMessage });
+    await provider.handleMessage(key, { type: "resourceOpen", id: "ui:gallery" });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "resourcePage", html: expect.stringContaining("data-ui-gallery") });
+    const snippet = 'await ui.render(ui.Progress({ label: "Build", value: 79 }));';
+    const code = 'import { ui } from "dext";\n\n' + snippet;
+    const request = { type: "resourceGalleryAction", requestId: "1", action: "copy", code };
+
+    await provider.handleMessage(key, request);
+    expect(copyText).toHaveBeenCalledWith(code);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "resourceGalleryResult", requestId: "1", ok: true });
+    await provider.handleMessage(key, { ...request, action: "insert" });
+    expect(insertExample).toHaveBeenCalledWith(code, snippet);
+    await provider.handleMessage(key, { ...request, code: code.replace("79", "-1") });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "resourceGalleryResult", requestId: "1", ok: false });
+    await provider.handleMessage(key, { ...request, code: code + " runSomething();" });
+    await provider.handleMessage(key, { type: "resourceNavigate", direction: "home" });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "resourcePage", html: expect.stringContaining("resource-panel") });
+    await provider.handleMessage(key, request);
+    expect(copyText).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps UI Kit independent of scope requests and restores the originating resource list", async () => {
+    const { host, manager, restorer } = setup();
+    const source = dataSource();
+    const list = vi.spyOn(source, "list");
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: source, scope: "project" });
+    const { key } = await provider.showList();
+    const panel = host.created[0]!.panel;
+    await provider.handleMessage(key, { type: "resourceScope", scope: "global" });
+    await provider.handleMessage(key, { type: "resourceOpen", id: "ui:gallery", viewState: { query: "review", scrollTop: 91 } });
+    expect(panel.html).toContain("data-ui-gallery");
+    expect(panel.html).not.toContain("resource-scope-switch");
+    const render = vi.spyOn(panel, "setHtml");
+
+    await provider.handleMessage(key, { type: "resourceScope", scope: "global" });
+    await provider.handleMessage(key, { type: "resourceScope", scope: "builtin" });
+
+    expect(render).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(provider.currentScope).toBe("global");
+    await provider.handleMessage(key, { type: "resourceNavigate", direction: "home" });
+    expect(panel.html).toContain('data-resource-scope="global" class="is-active"');
+    expect(panel.html).toContain('data-resource-search value="review"');
+    expect(panel.html).toContain('data-resource-scroll="91"');
+  });
+
+  it("returns from UI Kit to the open resource detail, then to its list", async () => {
+    const { host, manager, restorer } = setup();
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: dataSource(), scope: "project" });
+    const { key } = await provider.showList("Task");
+    await provider.showDetail("api:project:Task.Query");
+    await provider.handleMessage(key, { type: "resourceOpen", id: "ui:gallery", viewState: { scrollTop: 120 } });
+
+    await provider.handleMessage(key, { type: "resourceNavigate", direction: "home" });
+    const panel = host.created[0]!.panel;
+    expect(panel.html).toContain('aria-current="page">Task.Query');
+    expect(panel.html).toContain('data-resource-scroll="120"');
+    await provider.handleMessage(key, { type: "resourceNavigate", direction: "home" });
+    expect(panel.html).toContain('data-resource-search value="Task"');
+  });
+
   it("keeps the visible scope when selected again during a pending switch", async () => {
     const { host, manager, restorer } = setup();
     const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: dataSource(), scope: "project" });

@@ -66,7 +66,7 @@ export const uiResultSchema = z.discriminatedUnion("type", [
   z.object({ kind: z.literal("ui"), type: z.literal("alert"), status: z.enum(["acknowledged", "dismissed"]) }).strict(),
   uiFormResultSchema,
   z.strictObject({ kind: z.literal("ui"), type: z.literal("show"), status: z.enum(["submitted", "cancelled"]),
-    action: z.string().min(1).max(128), values: z.record(z.string().max(128), z.union([z.string().max(UI_LIMITS.text), uiSelections]))
+    action: z.string().min(1).max(128), values: z.record(z.string().max(128), z.union([z.string().max(UI_LIMITS.text), uiSelections, z.number(), z.boolean()]))
       .refine(values => Object.keys(values).length <= UI_LIMITS.fields) })
     .refine(result => result.status === "cancelled" ? result.action === "cancel" && !Object.keys(result.values).length : result.action !== "cancel"),
   z.object({ kind: z.literal("ui"), type: z.literal("confirm"), confirmed: z.boolean() }).strict(),

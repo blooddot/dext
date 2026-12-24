@@ -1,4 +1,5 @@
 import type { ApiFlow, ApiFlowEntry, ApiFlowFunction, ApiFlowIssue, ApiFlowStep } from "../../workflow/contracts/apiFlow.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { CodeBlock } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
@@ -116,7 +117,7 @@ export function renderApiFlow(flow: ApiFlow | undefined, name: string): string {
       ? `<div class="resource-api-flow-issues" role="alert"><h3>Function rule issues</h3><ul>${issues.map(renderIssue).join("")}</ul></div>`
       : "")
     + Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, ["Mermaid source"]), [
-      CodeBlock(htmlUiAdapter, renderApiFlowMermaid(flow), {}, { "data-api-flow-source": true })
+      CodeBlock(htmlUiAdapter, ui.CodeBlock({ code: renderApiFlowMermaid(flow) }), {}, { "data-api-flow-source": true })
     ], { class: "resource-api-flow-source", "data-api-flow-source-details": true }).html
     + Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, [`Functions (${flow.functions.length})`]), [
       htmlUiAdapter.element("ul", { class: "resource-api-flow-list" }, flow.functions.map(fn => ({ html: renderFunction(fn) })))

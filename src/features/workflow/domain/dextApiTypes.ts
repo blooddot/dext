@@ -20,7 +20,7 @@
 import { COMPONENT_TYPES, componentMembers } from "./uiComponentTypes.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { CLI_BUILTIN_IDS, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
-import { builtinTypeDefinition, type BuiltinTypeDefinition } from "./builtinTypeDefinitions.js";
+import { uiComponentTypes, builtinTypeDefinition, type BuiltinTypeDefinition } from "./builtinTypeDefinitions.js";
 import { CONVERSATION_METHODS, methodReturnType } from "./methodSignature.js";
 import type { CallableDefinition, FieldDefinition } from "../../../shared/contracts/types.js";
 
@@ -58,6 +58,9 @@ const SUPPORTING_TYPE_NAMES: readonly string[] = [
   "PatchChange",
   "Range",
   "Position",
+  ...uiComponentTypes.map(component => component.name),
+  "ui.ActionMenu",
+  "ui.Surface",
   "ui.Option",
   "ui.Action",
   "ui.Field",
@@ -205,8 +208,12 @@ export function dextOptionsType(method: CallableDefinition): string {
     }
     return variants.join(" | ");
   }
-  const members = fields.map((field) => `${field.name}${field.required ? "" : "?"}: ${dextTsFieldType(field)}`);
-  return `{ ${members.join("; ")} }`;
+  const multiline = fields.some(field => field.description?.startsWith("@deprecated"));
+  const members = fields.map((field) => {
+    const deprecated = field.description?.startsWith("@deprecated") ? `/** ${commentText(field.description)} */\n    ` : "";
+    return `${deprecated}${field.name}${field.required ? "" : "?"}: ${dextTsFieldType(field)}`;
+  });
+  return multiline ? `{\n    ${members.join(";\n    ")}\n  }` : `{ ${members.join("; ")} }`;
 }
 
 function extractTypeNames(type: string): string[] {
@@ -262,6 +269,9 @@ function renderBuiltinType(definition: BuiltinTypeDefinition): string {
     return `/** ${commentText(definition.description)} */\nexport type ${name} = ${dextTsType(definition.alias)};`;
   }
   const members = definition.fields.map((field) => {
+    if (field.description?.startsWith("@deprecated")) {
+      return `  /** ${commentText(field.description)} */\n  ${field.name}${field.optional ? "?" : ""}: ${dextTsType(field.type)};`;
+    }
     const description = field.description ? ` // ${commentText(field.description)}` : "";
     return `  ${field.name}${field.optional ? "?" : ""}: ${dextTsType(field.type)};${description}`;
   });
@@ -600,7 +610,7 @@ function renderFunction(method: CallableDefinition): string {
 }
 
 function renderUiGroup(): string {
-  const methods = BUILTIN_METHODS.filter((method) => method.id.startsWith("ui."));
+  const methods = BUILTIN_METHODS.filter((method) => method.id.startsWith("ui.") && method.id !== "ui.show");
   const members = methods.map((method) => {
     const action = method.id.slice("ui.".length);
     return `  /** ${method.id} — ${commentText(method.description)} */\n  ${action}(options: ${dextOptionsType(method)}): Promise<${methodReturnType(method)}>;`;
@@ -611,6 +621,7 @@ function renderUiGroup(): string {
     ...componentMembers(),
     "  /** ui.show — wait for a single action, with values inferred from named controls. */",
     "  show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;",
+    "  show(view: UiSurface): Promise<UiShowResult>;",
     "  /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */",
     "  open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;",
     "  /** Render one read-only component. */",

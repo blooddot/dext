@@ -6,8 +6,9 @@ import {
 } from "./imageAnnotation.js";
 import { AnnotationHistory } from "./annotationHistory.js";
 import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Alert, Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { Alert, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
 
 export interface ImageAnnotatorOptions {
@@ -42,10 +43,12 @@ export class ImageAnnotator {
   private readonly preview = this.adapter.element("div", { class: "image-annotator-box" }, []);
   private readonly list = this.adapter.element("div", { class: "image-annotator-list" }, []);
   private readonly error = Alert(this.adapter, "", { class: "image-annotator-error", hidden: true }, "div");
-  private readonly done = Button(this.adapter, { disabled: true }, ["Insert annotations"]) as HTMLButtonElement;
+  private readonly done = renderUiButton(this.adapter, ui.Button({ action: "insert", label: "Insert annotations", disabled: true })) as HTMLButtonElement;
   private readonly zoomLabel = this.adapter.element("span", { class: "image-annotator-zoom" }, []);
   private readonly sizeLabel = this.adapter.element("span", { class: "image-annotator-size" }, []);
-  private readonly toggle = Button(this.adapter, { class: "image-annotator-toggle", title: "Show or hide the marks on the picture" });
+  private readonly toggle = renderUiButton(this.adapter, ui.Button({
+    action: "toggle", label: "Hide annotations", description: "Show or hide the marks on the picture"
+  }), { class: "image-annotator-toggle" });
   private readonly resize = new ResizeObserver(() => {
     if (this.fit && this.natural.width) this.setZoom(this.fitScaleNow(), true);
     this.renderMarks();
@@ -98,7 +101,7 @@ export class ImageAnnotator {
    * anyone can point at a 4px detail in it. */
   private tools(): HTMLElement {
     const button = (label: string, title: string, run: () => void): HTMLElement => {
-      const node = Button(this.adapter, { title, "aria-label": title }, [label]);
+      const node = renderUiButton(this.adapter, ui.Button({ action: "zoom", label, description: title }), { "aria-label": title });
       node.addEventListener("click", run);
       return node;
     };
@@ -328,7 +331,7 @@ export class ImageAnnotator {
     const head = this.adapter.element("div", { class: "image-annotator-list-head" }, [`Annotations (${this.marks.length})`]);
     // An empty pane still names itself and says how to fill it, so the column
     // reserved beside the picture does not read as a gap.
-    const hint = Empty(this.adapter, "Drag on the picture to add a note.", { class: "image-annotator-list-hint" }, "div");
+    const hint = renderFeedback(this.adapter, ui.Empty({ text: "Drag on the picture to add a note." }), { class: "image-annotator-list-hint" }, "div");
     const rows = this.marks.map((mark, index) => {
       const { row, note, remove } = annotationRow(this.adapter, mark, index);
       this.history.bindNote(note, mark);

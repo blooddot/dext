@@ -147,6 +147,17 @@ async function exchange(payload) {
   }
 }
 
+// ui.show returns secrets to the caller, but its quiet step is still persisted.
+function recordedUiResponse(view, response) {
+  const values = { ...response.result.values };
+  function redact(node) {
+    if (node.type === "PasswordInput") delete values[node.name];
+    for (const child of node.children ?? []) redact(child);
+  }
+  redact(view);
+  return { ...response, result: { ...response.result, values } };
+}
+
 async function invoke(method, options) {
   requireChannel();
   if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
@@ -158,7 +169,7 @@ async function invoke(method, options) {
   const converted = toDextJson(args, `The arguments of ${method}()`, "", { plain: display || method === "ui.show", interaction: method === "ui.show" });
   // A call reaches Output only when it asked for `echo: true`; otherwise the step is
   // marked quiet, which hides its result from Output while the caller and history
-  // keep the full record.
+  // keep the record. Passwords are only returned to the caller.
   const quiet = display || args.echo === true ? {} : { quiet: true };
   const id = ++sequence;
   const payload = {
@@ -176,7 +187,8 @@ async function invoke(method, options) {
     throw new Error(reply.error);
   }
   flushStreams();
-  process.send({ type: "step", step: { method, state: "success", response: reply.response, ...quiet } });
+  const response = method === "ui.show" ? recordedUiResponse(converted, reply.response) : reply.response;
+  process.send({ type: "step", step: { method, state: "success", response, ...quiet } });
   return reply.response.result;
 }
 
@@ -227,11 +239,11 @@ async function openView(view, handlers = {}) {
   const run = runContext.getStore();
   if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
   if (!handlers || typeof handlers !== "object" || Array.isArray(handlers)
-    || Object.keys(handlers).some(key => key !== "onAction" && key !== "onCancel" && key !== "onChange")) {
-    throw new Error("ui.open expects onAction, onChange and onCancel handlers.");
+    || Object.keys(handlers).some(key => !["onOpen", "onClose", "onEvent", "onAction", "onCancel", "onChange"].includes(key))) {
+    throw new Error("ui.open expects onOpen, onClose, onEvent, onAction, onChange and onCancel handlers.");
   }
-  const { onAction, onChange, onCancel } = handlers;
-  for (const callback of [onAction, onChange, onCancel]) {
+  const { onOpen, onClose, onEvent, onAction, onChange, onCancel } = handlers;
+  for (const callback of [onOpen, onClose, onEvent, onAction, onChange, onCancel]) {
     if (callback !== undefined && typeof callback !== "function") throw new Error("ui.open handlers must be functions.");
   }
   const surface = toDextJson(view, "The arguments of ui.open()", "", { plain: true, interaction: true });
@@ -244,12 +256,15 @@ async function openView(view, handlers = {}) {
     }
     const reply = await exchange({ type: "uiRequest", runId: run.id, id: ++sequence, viewId, command });
     if (reply.error) throw new Error(reply.error);
+    return reply.response;
   }
   async function updateFields(fields) {
     return request(toDextJson({ op: "fields", fields }, "view.updateFields()", "", { plain: true, interaction: true }));
   }
   const controls = {
     updateFields,
+    updateComponent: async (id, patch) => request(toDextJson({ op: "component", id, patch },
+      "view.updateComponent()", "", { plain: true, interaction: true })),
     updateField: async (name, patch) => {
       if (typeof name !== "string") throw new Error("Expected a field name.");
       return updateFields({ [name]: patch });
@@ -259,6 +274,11 @@ async function openView(view, handlers = {}) {
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Expected a map of field values.");
       return updateFields(Object.fromEntries(Object.entries(data).map(([name, value]) => [name, { value }])));
     },
+    getValues: () => request({ op: "values" }),
+    validate: () => request({ op: "validate" }),
+    validateField: async name => request(toDextJson({ op: "validateField", name }, "view.validateField()", "", { plain: true })),
+    focus: async name => request(toDextJson({ op: "focus", name }, "view.focus()", "", { plain: true })),
+    resetFields: async names => request(toDextJson({ op: "resetFields", ...(names !== undefined && { names }) }, "view.resetFields()", "", { plain: true })),
     reset: () => request({ op: "reset" }),
     update: async (action, props) => request(toDextJson({ op: "update", action, props }, "view.update()", "", { plain: true })),
     setStatus: async text => request(toDextJson({ op: "status", text }, "view.setStatus()", "", { plain: true })),
@@ -269,8 +289,12 @@ async function openView(view, handlers = {}) {
     if (message.type === "uiClosed") {
       views.delete(viewId);
       try {
-        if (message.error) throw new Error(message.error);
-        if (message.result?.status === "cancelled") await onCancel?.();
+        try {
+          if (message.error) throw new Error(message.error);
+          if (message.result?.status === "cancelled") await onCancel?.();
+        } finally {
+          await onClose?.(message.result);
+        }
         closed.resolve(message.result);
       } catch (error) {
         closed.reject(error);
@@ -279,7 +303,11 @@ async function openView(view, handlers = {}) {
     }
     const command = { op: "complete", actionId: message.actionId, submit: false };
     try {
-      if ("name" in message.event) {
+      if (message.event.type === "open") {
+        await onOpen(controls);
+      } else if ("component" in message.event) {
+        await onEvent(message.event, controls);
+      } else if ("name" in message.event) {
         await onChange(message.event, controls);
       } else {
         const result = onAction ? await onAction(message.event, controls) : "submit";
@@ -293,7 +321,7 @@ async function openView(view, handlers = {}) {
   }
   views.set(viewId, { run, receive });
   try {
-    await request({ op: "open", view: surface, watchChanges: !!onChange });
+    await request({ op: "open", view: surface, watchChanges: !!onChange, watchEvents: !!onEvent, watchOpen: !!onOpen });
     return { ...controls, closed: closed.promise };
   } catch (error) {
     views.delete(viewId);

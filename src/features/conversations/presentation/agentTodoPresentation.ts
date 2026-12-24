@@ -1,5 +1,6 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { Badge, Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Spinner, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import { Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import {
   Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
@@ -86,7 +87,7 @@ function phaseRow<E>(adapter: MarkupAdapter<E>, group: string, steps: readonly A
   const active = state === "in_progress" && running;
   const summary = TraceCollapsibleTrigger(adapter, [
     TraceChevron(adapter),
-    Markdown(adapter, group, { trustedLinks: true, attributes: { class: "agent-todo-text markdown-body" } }),
+    Markdown(adapter, ui.Markdown({ source: group }), { trustedLinks: true, attributes: { class: "agent-todo-text markdown-body" } }),
     TraceDescription(adapter, [`${done}/${steps.length}`], { class: "agent-todo-status" })
   ], { class: `agent-todo-item${active ? " active" : ""}`, "data-status": state });
   const content = TraceCollapsibleContent(adapter, [
@@ -106,8 +107,8 @@ function todoRow<E>(adapter: MarkupAdapter<E>, item: AgentTodoItem, running: boo
   const verification = verify ? [TraceDescription(adapter, [`verify: ${verify[2]}`], { class: "agent-todo-verify" }, "div")] : [];
   return TraceLine(adapter, [
     active ? Spinner(adapter) : TraceIcon(adapter, icon),
-    Markdown(adapter, task, { trustedLinks: true, attributes: { class: "agent-todo-text markdown-body" } }, verification),
-    Badge(adapter, label, { class: "agent-todo-status" })
+    Markdown(adapter, ui.Markdown({ source: task }), { trustedLinks: true, attributes: { class: "agent-todo-text markdown-body" } }, verification),
+    renderFeedback(adapter, ui.Badge({ text: label }), { class: "agent-todo-status" })
   ], { class: `agent-todo-item${active ? " active" : ""}`, "data-status": item.status });
 }
 
@@ -167,7 +168,7 @@ export function buildAgentAcceptanceRows<E>(
         class: "agent-acceptance-check", id: elementId,
         "data-acceptance-id": item.id, checked: item.checked, disabled: !options.interactive
       }),
-      Markdown(adapter, item.text, {
+      Markdown(adapter, ui.Markdown({ source: item.text }), {
         trustedLinks: true, tag: "label", attributes: { class: "agent-acceptance-text markdown-body", for: elementId }
       })
     ], { class: "agent-acceptance-item", "data-status": item.checked ? "completed" : "pending" });

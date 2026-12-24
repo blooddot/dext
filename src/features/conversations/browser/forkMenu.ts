@@ -2,7 +2,8 @@ import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
 import { bindMenuKeys, focusMenuItem } from "../../../platform/browser/navigationBindings.js";
 import { dialogUi as ui } from "../../../platform/browser/ui/dialogUi.js";
 import { localCheckboxGroup } from "../../../platform/browser/ui/selectionGroupField.js";
-import { Menu, MenuItem } from "../../../shared/lib/ui/navigation/navigationComponents.js";
+import { renderMenuAction } from "../../../shared/lib/ui/pageControls.js";
+import { Menu } from "../../../shared/lib/ui/navigation/navigationComponents.js";
 import type { CompactForkRequest, ForkChoices } from "../contracts/protocol.js";
 import { HISTORY_CONTEXT_LIMIT } from "../domain/conversationFork.js";
 
@@ -10,23 +11,27 @@ type Post = (request: CompactForkRequest) => void;
 
 export function openForkMenu(trigger: HTMLElement, sessionId: string, turnId: string | undefined, native: () => void, post: Post): void {
   const adapter = domUiAdapter(document);
-  const menu = Menu(adapter, "Fork", { class: "composer-popover fork-menu", popover: "auto", hidden: false });
+  const model = ui.Menu({ id: "fork", label: "Fork", items: [
+    { action: "native", icon: "repo-forked", label: turnId ? "Fork from here" : "Fork conversation", description: "Continue from the original context" },
+    { action: "clean", icon: "clear-all", label: "Clean Fork", description: "Keep Thinking visible while sending only questions and answers to the agent" },
+    { action: "choose", icon: "checklist", label: "Selective Fork…", description: "Choose questions and answers through this point" }
+  ] });
+  const menu = Menu(adapter, model.label, { class: "composer-popover fork-menu", popover: "auto", hidden: false });
   const close = () => {
     menu.hidePopover();
     trigger.focus({ preventScroll: true });
   };
-  const add = (icon: string, label: string, title: string, run: () => void) => {
-    const item = MenuItem(adapter, { class: "composer-menu-option", title }, [
-      adapter.element("i", { class: "codicon codicon-" + icon, "aria-hidden": "true" }, []),
-      adapter.element("span", {}, [label])
-    ]);
-    item.addEventListener("click", () => { close(); run(); });
-    menu.append(item);
-  };
-  const fork = (forkMode: "clean" | "choose") => post({ type: "compactFork", sessionId, turnId, forkMode });
-  add("repo-forked", turnId ? "Fork from here" : "Fork conversation", "Continue from the original context", native);
-  add("clear-all", "Clean Fork", "Keep Thinking visible while sending only questions and answers to the agent", () => fork("clean"));
-  add("checklist", "Selective Fork…", "Choose questions and answers through this point", () => fork("choose"));
+  for (const { action, description, ...item } of model.items) {
+    const button = renderMenuAction(adapter, { action, ...item }, {
+      class: "composer-menu-option", title: description ?? item.label, role: "menuitem", tabindex: "-1"
+    });
+    button.addEventListener("click", () => {
+      close();
+      if (action === "native") native();
+      else if (action === "clean" || action === "choose") post({ type: "compactFork", sessionId, turnId, forkMode: action });
+    });
+    menu.append(button);
+  }
   bindMenuKeys(menu, { close });
   trigger.setAttribute("aria-expanded", "true");
   menu.addEventListener("toggle", () => {

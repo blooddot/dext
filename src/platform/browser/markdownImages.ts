@@ -1,4 +1,5 @@
-import { createImage, createVideo, loadImage, loadLocalVideo } from "./ui/media.js";
+import { registerUiNavigation } from "./ui/navigation.js";
+import { enablePreview, createImage, createVideo, loadImage, loadLocalVideo } from "./ui/media.js";
 import { registerUiCanvas } from "./ui/canvas.js";
 import { domUiAdapter } from "./domUiAdapter.js";
 import type { MarkdownImageRequest, MarkdownImageResponse } from "../../features/conversations/contracts/protocol.js";
@@ -9,6 +10,7 @@ import { outputLinkReference } from "../../features/workspace/domain/outputLink.
 export function registerMarkdownImages(api: { postMessage(message: MarkdownImageRequest): void }): void {
   if (customElements.get("dext-local-image")) return;
   registerUiCanvas();
+  registerUiNavigation();
   const key = (source: string, video: boolean) => (video ? "video:" : "image:") + source;
   const pending = new Map<string, Set<HTMLElement>>();
   const visible = new IntersectionObserver(entries => {
@@ -88,7 +90,9 @@ export function registerMarkdownImages(api: { postMessage(message: MarkdownImage
         } else {
           const image = createImage(label);
           target.replaceChildren(image);
-          void loadImage(image, data.uri, signal).catch(() => { if (!signal.aborted) unavailable("Image unavailable"); });
+          void loadImage(image, data.uri, signal).then(() => {
+            if (!signal.aborted && target.hasAttribute("data-preview")) enablePreview(target, image, signal);
+          }).catch(() => { if (!signal.aborted) unavailable("Image unavailable"); });
         }
         continue;
       }

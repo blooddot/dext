@@ -13,6 +13,11 @@ Dext 是基于 VS Code Extension API 的 TypeScript 扩展。界面使用 VS Cod
 - `src/webview/main.ts` 组装侧栏浏览器入口，功能交互放在所属功能的 `browser/`，共用控件优先复用 `src/shared/lib/ui/`。编辑器标签沿用 `src/platform/editor-tabs/` 的管理和页面模板，通过 `webview.asWebviewUri` 引用本地资源，并沿用现有 CSP 和脚本 nonce。
 - Webview 通过 `postMessage` 请求宿主执行文件、Git 或 VS Code 操作。沿用有类型的消息契约，宿主以 `unknown` 接收并在分派前用 Zod 校验。例如新增侧栏会话操作时，在 `src/features/conversations/contracts/protocol.ts` 定义消息，由 `src/platform/webviewProtocol.ts` 聚合，`src/app/sidebarProvider.ts` 校验后交给对应功能处理。
 
+## 共享 UI 契约
+
+- 内置页面与用户脚本优先使用 `src/shared/lib/ui/uiComponents.ts` 中的同一组 `ui` 构建器。缺少通用能力时先扩展共享契约。原生属性、宿主权限和页面专用事件留在适配器或业务层。
+- 在 `src/shared/contracts/uiView.ts` 或 `uiComposition.ts` 定义组件属性和合法子项，在 `UI_COMPONENTS` 登记名称与说明。复用这些规则生成声明和 API 参考。新增属性时同时核对本地渲染、脚本校验及历史回放，保留已有脚本的兼容性。详见 [UI 架构](../../docs/ui-architecture.zh-CN.md)。
+
 ## 构建与验证
 
 - 通过 `esbuild.mjs` 维护构建入口。扩展入口输出为 `dist/extension.js`（CommonJS），Webview 独立打包到 `dist/webview/`，工作流内核保留独立的 `.mjs` 入口。修改模块归属或导入时运行 `npm run check:source`，修改构建入口或静态资源时运行 `npm run check:build`，修改扩展激活或宿主注册时运行 `npm run test:host`。

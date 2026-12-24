@@ -55,7 +55,7 @@ describe("sidebar panel layout", () => {
   it("keeps prose typography and the composer's larger chips", async () => {
     const css = await source("media/styles.css");
     expect(css).not.toContain("--dext-input-line-height");
-    expect(await source('src/webview/codeEditor.ts')).toContain('lineHeight: 24');
+    expect(await source('src/webview/monacoEnvironment.ts')).toContain('lineHeight: 24');
     expect(css).toMatch(/\.attachment-chip \{[^}]*height: 24px;/);
     expect(css).toMatch(/\.markdown-body \{\s*font: 14px\/1\.5 var\(--vscode-font-family\);/);
     expect(css).not.toContain(".output-turn-input");
@@ -136,8 +136,6 @@ describe("sidebar panel layout", () => {
     expect(main).not.toContain('openResourceCreator');
     expect(html).not.toContain('id="resource-creator-dialog"');
     expect(html).toContain('id: "resource-toolbar"');
-    expect(html).toContain('id: "resource-preview"');
-    expect(html).toContain('id: "resource-save"');
     expect(main).toContain('renderResourceControls()');
     expect(main).not.toContain('resourceCreatorDialog');
   });
@@ -195,8 +193,9 @@ describe("sidebar panel layout", () => {
     expect(main).toContain('elements.inputShell.classList.toggle("conversation-mode", !codeMode)');
     expect(main).toContain('elements.inputSection.dataset.mode = resource ? "resource" : inputMode');
     expect(main).toContain('elements.modeControlIcon.className = `codicon ${modeIcon[inputMode]}`');
-    expect(editor).toContain('wordWrap: enabled ? "off" : "on"');
-    expect(editor).toContain('lineNumbers: enabled ? "on" : "off"');
+    expect(editor).toContain("editorOptions(composerSettings(mode))");
+    expect(editor).toContain("ui.Editor(");
+    expect(editor).toContain('mode: mode === "code" ? "code" : "text"');
     expect(css).toContain('.monaco-editor .view-line .dext-ref-chip');
     expect(css).toContain('.input-section[data-mode="ask"] #mode-control');
     expect(css).toContain('.input-section[data-mode="plan"] #mode-control');
@@ -570,7 +569,7 @@ describe("sidebar panel layout", () => {
     const markdown = await source("src/shared/lib/markdown.ts");
     const css = await source("media/styles.css");
     expect(markdown).toContain('new MarkdownIt({ html: false, breaks: true, linkify: true })');
-    expect(main).toMatch(/function copyableText[\s\S]*?Markdown\(adapter, content, \{ trustedLinks: true, copyCode: true \}\)/);
+    expect(main).toMatch(/function copyableText[\s\S]*?Markdown\(adapter, ui\.Markdown\(\{ source: content \}\), \{ trustedLinks: true, copyCode: true \}\)/);
     expect(css).toContain(".markdown-body pre");
     expect(css).toContain(".tok-keyword");
   });
@@ -651,8 +650,10 @@ describe("sidebar panel layout", () => {
 
   it("grows the editor with its content up to the composer cap", async () => {
     const editor = await source("src/webview/codeEditor.ts");
-    expect(editor).toContain("this.view.onDidContentSizeChange(event => this.sizeToContent(event.contentHeight))");
-    expect(editor).toMatch(/this\.options\.parent\.style\.height = next;/);
+    const shared = await source("src/webview/monacoEnvironment.ts");
+    expect(editor).toContain("autoHeight: true");
+    expect(shared).toContain("editor.onDidContentSizeChange(event => resize(event.contentHeight))");
+    expect(shared).toContain("parent.style.height = next");
   });
 
   it("places the jump rail over the host scrollbar and lets scrolling reclaim it", async () => {
@@ -710,13 +711,13 @@ describe("sidebar panel layout", () => {
     // turn it belongs to.
     expect(transcript).toMatch(/private actionButton[\s\S]*?event\.preventDefault\(\);\s*event\.stopPropagation\(\);/);
     expect(main).toMatch(/edit: \(source\) => composer\(\)\.setValue\(source\)/);
-    expect(transcript).toMatch(/this\.actionButton\(TURN_EDIT_ACTION\.icon, TURN_EDIT_ACTION\.label, \(\) => \{[\s\S]*?this\.host\.edit\(source\)/);
+    expect(transcript).toMatch(/action: "edit", iconOnly: true, \.\.\.TURN_EDIT_ACTION[\s\S]*?node.action === "edit"[\s\S]*?this\.host\.edit\(source\)/);
     expect(main).toMatch(/retryTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "retryTurn", sessionId, turnId \}\)/);
     expect(main).toMatch(/forkFromTurn: \(sessionId, turnId\) => vscode\.postMessage\(\{ type: "forkFromTurn", sessionId, turnId \}\)/);
     expect(main).toContain("turn.setRunning(running)");
     expect(transcript).toContain("runningIcon.hidden = !running");
     // The prompt keeps its own copy action, so copying the turn is not the only way out.
-    expect(transcript).toMatch(/TURN_COPY_INPUT_ACTION\.icon[\s\S]*?this\.host\.copyInput\(source\)/);
+    expect(transcript).toMatch(/TURN_COPY_INPUT_ACTION[\s\S]*?this\.host\.copyInput\(source\)/);
     expect(main).toMatch(/copyInput: \(source\) => \{ void clipboard\.write\(source\); \}/);
     expect(transcript).toContain("this.host.openTurnDiff(sessionId, turnId, file.path)");
     expect(main).toMatch(/openTurnDiff: \(sessionId, turnId, path\) =>[\s\S]*?type: "openTurnDiff", sessionId, turnId/);
@@ -842,10 +843,10 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     const trace = await source("src/features/conversations/browser/agentTraceView.ts");
     const css = await source("media/styles.css");
-    expect(trace).toContain("private eventItems = new Map<string, HTMLElement>();");
+    expect(trace).toContain("const { row, body } = item");
     expect(trace).toContain("private group: AgentToolGroup | undefined;");
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?if \(event\.phase === "tool"\)[\s\S]*?this\.createToolCommand\(event, group\?\.body \?\? panel, group\)/);
-    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\);/);
+    expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\.row\);/);
     expect(trace).toMatch(/private renderMessageItem[\s\S]*?body\.replaceChildren\(\.\.\.renderTurnMessage/);
     expect(css).toMatch(/\.terminal-output \{[\s\S]*?max-height: 360px;[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;/);
     // Process has one whole-timeline copy control in its title bar; individual
@@ -1140,7 +1141,7 @@ describe("sidebar panel layout", () => {
 
   it("copies turns through the host without changing the active stream", async () => {
     const transcript = await source("src/features/conversations/browser/transcriptView.ts");
-    expect(transcript).toMatch(/this\.actionButton\(TURN_COPY_ACTION\.icon, TURN_COPY_ACTION\.label, \(\) => \{\s*if \(sessionId\) this\.host\.copyTurn\(sessionId, turnId\);\s*\}, turnId\)/);
+    expect(transcript).toMatch(/action: "copy", iconOnly: true, \.\.\.TURN_COPY_ACTION[\s\S]*?case "copy": return this\.host\.copyTurn\(sessionId, turnId\)/);
   });
 
   it("explains an empty Harness model picker instead of showing a blank menu", async () => {

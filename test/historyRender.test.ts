@@ -831,7 +831,8 @@ describe("Dext history rendering", () => {
     const html = renderHistoryRecord(turn);
     const markdown = historyTurnMarkdown(turn);
 
-    expect(html).toContain(`data-copy="${text ? "partial&#10;&#10;" : ""}Stopped" title="Copy output"`);
+    const copy = html.match(/<button\b[^>]*title="Copy output"[^>]*>/)?.[0];
+    expect(copy).toContain(`data-copy="${text ? "partial&#10;&#10;" : ""}Stopped"`);
     expect(markdown.match(/Stopped/g)).toHaveLength(1);
     expect(markdown).toContain("### Error\n\nStopped");
   });

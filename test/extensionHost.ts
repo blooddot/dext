@@ -21,7 +21,7 @@ import { ContextResolver } from "../src/features/workflow/host/contextResolver.j
 import { applyPatchHandler } from "../src/platform/vscode/patchHost.js";
 import type { AgentResult, ApplyResult, InvocationAst } from "../src/shared/contracts/types.js";
 import { renderEditorTabHtml } from "../src/platform/editor-tabs/editorTabHtml.js";
-import { renderResourceList } from "../src/features/resources/presentation/resourceDocuments.js";
+import { renderGalleryPage, renderResourceList } from "../src/features/resources/presentation/resourceDocuments.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
 const hostTypesDirectory = `hostFixture${randomUUID().replaceAll("-", "")}`;
@@ -232,11 +232,20 @@ async function runHostChecks(): Promise<void> {
         version: scratch.version,
         range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }
       };
-      assert.equal(
-        attachmentFileReference(await selectionAttachment(scratchTarget)),
-        undefined,
-        "A document with no file path of its own gets no chip."
-      );
+      // VS Code may add a dirty untitled document to the tab group later.
+      // Own its tab now and discard only this fixture before counting History tabs.
+      await vscode.window.showTextDocument(scratch, { preview: false });
+      try {
+        assert.equal(
+          attachmentFileReference(await selectionAttachment(scratchTarget)),
+          undefined,
+          "A document with no file path of its own gets no chip."
+        );
+      } finally {
+        assert.equal(vscode.window.activeTextEditor?.document, scratch);
+        await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+        await eventually(() => Promise.resolve(scratch.isClosed), "the untitled attachment fixture to close");
+      }
     } finally {
       // Windows keeps a handle on the editor's file until VS Code lets it go;
       // leaving a directory in the OS temp folder is harmless.
@@ -310,7 +319,10 @@ async function runHostChecks(): Promise<void> {
   const activeGroup = vscode.window.tabGroups.activeTabGroup;
   const tabCount = activeGroup.tabs.length;
   await vscode.commands.executeCommand("dext.openHistory");
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await eventually(() => {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    return Promise.resolve(input instanceof vscode.TabInputWebview && input.viewType.endsWith("dext.history"));
+  }, "the History webview to become active");
   const historyTab = vscode.window.tabGroups.activeTabGroup.activeTab;
   if (!historyTab) throw new Error("Dext History did not open an active tab.");
   assert.equal(historyTab.label, "Dext History", "History tab has a clear output title.");
@@ -321,7 +333,7 @@ async function runHostChecks(): Promise<void> {
   assert.equal(vscode.window.tabGroups.activeTabGroup, activeGroup, "History stays in the same editor group.");
   assert.equal(vscode.window.tabGroups.activeTabGroup.tabs.length, tabCount + 1, "History adds one tab beside the current file.");
   await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await eventually(() => Promise.resolve(!activeGroup.tabs.includes(historyTab)), "the History tab to close");
   assert.equal(vscode.window.tabGroups.activeTabGroup.tabs.length, tabCount, "Closing History leaves the original tab intact.");
   await new Promise((resolve) => setTimeout(resolve, 300));
   await vscode.commands.executeCommand("dext.reloadMethods");
@@ -550,6 +562,30 @@ async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
     assert.ok(paint.ready, "The inactive scope starts transparent");
     assert.equal(paint.interactive, !paint.reduced, "Selection transitions respect reduced motion after paint");
     console.log("Resources Webview first paint and selection transition passed.");
+
+    // Exercise the lazy bundle and its sibling CSS through real asWebviewUri URLs.
+    const copied = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("UI Kit did not show a numbered TypeScript editor")), 15000);
+      webview.onDidReceiveMessage((message: { type: string; action?: string; code?: string }) => {
+        if (message.type !== "resourceGalleryAction" || message.action !== "copy" || typeof message.code !== "string") return;
+        clearTimeout(timer);
+        resolve(message.code);
+      });
+    });
+    const galleryProbe = `<script>
+      function copyExample() {
+        const first = document.querySelector('.gallery-code .margin-view-overlays .line-numbers');
+        if (first?.textContent !== "1" || first.offsetHeight !== 24) { requestAnimationFrame(copyExample); return; }
+        document.querySelector('[data-gallery-action="copy"]').click();
+      }
+      requestAnimationFrame(copyExample);
+    </script>`;
+    webview.html = renderEditorTabHtml(renderGalleryPage({}) + galleryProbe, asset("media", "editorTabs.css"), webview.cspSource, {
+      scriptUri: asset("dist", "webview", "apiFlow.js"), galleryUri: asset("dist", "webview", "uiGallery.js"),
+      codiconStylesheetUri: asset("dist", "codicons", "codicon.css")
+    });
+    assert.match(await copied, /ui\.Progress\(/);
+    console.log("UI Kit Webview loaded Monaco with line numbers and copied the Progress example.");
   } finally {
     panel.dispose();
   }
@@ -592,7 +628,7 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
       import { DextCodeEditor } from './src/webview/codeEditor.ts';
       import { writeOutputClipboard } from './src/features/conversations/browser/outputClipboard.ts';
       import { dialogUi as ui } from './src/platform/browser/ui/dialogUi.ts';
-      import { registerCodeEditor } from './src/platform/browser/ui/interactionControls.ts';
+      import { registerEditor } from './src/platform/browser/ui/interactionControls.ts';
       import { createMonacoField } from './src/webview/codeEditorField.ts';
       import { registerMarkdownImages } from './src/platform/browser/markdownImages.ts';
       import { monaco } from './src/webview/monacoEnvironment.ts';
@@ -853,13 +889,13 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         monaco.editor.setModelMarkers(editor.view.getModel(),'host-test',[{severity:monaco.MarkerSeverity.Error,message:'Host diagnostic',startLineNumber:1,startColumn:1,endLineNumber:1,endColumn:4}]);
         const squiggle=await rendered;
         check(getComputedStyle(squiggle).backgroundImage.includes('data:image/svg+xml'),'native diagnostic image renders under Webview CSP');
-        registerCodeEditor(createMonacoField);
+        registerEditor(createMonacoField);
         const models = monaco.editor.getModels().length;
         const dialog = ui.open(ui.Dialog({title:"Preview",children:[
           ui.Image({src:${JSON.stringify(source)},alt:"Pixel"}),
           ui.Video({src:${JSON.stringify(clip.fsPath)},label:"Preview clip"}),
           ui.Canvas({width:24,height:16,label:"Plot",shapes:[{type:"rect",x:0,y:0,width:24,height:16,color:"#0088ff"}]}),
-          ui.CodeEditor({name:"snippet",label:"Source",language:"javascript",defaultValue:"const before = true;"})
+          ui.Editor({mode:"code",name:"snippet",label:"Source",language:"javascript",defaultValue:"const before = true;"})
         ]}), {onAction:async () => "submit"});
         const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
         const until = async (check, message) => {

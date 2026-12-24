@@ -17,7 +17,15 @@ export class UiInteractionBroker {
     const key = JSON.stringify([sessionId, turnId, requestId]);
     const request = openLiveRequest({ form: structuredClone(form), status: "waiting" },
       handlers, signal, state => publish({ sessionId, turnId, requestId, ...state }), () => this.pending.delete(key));
-    this.pending.set(key, { sessionId, turnId, respond: request.respond, abort: request.abort });
+    this.pending.set(key, { sessionId, turnId, abort: request.abort, respond(value, revision) {
+      let accepted = false;
+      try {
+        accepted = request.respond(value, revision);
+        return accepted;
+      } finally {
+        if (!accepted) request.recover(revision);
+      }
+    } });
     try { request.start(); }
     catch (error) { this.pending.delete(key); throw error; }
     return request.handle;

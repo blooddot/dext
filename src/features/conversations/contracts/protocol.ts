@@ -1,7 +1,7 @@
 import { isRuleId, MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
 import { z } from "zod";
 import type { AgentStreamEvent, TurnTiming, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { UI_LIMITS, uiChangeSchema, uiFormResultSchema } from "../../../shared/contracts/uiForm.js";
+import { UI_LIMITS, uiQueryResponseSchema, uiComponentResponseSchema, uiChangeSchema, uiFormResultSchema } from "../../../shared/contracts/uiForm.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { DextHistorySession, PlanStatus } from "./history.js";
@@ -77,7 +77,7 @@ const conversationSchemaList = [
   z.object({
     type: z.literal("uiResponse"),
     sessionId: z.string().min(1).max(128), turnId: z.string().min(1).max(128), requestId: z.string().min(1).max(128),
-    revision: z.number().int().nonnegative().optional(), response: z.union([uiFormResultSchema, uiChangeSchema])
+    revision: z.number().int().nonnegative().optional(), response: z.union([uiFormResultSchema, uiChangeSchema, uiComponentResponseSchema, uiQueryResponseSchema])
   }).strict(),
   z.object({ type: z.literal("retryTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),
   z.object({ type: z.literal("forkFromTurn"), turnId: z.string().min(1), sessionId: z.string().min(1).optional() }),

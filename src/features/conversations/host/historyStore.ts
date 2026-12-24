@@ -71,6 +71,11 @@ function storedProcess(process: readonly AgentStreamEvent[], limit: number, spil
       delete next.uiInteraction.fieldErrors;
       delete next.uiInteraction.fieldUpdates;
       delete next.uiInteraction.watchChanges;
+      delete next.uiInteraction.watchEvents;
+      delete next.uiInteraction.query;
+      delete next.uiInteraction.layoutRevision;
+      delete next.uiInteraction.componentUpdates;
+      delete next.uiInteraction.resetRevision;
       delete next.uiInteraction.busy;
       if (next.uiInteraction.status === "waiting") next.uiInteraction.status = "closed";
       const text = JSON.stringify(next.uiInteraction);

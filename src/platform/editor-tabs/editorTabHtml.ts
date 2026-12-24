@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { escapeHtml as escapeAttribute } from "../../shared/lib/html.js";
 import type { DextAppearance } from "../../shared/contracts/appearance.js";
+import type { EditorTokenTheme } from "../../shared/contracts/theme.js";
 
 export interface EditorTabHtmlOptions {
   /** Local Mermaid bundle; its SVG styles require inline styles, but no frames or network. */
   scriptUri?: string;
+  galleryUri?: string;
+  editorTokenTheme?: EditorTokenTheme | undefined;
   /** Shared Mermaid bundle loaded on demand by `main.js` or `apiFlow.js`. */
   mermaidUri?: string;
   /** Codicon font stylesheet, needed by pages that draw toolbar glyphs from the font. */
@@ -26,11 +29,13 @@ export function renderEditorTabHtml(body: string, stylesheetUri: string, cspSour
   const nonce = randomBytes(16).toString("hex");
   const appearance = options.appearance;
   const colorStyle = appearance?.colorStyle ?? "";
-  const policy = `default-src 'none'; style-src ${escapeAttribute(cspSource)}${options.scriptUri || colorStyle ? " 'unsafe-inline'" : ""};${options.codiconStylesheetUri ? ` font-src ${escapeAttribute(cspSource)};` : ""} script-src 'nonce-${nonce}';`;
+  const galleryPolicy = options.galleryUri ? ` img-src blob:; media-src blob:; worker-src blob:; connect-src ${escapeAttribute(cspSource)};` : "";
+  const policy = `default-src 'none'; style-src ${escapeAttribute(cspSource)}${options.scriptUri || colorStyle ? " 'unsafe-inline'" : ""};${options.codiconStylesheetUri ? ` font-src ${escapeAttribute(cspSource)};` : ""}${galleryPolicy} script-src 'nonce-${nonce}';`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1.0">`
     + `<meta http-equiv="Content-Security-Policy" content="${policy}">`
     + `<meta name="dext-script-nonce" content="${nonce}">`
+    + (options.galleryUri ? `<meta name="dext-ui-gallery" content="${escapeAttribute(options.galleryUri)}" data-token-theme="${escapeAttribute(JSON.stringify(options.editorTokenTheme ?? {}))}">` : "")
     + (options.mermaidUri ? `<meta name="dext-mermaid" content="${escapeAttribute(options.mermaidUri)}">` : "")
     + (options.codiconStylesheetUri ? `<link rel="stylesheet" href="${escapeAttribute(options.codiconStylesheetUri)}">` : "")
     + `<link rel="stylesheet" href="${escapeAttribute(stylesheetUri)}">`

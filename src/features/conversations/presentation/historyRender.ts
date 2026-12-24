@@ -3,13 +3,13 @@ import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
 import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/lib/ui/content/fileReferenceChip.js";
-import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { Button, IconButton } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderUiButton, renderToolbar } from "../../../shared/lib/ui/pageControls.js";
 import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import {
   TraceChevron, TraceDescription, TraceTitle
 } from "../../../shared/lib/ui/content/traceComponents.js";
@@ -39,15 +39,14 @@ import {
 // rendering the stored source with pre-wrap turns Markdown's blank lines into
 // unusually large gaps after a conversation is reopened.
 function historyMarkdown(source: string, className = "markdown-body"): HtmlFragment {
-  return Markdown(htmlUiAdapter, source, { trustedLinks: true, copyCode: true, attributes: { class: className } });
+  return Markdown(htmlUiAdapter, ui.Markdown({ source: source }), { trustedLinks: true, copyCode: true, attributes: { class: className } });
 }
 
 function copyButton(value: string, label = "Copy", textOnly?: string): string {
   // Character references survive HTML's CRLF normalization on history reload.
-  return Button(htmlUiAdapter, {
-    class: "copy-button codicon codicon-copy", "data-copy": value, "data-copy-text": textOnly ?? false,
-    title: label, "aria-label": label
-  }).html.replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
+  return renderUiButton(htmlUiAdapter, historyActionButton("copy", "copy", label), {
+    class: "copy-button codicon codicon-copy", "data-copy": value, "data-copy-text": textOnly ?? false
+  }, []).html.replaceAll("\r", "&#13;").replaceAll("\n", "&#10;");
 }
 
 function markdownOutput(text: string): string {
@@ -60,29 +59,34 @@ function jsonOutput(text: string): string {
 
 /** High-frequency conversation actions stay visible on hover; the complete
  * action set remains available from the native context menu. */
-function historyActionButton(icon: string, command: string, label: string, sessionId: string, turnId?: string): HtmlFragment {
-  return IconButton(htmlUiAdapter, icon, label, {
-    class: "history-session-action icon-button compact", "data-history-command": command,
-    "data-session-id": sessionId, "data-turn-id": turnId ?? false
-  });
+function historyActionButton(icon: string, action: string, label: string) {
+  return ui.Button({ icon, action, label, iconOnly: true });
+}
+
+function historyToolbar(label: string, className: string, buttons: ReturnType<typeof historyActionButton>[], sessionId: string, turnId?: string) {
+  return renderToolbar(htmlUiAdapter, ui.Toolbar({ label, children: buttons }), { class: className }, button =>
+    renderUiButton(htmlUiAdapter, button, {
+      class: "history-session-action icon-button compact", "data-history-command": button.action,
+      "data-session-id": sessionId, "data-turn-id": turnId ?? false
+    }), "span");
 }
 
 function historyTurnActions(sessionId: string, turnId: string, spill: boolean): HtmlFragment {
-  return Toolbar(htmlUiAdapter, "Turn actions", { class: "history-turn-actions" }, [
-    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text", sessionId, turnId)] : []),
-    historyActionButton(TURN_COPY_INPUT_ACTION.icon, "dext.history.copyTurnInput", TURN_COPY_INPUT_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addTurnToDext", TURN_ADD_TO_INPUT_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label, sessionId, turnId),
-    historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label, sessionId, turnId)
-  ], "span");
+  return historyToolbar("Turn actions", "history-turn-actions", [
+    ...(spill ? [historyActionButton("go-to-file", "dext.history.openSpill", "Open saved turn text")] : []),
+    historyActionButton(TURN_COPY_INPUT_ACTION.icon, "dext.history.copyTurnInput", TURN_COPY_INPUT_ACTION.label),
+    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkFromTurn", TURN_FORK_ACTION.label),
+    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addTurnToDext", TURN_ADD_TO_INPUT_ACTION.label),
+    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyTurn", TURN_COPY_ACTION.label),
+    historyActionButton(TURN_DELETE_ACTION.icon, "dext.history.deleteTurn", TURN_DELETE_ACTION.label)
+  ], sessionId, turnId);
 }
 
 function changedFiles(changes: readonly TurnChange[], sessionId: string | undefined, turnId: string): string {
   if (!sessionId || !changes.length) return "";
   const adapter = htmlUiAdapter;
   const rows = changes.map(file => renderTurnChangeRow(adapter, file, renderTurnChangeLink(adapter, file, file.path),
-    (kind, icon, label) => IconButton(adapter, icon, label, {
+    (kind, icon, label) => renderUiButton(adapter, historyActionButton(icon, kind, label), {
       class: kind === "diff" ? "icon-button compact" : "output-turn-change-add icon-button compact",
       "data-history-command": kind === "diff" ? "dext.history.openTurnDiff" : "dext.history.addTurnChangeToDext",
       "data-session-id": sessionId, "data-turn-id": turnId, "data-turn-path": file.path
@@ -109,16 +113,16 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
   const archiveCommand = session.archivedAt ? "dext.history.unarchiveConversation" : "dext.history.archiveConversation";
   const archiveLabel = session.archivedAt ? "Restore conversation" : "Archive conversation";
   const archiveIcon = session.archivedAt ? "inbox" : "archive";
-  return Toolbar(htmlUiAdapter, "Conversation actions", { class: "history-session-actions" }, [
-    historyActionButton("debug-continue", "dext.history.continueConversation", "Continue in Dext", session.id),
-    historyActionButton("edit", "dext.history.renameConversation", "Rename conversation", session.id),
-    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation", session.id),
-    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", "Add this conversation to Input as an @ reference", session.id),
-    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyConversation", "Copy conversation as Markdown", session.id),
-    historyActionButton(favoriteIcon, favoriteCommand, favoriteLabel, session.id),
-    historyActionButton(archiveIcon, archiveCommand, archiveLabel, session.id),
-    historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation", session.id)
-  ], "span");
+  return historyToolbar("Conversation actions", "history-session-actions", [
+    historyActionButton("debug-continue", "dext.history.continueConversation", "Continue in Dext"),
+    historyActionButton("edit", "dext.history.renameConversation", "Rename conversation"),
+    historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation"),
+    historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", "Add this conversation to Input as an @ reference"),
+    historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyConversation", "Copy conversation as Markdown"),
+    historyActionButton(favoriteIcon, favoriteCommand, favoriteLabel),
+    historyActionButton(archiveIcon, archiveCommand, archiveLabel),
+    historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation")
+  ], session.id);
 }
 
 function referenceIcon(reference: ContextReferenceOccurrence): string {
@@ -195,9 +199,9 @@ function processSection(section: TurnRenderModel["process"], record: DextHistory
   if (lazy) {
     if (record.process.some(isProcessEvent)) {
       html += '<span data-history-process-lazy hidden></span>';
-      action = Button(htmlUiAdapter, {
-        class: "copy-button codicon codicon-copy", "data-copy-process": true, title: "Copy process", "aria-label": "Copy process"
-      });
+      action = renderUiButton(htmlUiAdapter, historyActionButton("copy", "copy", "Copy process"), {
+        class: "copy-button codicon codicon-copy", "data-copy-process": true
+      }, []);
     }
   } else {
     const events = processEvents(record.process, record.spillLines);
@@ -301,10 +305,10 @@ export function historyTurnTitle(record: DextHistoryRecord): string {
 
 function historySpillButton(record: DextHistoryRecord, sessionId: string | undefined, label: string, line?: number): string {
   if (!sessionId || !record.spillPath || !Number.isSafeInteger(line)) return "";
-  return Button(htmlUiAdapter, {
+  return renderUiButton(htmlUiAdapter, ui.Button({ action: "openSpill", label }), {
     class: "turn-spill", "data-history-command": "dext.history.openSpill", "data-session-id": sessionId,
     "data-turn-id": record.id, "data-spill-line": String(line)
-  }, [label]).html;
+  }).html;
 }
 
 export function renderHistoryRecord(
@@ -395,7 +399,7 @@ export function renderHistorySessionBody(session: DextHistorySession, lazyTurns 
   const rows = session.turns.slice(start, end)
     .map((turn, index) => renderHistoryRecord(turn, session.id, start + index === ownerIndex ? acceptance : [], lazyTurns))
     .join("\n");
-  return end < session.turns.length ? rows + Button(htmlUiAdapter, { "data-history-offset": String(end) }, ["Show more turns"]).html : rows;
+  return end < session.turns.length ? rows + renderUiButton(htmlUiAdapter, ui.Button({ action: "more", label: "Show more turns" }), { "data-history-offset": String(end) }).html : rows;
 }
 
 export function renderHistoryTurnBody(session: DextHistorySession, record: DextHistoryRecord): string {
@@ -416,7 +420,7 @@ function lastPlanTurnIndex(turns: readonly DextHistoryRecord[], planPath: string
 export function renderHistorySession(session: DextHistorySession | DextHistorySummary, view: HistorySessionView = {}): string {
   const favorite = view.favorite === true;
   const body = view.lazy
-    ? Empty(htmlUiAdapter, "Expand to load conversation turns.", { class: "history-lazy-placeholder" }, "div").html
+    ? renderFeedback(htmlUiAdapter, ui.Empty({ text: "Expand to load conversation turns." }), { class: "history-lazy-placeholder" }, "div").html
     : "turns" in session ? renderHistorySessionBody(session) : "";
   const turnCount = "turns" in session ? session.turns.length : session.turnCount;
   const count = `${turnCount} turn${turnCount === 1 ? "" : "s"}`;

@@ -95,6 +95,10 @@ export class EditorTabManager {
     return [...this.tabs.keys()].sort();
   }
 
+  postTo(key: string, message: unknown): void {
+    this.tabs.get(key)?.panel.postMessage?.(message);
+  }
+
   /** Broadcasts host-level state (currently the appearance choice) to every open
    * editor tab, including panels restored by a serializer. A closed panel has
    * nowhere to receive it and is skipped by the adapter. */

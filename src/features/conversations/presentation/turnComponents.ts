@@ -9,10 +9,11 @@ import type { Children, MarkupAdapter, UiRenderAdapter } from "../../../shared/l
 import { CodeBlock, Markdown, Text } from "../../../shared/lib/ui/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
 import { Alert, Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceDescription, TraceIcon, TraceLine, TraceTitle
+  renderTraceNode, TraceDescription, TraceTitle
 } from "../../../shared/lib/ui/content/traceComponents.js";
 
 interface TurnHeader<E> {
@@ -89,14 +90,15 @@ export function renderTurnChangeRow<E>(
 }
 
 export function renderCompaction<E>(adapter: UiRenderAdapter<E>, text: string): E {
-  return TraceLine(adapter, [TraceIcon(adapter, "fold"), TraceDescription(adapter, [text])],
-    { class: "agent-stream-item agent-trace-compaction", role: false }, "div");
+  const line = ui.TraceLine({ children: [ui.TraceIcon({ icon: "fold" }), ui.TraceDescription({ text })] });
+  return renderTraceNode(adapter, line, { class: "agent-stream-item agent-trace-compaction", role: false },
+    line.children.map(node => renderTraceNode(adapter, node, {})), "div");
 }
 
 export function renderProcessFilter<E>(adapter: UiRenderAdapter<E>, textOnly = false): E {
   return adapter.element("div", { class: "process-filter", role: "group", "aria-label": "Process view" }, [
-    Button(adapter, { "data-process-view": "all", "aria-pressed": String(!textOnly) }, ["All"]),
-    Button(adapter, { "data-process-view": "text", "aria-pressed": String(textOnly) }, ["Text"])
+    renderUiButton(adapter, ui.Button({ action: "all", label: "All" }), { "data-process-view": "all", "aria-pressed": String(!textOnly) }),
+    renderUiButton(adapter, ui.Button({ action: "text", label: "Text" }), { "data-process-view": "text", "aria-pressed": String(textOnly) })
   ]);
 }
 
@@ -147,7 +149,7 @@ export function renderTurnJson<E>(adapter: UiRenderAdapter<E>, text: string, cop
   const formatted = formatJsonOutput(text);
   if (formatted === undefined) return undefined;
   const summary = DisclosureTrigger(adapter, [TraceChevron(adapter), Text("JSON"), ...(copy ? [copy] : [])]);
-  const content = CodeBlock(adapter, formatted, { class: "json-output-text" });
+  const content = CodeBlock(adapter, ui.CodeBlock({ code: formatted }), { class: "json-output-text" });
   return adapter.element("div", { class: "output-text-copyable json-output" }, [
     Disclosure(adapter, summary, [content], { class: "execution-disclosure json-disclosure", open: true })
   ]);
@@ -184,7 +186,7 @@ export function renderTurnSteps<E>(
     let content: E[];
     if (step.stream) {
       const { channel, text } = step.stream;
-      content = [prepareStream(Markdown(adapter, text, {
+      content = [prepareStream(Markdown(adapter, ui.Markdown({ source: text }), {
         trustedLinks: true, copyCode: true,
         attributes: { class: `markdown-body process-output process-output-${channel}`, "data-channel": channel }
       }))];
@@ -254,13 +256,16 @@ export function renderTurnMessage<E>(adapter: TurnMessageAdapter<E>, message: Ag
       TraceCollapsibleContent(adapter, children), { class: className });
   return [el("section", { class: `agent-result process-result-${message.kind}` }, [
     el("div", { class: "agent-result-heading" }, [
-      TraceTitle(adapter, [message.title], { class: "agent-result-title" }),
-      ...(message.meta.length ? [TraceDescription(adapter, [message.meta.join(" · ")], { class: "agent-result-meta" })] : [])
+      renderTraceNode(adapter, ui.TraceTitle({ text: message.title }), { class: "agent-result-title" }),
+      ...(message.meta.length ? [renderTraceNode(adapter, ui.TraceDescription({ text: message.meta.join(" · ") }), { class: "agent-result-meta" })] : [])
     ]),
     ...(message.text ? [adapter.prose(message.text)] : []),
-    ...message.details.map((detail) => TraceLine(adapter, [
-      ...(detail.meta ? [TraceDescription(adapter, [detail.meta], { class: "agent-result-detail-meta" })] : []), Text(detail.text)
-    ], { class: `agent-result-detail ${detail.tone}`, role: false }, "div")),
+    ...message.details.map(detail => renderTraceNode(adapter, ui.TraceLine({ children: [] }), {
+      class: `agent-result-detail ${detail.tone}`, role: false
+    }, [
+      ...(detail.meta ? [renderTraceNode(adapter, ui.TraceDescription({ text: detail.meta }), { class: "agent-result-detail-meta" })] : []),
+      Text(detail.text)
+    ], "div")),
     ...message.references.map((reference) => disclosure(reference.uri.replaceAll("\\", "/").split("/").pop() ?? reference.uri,
       [reference.location, reference.symbol].filter(Boolean).join(" · "), "agent-result-reference", [
         el("div", { class: "agent-file-path" }, [reference.uri]),

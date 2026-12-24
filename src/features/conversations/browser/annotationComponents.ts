@@ -1,7 +1,7 @@
 import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
-import { Badge } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Textarea } from "../../../shared/lib/ui/input/formComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderTextControl, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
 import { imageBoxToDisplay, type DisplayRect, type ImageMark } from "./imageAnnotation.js";
 
 const POINT_SIZE = 18;
@@ -15,7 +15,7 @@ export function place(element: HTMLElement, left: number, top: number, width: nu
 }
 
 function numberBadge(adapter: UiRenderAdapter<HTMLElement>, index: number): HTMLElement {
-  return Badge(adapter, String(index + 1), { class: "image-annotator-index" });
+  return renderFeedback(adapter, ui.Badge({ text: String(index + 1) }), { class: "image-annotator-index" });
 }
 
 /** Images and paused frames use the same pixel coordinates and numbered overlay. */
@@ -47,11 +47,12 @@ export function annotationRow(
     ? `${mark.box.width}×${mark.box.height} at ${mark.box.x},${mark.box.y}`
     : `point ${mark.point.x},${mark.point.y}`;
   const label = adapter.element("span", { class: "image-annotator-row-label" }, [position]);
-  const remove = Button(adapter, { class: "image-annotator-remove", "aria-label": `Remove annotation ${index + 1}` }, ["×"]);
-  const note = Textarea(adapter, {
-    class: "ui-dialog-input", rows: "1", placeholder: timecode ? "What happens here?" : "What changes here?",
-    "aria-label": `${timecode ? timecode + " annotation" : "Annotation"} ${index + 1} note`
-  }, mark.note) as HTMLTextAreaElement;
+  const remove = renderUiButton(adapter, ui.Button({ action: "remove", label: `Remove annotation ${index + 1}`, iconOnly: true, icon: "close" }),
+    { class: "image-annotator-remove" }, ["×"]);
+  const note = renderTextControl(adapter, ui.Textarea({
+    name: "note", label: `${timecode ? timecode + " annotation" : "Annotation"} ${index + 1} note`, defaultValue: mark.note,
+    placeholder: timecode ? "What happens here?" : "What changes here?"
+  }), { class: "ui-dialog-input", rows: "1" }) as HTMLTextAreaElement;
   const row = adapter.element("div", { class: "image-annotator-row" }, [numberBadge(adapter, index), label, remove, note]);
   return { row, note, remove };
 }

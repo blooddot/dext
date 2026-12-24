@@ -15,9 +15,10 @@ import type { DextStorage } from "../../../platform/vscode/dextStorage.js";
 import type { DextAppearanceController } from "../../../platform/vscode/appearance.js";
 import { isDextAppearance, type DextAppearance } from "../../../shared/contracts/appearance.js";
 import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { Stack, Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { Input } from "../../../shared/lib/ui/input/formComponents.js";
-import { Empty } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { Stack } from "../../../shared/lib/ui/layout/layoutComponents.js";
+import { renderTextControl, renderToolbar } from "../../../shared/lib/ui/pageControls.js";
+import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/lib/ui/uiComponents.js";
 
 const HISTORY_SEARCH_CACHE_ENTRIES = 256;
 const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;
@@ -343,7 +344,7 @@ export class DextHistoryPanel implements vscode.Disposable {
           ...(name ? { name } : {})
         });
       }).join("\n")
-      : Empty(htmlUiAdapter, empty, { class: "history-empty" }, "div").html;
+      : renderFeedback(htmlUiAdapter, ui.Empty({ text: empty }), { class: "history-empty" }, "div").html;
   }
 
   private html(webview: vscode.Webview): string {
@@ -354,15 +355,16 @@ export class DextHistoryPanel implements vscode.Disposable {
     const historyScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "history.js"));
     const appearanceScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "appearance.js"));
     const markdownStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "markdown", "github-markdown.css"));
-    // Diagrams come from the shared bundles, loaded only when a turn has one.
-    const diagrams = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "diagrams.js"));
+    // The History entry includes Markdown helpers. Load Mermaid only when a turn contains a diagram.
     const mermaid = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "mermaid.js"));
-    const search = Input(htmlUiAdapter, { type: "search", class: "history-search", "data-history-search": true,
-      placeholder: "Search conversations", "aria-label": "Search conversations" });
+    const controls = ui.Toolbar({ label: "History controls", children: [
+      ui.SearchInput({ name: "query", label: "Search conversations", placeholder: "Search conversations", required: false })
+    ] });
     const content = Stack(htmlUiAdapter, [
-      Toolbar(htmlUiAdapter, "History controls", { class: "history-toolbar" }, [search]),
+      renderToolbar(htmlUiAdapter, controls, { class: "history-toolbar" }, search =>
+        renderTextControl(htmlUiAdapter, search, { class: "history-search", "data-history-search": true })),
       htmlUiAdapter.markup("div", { class: "history-content" }, this.sessionIndex(), []),
-      Empty(htmlUiAdapter, "No conversations match your search.", { class: "history-empty", "data-history-search-empty": true, hidden: true }, "div")
+      renderFeedback(htmlUiAdapter, ui.Empty({ text: "No conversations match your search." }), { class: "history-empty", "data-history-search-empty": true, hidden: true }, "div")
     ], { tag: "section", attributes: { class: "history-view", "aria-label": "Dext History", "data-gap": false } });
     return `<!doctype html>
 <html lang="en">
@@ -383,7 +385,6 @@ export class DextHistoryPanel implements vscode.Disposable {
 <body class="history-panel" data-dext-theme="${this.appearance?.current ?? "auto"}"${this.preferences.processTextOnly() ? " data-process-text-only" : ""}>
   ${content.html}
   <script nonce="${nonce}" src="${historyScript.toString()}"></script>
-  <script nonce="${nonce}" src="${diagrams.toString()}"></script>
   <script nonce="${nonce}" src="${appearanceScript.toString()}"></script>
   <script nonce="${nonce}">
     const vscode = window.__dextApi || (window.__dextApi = acquireVsCodeApi());
@@ -443,15 +444,24 @@ export class DextHistoryPanel implements vscode.Disposable {
       record.querySelector('summary')?.focus({ preventScroll: true });
       anchor.scrollIntoView({ block: 'center' });
     };
+    const renderedHits = new WeakMap();
     const showHits = (row, hits, needle) => {
+      const previous = renderedHits.get(row);
+      if (previous && previous.needle === needle && previous.results.isConnected &&
+          (previous.hits === hits || (previous.hits.length === hits.length && hits.every((hit, index) => {
+            const old = previous.hits[index];
+            return hit.turnId === old.turnId && hit.number === old.number && hit.snippet === old.snippet;
+          })))) return;
       const list = row.querySelector(':scope > .history-hits') || row.nextElementSibling;
       if (list?.classList.contains('history-hits')) list.remove();
+      renderedHits.delete(row);
       if (!hits.length) return;
       const results = window.dextHistoryMatches(hits, needle, turnId => {
         destination = { row, turnId, query: needle };
         row.open = true;
         revealHit(row);
       });
+      renderedHits.set(row, { hits, needle, results });
       if (row.open) row.querySelector('.history-session-body').before(results);
       else row.after(results);
     };

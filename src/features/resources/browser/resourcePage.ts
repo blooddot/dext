@@ -1,9 +1,39 @@
+import { bindMenuKeys } from "../../../platform/browser/navigationBindings.js";
+import { registerUiNavigation } from "../../../platform/browser/ui/navigation.js";
 import type { ResourcePageUpdate } from "../contracts/resourceDocuments.js";
+import type { EditorTokenTheme } from "../../../shared/contracts/theme.js";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; setState(state: unknown): void };
 
+declare global {
+  interface Window {
+    dextMountUiGallery?: (root: HTMLElement, post: (message: unknown) => void) => () => void;
+  }
+}
+
+let loading: Promise<void> | undefined;
+function loadGallery(): Promise<void> {
+  if (window.dextMountUiGallery) return Promise.resolve();
+  return loading ??= new Promise<void>((resolve, reject) => {
+    const src = document.querySelector<HTMLMetaElement>('meta[name="dext-ui-gallery"]')?.content;
+    if (!src) { reject(new Error("Missing UI Kit bundle")); return; }
+    const script = document.createElement("script");
+    script.src = src;
+    script.nonce = document.querySelector<HTMLMetaElement>('meta[name="dext-script-nonce"]')?.content ?? "";
+    script.onload = () => window.dextMountUiGallery ? resolve() : reject(new Error("Could not initialize UI Kit"));
+    script.onerror = () => reject(new Error("Could not load UI Kit"));
+    const styles = document.createElement("link");
+    styles.rel = "stylesheet";
+    styles.href = new URL("uiGallery.css", src).href;
+    styles.onload = () => document.head.append(script);
+    styles.onerror = () => reject(new Error("Could not load UI Kit styles"));
+    document.head.append(styles);
+  }).finally(() => { loading = undefined; });
+}
+
 /** One set of delegated listeners for the lifetime of the resource or preview tab. */
 export function mountResourcePage(renderFlows: () => void): void {
+  registerUiNavigation();
   const api = acquireVsCodeApi();
   const collapsed = new Set<string>();
   const nodes = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("[data-resource-node]"));
@@ -71,6 +101,7 @@ export function mountResourcePage(renderFlows: () => void): void {
       "[data-resource-command],[data-resource-open],[data-resource-navigate],[data-resource-toggle],[data-resource-toggle-all],[data-resource-copy],button[data-resource-scope]"
     );
     if (!element || element.matches(":disabled")) return;
+    element.closest<HTMLElement>(".resource-create [popover]")?.hidePopover();
     const { resourceCopy: text, resourceToggle: nodeId, resourceScope: scope, resourceNavigate: direction,
       resourceCommand: command, resourceOpen: open, resourceId: id, resourceKind: kind, resourcePath: path, resourcePack: pack } = element.dataset;
     if (text) {
@@ -113,7 +144,22 @@ export function mountResourcePage(renderFlows: () => void): void {
     if (event.target instanceof Element && event.target.matches("[data-resource-search]")) filter();
   });
 
+  let disposeGallery: (() => void) | undefined;
   function restore(): void {
+    disposeGallery?.();
+    disposeGallery = undefined;
+    const trigger = document.querySelector<HTMLButtonElement>(".resource-create > button");
+    const menu = trigger?.popoverTargetElement;
+    if (trigger && menu instanceof HTMLElement) {
+      menu.ontoggle = () => trigger.setAttribute("aria-expanded", String(menu.matches(":popover-open")));
+      bindMenuKeys(menu, { close: () => menu.hidePopover() });
+    }
+    const gallery = document.querySelector<HTMLElement>("[data-ui-gallery]");
+    if (gallery) {
+      void loadGallery().then(() => {
+        if (gallery.isConnected) disposeGallery = window.dextMountUiGallery!(gallery, message => api.postMessage(message));
+      }).catch(() => { gallery.textContent = "Unable to open UI Kit. Refresh Resources to try again."; });
+    }
     const nav = document.querySelector<HTMLElement>("[data-resource-scroll]");
     if (nav?.dataset.resourceState) api.setState(JSON.parse(nav.dataset.resourceState));
     collapsed.clear();
@@ -124,7 +170,12 @@ export function mountResourcePage(renderFlows: () => void): void {
     window.scrollTo(0, Number(nav?.dataset.resourceScroll) || 0);
   }
 
-  window.addEventListener("message", (event: MessageEvent<ResourcePageUpdate>) => {
+  window.addEventListener("message", (event: MessageEvent<ResourcePageUpdate | { type: "editorTokenTheme"; theme?: EditorTokenTheme }>) => {
+    if (event.data?.type === "editorTokenTheme") {
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="dext-ui-gallery"]');
+      if (meta) meta.dataset.tokenTheme = JSON.stringify(event.data.theme ?? {});
+      return;
+    }
     if (event.data?.type !== "resourcePage" || typeof event.data.html !== "string") return;
     const selector = ".resource-panel, .resource-definition";
     const current = document.querySelector<HTMLElement>(selector);
@@ -138,31 +189,32 @@ export function mountResourcePage(renderFlows: () => void): void {
   restore();
 }
 
-/** A scope change keeps the actual navigation buttons mounted for keyboard
- * focus and selection transitions. Details and errors have different headers. */
+/** Keep navigation and scope buttons mounted so a keyboard user can continue switching scopes. */
 function updateList(current: HTMLElement, next: HTMLElement): boolean {
   const nav = current.querySelector<HTMLElement>(".resource-navigation");
   const incoming = next.querySelector<HTMLElement>(".resource-navigation");
-  if (!current.dataset.resourceScope || !next.dataset.resourceScope || !nav || !incoming) return false;
-  const buttons = Array.from(nav.querySelectorAll("button"));
-  const replacements = incoming.querySelectorAll("button");
+  const scope = current.querySelector<HTMLElement>(".resource-toolbar > .resource-scope-switch");
+  const nextScope = next.querySelector<HTMLElement>(".resource-toolbar > .resource-scope-switch");
+  if (!current.dataset.resourceScope || !next.dataset.resourceScope || !nav || !incoming || !scope || !nextScope) return false;
+  const buttons = Array.from(scope.querySelectorAll("button"));
+  const replacements = nextScope.querySelectorAll("button");
   if (buttons.length !== replacements.length || buttons.some((button, i) =>
     button.dataset.resourceScope !== replacements[i]?.dataset.resourceScope)) return false;
 
   for (const [index, button] of buttons.entries()) {
-    const replacement = replacements[index]!;
-    button.disabled = replacement.disabled;
-    if (button.dataset.resourceScope) {
-      button.classList.toggle("is-active", replacement.ariaPressed === "true");
-      button.ariaPressed = replacement.ariaPressed;
-    } else if (button.textContent !== replacement.textContent) {
-      button.textContent = replacement.textContent;
-    }
+    button.ariaPressed = replacements[index]!.ariaPressed;
+    button.classList.toggle("is-active", button.ariaPressed === "true");
   }
+  const history = incoming.querySelectorAll<HTMLButtonElement>(".resource-history button");
+  nav.querySelectorAll<HTMLButtonElement>(".resource-history button").forEach((button, i) => { button.disabled = history[i]!.disabled; });
   Object.assign(nav.dataset, incoming.dataset);
   Object.assign(current.dataset, next.dataset);
-  incoming.remove();
-  while (nav.nextSibling) nav.nextSibling.remove();
-  current.append(...next.childNodes);
+  replaceAfter(scope, nextScope);
+  replaceAfter(scope.parentElement!, nextScope.parentElement!);
   return true;
+}
+
+function replaceAfter(anchor: HTMLElement, source: HTMLElement): void {
+  while (anchor.nextSibling) anchor.nextSibling.remove();
+  while (source.nextSibling) anchor.parentElement!.append(source.nextSibling);
 }

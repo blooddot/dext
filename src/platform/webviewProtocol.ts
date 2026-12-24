@@ -28,6 +28,22 @@ export function parseDextAppearanceRequest(value: unknown): DextAppearance | und
 
 export type ConversationSummary = ConversationSummaryContract;
 
+export interface AgentSettingsOption {
+  id: string;
+  label: string;
+  command: string;
+  /** Profiles with CLI discovery do not have an editable model list. */
+  models?: string;
+}
+
+const settingText = z.string().max(20000).refine(text => !/[\r\n]/.test(text) && !text.includes("\0"));
+const agentSettingsSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  command: settingText,
+  models: settingText.optional()
+});
+export type AgentSettings = z.infer<typeof agentSettingsSchema>;
+
 /** The host's whole request union. Conversation, workspace and resource messages
  * keep their schema in the feature that owns them; this list only composes
  * them, so a new conversation action does not edit every other feature. */
@@ -83,6 +99,10 @@ export const webviewRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("deleteImageAttachment"), relativePath: z.string().min(1) }),
   z.object({ type: z.literal("reload") }),
   z.object({ type: z.literal("addMcp") }),
+  z.strictObject({
+    type: z.literal("agentSettingsResult"), requestId: z.string().length(32),
+    settings: agentSettingsSchema.optional(), unavailable: z.literal(true).optional()
+  }),
   z.object({ type: z.literal("resourceOptions"), sessionId: z.string().min(1), resourceType: z.enum(["api", "mcp", "rule", "skill"]), scope: z.enum(["project", "global"]) }),
   z.object({ type: z.literal("chooseResource"), sessionId: z.string().min(1) }),
   z.object({ type: z.literal("previewResource"), sessionId: z.string().min(1) }),
@@ -151,6 +171,7 @@ export type WebviewResponse =
     /** With nodeTypes omitted, retain only the Node declarations acknowledged for this version. */
     nodeTypesVersion?: number;
   }
+  | { type: "agentSettings"; requestId: string; profiles: AgentSettingsOption[] }
   | { type: "mcpAssistant" }
   | { type: "mcpProgress"; requestId: string; event: AgentStreamEvent }
   | { type: "mcpToolsDiscovered"; requestId: string; tools: McpDiscoveredTool[] }
@@ -162,6 +183,7 @@ export type WebviewResponse =
   | { type: "imageAttachment"; relativePath: string; webviewUri: string; name: string; requestId?: number }
   | { type: "attachmentFailed"; requestId: number; message: string }
   /** The image-annotator tab hands the block it composed back to the composer. */
+  | { type: "insertUiExample"; code: string; snippet: string }
   | { type: "insertAnnotations"; text: string; previous?: string }
   | { type: "clipboardWriteResult"; requestId: number; success: boolean }
   | {

@@ -1,6 +1,30 @@
 import { monaco } from "./monacoEnvironment.js";
-import { DEXT_MONACO_THEME } from "./monacoTheme.js";
+import { ensureMonacoTheme } from "./monacoTheme.js";
 import { codeLanguageId } from "../shared/lib/codeLanguage.js";
+
+interface HighlightedSource {
+  source: string;
+  language: string;
+  chips: Map<string, ChildNode>;
+  firstNode: ChildNode | null;
+  revision: number;
+}
+const sources = new WeakMap<HTMLElement, HighlightedSource>();
+let revision = 0;
+
+/** Monaco assigns new mtk color numbers when the theme changes. Repaint from
+ * the literal source so line breaks, tabs and interactive chips survive. */
+export function refreshSourceColors(root: ParentNode): void {
+  for (const element of root.querySelectorAll<HTMLElement>("[data-dext-highlight]")) {
+    const entry = sources.get(element);
+    if (entry && entry.revision !== revision && entry.firstNode === element.firstChild) paint(element, entry);
+  }
+}
+
+document.addEventListener("dext-code-theme-change", () => {
+  revision++;
+  refreshSourceColors(document);
+});
 
 /**
  * Paints code in the conversation with the composer's own tokenizer and theme.
@@ -13,6 +37,13 @@ import { codeLanguageId } from "../shared/lib/codeLanguage.js";
  * colors arrive, so a failure is a cosmetic loss, never a missing line of source.
  */
 export function colorizeSource(element: HTMLElement, language = "typescript"): void {
+  ensureMonacoTheme();
+  const previous = sources.get(element);
+  if (previous && element.firstChild === previous.firstNode && previous.language === language
+    && element.firstChild instanceof HTMLElement) {
+    if (previous.revision !== revision) paint(element, previous);
+    return;
+  }
   const nodes = [...element.childNodes];
   const original = element.textContent ?? "";
   const chips = new Map<string, ChildNode>();
@@ -30,13 +61,29 @@ export function colorizeSource(element: HTMLElement, language = "typescript"): v
     }
   }
   if (!source.trim()) return;
-  const holder = document.createElement("span");
-  holder.dataset.lang = language;
-  holder.textContent = source;
-  void monaco.editor.colorizeElement(holder, { theme: DEXT_MONACO_THEME }).then(() => {
+  const entry = { language, source, chips, firstNode: element.firstChild, revision };
+  sources.set(element, entry);
+  element.dataset.dextHighlight = "";
+  paint(element, entry);
+}
+
+function paint(element: HTMLElement, entry: HighlightedSource): void {
+  const { source, language, chips } = entry;
+  const nodes = [...element.childNodes];
+  const original = element.textContent;
+  const started = revision;
+  entry.revision = started;
+  void monaco.editor.colorize(source, language, {}).then(html => {
+    if (sources.get(element) !== entry || entry.revision !== started) return;
     // Do not overwrite content replaced while the tokenizer was loading.
     if (element.childNodes.length !== nodes.length || nodes.some((node, index) => element.childNodes[index] !== node)
       || element.textContent !== original) return;
+    if (revision !== started) {
+      paint(element, entry);
+      return;
+    }
+    const holder = document.createElement("span");
+    holder.innerHTML = html;
     const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
     const replacements: { node: Text; parts: (string | ChildNode)[] }[] = [];
     while (walker.nextNode()) {
@@ -48,6 +95,7 @@ export function colorizeSource(element: HTMLElement, language = "typescript"): v
     // Monaco emits a final <br> even when the source has no trailing newline.
     if (holder.lastChild?.nodeName === "BR") holder.lastChild.remove();
     element.replaceChildren(...holder.childNodes);
+    entry.firstNode = element.firstChild;
   }).catch(() => undefined);
 }
 
