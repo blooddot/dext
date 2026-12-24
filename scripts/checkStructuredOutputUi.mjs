@@ -659,6 +659,27 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   });
   console.log('PASS Conversation file links and Diff buttons send distinct requests');
 
+  const patch = '--- a/index.ts\n+++ b/index.ts\n@@ -12 +13 @@\n-const count = 0;\n+const count = 1;';
+  const viewDiff = execution({ kind: 'view', nodes: [{ type: 'Diff', label: 'index.ts', mode: 'side-by-side', patch }] });
+  const diffResponse = { kind: 'workflow', executions: [viewDiff], steps: [{ method: 'ui.render', state: 'success', response: viewDiff }] };
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'view-diff',source:'ui.render()',mode:'code',startedAt:Date.now()});
+    host({type:'execution',sessionId:'active',turnId:'view-diff',response:${JSON.stringify(diffResponse)}});
+    host({type:'executing',value:false,sessionId:'active',turnId:'view-diff'});
+    document.querySelector('[data-turn-id=view-diff] dext-ui-diff').scrollIntoView({block:'center'})`);
+  await evaluate(`new Promise((resolve,reject)=>{
+    const root=document.querySelector('[data-turn-id=view-diff] dext-ui-diff');
+    const timeout=setTimeout(()=>{observer.disconnect();reject(new Error('Diff not rendered'))}, 5000);
+    const check=()=>{if(root.querySelector('.side-by-side .char-insert')){
+      observer.disconnect();clearTimeout(timeout);resolve(true);
+    }};
+    const observer=new MutationObserver(check);
+    observer.observe(root,{childList:true,subtree:true});check();
+  })`);
+  await evaluate('richCopies.length=0');
+  await click('[data-turn-id=view-diff] .turn-footer [title="Copy output"]');
+  assert.equal(await evaluate("richCopies[0].getType('text/plain').then(blob=>blob.text())"), 'index.ts\n' + patch);
+  console.log('PASS ui.Diff uses Monaco and Copy output keeps the full source patch');
+
   const partialView = { ...viewResponse, executions: [viewOne, viewTwo], steps: [viewResponse.steps[0], viewResponse.steps[2]] };
   const interruptedTurns = [
     { ...record, id: 'failed-view', output: '', response: partialView, error: 'Script failed.' },

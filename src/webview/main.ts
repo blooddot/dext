@@ -81,6 +81,7 @@ import {
 import { createFileReferenceChip, fileReferenceChipDescriptor } from "../platform/browser/fileReferenceChip.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
 import { createMonacoField } from "./codeEditorField.js";
+import "./monacoDiff.js";
 import { registerEditor } from "../platform/browser/ui/interactionControls.js";
 import { registerMarkdownImages } from "../platform/browser/markdownImages.js";
 import { registerSlashCommandProvider } from "./monacoSlashCommands.js";

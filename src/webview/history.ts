@@ -1,6 +1,7 @@
 import "../platform/browser/webviewValidation.js";
 import "./historyFork.js";
 import "./diagrams.js";
+import { loadUiKit } from "../platform/browser/ui/loadUiKit.js";
 import type { HistorySearchHit } from "../features/conversations/contracts/history.js";
 import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import { ui } from "../shared/ui/api/uiComponents.js";
@@ -36,4 +37,11 @@ function historyMatches(hits: readonly HistorySearchHit[], needle: string, selec
   return results;
 }
 
-Object.assign(window, { dextHistoryMatches: historyMatches });
+// Reuse the UI Kit's Monaco bundle only for transcripts that actually contain a diff.
+function loadDiffEditors(root: HTMLElement): void {
+  if (root.querySelector("dext-ui-diff") && !customElements.get("dext-ui-diff")) {
+    void loadUiKit().catch(error => console.warn("Showing the original patch", error));
+  }
+}
+
+Object.assign(window, { dextHistoryMatches: historyMatches, dextLoadDiffEditors: loadDiffEditors });

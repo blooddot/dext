@@ -3,6 +3,7 @@ import { canvasSchema } from "../../../shared/ui/contracts/uiView.js";
 
 /** Allocate bitmaps for visible drawings only, including restored history. */
 export function registerUiCanvas(): void {
+  if (customElements.get("dext-ui-canvas")) return;
   const visible = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
       if (!(target instanceof HTMLElement)) continue;

@@ -104,6 +104,10 @@ body[data-dext-theme="light"]:not(.vscode-high-contrast):not(.vscode-high-contra
   --vscode-editorCursor-foreground: #005fb8;
   --vscode-editorLineNumber-foreground: #6e7681;
   --vscode-editorLineNumber-activeForeground: #171184;
+  --vscode-diffEditor-insertedLineBackground: #22863a22;
+  --vscode-diffEditor-removedLineBackground: #cb243122;
+  --vscode-diffEditor-insertedTextBackground: #22863a4d;
+  --vscode-diffEditor-removedTextBackground: #cb24314d;
   --vscode-editor-selectionBackground: #005fb833;
   --vscode-editor-lineHighlightBackground: #f5f5f5;
   --vscode-editorInfo-foreground: #1a85ff;
@@ -281,6 +285,10 @@ body[data-dext-theme="dark"]:not(.vscode-high-contrast):not(.vscode-high-contras
   --vscode-editorCursor-foreground: #aeafad;
   --vscode-editorLineNumber-foreground: #6e7681;
   --vscode-editorLineNumber-activeForeground: #cccccc;
+  --vscode-diffEditor-insertedLineBackground: #2ea04322;
+  --vscode-diffEditor-removedLineBackground: #f8514922;
+  --vscode-diffEditor-insertedTextBackground: #2ea0434d;
+  --vscode-diffEditor-removedTextBackground: #f851494d;
   --vscode-editor-selectionBackground: #264f78;
   --vscode-editor-lineHighlightBackground: #2a2d2e;
   --vscode-editorInfo-foreground: #3794ff;

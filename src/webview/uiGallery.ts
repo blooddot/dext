@@ -3,6 +3,7 @@ import { mountUiGallery } from "../features/resources/browser/uiGallery.js";
 import { registerEditor } from "../platform/browser/ui/interactionControls.js";
 import { ui } from "../shared/ui/api/uiComponents.js";
 import { createMonacoField } from "./codeEditorField.js";
+import "./monacoDiff.js";
 import { Editor, initializeMonacoWorkers } from "./monacoEnvironment.js";
 import { setEditorTokenTheme } from "./monacoTheme.js";
 import type { EditorTokenTheme } from "../shared/contracts/theme.js";

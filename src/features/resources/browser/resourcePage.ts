@@ -1,35 +1,10 @@
 import { bindMenuKeys } from "../../../platform/browser/navigationBindings.js";
 import { registerUiNavigation } from "../../../platform/browser/ui/navigation.js";
+import { loadUiKit } from "../../../platform/browser/ui/loadUiKit.js";
 import type { ResourcePageUpdate } from "../contracts/resourceDocuments.js";
 import type { EditorTokenTheme } from "../../../shared/contracts/theme.js";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; setState(state: unknown): void };
-
-declare global {
-  interface Window {
-    dextMountUiGallery?: (root: HTMLElement, post: (message: unknown) => void) => () => void;
-  }
-}
-
-let loading: Promise<void> | undefined;
-function loadGallery(): Promise<void> {
-  if (window.dextMountUiGallery) return Promise.resolve();
-  return loading ??= new Promise<void>((resolve, reject) => {
-    const src = document.querySelector<HTMLMetaElement>('meta[name="dext-ui-gallery"]')?.content;
-    if (!src) { reject(new Error("Missing UI Kit bundle")); return; }
-    const script = document.createElement("script");
-    script.src = src;
-    script.nonce = document.querySelector<HTMLMetaElement>('meta[name="dext-script-nonce"]')?.content ?? "";
-    script.onload = () => window.dextMountUiGallery ? resolve() : reject(new Error("Could not initialize UI Kit"));
-    script.onerror = () => reject(new Error("Could not load UI Kit"));
-    const styles = document.createElement("link");
-    styles.rel = "stylesheet";
-    styles.href = new URL("uiGallery.css", src).href;
-    styles.onload = () => document.head.append(script);
-    styles.onerror = () => reject(new Error("Could not load UI Kit styles"));
-    document.head.append(styles);
-  }).finally(() => { loading = undefined; });
-}
 
 /** One set of delegated listeners for the lifetime of the resource or preview tab. */
 export function mountResourcePage(renderFlows: () => void): void {
@@ -156,7 +131,7 @@ export function mountResourcePage(renderFlows: () => void): void {
     }
     const gallery = document.querySelector<HTMLElement>("[data-ui-gallery]");
     if (gallery) {
-      void loadGallery().then(() => {
+      void loadUiKit().then(() => {
         if (gallery.isConnected) disposeGallery = window.dextMountUiGallery!(gallery, message => api.postMessage(message));
       }).catch(() => { gallery.textContent = "Unable to open UI Kit. Refresh Resources to try again."; });
     }

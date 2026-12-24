@@ -127,6 +127,8 @@ export const MONACO_COLOR_IDS: readonly string[] = [
   "textLink.foreground", "textCodeBlock.background", "widget.border", "contrastBorder", "focusBorder",
   "editor.background", "editor.foreground", "editorCursor.foreground", "editorGutter.background",
   "editorLineNumber.foreground", "editorLineNumber.activeForeground",
+  "diffEditor.insertedLineBackground", "diffEditor.removedLineBackground",
+  "diffEditor.insertedTextBackground", "diffEditor.removedTextBackground",
   "editor.selectionBackground", "editor.inactiveSelectionBackground", "editor.lineHighlightBackground",
   "editor.selectionHighlightBackground", "editor.wordHighlightBackground", "editor.wordHighlightStrongBackground",
   "editor.wordHighlightTextBackground", "editor.findMatchBackground", "editor.findMatchHighlightBackground",

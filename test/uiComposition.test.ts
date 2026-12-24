@@ -418,17 +418,15 @@ it("renders an accessible Loading placeholder and preserves its label in text ex
   expect(uiViewText(payload)).toBe("Loading <rows>…");
 });
 
-it("aligns split patch rows across hunks and files while preserving the original text for export", () => {
+it("preserves an escaped split patch for Webview hydration and the original for export", () => {
   const patch = ["--- a/one", "+++ b/one", "@@ -1,3 +1,2 @@", " same", "--- old", "-extra",
     "+++ <new>", "\\ No newline at end of file", "--- /dev/null", "+++ b/two", "@@ -0,0 +1 @@", "+new file"].join("\n");
   const payload = { kind: "view", nodes: [ui.Diff({ label: "Changes", patch, mode: "side-by-side" })] };
   const html = renderUiView(htmlUiAdapter, payload)!.html;
 
-  expect(html).toContain('<td data-diff-line="context"> same</td><td data-diff-line="context"> same</td>');
-  expect(html).toContain('<td data-diff-line="remove">--- old</td><td data-diff-line="add">+++ &lt;new&gt;\n\\ No newline at end of file</td>');
-  expect(html).toContain('<td data-diff-line="remove">-extra</td><td data-diff-line="empty"></td>');
-  expect(html).toContain('<td data-diff-line="empty"></td><td data-diff-line="add">+new file</td>');
-  expect(html.match(/colspan="2"/g)).toHaveLength(6);
+  expect(html).toContain('<dext-ui-diff data-ui="transcript" data-mode="side-by-side">');
+  expect(html).toContain(patch.replace("<new>", "&lt;new&gt;"));
+  expect(html).not.toContain("<table");
   expect(uiViewText(payload)).toBe("Changes\n" + patch);
 });
 
@@ -449,7 +447,8 @@ it("renders grouped data and all pages as escaped HTML and plain text without to
   ] };
   const html = renderUiView(htmlUiAdapter, payload)!.html;
   expect(html).toContain("repeat(2, minmax(0, 1fr))");
-  expect(html).toContain('data-diff-line="add"');
+  expect(html).toContain('data-mode="inline"><strong>Patch</strong>');
+  expect(html).toContain("+&lt;img&gt;");
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<img>");
   expect(html.match(/<summary>src<\/summary>/g)).toHaveLength(1);

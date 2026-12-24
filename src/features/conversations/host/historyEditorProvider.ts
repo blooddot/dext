@@ -353,6 +353,7 @@ export class DextHistoryPanel implements vscode.Disposable {
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "styles.css"));
     const appearanceStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "appearance.css"));
     const historyScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "history.js"));
+    const uiKit = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "uiGallery.js"));
     const appearanceScript = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "webview", "appearance.js"));
     const markdownStyle = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", "markdown", "github-markdown.css"));
     // The History entry includes Markdown helpers. Load Mermaid only when a turn contains a diagram.
@@ -374,7 +375,8 @@ export class DextHistoryPanel implements vscode.Disposable {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; connect-src ${webview.cspSource}; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; media-src blob:; connect-src ${webview.cspSource}; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+  <meta name="dext-ui-gallery" content="${uiKit.toString()}">
   <meta name="dext-script-nonce" content="${nonce}">
   <meta name="dext-mermaid" content="${mermaid.toString()}">
   <style>
@@ -401,9 +403,12 @@ export class DextHistoryPanel implements vscode.Disposable {
     document.querySelector('body > [data-ui="loading"]')?.replaceWith(document.querySelector('#history-initial').content);
     const vscode = window.__dextApi || (window.__dextApi = acquireVsCodeApi());
     window.dextRegisterMarkdownImages?.(vscode);
-    const renderDiagrams = (root) => window.dextRenderDiagrams?.(root);
+    const renderContent = (root) => {
+      window.dextLoadDiffEditors?.(root);
+      window.dextRenderDiagrams?.(root);
+    };
     const rerenderDiagrams = (root) => window.dextRerenderDiagrams?.(root);
-    renderDiagrams(document.querySelector('.history-content'));
+    renderContent(document.querySelector('.history-content'));
     // Reply text lives only in the saved turns, so the host matches it; names and
     // prompts filter instantly here and the host hits are unioned in.
     const hostHits = new Map();
@@ -711,6 +716,7 @@ export class DextHistoryPanel implements vscode.Disposable {
         if (typeof message.html !== 'string') { more.disabled = false; return; }
         pages?.unobserve(more);
         more.insertAdjacentHTML('beforebegin', message.html);
+        window.dextLoadDiffEditors?.(target);
         more.remove();
         observePage(target);
         revealHit(target);
@@ -736,7 +742,7 @@ export class DextHistoryPanel implements vscode.Disposable {
         const body = marker.parentElement;
         marker.outerHTML = message.html;
         syncProcessFilter(body);
-        renderDiagrams(body);
+        renderContent(body);
         return;
       }
       const row = record ?? target;
@@ -754,7 +760,7 @@ export class DextHistoryPanel implements vscode.Disposable {
       body.insertAdjacentHTML('afterbegin', message.html);
       if (record) delete record.dataset.historyTurnLazy;
       else { target.dataset.historyLoaded = 'true'; observePage(target); }
-      renderDiagrams(body);
+      renderContent(body);
       if (!record || (record.open && destination?.turnId === record.dataset.turnId)) revealHit(target);
     });
   </script>

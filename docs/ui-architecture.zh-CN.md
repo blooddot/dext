@@ -36,6 +36,8 @@
 - [媒体组件](../src/platform/browser/ui/media.ts) 创建图片、视频和画布，处理临时视频地址、解码失败和取帧。[媒体加载](../src/platform/browser/markdownImages.ts) 与 [Canvas 绘制](../src/platform/browser/ui/canvas.ts) 按可见性工作。每张画布计一个组件，最多 512 个图形，图形数据仍计入请求字节数。
 - [Editor](../src/webview/monacoEnvironment.ts) 将 `ui.Editor` 的 `mode`、`language`、行号、换行与高度映射到 Monaco。[引用编辑器](../src/webview/referenceEditor.ts) 负责文件引用和粘贴，[工作流编辑器](../src/webview/codeEditorField.ts) 返回原始文本。密码、搜索和数字字段沿用各自的原生输入控件。
 
+- [Diff](../src/webview/monacoDiff.ts) 将 [Unified Diff](../src/shared/lib/unifiedDiff.ts) 按文件和变更块拆分，按需创建只读的 Monaco Diff Editor。左右行号从块头起算，省略的行只显示数量。历史页首次遇到 Diff 时加载组件库已有的 Monaco 资源。无法解析的补丁保留原文，复制输出也使用原始补丁。
+
 ## 3. 实时交互时序
 
 [![ui.open 从打开、响应和局部更新到提交的时序](./images/dext-ui-interaction.svg)](./images/dext-ui-interaction.svg)

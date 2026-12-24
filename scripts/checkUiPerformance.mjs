@@ -10,11 +10,14 @@ import { messages } from './uiStreamFixture.mjs';
 // catch regressions independently of CPU speed and browser scheduling.
 const meta = JSON.parse(await readFile("dist/build-meta.json", "utf8")).metafiles.webview.outputs;
 const bytes = name => meta["dist/webview/" + name]?.bytes ?? 0;
-// Exclude the lazy Mermaid engine and shared appearance switcher from History initialization.
+// Measure scripts loaded at startup, excluding the shared appearance switcher.
+// Mermaid and the Diff editor are metadata URLs loaded only by relevant turns.
 const provider = await readFile("src/features/conversations/host/historyEditorProvider.ts", "utf8");
-const history = [...provider.matchAll(/"dist", "webview", "([\w.-]+\.js)"/g)]
-  .map(match => match[1]).filter(name => name !== "mermaid.js" && name !== "appearance.js");
+const history = [...provider.matchAll(/const (\w+) = .*"dist", "webview", "([\w.-]+\.js)"/g)]
+  .filter(([, variable]) => provider.includes('src="${' + variable + '.toString()}"'))
+  .map(match => match[2]).filter(name => name !== "appearance.js");
 assert.ok(history.includes("history.js"));
+assert.ok(!history.includes("uiGallery.js"), "History must defer Monaco until a diff is displayed");
 const sources = await Promise.all(history.map(name => readFile("dist/webview/" + name, "utf8")));
 const modules = new Map();
 let overlap = 0;

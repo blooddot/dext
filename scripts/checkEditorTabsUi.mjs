@@ -52,6 +52,8 @@ try {
     export { buildResourceList, renderResourceDefinition, buildResourceDefinition } from "./src/features/resources/presentation/resourceDocuments.ts";
     export { renderApiList } from "./src/features/resources/presentation/apiPanel.ts";
     export { galleryExample } from "./src/features/resources/presentation/uiGallery.ts";
+    export { renderUiView } from "./src/shared/ui/rendering/uiViewPresentation.ts";
+    export { htmlUiAdapter } from "./src/shared/ui/rendering/htmlUiAdapter.ts";
     export { renderGlobalResources } from "./src/features/resources/presentation/globalResourcesPanel.ts";
     `, resolveDir: process.cwd() }, bundle: true, write: false, platform: "node", format: "esm" });
   const ui = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
@@ -63,6 +65,7 @@ try {
     build({ entryPoints: ["src/webview/mermaid.ts"], bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", minify: true, logLevel: "silent" })
   ]);
   const galleryScript = await readFile("dist/webview/uiGallery.js", "utf8");
+  const historyScript = await readFile("dist/webview/history.js", "utf8");
   const galleryCss = await readFile("dist/webview/uiGallery.css", "utf8");
   const editorWorker = await readFile("dist/webview/editor.worker.js");
   const fontPath = galleryCss.match(/assets\/codicon-[\w-]+\.ttf/)[0];
@@ -76,6 +79,7 @@ try {
   let pageHtml = '', themeCss = '', themeClass = '';
   server = createServer((request, response) => {
     const url = request.url ?? '';
+    if (url === '/history.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(historyScript);
     if (url === '/uiGallery.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(galleryCss);
     if (url === '/editor.worker.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(editorWorker);
     if (url === '/' + fontPath) return response.writeHead(200, { 'Content-Type': 'font/ttf' }).end(editorFont);
@@ -478,33 +482,34 @@ try {
     }
   }
   await evaluate(`pick('Diff')`);
-  const patch = ["@@ -1 +1 @@", "-short", "", "+" + "long line ".repeat(120), ""].join("\n");
-  await editExample(ui.galleryExample('Diff').replace(/patch: "(?:\\.|[^"\\])*"/, 'patch: ' + JSON.stringify(patch)));
-  const diffRows = await evaluate(`(() => {
-    const pre = document.querySelector('.gallery-preview [data-ui="transcript"] pre');
-    const rows = [...pre.querySelectorAll('[data-diff-line]')];
-    const selection = getSelection();
-    selection.selectAllChildren(pre);
-    const selected = selection.toString();
-    selection.removeAllRanges();
-    return { selected, text: pre.textContent, widths: rows.map(row => row.offsetWidth),
-      tops: rows.map(row => row.offsetTop), contentWidth: pre.scrollWidth, viewportWidth: pre.clientWidth };
-  })()`);
-  assert.equal(diffRows.text, patch);
-  assert.equal(diffRows.selected, patch);
-  assert.ok(diffRows.contentWidth > diffRows.viewportWidth, 'long diff lines scroll inside the transcript');
-  assert.deepEqual(diffRows.widths, Array(5).fill(diffRows.contentWidth), 'short and empty rows span the whole patch');
-  assert.equal(new Set(diffRows.tops).size, 5, 'empty lines keep their own row');
-  await editExample(ui.galleryExample('Diff').replace('mode: "inline"', 'mode: "side-by-side"'));
-  const columns = await evaluate(`(() => {
-    const table = document.querySelector('.gallery-preview [data-diff-split] table');
-    const pair = table.tBodies[0].rows[1];
-    const [before, after] = [...pair.cells].map(cell => cell.getBoundingClientRect());
-    return { headings: [...table.tHead.rows[0].cells].map(cell => cell.textContent),
-      aligned: before.right === after.left && before.top === after.top,
-      values: [...pair.cells].map(cell => cell.textContent) };
-  })()`);
-  assert.deepEqual(columns, { headings: ['Before', 'After'], aligned: true, values: ['-const workers = 2;', '+const workers = 4;'] });
+  const diff = "document.querySelector('.gallery-preview dext-ui-diff')";
+  await evaluate(`${diff}.scrollIntoView({block:"center"})`);
+  await waitFor(`${diff}.querySelector('.monaco-diff-editor .char-insert')`, 'inline character highlights');
+  const patch = ["diff --git a/src/a.ts b/src/a.ts", "index a1..b2 100644", "--- a/src/a.ts", "+++ b/src/a.ts",
+    "@@ -100,3 +102,3 @@", " const config = {", "-  workers: 2,", "+  workers: 4,", " };",
+    "@@ -300 +302 @@", "-const n = 1;", "+const n = 2;"].join("\n");
+  await editExample(ui.galleryExample('Diff').replace('mode: "inline"', 'mode: "side-by-side"')
+    .replace(/patch: "(?:\\.|[^"\\])*"/, 'patch: ' + JSON.stringify(patch)));
+  await evaluate(`${diff}.scrollIntoView({block:"center"})`);
+  await waitFor(`${diff}.querySelectorAll('.monaco-diff-editor .char-insert').length >= 2`, 'split Diff editors');
+  const sideNumbers = side => `Array.from(${diff}.querySelector('.monaco-diff-editor .${side}').querySelectorAll('.margin-view-overlays .line-numbers'), n => n.textContent).sort()`;
+  assert.deepEqual(await evaluate(sideNumbers('original')), ['100', '101', '102']);
+  assert.deepEqual(await evaluate(sideNumbers('modified')), ['102', '103', '104']);
+  await waitFor(`new Set([...${diff}.querySelectorAll('.modified .view-line span[class^=mtk]')].map(s => getComputedStyle(s).color)).size > 1`, 'TypeScript syntax highlighting');
+  assert.equal(await evaluate(`${diff}.querySelector('.diff-gap').textContent`), '197 lines omitted');
+  assert.equal(await evaluate(`${diff}.textContent.includes("diff --git")`), false);
+  assert.equal(await evaluate(`monaco.editor.getDiffEditors().every(editor =>
+    editor.getModifiedEditor().getOption(monaco.editor.EditorOption.readOnly) &&
+    editor.getModel().modified.getLanguageId() !== 'typescript')`), true);
+  await writeFile(join(artifacts, 'gallery-diff.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`${diff}.querySelector('button[aria-label="Next change"]').click()`);
+  assert.equal(await evaluate(`${diff}.querySelector('[aria-live]').textContent`), '2/2');
+  await waitFor(`${diff}.querySelector('.diff-hunk:last-child .diff-current')`, 'next change in second hunk');
+  await evaluate(`${diff}.querySelector('button[aria-label="Previous change"]').click()`);
+  await waitFor(`${diff}.querySelector('.diff-hunk .diff-current') && !${diff}.querySelector('.diff-hunk:last-child .diff-current')`, 'previous change in first hunk');
+  await evaluate(`${diff}.querySelector('button[aria-label="Side by side"]').click()`);
+  await waitFor(`!${diff}.querySelector('.monaco-diff-editor.side-by-side')`, 'switch to inline Diff');
+
   await evaluate(`window.layout=()=>document.querySelector('.gallery-list details');
     layout().querySelector('summary').click()`);
   assert.equal(await evaluate(`layout().querySelector('button').checkVisibility()`), false);
@@ -602,6 +607,31 @@ try {
   assert.equal(await evaluate(`document.querySelector('.resource-scope-switch .is-active').dataset.resourceScope`), 'global');
   assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
   assert.deepEqual(await evaluate('violations'), []);
+  // History starts without Monaco. Its HTML adapter upgrades existing patches
+  // after the shared editor bundle loads, including previously registered controls.
+  const context = Array.from({ length: 24 }, (_, i) => ' line ' + i);
+  const saved = ui.renderUiView(ui.htmlUiAdapter, { kind: "view", nodes: [{ type: 'Diff', label: 'Changes', patch: [
+    '--- a/a.ts', '+++ b/a.ts', '@@ -1,26 +1,26 @@', '-const a = 1;', '+const a = 2;', ...context, '-a', '+b',
+    '--- /dev/null', '+++ b/new.py', '@@ -0,0 +1 @@', '+print(123)',
+    '--- a/removed.js', '+++ /dev/null', '@@ -1 +0,0 @@', '-gone'
+  ].join('\n') }] }).html;
+  await load(saved, { scriptUri: origin + '/history.js', galleryUri: origin + '/uiGallery.js' },
+    `window.violations=[];window.MonacoEnvironment={globalAPI:true};
+     addEventListener('error', e => violations.push(e.message));
+     addEventListener('securitypolicyviolation', e => violations.push(e.violatedDirective));`);
+  assert.equal(await evaluate(`!!customElements.get('dext-ui-diff')`), false);
+  await evaluate(`dextRegisterMarkdownImages(acquireVsCodeApi());dextLoadDiffEditors(document.body)`);
+  await waitFor(`document.querySelector('.diff-hunk .fold-unchanged') || document.querySelector('.diff-hunk .diff-hidden-lines')`, 'folded context in History');
+  await waitFor(`monaco.editor.getDiffEditors().length === 3`, 'History multi-file diffs');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.diff-path'), e => e.textContent)`), ['a.ts','new.py','removed.js']);
+  assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'Diff fits a narrow page');
+  await evaluate(`document.querySelector('dext-ui-diff').style.display='none'`);
+  await waitFor(`monaco.editor.getModels().length === 0`, 'hidden Diff releases its models');
+  await evaluate(`document.querySelector('dext-ui-diff').style.removeProperty('display')`);
+  await waitFor(`monaco.editor.getDiffEditors().length === 3 && document.querySelector('.diff-hidden-lines')`, 'restored History Diff');
+  assert.equal(await evaluate(`document.querySelectorAll('.monaco-diff-editor').length`), 3);
+  await evaluate(`document.querySelector('dext-ui-diff').remove()`);
+  assert.deepEqual(await evaluate(`[monaco.editor.getDiffEditors().length, monaco.editor.getModels().length, violations]`), [0,0,[]]);
   console.log('PASS: editor styles, ui.render detail and navigation under CSP. Screenshots: .tmp-tb/editor-tabs-ui');
 } finally {
   server?.close();
