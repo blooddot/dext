@@ -9,3 +9,11 @@ export function structuredApiInstructions(format: "provider-schema" | "result-to
 export function structuredApiInput(data: string, inlineInstructions?: string): string {
   return inlineInstructions ? `${inlineInstructions}\n\n${data}` : data;
 }
+
+/** Tool inputs and Claude's schema flag accept the object constraints without
+ * the root meta-schema URI. Preserve nested properties and the host contract. */
+export function resultToolParameters(outputJsonSchema: object): Record<string, unknown> {
+  const parameters = { ...outputJsonSchema } as Record<string, unknown>;
+  delete parameters["$schema"];
+  return parameters;
+}

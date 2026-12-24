@@ -1,3 +1,5 @@
+import { resultToolParameters } from "./structuredInstructions.js";
+
 /**
  * The Harness normalized-output channel.
  *
@@ -49,17 +51,6 @@ const DESCRIPTION = [
   "A result that does not match answers with the exact validation errors; fix the result and call the tool again.",
   "Do not wrap the result in an envelope and do not escape it as a string."
 ].join(" ");
-
-/**
- * The JSON Schema a result tool advertises as its argument shape: the contract
- * minus `$schema`, which describes the schema document rather than the
- * arguments and which provider function-calling schemas do not carry.
- */
-export function resultToolParameters(outputJsonSchema: object): Record<string, unknown> {
-  const parameters = { ...outputJsonSchema } as Record<string, unknown>;
-  delete parameters["$schema"];
-  return parameters;
-}
 
 /**
  * The tool definition Dext publishes for one contract, or `undefined` when the

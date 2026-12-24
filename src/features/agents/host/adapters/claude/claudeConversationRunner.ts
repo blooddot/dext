@@ -8,6 +8,7 @@ import type { AgentMcpServer, AgentPermission } from "../../../contracts/agent.j
 import type { AgentStreamEvent, AgentTokenUsage, AgentInputAnswers, AgentInputQuestion } from "../../../../../shared/contracts/types.js";
 import { ClaudeTodoTracker, isClaudeTodoTool } from "../../../domain/agentTodoTracking.js";
 import { compactionEvent } from "../../../domain/contextCompaction.js";
+import { resultToolParameters } from "../../../domain/structuredInstructions.js";
 import { planTodoReports } from "../../../domain/planReporting.js";
 import { elicitationFormQuestions, elicitationFormResponse } from "../../../domain/elicitationForm.js";
 import { agentTimeout } from "../../../domain/agentTimeout.js";
@@ -222,6 +223,13 @@ function claudeMcpArguments(servers: readonly AgentMcpServer[]): string[] {
   ];
 }
 
+function claudeSchemaArguments(schema: object): string[] {
+  // Claude Code rejects Zod's draft 2020-12 URI before contacting the model.
+  const parameters = "$schema" in schema && schema.$schema === "https://json-schema.org/draft/2020-12/schema"
+    ? resultToolParameters(schema) : schema;
+  return ["--json-schema", JSON.stringify(parameters)];
+}
+
 /** Arguments for Claude Code's non-interactive, structured streaming mode. */
 export function claudeCliArguments(
   options: { model?: string; reasoningEffort?: string; permission: AgentPermission },
@@ -233,7 +241,7 @@ export function claudeCliArguments(
     "--output-format", "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--json-schema", JSON.stringify(outputSchema),
+    ...claudeSchemaArguments(outputSchema),
     "--no-session-persistence",
     "--permission-mode", claudePermissionMode(options.permission),
     ...(options.model ? ["--model", options.model] : []),
@@ -268,7 +276,7 @@ export function claudeConversationArguments(
  * routes every tool that needs a human — `AskUserQuestion` included — to the
  * caller as a `can_use_tool` control request. */
 export function claudeControlArguments(
-  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; resumeId?: string; forkSession?: boolean; forkAt?: string; mcpServers?: readonly AgentMcpServer[] },
+  options: { model?: string; reasoningEffort?: string; permission: AgentPermission; outputSchema?: object; resumeId?: string; forkSession?: boolean; forkAt?: string; mcpServers?: readonly AgentMcpServer[] },
   extraArguments: readonly string[] = []
 ): string[] {
   return [
@@ -284,6 +292,7 @@ export function claudeControlArguments(
     ...claudeMcpArguments(options.mcpServers ?? []),
     ...(options.model ? ["--model", options.model] : []),
     ...(options.reasoningEffort ? ["--effort", options.reasoningEffort] : []),
+    ...(options.outputSchema ? claudeSchemaArguments(options.outputSchema) : []),
     ...extraArguments
   ];
 }

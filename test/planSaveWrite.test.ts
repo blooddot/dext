@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 vi.mock("vscode", async () => (await import("./planHostMock.js")).createVscodeMock());
 
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import { DextApplication } from "../src/app/application.js";
 import { DEFAULT_PLAN_DIRECTORY, planFileName } from "../src/features/conversations/domain/planFile.js";
 import { DextStorage } from "../src/platform/vscode/dextStorage.js";
@@ -28,6 +32,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   await rm(globalRoot, { recursive: true, force: true });
   await rm(workspaceRoot, { recursive: true, force: true });
@@ -166,12 +171,25 @@ describe("Conversation plan reference", () => {
     expect(executeConversation.mock.calls[2]?.[1]).not.toContain(name);
     expect(await readFile(written.filePath, "utf8")).toBe(original + "\n");
 
-    executeConversation.mockResolvedValueOnce({
-      method: { id: "plan" }, result: { kind: "plan", text: JSON.stringify({ conversation: "Added a check.", document }) }
+    const registry = new MethodRegistry();
+    registry.registerMany(BUILTIN_METHODS, "builtin");
+    const empty = async () => undefined;
+    const runtime = new DextRuntime(registry, new ContextResolver({
+      selection: empty, activeFile: empty, file: empty, symbol: empty, dir: empty
+    }));
+    runtime.setWorkspaceTrusted(true);
+    runtime.setWorkspaceRoot(workspaceRoot);
+    runtime.setAgentProfiles([{ id: "codex", provider: "codex", command: "codex", label: "Codex", models: [] }]);
+    runtime.setAgentRunner({
+      run: async () => ({}),
+      runConversation: async () => JSON.stringify({ conversation: "Added a check.", document })
     });
+    runtime.setPlanSaver(app.savePlan.bind(app));
+    app.runtime = runtime;
+    const revise = vi.spyOn(runtime, "executeConversation");
     const revision = await app.executeConversation("plan", "Update", { planPath: reference }, { outputLanguage: "en" });
 
-    expect(executeConversation.mock.calls[3]?.[3]).toMatchObject({ outputLanguage: "en", planLanguage: "zh-CN" });
+    expect(revise.mock.calls[0]?.[3]).toMatchObject({ outputLanguage: "en", planLanguage: "zh-CN" });
     expect(revision.executions[0]?.result).toMatchObject({ text: "Added a check.\n\nTasks 1 → 2", planPath: reference });
     expect(await readFile(written.filePath, "utf8")).toBe(document + "\n");
   });

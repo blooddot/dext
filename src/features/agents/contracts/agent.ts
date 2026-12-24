@@ -1,20 +1,12 @@
-
-
-
 import type {
   AgentPermission,
   WritableAgentPermission
 } from "../../../shared/contracts/permissions.js";
 
+import { SUPPORTED_AGENT_PROFILE_IDS, type AgentProvider } from "../../../shared/contracts/agentModels.js";
+
 export type { AgentPermission, WritableAgentPermission };
-
-export type AgentProvider = typeof SUPPORTED_AGENT_PROFILE_IDS[number];
-
-
-/** Profile IDs accepted by the `dext.agentCli` setting. Keep this separate
- * from the settings manifest so the runtime can validate hand-entered IDs. */
-export const SUPPORTED_AGENT_PROFILE_IDS = ["codex", "claude", "deepseek-harness", "pi"] as const;
-
+export { SUPPORTED_AGENT_PROFILE_IDS, type AgentProvider };
 
 /** Profiles shown when `dext.agentCli` is unset or lists no supported ID.
  * Keep `dext.agentCli.default` in package.json in sync. */

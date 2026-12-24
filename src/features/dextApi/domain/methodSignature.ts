@@ -61,4 +61,4 @@ export function methodReturnType(method: Pick<RegisteredCallable, "id" | "output
  * that lists what a caller may pass — the generated declaration, the reference signature,
  * the resource panel — keeps them, while every other `internal` field stays runtime-only.
  */
-export const CONVERSATION_METHODS: ReadonlySet<string> = new Set(["ask", "plan", "agent", "template"]);
+export { CONVERSATION_METHODS } from "../../../shared/lib/dextApi.js";

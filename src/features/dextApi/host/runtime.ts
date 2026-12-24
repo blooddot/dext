@@ -1,4 +1,4 @@
-import { AGENT_METHODS, createDextApi, type DextApi } from "../../../shared/lib/dextApi.js";
+import { createDextApi, type DextApi } from "../../../shared/lib/dextApi.js";
 import { showUi } from "../../../shared/ui/api/interactionUi.js";
 import { uiCallForm, uiCallResult, validateUiFormResult, type UiAction } from "../../../shared/ui/contracts/uiForm.js";
 import type { UiNode } from "../../../shared/ui/contracts/uiView.js";
@@ -17,13 +17,12 @@ import type { AgentResult, DirRef, McpRawResult } from "../../../shared/contract
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
 import { patchResultFrom } from "../../../shared/protocol/patch.js";
 import { insideRealRoot } from "../../../platform/node/localPath.js";
-import { CONVERSATION_METHODS } from "../domain/methodSignature.js";
 import type { AgentMcpServer, AgentPermission, AgentProfile, AgentProvider, AgentSelection, AgentSkill, WritableAgentPermission } from "../../agents/contracts/agent.js";
+import { runAgentTurn, type AgentTurnRequest } from "../../agents/domain/agentTurn.js";
 import type { AgentRunner, AgentConversationRequest } from "../../agents/contracts/agentRunner.js";
-import { agentCapabilities } from "../../agents/domain/agentCapabilities.js";
+import { agentCapabilities, planReporting } from "../../agents/domain/agentCapabilities.js";
 import { outputLanguageInstruction, type ResolvedOutputLanguage } from "../../agents/domain/outputLanguage.js";
 import type { ConversationTurnContext } from "../../agents/domain/conversationInstructions.js";
-import { PLAN_REPORT_SCHEMA } from "../../agents/domain/planReporting.js";
 import { guardPlanDocumentEvents } from "../../conversations/domain/planDocumentStream.js";
 import { discussionReply, PLAN_DOCUMENT_END, PLAN_DOCUMENT_START, PLAN_RESPONSE_SCHEMA } from "../../conversations/domain/planResponse.js";
 import { planTemplate } from "../../conversations/domain/planTemplate.js";
@@ -34,7 +33,6 @@ import type {
   DextResult,
   ExecutionMetadata,
   InvocationAst,
-  InvocationValue,
   RuntimeResponse
 } from "../../../shared/contracts/types.js";
 
@@ -51,13 +49,6 @@ function stringListArgument(value: unknown, name: string): string[] {
     throw new Error(`${name} must be an array of strings.`);
   }
   return [...new Set(value.map((item) => item.trim()).filter(Boolean))];
-}
-
-function validationValue(value: unknown): unknown {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && "kind" in value && value.kind === "input"
-    ? value
-    : value;
 }
 
 function normalizeAgentResult(kind: string, value: unknown): DextResult {
@@ -311,9 +302,25 @@ type McpCaller = (
   onProcessEvent?: ExecutionMetadata["onMcpEvent"]
 ) => Promise<McpRawResult>;
 
+interface PlanSaveContext {
+  input: string;
+  expectedFileHash?: string;
+  previousDocument?: string;
+}
+
+interface HostConversationContext extends ConversationTurnContext {
+  /** File revision preconditions stay with the host, outside the Agent payload. */
+  planSave?: PlanSaveContext;
+}
+
+type PlanSaver = (
+  input: string, response: RuntimeResponse, existingPath?: string, expectedFileHash?: string,
+  previousDocument?: string, language?: ResolvedOutputLanguage | null
+) => Promise<RuntimeResponse>;
+
 interface ConversationCall {
   mode: "ask" | "agent" | "plan";
-  context: Readonly<ConversationTurnContext> | undefined;
+  context: Readonly<HostConversationContext> | undefined;
   historyServer: AgentMcpServer | undefined;
 }
 
@@ -322,6 +329,7 @@ export class DextRuntime implements WorkflowRuntime {
   private readonly agents = new Map<string, AgentProfile>();
   private agentSelection: AgentSelection = {};
   private agentRunner: AgentRunner | undefined;
+  private savePlan: PlanSaver | undefined;
   private workspaceRoot = process.cwd();
   private workspaceTrusted = false;
   private defaultAgentPermission: WritableAgentPermission = "workspace-write";
@@ -411,6 +419,10 @@ export class DextRuntime implements WorkflowRuntime {
     this.agentSelection = { ...selection };
   }
 
+  setPlanSaver(save: PlanSaver): void {
+    this.savePlan = save;
+  }
+
   setAgentRunner(runner: AgentRunner): void {
     this.agentRunner = runner;
   }
@@ -482,8 +494,12 @@ export class DextRuntime implements WorkflowRuntime {
 
   /** Bind the catalog to the current turn. Only a host call can supply a
    * conversation, never a script argument or the serialized source label. */
-  private api(metadata: Readonly<ExecutionMetadata>, conversation?: ConversationCall): DextApi<RuntimeResponse> {
-    return createDextApi((method, options) => this.execute({
+  api(metadata: Readonly<ExecutionMetadata> = {}): DextApi<RuntimeResponse> {
+    return this.bindApi(metadata);
+  }
+
+  private bindApi(metadata: Readonly<ExecutionMetadata>, conversation?: ConversationCall): DextApi<RuntimeResponse> {
+    return createDextApi((method, options) => this.dispatch({
       kind: "invocation", method, source: conversation ? "chat" : "code",
       arguments: Object.entries(options).map(([name, value]) => ({ name, value }))
     }, [], metadata, conversation));
@@ -492,7 +508,15 @@ export class DextRuntime implements WorkflowRuntime {
   async execute(
     invocation: InvocationAst,
     supplementalContext: readonly CodeRef[] = [],
-    metadata: Readonly<ExecutionMetadata> = {},
+    metadata: Readonly<ExecutionMetadata> = {}
+  ): Promise<RuntimeResponse> {
+    return this.dispatch(invocation, supplementalContext, metadata);
+  }
+
+  private async dispatch(
+    invocation: InvocationAst,
+    supplementalContext: readonly CodeRef[],
+    metadata: Readonly<ExecutionMetadata>,
     conversation?: ConversationCall
   ): Promise<RuntimeResponse> {
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
@@ -518,8 +542,8 @@ export class DextRuntime implements WorkflowRuntime {
       argumentNames.add(argument.name);
     }
     const rawArguments = Object.fromEntries(
-      invocation.arguments.map((argument) => [argument.name, validationValue(argument.value)])
-    ) as Record<string, InvocationValue>;
+      invocation.arguments.map(({ name, value }) => [name, value])
+    );
     if (CLI_BUILTIN_IDS.has(method.id)) {
       const profileId = rawArguments.cli ?? (rawArguments.model !== undefined
         ? this.agentSelection.profileId ?? metadata.agent
@@ -542,7 +566,7 @@ export class DextRuntime implements WorkflowRuntime {
       context: mergeContext(resolvedInvocation.context, supplementalContext),
       metadata
     };
-    if (["skill", "ask", "agent", "template"].includes(method.id) && !resolved.arguments.workspace) {
+    if (method.executor.kind === "agent" && !resolved.arguments.workspace) {
       resolved.arguments.workspace = defaultWorkspace(this.workspaceRoot);
     }
     // A template call replaces the built-in result contract with the fields its
@@ -566,19 +590,18 @@ export class DextRuntime implements WorkflowRuntime {
     } else {
       // Mutation/application and presentation APIs stay deterministic. Only
       // semantic model operations are delegated to the selected Agent CLI.
-      if (profile && AGENT_METHODS.has(method.id)) {
-        const write = method.id === "agent" ? resolved.arguments.apply !== false
-          : method.id === "skill" ? resolved.arguments.apply === true
-          : method.id === "plan" && !!conversation &&
+      if (profile && method.executor.kind === "agent") {
+        const write = method.executor.access === "apply" ? resolved.arguments.apply === true
+          : method.executor.access === "plan" && !!conversation &&
             (metadata.executePlan === true || agentCapabilities(profile.provider).planDraft === "selected");
         if (write && !this.workspaceTrusted) {
           const operation = conversation ? (method.id === "plan" ? "Plan mode" : "Agent mode") : method.id + "(apply=true)";
           throw new Error(operation + " requires a trusted local workspace.");
         }
         const ids = conversation ? stringListArgument(metadata.skills, "skills").slice(0, 64)
-          : method.id === "skill" ? stringListArgument(resolved.arguments.skill, "skill")
+          : method.kind === "skill" ? stringListArgument(resolved.arguments.skill, "skill")
           : stringListArgument(resolved.arguments.skills, "skills");
-        if (method.id === "skill" && !ids.length) throw new Error("skill requires a skill name.");
+        if (method.kind === "skill" && !ids.length) throw new Error("skill requires a skill name.");
         if (conversation || ids.length) metadata.onTurnPhase?.("skills");
         const skills = await this.resolveSkills(ids, profile.provider, this.workspaceRoot, metadata, conversation ? "conversation" : "script");
         if (conversation || ids.length) metadata.onTurnPhase?.("context");
@@ -591,30 +614,37 @@ export class DextRuntime implements WorkflowRuntime {
         const common = {
           ...this.agentOptions(profile, metadata, selection),
           profile, cwd, permission, allowWorkspaceWrite: write, workspaceTrusted: this.workspaceTrusted,
-          ...(preset ? { agentPreset: preset(profile, metadata.agentPreset ?? selected.agentPreset ?? "", !write) } : {}),
+          ...(preset ? { agentPreset: preset.resolve(profile, metadata.agentPreset ?? selected.agentPreset ?? "", !write) } : {}),
           ...(skills.length ? { skills } : {}),
           ...(onEvent ? { onEvent } : {}),
           metadata: onEvent ? { ...metadata, onAgentEvent: onEvent } : metadata
         };
+        const includePatch = method.id !== "template" && resolved.arguments.patch !== false;
+        let request: AgentTurnRequest;
+        let readReply: ((text: string) => DextResult) | undefined;
         if (conversation) {
           const input = resolved.arguments.input;
           if (typeof input !== "string") throw new Error("A conversation requires a string input.");
-          result = await this.runInteractive(common, conversation, input, outputLanguage);
+          const delivery = await this.conversationDelivery(common, conversation, input, outputLanguage);
+          request = delivery.request;
+          readReply = delivery.read;
         } else {
           const rules = stringListArgument(resolved.arguments.rules, "rules");
-          const ruleInstructions = await this.scriptRules(rules);
-          const instruction = combineInstructions(metadata.instruction, ...ruleInstructions, languageInstruction,
+          const instruction = combineInstructions(metadata.instruction, ...await this.scriptRules(rules), languageInstruction,
             template ? templateInstruction(template.spec) : undefined);
-          const includePatch = method.id !== "template" && resolved.arguments.patch !== false;
-          if (metadata.signal?.aborted) throw new ExecutionCancelledError();
-          metadata.onTurnPhase?.("startup");
-          if (!this.agentRunner) throw new Error("Agent execution is not configured.");
-          const raw = await this.agentRunner.run({
+          request = {
             ...common, method, resolved, contract, includePatch,
-            ...(CONVERSATION_METHODS.has(method.id) ? { structuredApi: true } : {}),
+            ...(method.kind === "command" ? { structuredApi: true } : {}),
             ...(instruction ? { metadata: { ...common.metadata, instruction } } : {})
-          });
-          metadata.onTurnPhase?.("result");
+          };
+        }
+        if (!this.agentRunner) throw new Error("Agent execution is not configured.");
+        const raw = await runAgentTurn(this.agentRunner, request);
+        metadata.onTurnPhase?.(readReply ? "other" : "result");
+        if (readReply) {
+          if (typeof raw !== "string") throw new Error("Agent reply field 'text' must be a string.");
+          result = readReply(raw);
+        } else {
           result = await this.resolveAgentResult({
             ...common, kind: method.output.kind, raw, contract, includePatch, onTurnWait: metadata.onTurnWait
           });
@@ -648,17 +678,17 @@ export class DextRuntime implements WorkflowRuntime {
     let patchApplication: ApplyResult | undefined;
     if (result.kind === "agent" && result.patch) {
       const applied = await this.api({ ...metadata, autoApplyPatch: resolved.arguments.apply !== false }).apply({ result });
-      patchApplication = applied.result as ApplyResult;
+      patchApplication = applied.result;
       // Consume the patch even on conflict (including a failed save after an
       // edit). Reapplying this returned result must never write an insertion twice.
       const consumed = { ...result };
       delete consumed.patch;
       result = {
         ...consumed,
-        summary: [result.summary, `Auto-apply ${patchApplication.status}: ${patchApplication.summary}`].filter(Boolean).join("\n")
+        summary: [result.summary, `Auto-apply ${applied.result.status}: ${applied.result.summary}`].filter(Boolean).join("\n")
       };
     }
-    return {
+    const response: RuntimeResponse = {
       invocation,
       method: {
         id: method.id,
@@ -671,6 +701,15 @@ export class DextRuntime implements WorkflowRuntime {
       durationMs: performance.now() - started,
       ...(metadata.instruction ? { instruction: metadata.instruction } : {})
     };
+    // Save once, after validation and before history or kernel serialization.
+    if (method.id === "plan" && this.savePlan && resolved.arguments.save !== false && !(conversation && metadata.executePlan)) {
+      const revision = conversation?.context?.planSave;
+      const input = revision?.input ?? resolved.arguments.input;
+      if (typeof input !== "string") throw new Error("A plan requires a string input.");
+      return this.savePlan(input, response, conversation ? metadata.planPath : undefined,
+        revision?.expectedFileHash, revision?.previousDocument, outputLanguage);
+    }
+    return response;
   }
 
   /**
@@ -860,12 +899,12 @@ export class DextRuntime implements WorkflowRuntime {
     mode: "agent" | "ask" | "plan",
     input: string,
     metadata: Readonly<ExecutionMetadata> = {},
-    context?: Readonly<ConversationTurnContext>,
+    context?: Readonly<HostConversationContext>,
     historyServer?: AgentMcpServer
   ): Promise<RuntimeResponse> {
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     if (!input.trim()) throw new Error("Enter a message before sending it.");
-    const api = this.api(metadata, { mode, context, historyServer });
+    const api = this.bindApi(metadata, { mode, context, historyServer });
     return api[mode]({ input: input.trim() });
   }
 
@@ -915,16 +954,13 @@ export class DextRuntime implements WorkflowRuntime {
     };
   }
 
-  private async runInteractive(
+  private async conversationDelivery(
     common: Omit<AgentConversationRequest, "mode" | "input">,
     { mode, context, historyServer }: ConversationCall,
     text: string,
     outputLanguage: ResolvedOutputLanguage | null
-  ): Promise<DextResult> {
+  ): Promise<{ request: AgentConversationRequest; read: (text: string) => DextResult }> {
     const { profile, metadata, cwd: root } = common;
-    if (!this.agentRunner?.runConversation) {
-      throw new Error("Agent '" + profile.label + "' does not support normal conversation mode.");
-    }
     if (metadata.rules?.length && !this.workspaceTrusted) throw new Error("Rules require a trusted local workspace.");
     const planInstruction = mode === "plan" && !metadata.executePlan
       ? await this.planInstruction(metadata.planRuleDelivered === true, context?.planLanguage ?? outputLanguage ?? undefined) : undefined;
@@ -937,10 +973,10 @@ export class DextRuntime implements WorkflowRuntime {
       throw new Error("Commands require a trusted local workspace.");
     }
     const languageInstruction = context ? undefined : outputLanguageInstruction(outputLanguage ?? undefined);
-    const schemaPlan = mode === "plan" && this.agentRunner?.supportsConversationSchema?.(profile.provider);
-    const structuredReport = schemaPlan && agentCapabilities(profile.provider).planReport === "schema" && metadata.executePlan && metadata.planTodo;
-    const outputSchema = structuredReport ? PLAN_REPORT_SCHEMA
-      : schemaPlan && !metadata.executePlan ? PLAN_RESPONSE_SCHEMA : context?.outputSchema;
+    const schemaPlan = mode === "plan" && this.agentRunner?.supportsConversationSchema?.(profile.provider) === true;
+    const planTodo = mode === "plan" && metadata.executePlan ? metadata.planTodo : undefined;
+    const reporting = planTodo ? planReporting(profile.provider, schemaPlan) : undefined;
+    const outputSchema = reporting?.final?.schema ?? (schemaPlan && !metadata.executePlan ? PLAN_RESPONSE_SCHEMA : context?.outputSchema);
     const conversationInput = mode === "plan" && !metadata.executePlan
       ? combineInstructions(
         commandInstruction,
@@ -953,43 +989,31 @@ export class DextRuntime implements WorkflowRuntime {
         outputSchema ? undefined : PLAN_RESPONSE_FORMAT_INSTRUCTION,
         `---\n\nGoal:\n\n${text}`
       )!
-      : combineInstructions(commandInstruction, languageInstruction, text)!;
-    if (metadata.signal?.aborted) throw new ExecutionCancelledError();
-    const sessionId = metadata.agentSessionId ? metadata.agentSessionId + "\u0000conversation" : undefined;
-    metadata.onTurnPhase?.("startup");
-    let response = await this.agentRunner.runConversation({
-      ...common, mode, input: conversationInput,
-      ...(outputSchema ? { outputSchema } : {}),
-      ...(metadata.planTodo ? { planTodo: metadata.planTodo } : {}),
-      ...(ruleText ? { ruleText } : {}),
-      ...(context ? { conversationInstructions: { outputLanguage } } : {}),
-      ...(servers.length ? { mcpServers: servers } : {}),
-      ...(sessionId ? { metadata: { ...metadata, agentSessionId: sessionId } } : {})
-    });
-    metadata.onTurnPhase?.("other");
-    if (structuredReport) {
-      const report: unknown = JSON.parse(response);
-      if (!report || typeof report !== "object" || !("text" in report) || typeof report.text !== "string") {
-        throw new Error("The Agent returned an invalid Plan report.");
+      : combineInstructions(commandInstruction, languageInstruction, text,
+        metadata.planTasks ? reporting?.instruction(metadata.planTasks) : undefined)!;
+    return {
+      request: {
+        ...common, mode, input: conversationInput,
+        ...(outputSchema ? { outputSchema } : {}),
+        ...(planTodo ? { planTodo } : {}),
+        ...(ruleText ? { ruleText } : {}),
+        ...(context ? { conversationInstructions: { outputLanguage } } : {}),
+        ...(servers.length ? { mcpServers: servers } : {})
+      },
+      read(text) {
+        const reply = reporting?.final && planTodo ? reporting.final.read(text, planTodo) : text;
+        return { kind: mode, text: mode === "ask" && context?.discussionPlan ? discussionReply(reply) : reply };
       }
-      structuredReport(report);
-      response = report.text;
-    }
-    return { kind: mode, text: mode === "ask" && context?.discussionPlan ? discussionReply(response) : response };
+    };
   }
 
-  /**
-   * One read-only, single-turn call that carries its JSON schema through the
-   * provider's own structured-output channel instead of a conversation: Codex
-   * `outputSchema` (CLI fallback `--output-schema`), Claude `--json-schema`, applied by the provider rather
-   * than merely described in the prompt. The returned text is the
-   * schema-conforming message, not a parsed Dext result, so the caller keeps its
-   * own contract validation, evidence checks and repair loop.
-   */
+  /** Require native structured output by default. Only callers that can parse
+   * unconstrained text may opt into Ask when the channel is unavailable. */
   async executeStructuredJson(
     input: string,
     outputSchema: object,
-    metadata: Readonly<ExecutionMetadata> = {}
+    metadata: Readonly<ExecutionMetadata> = {},
+    fallback?: "ask"
   ): Promise<{ text: string; model?: string }> {
     if (metadata.signal?.aborted) throw new ExecutionCancelledError();
     const text = input.trim();
@@ -997,10 +1021,13 @@ export class DextRuntime implements WorkflowRuntime {
     const profileId = metadata.agent ?? this.agentSelection.profileId ?? this.agents.keys().next().value;
     const profile = profileId ? this.agents.get(profileId) : undefined;
     if (!profile) throw new Error("Choose an Agent before starting a conversation.");
-    if (!this.agentRunner?.runStructured) {
-      throw new Error(`Agent '${profile.label}' does not support the provider's native structured output.`);
-    }
     const options = this.agentOptions(profile, metadata, this.agentSelection);
+    if (!this.agentRunner?.runStructured || agentCapabilities(profile.provider).structuredOutput !== "native") {
+      if (!fallback) throw new Error("Agent '" + profile.label + "' does not support the provider's native structured output.");
+      const { result } = await this.executeConversation("ask", text, metadata);
+      if (result.kind !== "ask") throw new Error("The Agent did not return text.");
+      return { text: result.text, ...(options.model ? { model: options.model } : {}) };
+    }
     const response = await this.agentRunner.runStructured({
       ...options, profile, cwd: this.workspaceRoot, input: text, outputSchema,
       ...(metadata.onAgentEvent ? { onEvent: metadata.onAgentEvent } : {})

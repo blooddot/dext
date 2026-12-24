@@ -13,7 +13,7 @@ import { agentTimeout, DEFAULT_AGENT_IDLE_TIMEOUT_MS, DEFAULT_AGENT_TIMEOUT_MS, 
 import { ExecutionCancelledError } from "../../../../../shared/protocol/executionErrors.js";
 import { formatDiagnostics, stripNullProperties } from "../../../../../shared/protocol/resultBoundary.js";
 import { insideRoot } from "../../../../../platform/node/localPath.js";
-import { resultToolParameters } from "../../../domain/harnessResultTool.js";
+import { resultToolParameters } from "../../../domain/structuredInstructions.js";
 import { bootstrappedConversationInput, resultToolTurn } from "../../components/agentInput.js";
 import type { AgentDiscovery, AgentConversationRequest, AgentExecutionRequest, AgentAdapter } from "../../../contracts/agentRunner.js";
 import { prepareNativeSkills, skillInput, type NativeSkills } from "../../components/nativeSkills.js";

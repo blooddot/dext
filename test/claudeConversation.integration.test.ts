@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { ClaudeAgentRunner } from "../src/features/agents/host/adapters/claude/claudeAgentRunner.js";
 import { resolveCliCommand } from "../src/features/agents/host/components/cliCommand.js";
 import { runClaudeConversation } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
 import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
@@ -32,7 +32,7 @@ describe.skipIf(!process.env.DEXT_TEST_CLAUDE)("Claude questions and permissions
       input: "Use the AskUserQuestion tool to ask me whether to use Alpha or Beta, then report my choice in one short line.",
       metadata
     };
-    const text = await new CliAgentRunner(180_000).runConversation(request);
+    const text = await new ClaudeAgentRunner(180_000).runConversation(request);
     expect(asked).toHaveLength(1);
     expect(asked[0]?.questions[0]?.options.map((option) => option.label)).toContain("Beta");
     expect(text.toLowerCase()).toContain("beta");
@@ -67,7 +67,7 @@ describe.skipIf(!process.env.DEXT_TEST_CLAUDE)("Claude questions and permissions
       profile: { id: "claude", provider: "claude", label: "Claude", command, models: [] },
       mode: "plan", cwd: directory, allowWorkspaceWrite: false, input: "", metadata: {}
     };
-    const runner = new CliAgentRunner(180_000);
+    const runner = new ClaudeAgentRunner(180_000);
     await runner.runConversation({ ...base, input: "Remember the single word: pineapple. Reply with just OK.",
       metadata: { agentSessionId: "resume", onAgentSessionId } });
     expect(session).toBeTruthy();

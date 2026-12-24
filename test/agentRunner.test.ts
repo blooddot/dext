@@ -2,8 +2,10 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentPayload, resultToolTurn } from "../src/features/agents/host/components/agentInput.js";
-import { agentProcessEnvironment, CliAgentRunner, codexConversationArguments, codexCliArguments, codexOutputSchema, codexSandbox, permissionForWrite, extractConversationText, extractCodexThreadId, parseCodexStreamLine, runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { agentPayload, permissionForWrite, resultToolTurn } from "../src/features/agents/host/components/agentInput.js";
+import { agentProcessEnvironment, CodexAgentRunner, codexConversationArguments, codexCliArguments, codexOutputSchema, codexSandbox, codexConversationText, extractCodexThreadId, parseCodexStreamLine } from "../src/features/agents/host/adapters/codex/codexAgentRunner.js";
+import { ClaudeAgentRunner } from "../src/features/agents/host/adapters/claude/claudeAgentRunner.js";
+import { runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import { claudeConversationArguments, claudeCliArguments, claudePermissionMode, ClaudeStreamState, parseClaudeStreamEvents, extractClaudeResult, parseClaudeStreamLine } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
 import { agentTokenUsage } from "../src/features/agents/host/adapters/cli/cliOutput.js";
 import { resolveCliCommand } from "../src/features/agents/host/components/cliCommand.js";
@@ -78,6 +80,7 @@ it("isolates result-tool sessions and live controls while keeping explicitly sup
   const turn = resultToolTurn({ ...request(), metadata, structuredApi: true });
   expect(turn.metadata).toEqual({ onTurnPhase: metadata.onTurnPhase, conversationContext: "explicit context" });
   expect(turn.input).toContain("Hello");
+  expect(turn.input).not.toContain("patch");
   expect(metadata.agentSessionId).toBe("parent");
 });
 
@@ -297,7 +300,7 @@ describe("CLI command resolution", () => {
       { type: "assistant", message: { id, content: [{ type: "text", text: "Inspecting files." }] } }
     ]), { type: "result", result: "Done", ...(kind === "api" ? { structured_output: { kind: "ask", text: "Done" } } : {}) }];
     const stdout = transcript.map((event) => JSON.stringify(event)).join("\n");
-    const runner = new CliAgentRunner(1_000, async (_command, _args, _input, _cwd, _signal, onStdout) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, _args, _input, _cwd, _signal, onStdout) => {
       for (let offset = 0; offset < stdout.length; offset += 37) onStdout?.(stdout.slice(offset, offset + 37));
       return { stdout, stderr: "", code: 0 };
     });
@@ -333,7 +336,7 @@ describe("CLI command resolution", () => {
 
   it.each([["fast", "priority"], ["standard", "default"]])("maps %s speed ahead of a stale Advanced tier for APIs and conversations", async (speed, tier) => {
     const invocations: string[][] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, args, _input, _cwd, _signal, onStdout) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args, _input, _cwd, _signal, onStdout) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       invocations.push([...args]);
       const text = args.includes("--output-schema") ? JSON.stringify({ kind: "ask", text: "done" }) : "done";
@@ -358,7 +361,7 @@ describe("CLI command resolution", () => {
 
   it("keeps Agent instructions consistent with the effective sandbox and patch option", async () => {
     const invocations: { args: readonly string[]; input: string }[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, args, input) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args, input) => {
       if (args[0] !== "login") invocations.push({ args, input });
       return {
         stdout: JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done" } }),
@@ -478,7 +481,7 @@ describe("CLI command resolution", () => {
   it("resumes the Codex thread bound to the same Dext conversation only", async () => {
     const invocations: string[][] = [];
     let nextThread = 1;
-    const runner = new CliAgentRunner(1_000, async (_command, args, _input, _cwd, _signal, onStdout) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args, _input, _cwd, _signal, onStdout) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       invocations.push([...args]);
       const resumedAt = args.indexOf("resume");
@@ -506,7 +509,7 @@ describe("CLI command resolution", () => {
 
   it("bootstraps a new Codex thread with copied conversation context", async () => {
     const inputs: string[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
       if (args[0] !== "login") inputs.push(input);
       const threadId = args.includes("resume") ? "thread-existing" : "thread-new";
       const stdout = [
@@ -531,7 +534,7 @@ describe("CLI command resolution", () => {
   it.each(["cancelled", "transport failed"])("does not dispatch a submitted conversation again after it is %s", async (failure) => {
     const inputs: string[] = [];
     const controller = new AbortController();
-    const runner = new CliAgentRunner(1_000, async (_command, args, input) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args, input) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       inputs.push(input);
       if (failure === "cancelled") controller.abort();
@@ -553,7 +556,7 @@ describe("CLI command resolution", () => {
       return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
     });
     try {
-      const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const runner = new CodexAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
       const base = request();
       const common = { profile: { ...base.profile, command: process.execPath }, cwd: process.cwd() };
       const outputSchema = base.contract.outputJsonSchema;
@@ -570,7 +573,7 @@ describe("CLI command resolution", () => {
       return start.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "skills" });
     });
     try {
-      const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
+      const runner = new CodexAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
       const base = request();
       const events: AgentStreamEvent[] = [];
       const phases: string[] = [];
@@ -597,7 +600,7 @@ describe("CLI command resolution", () => {
     await writeFile(join(source, "notes.md"), "SUPPORT");
     const plugins: string[] = [];
     const messages: string[] = [];
-    const runner = new CliAgentRunner(5_000, async (_command, args, input) => {
+    const runner = new ClaudeAgentRunner(5_000, async (_command, args, input) => {
       const plugin = args[args.indexOf("--plugin-dir") + 1]!;
       plugins.push(plugin);
       messages.push(input);
@@ -618,7 +621,7 @@ describe("CLI command resolution", () => {
   it("adds history tools and guidance when resuming a compacted Claude conversation", async () => {
     const request = conversationRequest("next phase", "claude-history");
     request.profile = { ...request.profile, id: "claude", label: "Claude", provider: "claude" };
-    const runner = new CliAgentRunner(1_000, async (_command, args, input) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, args, input) => {
       expect(args).toEqual(expect.arrayContaining(["--resume", "native", "mcp__dext_history"]));
       expect(await readFile(args[args.indexOf("--append-system-prompt-file") + 1]!, "utf8")).toContain("search_history");
       expect(input).toBe("next phase");
@@ -634,7 +637,7 @@ describe("CLI command resolution", () => {
     const request = conversationRequest("continue", "claude-session");
     request.profile = { ...request.profile, id: "claude", label: "Claude", provider: "claude" };
     request.metadata = { ...request.metadata, conversationContext: "User: prior\nAssistant: answer" };
-    const runner = new CliAgentRunner(1_000, async (_command, _args, input) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, _args, input) => {
       inputs.push(input);
       const stdout = JSON.stringify({ type: "result", result: "ok" });
       return { stdout, stderr: "", code: 0 };
@@ -647,7 +650,7 @@ describe("CLI command resolution", () => {
   it("gives Claude a private native prompt file on selection and removes it before the next turn", async () => {
     const calls: string[] = [];
     const files: string[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
       const index = args.indexOf("--append-system-prompt-file");
       if (index >= 0) {
         expect(args).not.toContain("--append-system-prompt");
@@ -673,7 +676,7 @@ describe("CLI command resolution", () => {
   it("rebuilds a supported Claude print-mode prompt for new, resumed and forked sessions", async () => {
     const calls: { args: string[]; input: string }[] = [];
     const report = vi.fn();
-    const runner = new CliAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, args, input, _cwd, _signal, onStdout) => {
       if (args[0] === "--help") return { stdout: "  --append-system-prompt <prompt>  Append a prompt\n", stderr: "", code: 0 };
       calls.push({ args: [...args], input });
       const id = args.includes("--fork-session") ? "forked" : "native";
@@ -719,7 +722,7 @@ describe("CLI command resolution", () => {
       stdout: args[0] === "--help" ? help : JSON.stringify({ type: "result", result: "ok" }),
       stderr: "", code: 0
     }));
-    const runner = new CliAgentRunner(1_000, launch);
+    const runner = new ClaudeAgentRunner(1_000, launch);
     const request = conversationRequest("Task", "claude-print");
     request.profile = { ...request.profile, id: "claude", provider: "claude", label: "Claude" };
     await runner.runConversation({
@@ -737,7 +740,7 @@ describe("CLI command resolution", () => {
 
   it.each(["codex", "claude"] as const)("delivers one structured instruction source with %s and retains its schema", async (provider) => {
     const launched: { args: string[]; stdin: string }[] = [];
-    const runner = new CliAgentRunner(2_000, async (_command, args, stdin) => {
+    const runner = new (provider === "codex" ? CodexAgentRunner : ClaudeAgentRunner)(2_000, async (_command, args, stdin) => {
       if (args[0] === "--help") return { stdout: "--append-system-prompt <prompt>", stderr: "", code: 0 };
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       launched.push({ args: [...args], stdin });
@@ -814,10 +817,10 @@ describe("CLI command resolution", () => {
 
   it("keeps ordinary conversation replies as raw text", () => {
     const text = '{"kind":"ask","text":"this is ordinary model text"}';
-    expect(extractConversationText(JSON.stringify({
+    expect(codexConversationText(JSON.stringify({
       type: "item.completed",
       item: { type: "agent_message", text }
-    }), "codex")).toBe(text);
+    }))).toBe(text);
   });
 
   it("opens workspace writes only for an explicit agent apply request", () => {
@@ -956,7 +959,7 @@ describe("CLI command resolution", () => {
     let emit!: (chunk: string) => void;
     let finish!: () => void;
     let executionSignal: AbortSignal | undefined;
-    const runner = new CliAgentRunner(0, async (_command, args, _input, _cwd, signal, onStdout, _env, _completion, onActivity) => {
+    const runner = new CodexAgentRunner(0, async (_command, args, _input, _cwd, signal, onStdout, _env, _completion, onActivity) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       executionSignal = signal;
       activity = onActivity!;
@@ -1018,7 +1021,7 @@ describe("native structured output", () => {
     let schemaDocument = "";
     let stdin = "";
     let args: readonly string[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, received, input) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, received, input) => {
       if (received[0] === "login") return { stdout: "", stderr: "", code: 1 };
       args = received;
       stdin = input;
@@ -1044,7 +1047,7 @@ describe("native structured output", () => {
 
   it("sends Claude the schema unchanged and normalizes its structured_output", async () => {
     let args: readonly string[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, received) => {
+    const runner = new ClaudeAgentRunner(1_000, async (_command, received) => {
       args = received;
       return {
         stdout: `${JSON.stringify({ type: "result", subtype: "success", structured_output: { title: "Two", note: null } })}\n`,
@@ -1066,7 +1069,7 @@ describe("native structured output", () => {
 
   it("passes the model, reasoning effort and speed tier to the provider", async () => {
     let args: readonly string[] = [];
-    const runner = new CliAgentRunner(1_000, async (_command, received) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, received) => {
       if (received[0] === "login") return { stdout: "", stderr: "", code: 1 };
       args = received;
       return {
@@ -1079,7 +1082,7 @@ describe("native structured output", () => {
   });
 
   it("reports a provider that fails as a provider failure, not as an invalid answer", async () => {
-    const runner = new CliAgentRunner(1_000, async (_command, args) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       return { stdout: "", stderr: "Unknown schema keyword: $schema", code: 2 };
     });
@@ -1087,7 +1090,7 @@ describe("native structured output", () => {
   });
 
   it("preserves Codex JSONL failure diagnostics", async () => {
-    const runner = new CliAgentRunner(1_000, async (_command, args) => {
+    const runner = new CodexAgentRunner(1_000, async (_command, args) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       return {
         stdout: JSON.stringify({ type: "turn.failed", error: {
@@ -1108,7 +1111,7 @@ describe("native structured output", () => {
     vi.spyOn(CodexConversationConnection.prototype, "start").mockImplementation(function (this: CodexConversationConnection, _command, _args, cwd) {
       return originalStart.call(this, process.execPath, [join("test", "fixtures", "codexConversationServer.mjs")], cwd, { ...process.env, DEXT_QUESTION_TEST: "slow" });
     });
-    const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
+    const runner = new CodexAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async () => ({ stdout: "", stderr: "", code: 1 }));
     const base = { ...conversationRequest("first", "same-conversation"), metadata: {
       agentSessionId: "same-conversation",
       requestAgentInput: async () => ({})
@@ -1121,7 +1124,7 @@ describe("native structured output", () => {
   });
 
   it("refuses a provider that has no native output-schema channel", async () => {
-    const runner = new CliAgentRunner(1_000, async () => ({ stdout: "", stderr: "", code: 0 }));
+    const runner = new CodexAgentRunner(1_000, async () => ({ stdout: "", stderr: "", code: 0 }));
     await expect(runner.runStructured(structuredRequest({
       profile: { id: "deepseek-harness", label: "DeepSeek Harness", provider: "deepseek-harness", command: process.execPath, models: [] }
     }))).rejects.toThrow(/native structured output/);

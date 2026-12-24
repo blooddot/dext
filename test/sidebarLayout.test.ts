@@ -1,3 +1,4 @@
+import { agentCapabilities, selectedPreset } from "../src/features/agents/domain/agentCapabilities.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -47,7 +48,8 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     expect(main).toContain("writablePermissions");
     expect(main).toContain("button.disabled = true");
-    expect(main.includes("Pi does not support Workspace write.")).toBe(true);
+    expect(main).toContain('!selected.writablePermissions.includes("workspace-write")');
+    expect(main).toContain('selected.label + " does not support Workspace write.');
     expect(main.includes('button.dataset.permissionDisabled === "true"')).toBe(true);
     const extension = await source("src/extension.ts");
     expect(extension).toContain('vscode.Uri.joinPath(context.extensionUri, "media", "pi-extension.mjs")');
@@ -351,7 +353,10 @@ describe("sidebar panel layout", () => {
     // source of preset choices, and an unset selection runs the Harness default.
     expect(main).not.toContain("ACP default");
     expect(main).toContain("const presets: readonly HarnessPresetOption[] = profile?.presets ?? [];");
-    expect(main).toContain("const selectedPreset = harnessPresetOrDefault(current.agentPreset);");
+    expect(main).toContain("current.agentPreset || capabilities.preset.defaultId");
+    expect(selectedPreset("deepseek-harness", undefined)).toBe("standard");
+    expect(selectedPreset("deepseek-harness", "custom")).toBe("custom");
+    expect(selectedPreset("pi", "custom")).toBeUndefined();
     expect(main).toContain("No Harness presets found. Refresh presets or check the installed Harness.");
     expect(defaults).toContain('export const DEFAULT_HARNESS_PRESET = "standard";');
   });
@@ -1144,7 +1149,8 @@ describe("sidebar panel layout", () => {
 
   it("explains an empty Harness model picker instead of showing a blank menu", async () => {
     const main = await source("src/webview/main.ts");
-    expect(main).toMatch(/if \(!options\.length\)[\s\S]*?No models discovered\.[\s\S]*?Dext: Configure Agent/);
+    expect(main).toMatch(/if \(!options\.length\)[\s\S]*?composerMenuEmpty\(capabilities\?\.emptyModelsHint/);
+    expect(agentCapabilities("deepseek-harness").emptyModelsHint).toMatch(/No models discovered\..*Dext: Configure Agent/);
   });
 
   it("collapses the composer to its toolbar row and restores it", async () => {

@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { agentTokenUsage } from "../src/features/agents/host/adapters/cli/cliOutput.js";
-import { claudeAnswerMap, claudeAskUserQuestion, claudeControlArguments, claudePermissionMode, runClaudeConversation } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
+import { schemaReporting } from "../src/features/agents/domain/planReporting.js";
+import { claudeCliArguments, claudeAnswerMap, claudeAskUserQuestion, claudeControlArguments, claudePermissionMode, runClaudeConversation } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
 import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata, UiFormResult } from "../src/shared/contracts/types.js";
 import type { UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
@@ -34,6 +35,20 @@ function setup(overrides: Partial<AgentConversationRequest> = {}, answer: string
 }
 
 describe("Claude control-protocol arguments", () => {
+  it.each(["isolated", "control"])("sends Claude %s the Plan constraints without the draft 2020-12 URI", mode => {
+    const schema = schemaReporting.final!.schema;
+    const expected = { ...schema } as Record<string, unknown>;
+    delete expected.$schema;
+
+    const args = mode === "isolated"
+      ? claudeCliArguments({ permission: "read-only" }, schema)
+      : claudeControlArguments({ permission: "read-only", outputSchema: schema });
+
+    expect(args.filter(arg => arg === "--json-schema")).toHaveLength(1);
+    expect(JSON.parse(args[args.indexOf("--json-schema") + 1]!)).toEqual(expected);
+    expect(schema).toHaveProperty("$schema", "https://json-schema.org/draft/2020-12/schema");
+  });
+
   it("waits for the instruction replay and returns Claude's redirected answer", async () => {
     const { metadata, run, events } = setup();
     let sent: Promise<void> | undefined;

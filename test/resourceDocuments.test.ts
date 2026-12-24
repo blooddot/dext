@@ -8,6 +8,9 @@ import { UiInteractionBroker } from "../src/features/conversations/host/uiIntera
 import { UI_LIMITS, validateUiFormResult, type UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
 import type { UiInteraction } from "../src/shared/contracts/types.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
+import type { AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
 import { buildResourceList, isMcpApiId, renderResourceList, resourceCategory } from "../src/features/resources/presentation/resourceDocuments.js";
@@ -774,13 +777,22 @@ describe("resource documents", () => {
         list: () => [{ id: "codex", provider: "codex", label: "Codex", command: "codex", models: ["gpt-5"] }]
       }
     });
-    const structured = vi.fn(async (_input: string, _schema: object, _metadata: Readonly<Record<string, unknown>>) => {
-      void _input; void _schema; void _metadata;
-      return { text: JSON.stringify({ packName: "p", skillDirectories: ["skills/review"], excluded: [], confidence: "high", summary: "ok" }) };
-    });
-    const ask = vi.fn();
+    const registry = new MethodRegistry();
+    registry.registerMany(BUILTIN_METHODS, "builtin");
+    const runtime = new DextRuntime(registry, new ContextResolver({
+      selection: async () => undefined, activeFile: async () => undefined,
+      file: async () => undefined, symbol: async () => undefined, dir: async () => undefined
+    }));
+    runtime.setAgentProfiles([
+      { id: "codex", provider: "codex", label: "Codex", command: "codex", models: ["gpt-5"] },
+      { id: "deepseek-harness", provider: "deepseek-harness", label: "Harness", command: "dsh", models: [] }
+    ]);
+    const answer = JSON.stringify({ packName: "p", skillDirectories: ["skills/review"], excluded: [], confidence: "high", summary: "ok" });
+    const structured = vi.fn<(request: AgentStructuredRequest) => Promise<string>>().mockResolvedValue(answer);
+    const asked = vi.fn(async () => answer);
+    runtime.setAgentRunner({ run: vi.fn(), runStructured: structured, runConversation: asked });
     const onAgentEvent = vi.fn();
-    Object.assign(application, { runtime: { executeStructuredJson: structured, executeConversation: ask } });
+    Object.assign(application, { runtime });
     await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", {
       resourceSource: "import", onAgentEvent,
       model: "gpt-5", reasoningEffort: "high", speed: "standard", serviceTier: "default"
@@ -792,11 +804,11 @@ describe("resource documents", () => {
     });
     expect(selection).toMatchObject({ packName: "p", skillDirectories: ["skills/review"] });
     expect(structured).toHaveBeenCalledOnce();
-    expect(ask).not.toHaveBeenCalled();
+    expect(asked).not.toHaveBeenCalled();
     expect(onAgentEvent).toHaveBeenCalledOnce();
     expect(onAgentEvent.mock.calls[0]?.[0]).toMatchObject({ title: "Analyzing repository structure" });
-    const metadata = structured.mock.calls[0]?.[2] as Record<string, unknown>;
-    expect(metadata).toMatchObject({ agent: "codex", model: "gpt-5", reasoningEffort: "high", speed: "standard", serviceTier: "default" });
+    const metadata = structured.mock.calls[0]?.[0];
+    expect(metadata).toMatchObject({ profile: { id: "codex" }, model: "gpt-5", reasoningEffort: "high", speed: "standard", serviceTier: "default" });
     expect(metadata).not.toHaveProperty("ui");
     expect(metadata).not.toHaveProperty("conversationContext");
 
@@ -807,8 +819,6 @@ describe("resource documents", () => {
         list: () => [{ id: "deepseek-harness", provider: "deepseek-harness", label: "Harness", command: "dsh", models: [] }]
       }
     });
-    const asked = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ packName: "p", skillDirectories: ["skills/review"], excluded: [], confidence: "high", summary: "ok" }) } }));
-    Object.assign(application, { runtime: { executeStructuredJson: structured, executeConversation: asked } });
     await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", { resourceSource: "import" });
     await analyzer!({
       repository: "https://github.com/acme/skills", sourceUrl: "https://github.com/acme/skills",
@@ -818,13 +828,12 @@ describe("resource documents", () => {
     expect(structured).toHaveBeenCalledOnce();
 
     // An unsupported structured channel falls back to Ask.
-    const unsupported = vi.fn(async () => { throw new Error("Agent 'Codex' does not support the provider's native structured output."); });
+    runtime.setAgentRunner({ run: vi.fn(), runConversation: asked });
     Object.assign(application, {
       agents: {
         currentSelection: () => ({ profileId: "codex" }),
         list: () => [{ id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] }]
-      },
-      runtime: { executeStructuredJson: unsupported, executeConversation: asked }
+      }
     });
     await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", { resourceSource: "import" });
     await analyzer!({

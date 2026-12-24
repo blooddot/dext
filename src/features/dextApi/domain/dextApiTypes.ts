@@ -19,7 +19,8 @@
  */
 import { COMPONENT_TYPES, componentMembers } from "./uiComponentTypes.js";
 import { BUILTIN_METHODS } from "./builtins.js";
-import { CLI_BUILTIN_IDS, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
+import { SUPPORTED_AGENT_PROFILE_IDS } from "../../agents/contracts/agent.js";
+import { CLI_BUILTIN_IDS, modelOptionTypes, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
 import { uiComponentTypes, builtinTypeDefinition, type BuiltinTypeDefinition } from "./builtinTypeDefinitions.js";
 import { CONVERSATION_METHODS, methodReturnType } from "./methodSignature.js";
 import type { CallableDefinition, FieldDefinition } from "../../../shared/contracts/types.js";
@@ -65,7 +66,7 @@ const SUPPORTING_TYPE_NAMES: readonly string[] = [
   "ui.Action",
   "ui.Field",
   "UiFieldAnswer",
-  "agent.ModelOptions"
+  ...modelOptionTypes().map(type => type.name)
 ];
 
 /** Identifiers that are never a generated type name. */
@@ -202,7 +203,7 @@ export function dextOptionsType(method: CallableDefinition): string {
     const common = fields.filter((field) => field.name !== "cli" && field.name !== "model").map((field) => `${field.name}${field.required ? "" : "?"}: ${dextTsFieldType(field)}`);
     const model = fields.find((field) => field.name === "model")!;
     const variants = [`{ ${[...common, "cli?: undefined", `model?: ${dextTsFieldType(model)}`].join("; ")} }`];
-    for (const cli of ["codex", "claude", "deepseek-harness", "pi"]) {
+    for (const cli of SUPPORTED_AGENT_PROFILE_IDS) {
       const specialized = specializeBuiltinCli(method, cli).input.find((field) => field.name === "model")!;
       variants.push(`{ ${[...common, `cli: ${JSON.stringify(cli)}`, `model?: ${dextTsFieldType(specialized)}`].join("; ")} }`);
     }

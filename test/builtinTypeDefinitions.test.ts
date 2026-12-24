@@ -8,7 +8,8 @@ import { builtinTypeDefinition, RESERVED_UI_TYPE_DEFINITIONS } from "../src/feat
 describe("built-in Dext type definitions", () => {
   it("declares Pi model identity and dynamic reasoning without Codex speed", () => {
     expect(builtinTypeDefinition("agent.PiModelOptions")?.fields).toEqual([
-      { name: "model", type: "string", description: "Pi provider/modelId." }, { name: "reasoning", type: "string", optional: true }
+      { name: "model", type: "string", description: "Pi provider/modelId from Configure Agent." },
+      { name: "reasoning", type: "string", optional: true, description: "Advertised Pi thinking level." }
     ]);
   });
   it("exposes the result shapes the runtime returns", () => {

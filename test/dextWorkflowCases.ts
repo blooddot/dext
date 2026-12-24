@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEXT_METHODS } from "../src/shared/lib/dextApi.js";
 import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
 import type { UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,6 +70,17 @@ export function workflowCases(runnerDirectory: string): void {
       hosts.push(kernel);
       return { root, api, kernel };
     }
+
+    it("binds every top-level catalog method to the same kernel RPC name", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const names = DEXT_METHODS.map(method => method.id);
+      const calls = names.map(name => "await " + name + "({ input: " + JSON.stringify(name) + " });");
+
+      const result = await kernel.runSource(["import { " + names.join(", ") + " } from 'dext';", ...calls].join("\n"));
+
+      expect(result.executions.map(entry => entry.invocation.method)).toEqual(names);
+      expect(result.executions.map(entry => entry.result)).toEqual(names.map(text => ({ kind: "ask", text })));
+    });
 
     it("keeps preview edits live and submits only the last values from ui.open", { timeout: 30000 }, async () => {
       const { kernel } = await setup("", async call => ({

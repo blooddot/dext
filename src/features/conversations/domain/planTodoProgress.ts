@@ -1,10 +1,8 @@
-import { planTodoReports } from "../../agents/domain/planReporting.js";
+import { planProgressSchema, PlanReportStream } from "../../agents/domain/planReporting.js";
 import type { AgentStreamEvent, AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
 import { agentTodoEvent } from "../../agents/domain/agentTodoTracking.js";
 import { identifyPlanAcceptance } from "./planAcceptance.js";
 import { planSection } from "./planSections.js";
-
-const MARKER = "<!-- dext-todo:";
 
 /** Read the document's task section, excluding examples and other checklists.
  * Checked boxes are explicit document state; prose is never treated as progress.
@@ -39,38 +37,10 @@ export function planAcceptanceItems(document: string): PlanAcceptanceItem[] {
   return identifyPlanAcceptance(entries);
 }
 
-/** Hide only our explicit progress protocol, including a marker split across
- * stream chunks. Other prose, HTML comments, and tool output remain untouched. */
-export function stripPlanTodoProgress(text: string, streaming = false): string {
-  let clean = text.replace(/<!-- dext-todo:[\s\S]*?-->/g, "");
-  const incomplete = clean.indexOf(MARKER);
-  if (incomplete >= 0) clean = clean.slice(0, incomplete);
-  if (streaming) {
-    for (let length = Math.min(clean.length, MARKER.length - 1); length > 0; length--) {
-      if (clean.endsWith(MARKER.slice(0, length))) return clean.slice(0, -length);
-    }
-  }
-  return clean;
-}
-
-/** The raw tail that may still grow into a progress comment: an unterminated
- * marker, or the fragment of one at the very end. */
-function pendingMarker(text: string): string {
-  let consumed = 0;
-  for (const match of text.matchAll(/<!-- dext-todo:[\s\S]*?-->/g)) consumed = match.index + match[0].length;
-  const rest = text.slice(consumed);
-  const open = rest.indexOf(MARKER);
-  if (open >= 0) return rest.slice(open);
-  for (let length = Math.min(rest.length, MARKER.length - 1); length > 0; length--) {
-    if (rest.endsWith(MARKER.slice(0, length))) return rest.slice(-length);
-  }
-  return "";
-}
-
 /** Scoped to one execution. The document supplies the initial list; only
  * explicit, validated status reports can change it. */
 export class PlanTodoProgress {
-  private readonly messages = new Map<string, { visible: string; hold: string; processed: Set<string>; length: number }>();
+  private stream = new PlanReportStream();
   private readonly items: AgentTodoItem[];
   private readonly blocked = new Map<string, string>();
   private verifying = false;
@@ -84,38 +54,29 @@ export class PlanTodoProgress {
     return this.items.filter((item) => item.status !== "completed" && this.blocked.has(item.id))
       .map((item) => ({ id: item.id, reason: this.blocked.get(item.id)! }));
   }
-  beginRound(verifying: boolean): void { this.messages.clear(); this.verifying = verifying; this.verified = false; }
+  beginRound(verifying: boolean): void { this.stream = new PlanReportStream(); this.verifying = verifying; this.verified = false; }
 
   report(value: unknown): AgentStreamEvent[] {
     return this.applyReport(value) ? [this.initial()] : [];
   }
 
-  private applyReport(parsed: unknown): boolean {
+  private applyReport(value: unknown): boolean {
+    const parsed = planProgressSchema.safeParse(value);
+    if (!parsed.success) return false;
+    const { updates = [], blocked = [], verification } = parsed.data;
+    const byId = new Map(this.items.map(item => [item.id, item]));
+    if (updates.some(update => !byId.has(update.id)) || blocked.some(block => !byId.has(block.id))) return false;
+    if (this.verifying && verification === "passed") this.verified = true;
+    for (const { id, reason } of blocked) {
+      if (reason.trim()) this.blocked.set(id, reason.trim().slice(0, 2000));
+      else this.blocked.delete(id);
+    }
     let changed = false;
-    if (typeof parsed !== "object" || parsed === null) return false;
-    if ("updates" in parsed && !Array.isArray(parsed.updates)) return false;
-    const rawUpdates = "updates" in parsed ? parsed.updates as unknown[] : [];
-    const updates: Array<{ item: AgentTodoItem; status: AgentTodoItem["status"] }> = [];
-    for (const value of rawUpdates) {
-      if (typeof value !== "object" || value === null || !("id" in value) || !("status" in value)) break;
-      const item = this.items.find((candidate) => candidate.id === value.id);
-      if (!item || !["pending", "in_progress", "completed"].includes(typeof value.status === "string" ? value.status : "")) break;
-      updates.push({ item, status: value.status as AgentTodoItem["status"] });
-    }
-    if (updates.length !== rawUpdates.length) return false;
-    if (this.verifying && "verification" in parsed && parsed.verification === "passed") this.verified = true;
-    if ("blocked" in parsed && Array.isArray(parsed.blocked)) {
-      for (const value of parsed.blocked as unknown[]) {
-        if (!value || typeof value !== "object" || !("id" in value) || !("reason" in value)) continue;
-        if (typeof value.id !== "string" || typeof value.reason !== "string" || !this.items.some((item) => item.id === value.id)) continue;
-        if (value.reason.trim()) this.blocked.set(value.id, value.reason.trim().slice(0, 2000));
-        else this.blocked.delete(value.id);
-      }
-    }
-    for (const update of updates) {
-      if (update.item.status !== update.status) changed = true;
-      update.item.status = update.status;
-      if (update.status === "completed") this.blocked.delete(update.item.id);
+    for (const { id, status } of updates) {
+      const item = byId.get(id)!;
+      if (item.status !== status) changed = true;
+      item.status = status;
+      if (status === "completed") this.blocked.delete(id);
     }
     return changed;
   }
@@ -130,25 +91,10 @@ export class PlanTodoProgress {
       return updates.length ? this.report({ updates }) : [];
     }
     if (event.phase !== "message") return [event];
-    const id = event.id ?? "plan-progress";
-    const state = this.messages.get(id) ?? { visible: "", hold: "", processed: new Set<string>(), length: 0 };
-    // Only the unstripped tail of the previous chunk is rescanned, so the cost per
-    // chunk follows the chunk rather than the whole message.
-    const base = event.replace ? { visible: "", hold: "", length: 0 } : state;
-    const buffer = base.hold + event.text;
-    const hold = event.done ? "" : pendingMarker(buffer);
-    const fresh = buffer.slice(0, buffer.length - hold.length);
     let changed = false;
-    for (const { index, raw, report } of planTodoReports(fresh)) {
-      const key = `${base.length + index}:${raw}`;
-      if (state.processed.has(key)) continue;
-      state.processed.add(key);
-      if (this.applyReport(report)) changed = true;
-    }
-    const visible = base.visible + stripPlanTodoProgress(fresh);
-    const output: AgentStreamEvent[] = changed ? [this.initial()] : [];
-    if (visible !== state.visible) output.push({ ...event, id, text: visible, replace: true });
-    this.messages.set(id, { visible, hold, processed: state.processed, length: base.length + fresh.length });
+    const message = this.stream.consume(event, report => { if (this.applyReport(report)) changed = true; });
+    const output = changed ? [this.initial()] : [];
+    if (message) output.push(message);
     return output;
   }
 }

@@ -48,8 +48,7 @@ import { colorizeCodeBlocks, colorizeSource, refreshSourceColors } from "./sourc
 import { setEditorTokenTheme } from "./monacoTheme.js";
 
 import type { HarnessPresetOption } from "../features/agents/contracts/agent.js";
-import { CLI_SPEEDS } from "../features/agents/domain/builtinCli.js";
-import { DEFAULT_HARNESS_PRESET, harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
+import { agentCapabilities, selectedPreset } from "../features/agents/domain/agentCapabilities.js";
 import { presentAgentSelection } from "../features/agents/presentation/agentSelectionDefaults.js";
 import { AgentInputView } from "../features/conversations/browser/agentInputView.js";
 import { createInputNotificationView } from "../features/conversations/browser/inputNotificationView.js";
@@ -627,10 +626,9 @@ function composerSelectionLocked(): boolean {
 function fullAccessPresetRestriction(writableTurn: boolean): string | undefined {
   const selection = sidebarState?.agentSelection;
   // An unset preset blocks the turn when the Harness default it will run as does.
-  const selectedPreset = harnessPresetOrDefault(selection?.agentPreset);
-  const preset = selection?.profileId === "deepseek-harness"
-    ? sidebarState?.agentProfiles.find((profile) => profile.id === selection.profileId)?.presets?.find((item) => item.id === selectedPreset)
-    : undefined;
+  const profile = sidebarState?.agentProfiles.find(item => item.id === selection?.profileId);
+  const presetId = selectedPreset(profile?.provider, selection?.agentPreset);
+  const preset = profile?.presets?.find(item => item.id === presetId);
   if (!preset || !writableTurn) return undefined;
   return preset.error ?? (preset.requiresFullAccess && agentPermission !== "full-access"
     ? "This preset requires Full access in Agent or Plan mode." : undefined);
@@ -1282,11 +1280,11 @@ function renderAgentControls(state: SidebarState): void {
       button.title = `${selected.label} requires an explicit Full access selection for writes. Ask and plan generation remain read-only.`;
     }
   }
-  elements.permissionControl.title = selected?.provider === "pi" && agentPermission === "workspace-write"
-    ? "Pi does not support Workspace write. Select Full access explicitly for Agent edits or plan execution." : "Permission";
+  elements.permissionControl.title = selected?.writablePermissions && !selected.writablePermissions.includes("workspace-write") && agentPermission === "workspace-write"
+    ? selected.label + " does not support Workspace write. Select Full access explicitly for Agent edits or plan execution." : "Permission";
   renderComposerMenu(elements.agentMenu, state.agentProfiles.map((item) => [item.id, item.label, "codicon-account"]), selected?.id ?? "", (profileId) => {
     submitAgentSelection({ profileId, model: "", reasoningEffort: "", speed: "", serviceTier: "",
-      agentPreset: state.agentSelection.agentPreset ?? (profileId === "deepseek-harness" && !transcript.size ? DEFAULT_HARNESS_PRESET : "") });
+      agentPreset: state.agentSelection.agentPreset ?? (!transcript.size ? selectedPreset(profileId, undefined) ?? "" : "") });
   });
   renderModelMenu(state, options, selectedModel);
   renderSelectionControls(state);
@@ -1326,6 +1324,8 @@ function renderModelMenu(
   const profile = state.agentProfiles.find((item) => item.id === current.profileId) ?? state.agentProfiles[0];
   const effective = presentAgentSelection(profile, current);
   const selectedSpeed = effective.speed;
+  const capabilities = profile && agentCapabilities(profile.provider);
+  const modelOptions = capabilities?.model;
   const categories: { title: string; value: string; items: readonly { value: string; label: string; group?: string }[]; selected: string; onSelect: (value: string) => void }[] = [
     {
       title: "Model",
@@ -1334,8 +1334,7 @@ function renderModelMenu(
       selected: effective.model,
       onSelect: (model) => {
         const next = options.find((item) => item.id === model);
-        // Let Codex resolve its configured effort before the model's advertised default.
-        const reasoningEffort = profile?.provider === "codex" ? "" : next?.defaultReasoningEffort ?? "";
+        const reasoningEffort = capabilities?.reasoningDefault === "cli" ? "" : next?.defaultReasoningEffort ?? "";
         submitAgentSelection({ model, reasoningEffort, speed: "", serviceTier: "" });
       }
     },
@@ -1349,7 +1348,7 @@ function renderModelMenu(
     {
       title: "Speed",
       value: displayOptionValue(selectedSpeed || "CLI setting"),
-      items: (profile?.provider === "codex" ? CLI_SPEEDS : []).map((item) => ({ value: item, label: displayOptionValue(item) })),
+      items: (modelOptions?.kind === "options" ? modelOptions.speeds ?? [] : []).map((item) => ({ value: item, label: displayOptionValue(item) })),
       selected: selectedSpeed,
       onSelect: (speed) => submitAgentSelection({ speed, serviceTier: "" })
     }
@@ -1358,22 +1357,19 @@ function renderModelMenu(
   elements.modelMenu.dataset.modelMenuView = "categories";
   elements.modelSubmenu.replaceChildren();
   elements.modelSubmenu.hidden = true;
-  if (profile?.provider === "deepseek-harness") {
+  if (profile && capabilities?.preset) {
     // The catalog is the only source of preset choices; an unset selection is
     // shown as the Harness default it will run as.
-    const selectedPreset = harnessPresetOrDefault(current.agentPreset);
-    const value = profile.presets?.find((preset) => preset.id === selectedPreset)?.label ?? selectedPreset;
+    const presetId = current.agentPreset || capabilities.preset.defaultId;
+    const value = profile.presets?.find((preset) => preset.id === presetId)?.label ?? presetId;
     elements.modelMenu.append(composerMenuCategory("Agent preset", value, (event) => {
       event.stopPropagation();
       if (!composerSelectionLocked()) renderHarnessPresetChoices(state);
     }));
   }
   if (!options.length) {
-    elements.modelMenu.append(composerMenuEmpty(profile?.provider === "pi" ? "No Pi models discovered. Associate an installed Pi CLI using Dext: Configure Agent; configure models and authentication in Pi."
-      : profile?.provider === "deepseek-harness"
-      ? "No models discovered. Using the Harness configuration; run Dext: Configure Agent to refresh this list."
-      : "No models are available for this Agent."));
-    if (profile?.provider === "deepseek-harness") appendHarnessPresetManagementMenu();
+    elements.modelMenu.append(composerMenuEmpty(capabilities?.emptyModelsHint ?? "No models are available for this Agent."));
+    if (capabilities?.preset) appendHarnessPresetManagementMenu();
     return;
   }
   for (const category of categories) {
@@ -1384,8 +1380,8 @@ function renderModelMenu(
       renderModelChoices(elements.modelSubmenu, category.title, category.items, category.selected, category.onSelect);
     }));
   }
-  if (profile?.provider === "deepseek-harness") appendHarnessPresetManagementMenu();
-  if (profile?.provider === "pi" && state.piPlugins?.length) appendPluginCategory(state);
+  if (capabilities?.preset) appendHarnessPresetManagementMenu();
+  if (capabilities?.plugins && state.piPlugins?.length) appendPluginCategory(state);
 }
 
 /** The installed Pi packages this conversation runs with. An absent selection
@@ -1426,11 +1422,11 @@ function appendHarnessPresetManagementMenu(): void {
 }
 
 function renderHarnessPresetChoices(state: SidebarState): void {
-  const profile = state.agentProfiles.find((item) => item.id === "deepseek-harness");
+  const profile = state.agentProfiles.find((item) => item.id === state.agentSelection.profileId);
   // Dext offers exactly the installed Harness catalog, and an unset selection
   // reads as the Harness default it will run as.
   const presets: readonly HarnessPresetOption[] = profile?.presets ?? [];
-  const current = harnessPresetOrDefault(state.agentSelection.agentPreset);
+  const current = selectedPreset(profile?.provider, state.agentSelection.agentPreset) ?? "";
   const locked = transcript.size > 0;
   // Agent turns are always writable, and a Plan conversation applies the preset
   // when the plan builds. Ask is read-only and Code carries its own per-call
@@ -1542,7 +1538,7 @@ function submitAgentSelection(change: Partial<SidebarState["agentSelection"]>, k
       permission: change.permission ?? agentPermission,
       profileId: change.profileId ?? selection?.profileId ?? "",
       model: change.model ?? selection?.model ?? "",
-      agentPreset: harnessPresetOrDefault(change.agentPreset ?? selection?.agentPreset),
+      agentPreset: selectedPreset(change.profileId ?? selection?.profileId, change.agentPreset ?? selection?.agentPreset) ?? "",
       reasoningEffort: change.reasoningEffort ?? selection?.reasoningEffort ?? "",
       speed: change.speed ?? selection?.speed ?? "",
       serviceTier: change.serviceTier ?? selection?.serviceTier ?? "",

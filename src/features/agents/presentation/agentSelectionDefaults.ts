@@ -1,3 +1,4 @@
+import { agentCapabilities } from "../domain/agentCapabilities.js";
 import type { AgentModelOption, AgentProfile, AgentSelection } from "../contracts/agent.js";
 
 /** Display inherited values without persisting them as explicit CLI overrides. */
@@ -14,8 +15,9 @@ export function presentAgentSelection(profile: AgentProfile | undefined, selecti
     options.push({ id: model, label: model, reasoningEfforts: [], speedTiers: [], serviceTiers: [] });
   }
   const selected = options.find((option) => option.id === model);
+  const inheritEffort = model === defaultModel || (profile && agentCapabilities(profile.provider).reasoningDefault === "cli");
   const reasoningEffort = selection.reasoningEffort
-    || (!["deepseek-harness", "pi"].includes(profile?.provider ?? "") || model === defaultModel ? profile?.defaults?.reasoningEffort : undefined)
+    || (inheritEffort ? profile?.defaults?.reasoningEffort : undefined)
     || selected?.defaultReasoningEffort || "";
   const speed = selection.speed || (selection.serviceTier === "priority" || selection.serviceTier === "fast"
     ? "fast" : selection.serviceTier === "default" ? "standard" : profile?.defaults?.speed) || "";

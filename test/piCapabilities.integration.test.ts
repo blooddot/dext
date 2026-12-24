@@ -102,7 +102,8 @@ describe("Pi with the actual Dext host modules", () => {
     const log = await h.log(), prompts = log.filter((record) => record.command === "prompt");
     expect(prompts).toHaveLength(3);
     expect(String(prompts[0]?.message)).toContain("PI_RULE_SENTINEL"); expect(String(prompts[0]?.message)).toMatch(/^\/skill:review /);
-    expect(String(prompts[1]?.message)).toContain("Do not include a patch");
+    expect(String(prompts[0]?.message)).not.toContain("applicable patch");
+    expect(String(prompts[1]?.message)).toContain("without a patch; report conclusions in text only");
     expect(String(prompts[2]?.message)).toMatch(/^\/skill:review /);
     expect(log.filter((record) => record.startup).every((record) => (record.startup as string[]).includes("--no-session"))).toBe(true);
     expect(log.filter((record) => record.accepted)).toHaveLength(3);

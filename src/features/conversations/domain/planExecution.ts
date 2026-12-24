@@ -1,7 +1,5 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
 import { PlanTodoProgress } from "./planTodoProgress.js";
-import { planTodoInstruction } from "../../agents/domain/planReporting.js";
-import type { PlanReportChannel } from "../../agents/contracts/agentRunner.js";
 
 /** A resumed run keeps its progress by the task's stable position id, so editing
  * a task's wording in the plan does not wipe completed work. */
@@ -50,11 +48,16 @@ export class PlanExecution {
     if (this.rounds >= this.maxRounds) return end("incomplete", `Stopped at the ${this.maxRounds}-round continuation limit. Progress is saved for an explicit resume.`);
     return undefined;
   }
-  prompt(plan: string, latestAnswer = "", channel: PlanReportChannel = "comment"): string {
+  prompt(plan: string, latestAnswer = ""): string {
+    const acceptance = [
+      "Verify existing work before marking completed. Continue independent tasks, recording only external blockers. Report verification passed only after the requested final audit. Reopen incomplete tasks.",
+      "Do not edit the plan or report user-owned acceptance checks in any document language. Summarize implementation, checks and remaining user acceptance."
+    ].join("\n");
+    if (this.rounds <= 1 && !this.verifying) return [plan, acceptance].join("\n\n");
     return [plan, "", "Dext host continuation: the previous answer did not finish this plan.",
       this.verifying ? "FINAL VERIFICATION: audit the implementation and required checks. Reopen incomplete tasks; report verification=passed only after successful verification."
         : "Continue the remaining actionable tasks now. Do not repeat completed work. An external blocker for one task does not stop independent tasks.",
-      planTodoInstruction(this.progress.snapshot(), channel),
+      acceptance,
       `Recorded external blockers: ${JSON.stringify(this.progress.blockers())}`,
       `Previous round summary:\n${latestAnswer.slice(-12000)}`].join("\n");
   }

@@ -5,7 +5,8 @@ import { DextConversationPreferences } from "../src/features/conversations/host/
 import type { DextHistorySession } from "../src/features/conversations/contracts/history.js";
 import type { AgentSelection } from "../src/features/agents/contracts/agent.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
-import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { CodexAgentRunner } from "../src/features/agents/host/adapters/codex/codexAgentRunner.js";
+import { ClaudeAgentRunner } from "../src/features/agents/host/adapters/claude/claudeAgentRunner.js";
 import type { ExecutionMetadata } from "../src/shared/contracts/types.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 
@@ -370,7 +371,7 @@ describe("shared History and Conversation actions", () => {
     await history.removeTurn("session", "turn", { [provider]: "original-cli-id" });
     const restored = (await new DextHistoryStore(backend).sessions())[0]!;
     const calls: Array<{ args: string[]; input: string }> = [];
-    const runner = new CliAgentRunner(1000, async (_command, args, input) => {
+    const runner = new (provider === "codex" ? CodexAgentRunner : ClaudeAgentRunner)(1000, async (_command, args, input) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       calls.push({ args: [...args], input });
       const stdout = JSON.stringify(provider === "codex"

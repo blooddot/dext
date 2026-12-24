@@ -21,7 +21,6 @@ import { ContextResolver } from "../features/dextApi/host/contextResolver.js";
 import { DEXT_API_DIRECTORY, DEXT_DECLARATION_DIRECTORY, DEXT_DECLARATION_FILE, DEXT_TYPES_PATH, dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../features/dextApi/domain/dextApiTypes.js";
 import { COMPOSER_GLOBAL_API_PATHS, composerGlobalApiModules, type ComposerApiSource } from "../features/dextApi/domain/composerApiModules.js";
 import { inputReferenceDisplayParts } from "../features/workspace/domain/fileReference.js";
-import { clearHarnessPresetCache, listHarnessPresets } from "../features/agents/host/adapters/deepseek/harnessPresets.js";
 import { isIgnored, parseIgnoreRules, type IgnoreRule } from "../features/workspace/domain/ignoreRules.js";
 import { MethodRegistry } from "../features/dextApi/domain/registry.js";
 import { agentResultCandidates, parseAgentResult } from "../shared/protocol/resultBoundary.js";
@@ -522,6 +521,7 @@ export class DextApplication {
     // Configure Agent and a fresh Harness selection explicitly refresh it.
     void this.agentRunner.harness.preloadSettings();
     this.runtime.setAgentRunner(this.agentRunner);
+    this.runtime.setPlanSaver(this.savePlan.bind(this));
     this.agents = new AgentProfileStore(globalState);
     this.agentRunner.pi.onModels = (profile, discovery, discoveryKey) => {
       const saved = this.agents.list().find((item) => item.id === profile.id);
@@ -855,12 +855,7 @@ export class DextApplication {
     return kernel;
   }
 
-  /** One Code-mode call, executed where Dext's storage lives.
-   *
-   * `plan()` saves its document here rather than in `executeInput` afterwards:
-   * `DextHost.onRequest` serializes this response for the kernel's JSON boundary
-   * and records it as the call's step, so a `planPath` added here is already
-   * part of both. Everything else is returned exactly as the runtime produced it. */
+  /** Code owns step timing. The runtime finalizes the response before RPC serialization. */
   private async executeCodeCall(
     invocation: InvocationAst,
     metadata: Readonly<ExecutionMetadata>,
@@ -869,15 +864,11 @@ export class DextApplication {
     const method = invocation.method;
     const finish = method.startsWith("mcp.") ? metadata.startCodeTool?.("mcp", method)
       : method === "terminal" ? metadata.startCodeTool?.("command", method) : undefined;
-    let response: RuntimeResponse;
     try {
-      response = await this.runtime.execute(invocation, context, metadata);
+      return await this.runtime.execute(invocation, context, metadata);
     } finally {
       finish?.();
     }
-    if (method !== "plan") return response;
-    const input = invocation.arguments.find(argument => argument.name === "input")?.value;
-    return this.savePlan(typeof input === "string" ? input : "", response);
   }
 
   /** Keeps one idle kernel warm for the next run and disposes the rest: a finished
@@ -1025,7 +1016,7 @@ export class DextApplication {
     );
     const raw = configuration.get<Record<string, unknown>>("agentCliArgs", {}) ?? {};
     const byProvider: Partial<Record<AgentProvider, readonly string[]>> = {};
-    for (const provider of ["codex", "claude", "deepseek-harness", "pi"] as const) {
+    for (const provider of SUPPORTED_AGENT_PROFILE_IDS) {
       const value = raw[provider];
       if (!Array.isArray(value)) continue;
       const args = value.filter((item): item is string => typeof item === "string" && item.trim() !== "");
@@ -1675,35 +1666,14 @@ export class DextApplication {
         ...(metadata.serviceTier ? { serviceTier: metadata.serviceTier } : {}),
         ...(metadata.signal ? { signal: metadata.signal } : {})
       };
-      let announced = false;
-      const announce = (): void => {
-        if (announced) return;
-        announced = true;
-        metadata.onAgentEvent?.({
-          phase: "tool", toolKind: "step", solo: true, done: true,
-          title: "Analyzing repository structure",
-          text: "Choosing the Skill directories to import."
-        });
-      };
-      announce();
-      const prompt = skillImportPrompt(request);
-      let text: string;
-      if (profile && agentCapabilities(profile.provider).structuredOutput !== "native") {
-        const response = await this.runtime.executeConversation("ask", prompt, narrow);
-        if (response.result.kind !== "ask") throw new Error("The analyzer did not return text.");
-        text = response.result.text;
-      } else {
-        try {
-          text = (await this.runtime.executeStructuredJson(prompt, skillImportSelectionJsonSchema(request.candidates), narrow)).text;
-        } catch (error) {
-          if (metadata.signal?.aborted) throw error;
-          const message = error instanceof Error ? error.message : String(error);
-          if (!/does not support/.test(message)) throw error;
-          const response = await this.runtime.executeConversation("ask", prompt, narrow);
-          if (response.result.kind !== "ask") throw new Error("The analyzer did not return text.");
-          text = response.result.text;
-        }
-      }
+      metadata.onAgentEvent?.({
+        phase: "tool", toolKind: "step", solo: true, done: true,
+        title: "Analyzing repository structure",
+        text: "Choosing the Skill directories to import."
+      });
+      const { text } = await this.runtime.executeStructuredJson(
+        skillImportPrompt(request), skillImportSelectionJsonSchema(request.candidates), narrow, "ask"
+      );
       return parseSkillImportSelectionText(text);
     };
   }
@@ -1972,12 +1942,11 @@ export class DextApplication {
     await this.typeFilesReady;
   }
 
-  async discoverHarnessPresets(): Promise<void> {
-    const profile = this.agents.list().find((item) => item.provider === "deepseek-harness");
-    if (!profile) return;
-    clearHarnessPresetCache();
-    const presets = await listHarnessPresets(profile);
-    this.updateAgentProfile({ ...profile, presets });
+  async discoverAgentPresets(profiles = this.agents.list()): Promise<void> {
+    for (const profile of profiles) {
+      const presets = await this.agentRunner.adapter(profile.provider).discoverPresets?.(profile);
+      if (presets) this.updateAgentProfile({ ...profile, presets });
+    }
   }
 
   configurePiRuntime(extensionPath: string): void { this.agentRunner.pi.configure({ extensionPath }); }
@@ -2036,7 +2005,7 @@ export class DextApplication {
   async discoverSessionModels(profile: AgentProfile, model?: string): Promise<void> {
     const key = this.modelDiscoveryKey(profile);
     const adapter = this.agentRunner.adapter(profile.provider);
-    if (agentCapabilities(profile.provider).preset) await this.discoverHarnessPresets();
+    if (adapter.discoverPresets) await this.discoverAgentPresets([profile]);
     await adapter.refreshSettings?.();
     const discovery = await adapter.discoverModels(profile, this.workspaceRoot, this.discoveryArgs(profile), model, this.workspaceTrusted);
     const saved = this.agents.list().find(item => item.id === profile.id);
@@ -2157,17 +2126,22 @@ export class DextApplication {
     const documentLanguage = previousDocument && planLanguage(previousDocument);
     const recall = context.historyLookup && metadata.agentSessionId
       ? this.frames?.history(metadata.agentSessionId, context.historyLookup) : undefined;
+    const planSave = mode === "plan" && !metadata.executePlan ? {
+      input, ...(expectedPlanHash ? { expectedFileHash: expectedPlanHash } : {}),
+      ...(previousDocument !== undefined ? { previousDocument } : {})
+    } : undefined;
     const response = await this.runtime.executeConversation(mode, prompt, {
       ...metadata,
       ...(images.length ? { imagePaths: images } : {}),
       resolveAnswerReferences: text => this.storage.attachmentPrompt(text)
-    }, documentLanguage ? { ...context, planLanguage: documentLanguage } : context, recall?.server).finally(() => recall?.dispose());
-    const save = mode === "plan" && !metadata.executePlan;
-    const saved = save ? await this.savePlan(input, response, metadata.planPath, expectedPlanHash, previousDocument, context.outputLanguage) : response;
+    }, {
+      ...context, ...(documentLanguage ? { planLanguage: documentLanguage } : {}),
+      ...(planSave ? { planSave } : {})
+    }, recall?.server).finally(() => recall?.dispose());
     return {
       kind: "workflow",
-      executions: [saved],
-      steps: [{ method: saved.method.id, state: "success", response: saved }]
+      executions: [response],
+      steps: [{ method: response.method.id, state: "success", response }]
     };
   }
 

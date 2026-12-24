@@ -134,12 +134,10 @@ export interface CallableDefinition {
     resultType?: string;
   };
   context?: ContextReference["kind"][];
-  /** Every API is deterministic now: a custom API is an ordinary TypeScript
-   * module the kernel imports, not a plan the extension host interprets. */
-  executor: {
-    kind: "deterministic";
-    handler: string;
-  };
+  /** Agent methods declare their write policy and the handler used without a selected profile. */
+  executor:
+    | { kind: "deterministic"; handler: string }
+    | { kind: "agent"; handler: string; access: "read-only" | "apply" | "plan" };
 }
 
 export interface RegisteredCallable extends CallableDefinition {
@@ -350,6 +348,8 @@ export interface ExecutionMetadata {
   resourceSource?: "describe" | "import";
   /** Provider-native session to fork before the next turn, when available. */
   conversationForkFrom?: string;
+  /** Start a fresh backend session using only the bounded visible history. */
+  rebuildConversation?: boolean;
   conversationForkAt?: string;
   imagePaths?: readonly string[];
   onAgentTurnId?: (provider: string, sessionId: string, id: string) => void;
@@ -372,7 +372,8 @@ export interface ExecutionMetadata {
   /** A run Pi started on its own after the turn settled, so its output is not
    * dropped. Absent means such a run is not recorded. */
   onAgentWake?: (report: AgentWakeReport) => void;
-  /** A plan task report from a provider tool that mirrors the dext-todo comment. */
+  /** Host-owned snapshot at the start of this execution round. */
+  planTasks?: readonly AgentTodoItem[];
   planTodo?: (report: unknown) => void;
   /** Available only while the provider accepts instructions for this exact turn. */
   registerSteer?: (send: (text: string, imagePaths?: string[]) => Promise<void>) => void;

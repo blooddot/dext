@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cliCompletion } from "../src/features/agents/domain/cliCompletion.js";
-import { CliAgentRunner, runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { CodexAgentRunner } from "../src/features/agents/host/adapters/codex/codexAgentRunner.js";
+import { runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import { boundedTail } from "../src/features/agents/host/adapters/cli/cliOutput.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
@@ -112,7 +113,7 @@ describe("CLI protocol completion", () => {
   });
 
   it("finishes the conversation with its final answer despite a hanging Codex process", async () => {
-    const runner = new CliAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async (_command, args, input, cwd, signal, onStdout, env, completion) => {
+    const runner = new CodexAgentRunner(AGENT_PROCESS_TIMEOUT_MS, async (_command, args, input, cwd, signal, onStdout, env, completion) => {
       if (args[0] === "login") return { stdout: "", stderr: "", code: 1 };
       expect(completion).toBeDefined();
       const output = [

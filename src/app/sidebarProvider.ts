@@ -1,4 +1,4 @@
-import { agentCapabilities } from "../features/agents/domain/agentCapabilities.js";
+import { agentCapabilities, selectedPreset } from "../features/agents/domain/agentCapabilities.js";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
@@ -19,7 +19,6 @@ import { planPathSegments } from "../features/conversations/domain/planFile.js";
 import type { InputNotificationTarget } from "../features/conversations/host/inputNotifications.js";
 import { InputNotificationPresenter } from "../features/conversations/host/inputNotificationPresenter.js";
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
-import { harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
 import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
@@ -636,7 +635,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   private async refreshHarnessPresets(): Promise<void> {
-    await this.application.discoverHarnessPresets();
+    await this.application.discoverAgentPresets();
     await this.refresh();
   }
 
@@ -1058,15 +1057,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           }
           const previousSelection = this.conversation.controller.selection(this.activeSession.id);
           const previousProfileId = previousSelection?.profileId;
-          // The Harness preset catalog is the only source of preset choices, so
-          // an unset preset reads as the default it will run as. Only a Harness
-          // conversation holds a preset: switching another provider's
-          // conversation to the Harness starts it on that default, which is not
-          // the preset change this guard rejects.
-          const previousPreset = previousProfileId === "deepseek-harness" ? harnessPresetOrDefault(previousSelection?.agentPreset) : undefined;
-          const requestedPreset = request.selection.profileId === "deepseek-harness"
-            ? harnessPresetOrDefault(request.selection.agentPreset)
-            : request.selection.agentPreset ?? "";
+          const previousPreset = selectedPreset(previousProfileId, previousSelection?.agentPreset);
+          const requestedPreset = selectedPreset(request.selection.profileId, request.selection.agentPreset)
+            ?? request.selection.agentPreset ?? "";
           if (this.activeSession.turns.length && previousPreset !== undefined && requestedPreset !== previousPreset) {
             throw new Error("Choose an Agent preset in a new conversation. This conversation keeps its original preset.");
           }

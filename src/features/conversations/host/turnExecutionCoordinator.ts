@@ -40,10 +40,8 @@ import { historyLookup } from "../domain/historyRecall.js";
 import type { AgentEventStream } from "./agentEventStream.js";
 import type { InteractionController } from "./interactionController.js";
 import type { PlanController, PlanRunContext } from "./planController.js";
-import { agentCapabilities } from "../../agents/domain/agentCapabilities.js";
-import { planTodoInstruction } from "../../agents/domain/planReporting.js";
-import { stripPlanTodoProgress } from "../domain/planTodoProgress.js";
-import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault.js";
+import { stripPlanTodoProgress } from "../../agents/domain/planReporting.js";
+import { agentCapabilities, selectedPreset } from "../../agents/domain/agentCapabilities.js";
 
 /** A run Pi started on its own after the turn settled, for example because a
  * background subagent finished and woke it with the result. */
@@ -311,6 +309,8 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     // resource draft. Resolve the command once so every Plan round sees the
     // same expanded instruction.
     const useConversationResources = mode !== "code" && !session.resource;
+    const capabilities = profile && agentCapabilities(profile.provider);
+    const allowSteering = useConversationResources && capabilities?.steering !== "unsupported";
     const conversationTurn = {
       outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null,
       ...(mode === "ask" && !session.resource && session.activePlanPath ? { discussionPlan: session.activePlanPath } : {})
@@ -414,7 +414,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selectedPlugins ? { piPlugins: selectedPlugins } : {}),
         ...(command && commandInstruction ? { commandInstruction, commandSkillId: command.skillId } : {}),
         ...(session.resource ? { resourceSource } : {}),
-        agentPreset: harnessPresetOrDefault(selection.agentPreset),
+        agentPreset: selectedPreset(profile?.provider, selection.agentPreset) ?? "",
         ...(mode === "code" ? { agentPermission: "full-access" as const } : {}),
         ...(mode === "code" ? { canQueuePlanExecution: true } : {}),
         ...(priorConversation ? { conversationContext: priorConversation } : {}),
@@ -424,11 +424,11 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         signal: controller.signal,
         ui: this.uiInteraction(sessionId, turnId, events, clock),
         ...(mode === "ask" && !session.resource ? { interactiveAsk: true } : {}),
-        requestAgentInput: async (request: AgentInputRequest, signal: AbortSignal) => {
+        ...(capabilities?.questions !== "unsupported" ? { requestAgentInput: async (request: AgentInputRequest, signal: AbortSignal) => {
           if (request.blocking) clock.input(request.id, true);
           try { return await this.requestAgentInput(sessionId, turnId, request, signal); }
           finally { if (request.blocking) clock.input(request.id, false); }
-        },
+        } } : {}),
         ...(mode === "plan" && executionPlanPath ? { planPath: executionPlanPath } : {}),
         ...(executePlan ? { executePlan: true } : {}),
         ...(todoProgress ? { planTodo: (report: unknown) => {
@@ -463,13 +463,12 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         onAgentWake: (report: AgentWakeReport) => this.agentWake(sessionId, report)
       };
       let response: InputExecutionResponse;
-      const channel = todoProgress && profile ? agentCapabilities(profile.provider).planReport : "comment";
-      let roundSource = todoProgress ? `${taskSource}\n\nCurrent host task state (takes precedence over the document's unchecked boxes):\n${planTodoInstruction(todoProgress.snapshot(), channel)}` : taskSource;
+      let latestAnswer = "";
       for (;;) {
         if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         planRun?.beginRound();
         const providerSession = profile ? session.providerSessions?.[profile.provider] : undefined;
-        const forkFrom = providerSession ? undefined : profile ? session.forkProviderSessions?.[profile.provider] : undefined;
+        const forkFrom = !providerSession && profile ? session.forkProviderSessions?.[profile.provider] : undefined;
         // A branch may run on another backend or lose a displayed row before
         // its first native fork. Its original cut must stay fixed.
         const boundary = session.forkBoundary;
@@ -479,11 +478,12 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         let acceptingEvents = true;
         const running = this.activeExecutions.get(sessionId)!;
         const roundMetadata = { ...metadata,
-          ...(useConversationResources ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
+          ...(allowSteering ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
             if (!acceptingEvents || controller.signal.aborted) return;
             running.steer = send;
             this.options.notifier.steering?.(sessionId, turnId, true);
           } } : {}),
+          ...(todoProgress ? { planTasks: todoProgress.snapshot() } : {}),
           ...(metadata.planTodo ? { planTodo: (report: unknown) => { if (acceptingEvents) metadata.planTodo?.(report); } } : {}),
           onAgentEvent: (event: AgentStreamEvent) => { if (acceptingEvents) metadata.onAgentEvent(event); },
           onTurnPhase: (phase: TurnPhase) => { if (acceptingEvents) clock.enter(phase); },
@@ -529,7 +529,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           },
           ...(forkAt ? { conversationForkAt: forkAt } : {}),
           ...(forkFrom ? { conversationForkFrom: forkFrom } : {}) };
-        if (planRun?.verifying) roundSource = planRun.prompt(taskSource, "", channel);
+        const roundSource = planRun?.prompt(taskSource, latestAnswer) ?? taskSource;
         if (mode === "code") clock.enter("initialization");
         else clock.agent(true);
         try {
@@ -584,7 +584,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           ? "Dext: all tasks are reported complete; running final verification."
           : `Dext: ${todoProgress.snapshot().filter((item) => item.status !== "completed").length} tasks remain; continuing the plan.`, done: true };
         this.options.events.append(sessionId, events, notice);
-        roundSource = planRun.prompt(taskSource, answers.join("\n"), channel);
+        latestAnswer = answers.join("\n");
       }
       if (mode === "code") {
         const requests = response.executions.filter((execution) => execution.method.id === "executePlan");

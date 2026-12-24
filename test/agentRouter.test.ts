@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { DefaultAgentRunner } from "../src/features/agents/host/agentRouter.js";
-import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import { DeepSeekHarnessRunner } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessRunner.js";
 import { PiAgentRunner } from "../src/features/agents/host/adapters/pi/piAgentRunner.js";
@@ -17,11 +16,11 @@ describe("Agent routing", () => {
     try {
       const result = await router.repair({
         profile: { provider, id: provider, command: provider, label: provider, models: [] },
-        cwd: process.cwd(), prompt: "Repair", signal
+        cwd: process.cwd(), prompt: "Repair", signal, cliArguments: ["--profile", "test"]
       });
       expect(result).toEqual({ text: "corrected", usage: { totalTokens: 23 } });
       expect(turn).toHaveBeenCalledWith(expect.objectContaining({
-        mode: "ask", allowWorkspaceWrite: false, permission: "read-only", input: "Repair", signal
+        mode: "ask", allowWorkspaceWrite: false, permission: "read-only", input: "Repair", signal, cliArguments: ["--profile", "test"]
       }));
       expect(turn.mock.calls[0]?.[0].metadata).not.toHaveProperty("agentSessionId");
       expect(() => router.runStructured({
@@ -35,9 +34,9 @@ describe("Agent routing", () => {
     }
   });
 
-  it("updates shared CLI timeouts once per transport and forwards idle limits to every adapter", async () => {
+  it("updates CLI timeouts once per transport and forwards idle limits to every adapter", async () => {
     const router = new DefaultAgentRunner();
-    const adapters = [router.adapter("codex"), router.adapter("pi"), router.adapter("deepseek-harness")];
+    const adapters = [router.adapter("codex"), router.adapter("claude"), router.adapter("pi"), router.adapter("deepseek-harness")];
     const timeouts = adapters.map(adapter => vi.spyOn(adapter, "setTimeoutMs"));
     const idle = adapters.map(adapter => vi.spyOn(adapter, "setIdleTimeoutMs"));
     try {
@@ -53,17 +52,18 @@ describe("Agent routing", () => {
   });
 
   it("routes each supported backend explicitly and rejects unknown providers", async () => {
-    const cli = new CliAgentRunner(), harness = new DeepSeekHarnessRunner();
+    const harness = new DeepSeekHarnessRunner(), pi = new PiAgentRunner();
+    const router = new DefaultAgentRunner(harness, pi);
+    const cli = router.adapter("codex");
+    const claudeRun = vi.spyOn(router.adapter("claude"), "runConversation").mockResolvedValue("cli");
     const cliRun = vi.spyOn(cli, "runConversation").mockResolvedValue("cli");
     const harnessRun = vi.spyOn(harness, "runConversation").mockResolvedValue("harness");
-    const pi = new PiAgentRunner();
     const piRun = vi.spyOn(pi, "runConversation").mockResolvedValue("pi");
-    const router = new DefaultAgentRunner(cli, harness, pi);
     for (const provider of ["codex", "claude", "deepseek-harness", "pi"] as const) {
       const request: AgentConversationRequest = { profile: { id: provider, provider, label: provider, command: provider, models: [] }, input: "hello", mode: "ask", cwd: process.cwd(), allowWorkspaceWrite: false, metadata: {} };
       expect(await router.runConversation(request)).toBe(provider === "deepseek-harness" ? "harness" : provider === "pi" ? "pi" : "cli");
     }
-    expect(cliRun).toHaveBeenCalledTimes(2); expect(harnessRun).toHaveBeenCalledOnce();
+    expect(cliRun).toHaveBeenCalledOnce(); expect(claudeRun).toHaveBeenCalledOnce(); expect(harnessRun).toHaveBeenCalledOnce();
     expect(piRun).toHaveBeenCalledOnce();
     expect(() => router.runConversation({ profile: { provider: "unknown" } } as unknown as AgentConversationRequest)).toThrow("Unsupported");
     const close = vi.spyOn(harness, "endSession"), dispose = vi.spyOn(harness, "dispose");
@@ -74,7 +74,8 @@ describe("Agent routing", () => {
   });
 
   it("leaves native delivery to the actual path, with a single source and turn-local language overrides", async () => {
-    const cli = new CliAgentRunner();
+    const router = new DefaultAgentRunner();
+    const cli = router.adapter("codex");
     const deliveries: ReturnType<typeof conversationInstructionDelivery>[] = [];
     const run = vi.spyOn(cli, "runConversation").mockImplementation(async (request) => {
       const baseline = request.metadata.conversationInstructionBaseline;
@@ -83,7 +84,6 @@ describe("Agent routing", () => {
       deliveries.push(conversationInstructionDelivery(request.input, request.conversationInstructions, native));
       return "ok";
     });
-    const router = new DefaultAgentRunner(cli);
     const input = "Review the current change.";
     const request: AgentConversationRequest = {
       profile: { id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] },

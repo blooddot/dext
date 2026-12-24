@@ -8,6 +8,7 @@
  * transform erases.
  */
 
+import type { ResolvedOutputLanguage } from "../src/shared/contracts/conversationInstructions.js";
 import type * as vscode from "vscode";
 import type { DextApplication } from "../src/app/application.js";
 import type { DextKernelHost } from "../src/runner/dextHost.js";
@@ -56,7 +57,9 @@ export interface PlanHostStub {
     input: string,
     response: InputExecutionResponse["executions"][number],
     existingPath?: string,
-    expectedFileHash?: string
+    expectedFileHash?: string,
+    previousDocument?: string,
+    language?: ResolvedOutputLanguage | null
   ): Promise<InputExecutionResponse["executions"][number]>;
   executeCodeCall(
     invocation: InvocationAst,

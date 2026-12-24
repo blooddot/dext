@@ -1,4 +1,5 @@
-import type { CallableDefinition, FieldDefinition, InvocationValue } from "../contracts/types.js";
+import type { AgentCallOptions } from "../contracts/agentModels.js";
+import type { CallableDefinition, DextResult, DirectoryReference, DirRef, FieldDefinition, InvocationValue, RuntimeResponse } from "../contracts/types.js";
 
 const CONTEXTS = ["selection", "activeFile", "file", "symbol"] as const;
 
@@ -30,7 +31,7 @@ export const DEXT_METHODS = defineMethods([
     ],
     output: { kind: "ask" },
     context: [...CONTEXTS],
-    executor: { kind: "deterministic", handler: "askRespond" }
+    executor: { kind: "agent", handler: "askRespond", access: "read-only" }
   },
   {
     id: "plan",
@@ -49,7 +50,7 @@ export const DEXT_METHODS = defineMethods([
     ],
     output: { kind: "plan" },
     context: [...CONTEXTS],
-    executor: { kind: "deterministic", handler: "askRespond" }
+    executor: { kind: "agent", handler: "askRespond", access: "plan" }
   },
   {
     id: "executePlan",
@@ -84,7 +85,7 @@ export const DEXT_METHODS = defineMethods([
       description: "Continuous Agent task result. Preview-only edits include an applicable patch."
     },
     context: [...CONTEXTS],
-    executor: { kind: "deterministic", handler: "agentRespond" }
+    executor: { kind: "agent", handler: "agentRespond", access: "apply" }
   },
   {
     id: "template",
@@ -106,7 +107,7 @@ export const DEXT_METHODS = defineMethods([
       description: "Text rendered by Dext from the template. It is not written anywhere: decide the destination and write it with Node's fs yourself."
     },
     context: [...CONTEXTS],
-    executor: { kind: "deterministic", handler: "templateRender" }
+    executor: { kind: "agent", handler: "templateRender", access: "read-only" }
   },
   {
     id: "apply",
@@ -147,40 +148,48 @@ export const DEXT_METHODS = defineMethods([
       echoField()
     ],
     output: { kind: "skill" },
-    executor: { kind: "deterministic", handler: "runSkill" }
+    executor: { kind: "agent", handler: "runSkill", access: "apply" }
   }
 ]);
 
 type Method = typeof DEXT_METHODS[number];
-const MODEL_METHODS = ["ask", "agent", "plan", "skill", "template"] as const satisfies readonly Method["id"][];
-export const AGENT_METHODS: ReadonlySet<string> = new Set(MODEL_METHODS);
+const agentMethods = DEXT_METHODS.filter(method => method.executor.kind === "agent");
+export const AGENT_METHODS: ReadonlySet<string> = new Set(agentMethods.map(method => method.id));
+export const CONVERSATION_METHODS: ReadonlySet<string> = new Set(
+  agentMethods.filter(method => method.kind === "command").map(method => method.id)
+);
 
 type FieldValue<F extends FieldDefinition> =
   F extends { multiple: true } ? string | string[] :
   F extends { type: "boolean" } ? boolean :
   F extends { type: "number" } ? number :
   F extends { type: "string" } ? string :
+  F extends { type: "dir" } ? DirectoryReference | DirRef :
+  F extends { type: "result" } ? DextResult :
+  F extends { type: "object" } ? Record<string, unknown> :
   F extends { values: (infer Value)[] } ? Value : InvocationValue;
 
 type Options<M extends Method> = {
   [F in M["input"][number] as F extends { required: true } ? F["name"] : never]: FieldValue<F>
 } & {
   [F in M["input"][number] as F extends { required: true } ? never : F["name"]]?: FieldValue<F>
-} & (M["id"] extends typeof MODEL_METHODS[number]
-  ? { cli?: string; model?: InvocationValue } : unknown);
+} & (M["executor"]["kind"] extends "agent"
+  ? AgentCallOptions : unknown);
 
 export type DextApi<Response> = {
-  [M in Method as M["id"]]: (options: Options<M>) => Promise<Response>
+  [M in Method as M["id"]]: (options: Options<M>) => Promise<Response extends RuntimeResponse
+    ? Response & { result: Extract<DextResult, { kind: M["output"]["kind"] }> }
+    : Response>
 };
 
 /** Bind the same methods to in-process execution or kernel RPC. */
 export function createDextApi<Response>(
   invoke: (method: Method["id"], options: Record<string, InvocationValue>) => Promise<Response>
 ): DextApi<Response> {
-  const methods: Partial<DextApi<Response>> = {};
-  for (const { id } of DEXT_METHODS) {
-    methods[id] = (options: Record<string, InvocationValue>) => invoke(id, options);
-  }
-  // Every key of DextApi comes from the catalog iterated above.
-  return methods as DextApi<Response>;
+  const methods = DEXT_METHODS.map(({ id }) => [
+    id, (options: Record<string, InvocationValue>) => invoke(id, options)
+  ] as const);
+  // The runtime validates each result against the same catalog entry.
+  const api: Partial<DextApi<Response>> = Object.fromEntries(methods);
+  return api as DextApi<Response>;
 }

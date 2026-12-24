@@ -1,6 +1,7 @@
+import type { ModelSelection } from "../../../shared/contracts/agentModels.js";
 import type { AgentModelOption, AgentMcpServer, AgentPermission, AgentProfile, AgentSkill } from "./agent.js";
 import type { AxMethodContract } from "../domain/axAdapter.js";
-import type { AgentStreamEvent, AgentTokenUsage, ExecutionMetadata, RegisteredCallable, ResolvedInvocation } from "../../../shared/contracts/types.js";
+import type { AgentTodoItem, AgentStreamEvent, AgentTokenUsage, ExecutionMetadata, RegisteredCallable, ResolvedInvocation } from "../../../shared/contracts/types.js";
 import type { ConversationInstructions } from "../domain/conversationInstructions.js";
 
 interface AgentRequest {
@@ -90,6 +91,7 @@ export interface AgentDiscovery {
 
 /** Every installed adapter supports both interactive and isolated turns. */
 export interface AgentAdapter extends AgentRunner {
+  discoverPresets?(profile: AgentProfile): Promise<NonNullable<AgentProfile["presets"]>>;
   discoverModels(profile: AgentProfile, cwd: string, args: readonly string[], model?: string, trusted?: boolean): Promise<AgentDiscovery>;
   discoveryIdentity?(cwd: string, trusted: boolean, command: string | undefined, args: readonly string[]): string;
   refreshSettings?(): Promise<unknown>;
@@ -100,16 +102,30 @@ export interface AgentAdapter extends AgentRunner {
 }
 
 export type CapabilitySource = "native" | "provided" | "unsupported";
-export type PlanReportChannel = "tool" | "schema" | "comment";
+export interface PlanReporting {
+  instruction(items: readonly AgentTodoItem[]): string;
+  final?: {
+    schema: object;
+    read(text: string, report: (value: unknown) => void): string;
+  };
+}
 
 /** Static transport guarantees. Live actions still require a turn registration. */
 export interface AgentCapabilities {
+  model: ModelSelection;
+  /** Whether the configured effort follows a model switch. */
+  reasoningDefault: "cli" | "model";
   structuredOutput: CapabilitySource;
-  planReport: PlanReportChannel;
+  planReport: PlanReporting;
   planDraft: "read-only" | "selected";
   fork: CapabilitySource;
   steering: CapabilitySource;
   questions: CapabilitySource;
   discovery: "cli" | "selection" | "model";
-  preset?: (profile: AgentProfile, requested: string, readOnly: boolean) => string;
+  emptyModelsHint?: string;
+  plugins?: true;
+  preset?: {
+    defaultId: string;
+    resolve(profile: AgentProfile, requested: string, readOnly: boolean): string;
+  };
 }

@@ -18,6 +18,7 @@ export interface WorkflowRuntime {
   executeStructuredJson(
     input: string,
     outputSchema: object,
-    metadata?: Readonly<ExecutionMetadata>
+    metadata?: Readonly<ExecutionMetadata>,
+    fallback?: "ask"
   ): Promise<{ text: string; model?: string }>;
 }

@@ -1,6 +1,6 @@
-import { planTodoInstruction } from "../src/features/agents/domain/planReporting.js";
+import { commentReporting, schemaReporting, toolReporting, stripPlanTodoProgress } from "../src/features/agents/domain/planReporting.js";
 import { describe, expect, it } from "vitest";
-import { planAcceptanceItems, planTodoItems, PlanTodoProgress, stripPlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";
+import { planAcceptanceItems, planTodoItems, PlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";
 import { latestAgentTodos } from "../src/features/conversations/presentation/agentTodoPresentation.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 
@@ -16,15 +16,21 @@ describe("plan task progress without native task tools", () => {
       { id: "plan-3", text: "Run tests", status: "pending" }
     ]);
     expect(new PlanTodoProgress(items).initial().todos).toEqual(items);
-    expect(planTodoInstruction(items)).toContain('"id":"plan-1"');
-    expect(planTodoInstruction(items)).toContain("<!-- dext-todo:");
-    expect(planTodoInstruction(items, "tool")).toContain("Call dext_update_todos");
+    expect(commentReporting.instruction(items)).toContain('"id":"plan-1"');
+    expect(commentReporting.instruction(items)).toContain("<!-- dext-todo:");
+    expect(toolReporting.instruction(items)).toContain("Call dext_update_todos");
   });
 
   it("uses only remaining task IDs in the live example and keeps the schema for final statuses", () => {
-    const instruction = planTodoInstruction(planTodoItems("## Tasks\n- [x] Done\n- [ ] Check"), "schema");
+    const instruction = schemaReporting.instruction(planTodoItems("## Tasks\n- [x] Done\n- [ ] Check"));
     expect(instruction).toContain('<!-- dext-todo: {"updates":[{"id":"plan-2","status":"completed"}]} -->');
     expect(instruction).toContain("Return all final statuses in updates");
+  });
+
+  it.each(["broken", '{"text":"ok","updates":[],"verification":"passed","blocked":"invalid"}'])("rejects malformed final reports before publishing progress: %s", text => {
+    const reports: unknown[] = [];
+    expect(() => schemaReporting.final!.read(text, value => reports.push(value))).toThrow("invalid Plan report");
+    expect(reports).toEqual([]);
   });
 
   it("only accepts explicitly identified native tasks and preserves verification as a separate step", () => {

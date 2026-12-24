@@ -21,7 +21,6 @@ import { UI_VIEW_MAX_BYTES, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_T
 import { prepareHistoryTrace } from "../src/features/conversations/domain/agentTraceReplay.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 import { agentPayload } from "../src/features/agents/host/components/agentInput.js";
-import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import type { AgentConversationRequest, AgentExecutionRequest, AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
 import type {
@@ -124,11 +123,14 @@ describe("Dext runtime", () => {
       const metadata = { agent: provider, agentSessionId: "session", agentPermission: "full-access" as const };
 
       const chat = await runtime.executeConversation("ask", "hello", metadata);
+      const direct = await runtime.api(metadata).ask({ input: "hello" });
       const code = await runtime.execute(invoke("ask", [arg("input", "hello")]), [], metadata);
 
+      expect(direct.method).toEqual(chat.method);
+      expect(direct.result).toEqual(chat.result);
       expect(code.method).toEqual(chat.method);
       expect(code.result).toEqual(chat.result);
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
       for (const request of requests) {
         expect(request).toMatchObject({ permission: "read-only", allowWorkspaceWrite: false, profile: { provider } });
         expect(request.model).toBeUndefined();
@@ -136,7 +138,40 @@ describe("Dext runtime", () => {
         expect(request.speed).toBeUndefined();
       }
       expect(requests[0]?.metadata.agentSessionId).toBe("session\u0000conversation");
-      expect(requests[1]).toMatchObject({ structuredApi: true });
+      for (const isolated of requests.slice(1)) {
+        expect(isolated).toMatchObject({ structuredApi: true });
+        expect(isolated.metadata.agentSessionId).toBeUndefined();
+      }
+    }
+  );
+
+  it.each(["codex", "claude", "pi", "deepseek-harness"] as const)(
+    "forwards only supported session handles and controls for a %s fork", async provider => {
+      const { runtime } = setup();
+      runtime.setAgentProfiles([{ provider, command: provider, label: provider, id: provider, models: [] }]);
+      runtime.setAgentSelection({ profileId: provider });
+      const turn = vi.fn<(request: AgentConversationRequest) => Promise<string>>().mockResolvedValue("ok");
+      runtime.setAgentRunner({ run: async () => ({}), runConversation: turn });
+      const metadata = {
+        conversationForkFrom: "parent", conversationForkAt: "cut", conversationContext: "visible history",
+        registerSteer: vi.fn(), requestAgentInput: async () => null
+      };
+
+      await runtime.executeConversation("ask", "continue", metadata);
+
+      const context = turn.mock.calls[0]![0].metadata;
+      expect(context.conversationContext).toBe("visible history");
+      expect(context.requestAgentInput).toBe(metadata.requestAgentInput);
+      if (provider === "deepseek-harness") {
+        expect(context.rebuildConversation).toBe(true);
+        expect(context.conversationForkFrom).toBeUndefined();
+        expect(context.conversationForkAt).toBeUndefined();
+        expect(context.registerSteer).toBeUndefined();
+      } else {
+        expect(context).toMatchObject(metadata);
+        expect(context.rebuildConversation).toBeUndefined();
+      }
+      expect(metadata.conversationForkFrom).toBe("parent");
     }
   );
 
@@ -749,6 +784,22 @@ describe("Dext runtime", () => {
     expect(built.result).toMatchObject({ text: "Done" });
   });
 
+  it("uses comment instructions throughout a Plan turn when the runner has no native schema", async () => {
+    const { runtime } = setup();
+    runtime.setWorkspaceTrusted(true);
+    runtime.setAgentProfiles([{ id: "codex", provider: "codex", command: "codex", label: "Codex", models: [] }]);
+    const turn = vi.fn<(request: AgentConversationRequest) => Promise<string>>().mockResolvedValue("Done.");
+    runtime.setAgentRunner({ run: async () => ({}), runConversation: turn });
+
+    const result = await runtime.executeConversation("plan", "build", {
+      executePlan: true, planTodo: vi.fn(), planTasks: [{ id: "plan-1", text: "Test", status: "pending" }]
+    });
+
+    expect(turn.mock.calls[0]?.[0].outputSchema).toBeUndefined();
+    expect(turn.mock.calls[0]?.[0].input).toContain("in the same JSON comment format");
+    expect(result.result).toMatchObject({ text: "Done." });
+  });
+
   it.each(["deepseek-harness", "pi"] as const)("keeps %s Ask and plan generation read-only while permitting explicit execution", async (provider) => {
     const { runtime } = setup();
     const requests: AgentConversationRequest[] = [];
@@ -832,6 +883,17 @@ describe("Dext runtime", () => {
 
     expect(structured[0]?.cliArguments).toBeUndefined();
     expect(structured[1]?.cliArguments).toEqual(["--dangerously-bypass"]);
+  });
+
+  it("does not retry an unrelated native execution failure as a second Ask call", async () => {
+    const { runtime } = setup();
+    runtime.setAgentProfiles([{ id: "codex", label: "Codex", provider: "codex", command: "codex", models: [] }]);
+    const runConversation = vi.fn();
+    const error = new Error("The selected model does not support this parameter.");
+    runtime.setAgentRunner({ run: vi.fn(), runStructured: vi.fn().mockRejectedValue(error), runConversation });
+
+    await expect(runtime.executeStructuredJson("prompt", {}, {}, "ask")).rejects.toBe(error);
+    expect(runConversation).not.toHaveBeenCalled();
   });
 
   it("rejects native structured output on a backend that has no schema channel", async () => {
@@ -1244,8 +1306,8 @@ describe("Dext runtime", () => {
     runtime.setConversationSkillLookup(async (id, _root, provider) => ({
       id, title: id, description: `Review with ${provider}`, revision, path: `skills/${provider}/${id}/SKILL.md`, changed: false
     }));
-    const cli = new CliAgentRunner(), pi = new PiAgentRunner(), harness = new DeepSeekHarnessRunner();
-    const router = new DefaultAgentRunner(cli, harness, pi);
+    const pi = new PiAgentRunner(), harness = new DeepSeekHarnessRunner();
+    const router = new DefaultAgentRunner(harness, pi);
     const seen: { request: AgentConversationRequest; delivery: ReturnType<typeof conversationInstructionDelivery> }[] = [];
     const usage = { inputTokens: 19, cachedInputTokens: 5, totalTokens: 23 };
     const planOutput = "<!-- dext-plan:start -->\n# Cache Plan\n\n## Tasks\n- [ ] Check cache\n<!-- dext-plan:end -->";
@@ -1259,7 +1321,8 @@ describe("Dext runtime", () => {
       request.onEvent?.({ phase: "status", text: "", usage });
       return request.mode === "plan" ? planOutput : `Answer from ${provider}`;
     };
-    vi.spyOn(cli, "runConversation").mockImplementation(handle);
+    vi.spyOn(router.adapter("codex"), "runConversation").mockImplementation(handle);
+    vi.spyOn(router.adapter("claude"), "runConversation").mockImplementation(handle);
     vi.spyOn(pi, "runConversation").mockImplementation(handle);
     vi.spyOn(harness, "runConversation").mockImplementation(handle);
     runtime.setAgentRunner(router);

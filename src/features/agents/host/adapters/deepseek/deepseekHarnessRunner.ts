@@ -14,7 +14,7 @@ import { DeepSeekHarnessTransport } from "./deepseekHarnessTransport.js";
 import { agentTodoEvent, normalizeAgentTodos } from "../../../domain/agentTodoTracking.js";
 import { CompactionUsage } from "../../../domain/contextCompaction.js";
 import { elicitationQuestions, elicitationResponse, harnessInputQuestions, harnessQuestionAnswer, type HarnessQuestionOutcome, type HarnessQuestionRequest } from "../../../domain/harnessQuestions.js";
-import { harnessAcpAdapter, harnessInstallation, harnessNativePersona, harnessPresetLayer, harnessPresetPatch } from "./harnessPresets.js";
+import { clearHarnessPresetCache, listHarnessPresets, harnessAcpAdapter, harnessInstallation, harnessNativePersona, harnessPresetLayer, harnessPresetPatch } from "./harnessPresets.js";
 import { harnessResultEnvelope } from "../../../domain/harnessPresetDefault.js";
 import { formatDiagnostics, stripNullProperties } from "../../../../../shared/protocol/resultBoundary.js";
 import { HARNESS_RESULT_TOOL, harnessResultTool, type HarnessResultOutcome, type HarnessResultRequest } from "../../../domain/harnessResultTool.js";
@@ -160,7 +160,7 @@ export class DeepSeekHarnessRunner implements AgentAdapter {
       });
       await transport.initialize();
       const saved = request.metadata.conversationProviderSessionId ? decodeHarnessSession(request.metadata.conversationProviderSessionId) : undefined;
-      const resume = saved?.binding === binding && !request.metadata.conversationForkFrom ? saved.id : undefined;
+      const resume = saved?.binding === binding && !request.metadata.rebuildConversation && !request.metadata.conversationForkFrom ? saved.id : undefined;
       if (request.signal?.aborted) throw new ExecutionCancelledError();
       const opened = await this.openSession(transport, request, resume);
       session = { ...opened, binding, skills, skillKey: JSON.stringify(request.skills ?? []), mcpKey: JSON.stringify(request.mcpServers ?? []), transport, policy, defaults: new Map(), messages: new Map(), tools: new Map(),
@@ -403,6 +403,11 @@ export class DeepSeekHarnessRunner implements AgentAdapter {
     } }, harnessModelOptions(session.options, defaultModel, session.defaults.get(`reasoning:${model}`)).filter((item) => item.id === model));
   }
 
+  async discoverPresets(profile: AgentProfile) {
+    clearHarnessPresetCache();
+    return listHarnessPresets(profile);
+  }
+
   async discoverModels(profile: AgentProfile, cwd: string, args: readonly string[] = []): Promise<AgentDiscovery> {
     const key = randomUUID();
     const operation = this.discover(profile, cwd, args);
@@ -475,10 +480,10 @@ export class DeepSeekHarnessRunner implements AgentAdapter {
       const mcpKey = JSON.stringify(request.mcpServers ?? []);
       session = this.sessions.get(key);
       const skillsChanged = session && session.skillKey !== JSON.stringify(request.skills ?? []);
-      if (session && skillsChanged && session.binding === binding && !active.metadata.conversationProviderSessionId && !active.metadata.conversationForkFrom) {
+      if (session && skillsChanged && session.binding === binding && !active.metadata.conversationProviderSessionId && !active.metadata.rebuildConversation && !active.metadata.conversationForkFrom) {
         active.metadata = { ...active.metadata, conversationProviderSessionId: encodeHarnessSession(session.id, binding) };
       }
-      if (session && (session.binding !== binding || session.mcpKey !== mcpKey || skillsChanged || !session.transport.alive)) {
+      if (session && (active.metadata.rebuildConversation || session.binding !== binding || session.mcpKey !== mcpKey || skillsChanged || !session.transport.alive)) {
         await this.close(session); this.sessions.delete(key); session = undefined;
       }
       session ??= await this.open(active, binding, settings);

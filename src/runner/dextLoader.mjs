@@ -25,6 +25,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainThread } from "node:worker_threads";
 import { silenceTypeStrippingWarnings } from "./dextWarnings.mjs";
+import { DEXT_METHODS } from "../shared/lib/dextApi.ts";
 import { trackWorkflowCalls } from "./dextWorkflowCalls.mjs";
 
 // The loader runs on its own thread, which has its own warning state.
@@ -129,7 +130,7 @@ function withGeneration(url) {
 }
 
 export async function resolve(specifier, context, next) {
-  if (specifier === "dext") return { url: RUNTIME_URL.href, shortCircuit: true };
+  if (specifier === "dext") return { url: "dext:api", shortCircuit: true };
   if (specifier.startsWith("dext/api/")) {
     return { url: withGeneration(apiFileUrl(specifier)), shortCircuit: true };
   }
@@ -170,6 +171,17 @@ async function transformTypescript(source, filePath, userSource) {
 }
 
 export async function load(url, context, next) {
+  // Link named bindings once across workflow generations.
+  if (url === "dext:api") {
+    const runtime = JSON.stringify(RUNTIME_URL.href);
+    const names = DEXT_METHODS.map(method => method.id).join(", ");
+    const source = [
+      "import { api } from " + runtime + ";",
+      "export const { " + names + " } = api;",
+      "export { ui, mcp, withRun, isRunActive, workflowEntry, settleCalls } from " + runtime + ";"
+    ].join("\n");
+    return { format: "module", source, shortCircuit: true };
+  }
   if (typeof url !== "string" || !url.startsWith("file:")) return next(url, context);
   const filePath = filePathOf(url);
   const extension = path.extname(filePath);

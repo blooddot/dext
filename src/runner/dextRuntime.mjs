@@ -193,7 +193,7 @@ async function invoke(method, options) {
   return reply.response.result;
 }
 
-export const { ask, plan, executePlan, agent, apply, terminal, skill, template } = createDextApi(invoke);
+export const api = createDextApi(invoke);
 
 /** Callbacks never leave this process. Only the surface, validated actions and
  * small control updates cross IPC. The caller chooses when to await closed. */

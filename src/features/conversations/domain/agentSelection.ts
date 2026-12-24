@@ -1,5 +1,5 @@
 import type { AgentSelection } from "../../agents/contracts/agent.js";
-import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault.js";
+import { selectedPreset } from "../../agents/domain/agentCapabilities.js";
 import { isRuleId, MAX_SELECTED_RULES } from "../../dextApi/contracts/rule.js";
 import { isSkillId } from "../../dextApi/contracts/skill.js";
 
@@ -49,9 +49,10 @@ export function withoutConversationResources(selection: AgentSelection): AgentSe
 
 /** New conversations keep provider controls and start with empty Rule and Skill selections. */
 export function defaultConversationSelection(previous: AgentSelection): AgentSelection {
+  const agentPreset = selectedPreset(previous.profileId, previous.agentPreset);
   return {
     ...withoutConversationResources(previous),
     mode: "agent",
-    ...(previous.profileId === "deepseek-harness" ? { agentPreset: harnessPresetOrDefault(previous.agentPreset) } : {})
+    ...(agentPreset ? { agentPreset } : {})
   };
 }

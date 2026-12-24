@@ -1,5 +1,6 @@
 import type { AgentTokenUsage } from "../../../shared/contracts/types.js";
-import { CliAgentRunner } from "./adapters/cli/cliAgentRunner.js";
+import { CodexAgentRunner } from "./adapters/codex/codexAgentRunner.js";
+import { ClaudeAgentRunner } from "./adapters/claude/claudeAgentRunner.js";
 import type { AgentAdapter, AgentRepairRequest, AgentConversationRequest, AgentExecutionRequest, AgentRunner, AgentStructuredRequest } from "../contracts/agentRunner.js";
 import { DeepSeekHarnessRunner } from "./adapters/deepseek/deepseekHarnessRunner.js";
 import { PiAgentRunner } from "./adapters/pi/piAgentRunner.js";
@@ -10,13 +11,13 @@ export class DefaultAgentRunner implements AgentRunner {
   private readonly adapters: Readonly<Record<AgentProvider, AgentAdapter>>;
   private readonly transports: ReadonlySet<AgentAdapter>;
 
-  constructor(cli = new CliAgentRunner(), readonly harness = new DeepSeekHarnessRunner(), readonly pi = new PiAgentRunner()) {
-    this.adapters = { codex: cli, claude: cli, "deepseek-harness": harness, pi };
+  constructor(readonly harness = new DeepSeekHarnessRunner(), readonly pi = new PiAgentRunner()) {
+    this.adapters = { codex: new CodexAgentRunner(), claude: new ClaudeAgentRunner(), "deepseek-harness": harness, pi };
     this.transports = new Set(Object.values(this.adapters));
   }
 
   supportsConversationSchema(provider: AgentProvider): boolean {
-    return agentCapabilities(provider).structuredOutput === "native";
+    return agentCapabilities(provider).structuredOutput === "native" && !!this.adapter(provider).runStructured;
   }
 
   setTimeouts(timeouts: { agentTimeoutMs?: number; agentIdleTimeoutMs?: number }): void {
@@ -36,12 +37,10 @@ export class DefaultAgentRunner implements AgentRunner {
     return this.adapter(request.profile.provider).runConversation(request);
   }
 
-  /** Only the CLI backends carry a schema through the provider's own structured
-   * output channel; the Harness has no such field in ACP, so it is rejected here
-   * rather than silently downgraded to a text prompt. */
+  /** Strict requests cannot silently switch to a tool or plain text. */
   runStructured(request: AgentStructuredRequest): Promise<string> {
     const runner = this.adapter(request.profile.provider);
-    if (!runner.runStructured) {
+    if (!runner.runStructured || agentCapabilities(request.profile.provider).structuredOutput !== "native") {
       throw new Error(`Agent '${request.profile.label}' does not support the provider's native structured output.`);
     }
     return runner.runStructured(request);
@@ -57,7 +56,8 @@ export class DefaultAgentRunner implements AgentRunner {
       profile: request.profile, cwd: request.cwd, input: request.prompt,
       mode: "ask", allowWorkspaceWrite: false, permission: "read-only",
       metadata: { piPlugins: [] },
-      ...(preset ? { agentPreset: preset(request.profile, "", true) } : {}),
+      ...(preset ? { agentPreset: preset.resolve(request.profile, "", true) } : {}),
+      ...(request.cliArguments ? { cliArguments: request.cliArguments } : {}),
       ...(request.signal ? { signal: request.signal } : {}),
       onEvent: event => { if (event.usage) usage = event.usage; }
     });

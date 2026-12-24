@@ -7,6 +7,7 @@ import { z } from "zod";
 import { UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
 import { uiActionMenu, menuItem, uiButton, uiControls } from "../../../shared/ui/contracts/uiComposition.js";
 import { UI_OPTION_NAMES, uiRuleSchema, uiOptionSchema } from "../../../shared/ui/contracts/uiForm.js";
+import { modelOptionTypes } from "../../agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
@@ -202,12 +203,14 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
   { name: "ui.InputField", description: "Free-text form field.", fields: [
     { name: "default", type: "string", optional: true }, { name: "placeholder", type: "string", optional: true }, { name: "multiline", type: "boolean", optional: true }
   ] },
-  { name: "agent.PiModelOptions", description: "Pi per-call model selection; reasoning levels come from the selected model.", fields: [
-    { name: "model", type: "string", description: "Pi provider/modelId." }, { name: "reasoning", type: "string", optional: true }
-  ] },
-  { name: "agent.ModelOptions", description: "Codex per-call model selection options.", fields: [
-    { name: "model", type: "string" }, { name: "reasoning", type: '"low" | "medium" | "high" | "xhigh" | "max" | "ultra"', optional: true }, { name: "speed", type: '"standard" | "fast"', optional: true }
-  ] }
+  ...modelOptionTypes().map(({ name, properties }) => ({
+    name,
+    description: "Per-call model selection options.",
+    fields: properties.map(field => ({
+      name: field.name, type: formatFieldType(field), ...(!field.required ? { optional: true } : {}),
+      ...(field.description ? { description: field.description } : {})
+    }))
+  }))
 ];
 
 const declaredOutputTypes: readonly BuiltinTypeDefinition[] = BUILTIN_METHODS

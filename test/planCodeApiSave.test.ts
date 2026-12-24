@@ -58,21 +58,6 @@ function invocation(args: Record<string, InvocationValue>): InvocationAst {
   };
 }
 
-/** What the Agent would have returned: the goal for these contract-level calls. */
-function planText(invocationAst: InvocationAst): string {
-  const input = invocationAst.arguments.find((argument) => argument.name === "input")?.value;
-  return typeof input === "string" ? input : "";
-}
-
-function runtimeResponse(invocationAst: InvocationAst): RuntimeResponse {
-  return {
-    invocation: invocationAst,
-    method: { id: invocationAst.method, title: invocationAst.method, kind: "command", source: "builtin" },
-    result: { kind: "plan", text: planText(invocationAst) },
-    durationMs: 0
-  };
-}
-
 /** A real runtime: the strict argument contract, minus any configured Agent. */
 function realRuntime(): DextRuntime {
   const registry = new MethodRegistry();
@@ -82,7 +67,7 @@ function realRuntime(): DextRuntime {
   return runtime;
 }
 
-function application(runtime?: DextRuntime): PlanHostStub {
+function application(runtime = realRuntime()): PlanHostStub {
   const app = Object.create(DextApplication.prototype) as unknown as PlanHostStub;
   app.storage = new DextStorage({ fsPath: state.globalStorage } as never);
   app.workspaceUri = state.workspaceFolder ? { fsPath: state.workspaceFolder } : undefined;
@@ -91,7 +76,8 @@ function application(runtime?: DextRuntime): PlanHostStub {
   app.kernels = [];
   app.reservedKernels = new Set();
   app.dispatchConcurrency = 1;
-  app.runtime = runtime ?? { execute: async (invocationAst: InvocationAst) => runtimeResponse(invocationAst) };
+  app.runtime = runtime;
+  runtime.setPlanSaver(app.savePlan.bind(app));
   return app;
 }
 
@@ -110,6 +96,18 @@ const workspacePlans = (): string => join(workspaceRoot, ".dext", "plans");
 const list = (directory: string): Promise<string[]> => readdir(directory).catch(() => [] as string[]);
 
 describe("code API plan() saving", () => {
+  it("saves exactly once for each host and kernel call using the same arguments", async () => {
+    const runtime = realRuntime();
+    const app = application(runtime);
+    const direct = await runtime.api().plan({ input: goal, location: "global" });
+    const code = await call(app, { input: goal, location: "global" });
+
+    expect(direct.result.planPath).toBe(join(globalPlans(), name));
+    expect(savedPlanPath(code)).toBe(join(globalPlans(), planFileName(goal, new Date(), 2)));
+    expect(await list(globalPlans())).toHaveLength(2);
+    expect(await readFile(savedPlanPath(code), "utf8")).toBe(await readFile(savedPlanPath(direct), "utf8"));
+  });
+
   it("saves by default and returns a planPath Node can read", async () => {
     const response = await call(application(), { input: goal });
     const planPath = savedPlanPath(response);
@@ -177,13 +175,11 @@ describe("code API plan() saving", () => {
   });
 
   it("returns no planPath for an empty plan", async () => {
-    const app = application();
-    app.runtime = {
-      execute: async (invocationAst: InvocationAst) => ({
-        ...runtimeResponse(invocationAst),
-        result: { kind: "plan", text: "   \n" }
-      })
-    };
+    const runtime = realRuntime();
+    runtime.setAgentProfiles([{ id: "codex", provider: "codex", command: "codex", label: "Codex", models: [] }]);
+    runtime.setAgentSelection({ profileId: "codex" });
+    runtime.setAgentRunner({ run: async () => ({ kind: "plan", text: "   \n" }) });
+    const app = application(runtime);
     const response = await call(app, { input: goal });
 
     expect(response.result).toEqual({ kind: "plan", text: "   \n" });

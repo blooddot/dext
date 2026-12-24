@@ -403,7 +403,7 @@ export class ConversationController {
     this.activeSession = session;
     this.sessions.set(session.id, session);
     const selection = resource
-      ? { ...defaultConversationSelection(previousSelection), mode: "ask" as const, agentPreset: "standard" }
+      ? { ...defaultConversationSelection({ ...previousSelection, agentPreset: "" }), mode: "ask" as const }
       : defaultConversationSelection(previousSelection);
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
