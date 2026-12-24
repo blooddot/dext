@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif"><title id="title">一次实时弹窗如何完成交互</title><desc id="desc">以 ui.open 打开的 Dialog 为例。子进程执行工作流回调，扩展宿主管理请求状态，Webview 负责显示和收集输入。</desc><defs>
+<marker id="arrow205DB3" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#205DB3" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow006F66" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#006F66" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow6945A5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#6945A5" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow995003" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#995003" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow536C84" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#536C84" d="M0 0 L11 6 L0 12 Z"/></marker>
+</defs>
+<rect x="0" y="0" width="1600" height="1040" rx="0" fill="#F4F7FA" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1600" height="8" rx="0" fill="#006F66" stroke="none" stroke-width="1.5"/>
+<text x="54" y="54" font-size="19" font-weight="700" text-anchor="start" fill="#006F66">DEXT    /    UI ARCHITECTURE</text>
+<text x="1546" y="54" font-size="20" font-weight="700" text-anchor="end" fill="#486077">03    /    04</text>
+<text x="52" y="111" font-size="42" font-weight="700" text-anchor="start" fill="#142D45">一次实时弹窗如何完成交互</text>
+<text x="54" y="153" font-size="22" font-weight="400" text-anchor="start" fill="#486077">以 ui.open 打开的 Dialog 为例。子进程执行工作流回调，扩展宿主管理请求状态，Webview 负责显示和收集输入。</text>
+<rect x="54" y="269" width="1492" height="589" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="56" y="186" width="290" height="83" rx="10" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="201" y="219" font-size="22" font-weight="700" text-anchor="middle" fill="#205DB3">Code 子进程</text>
+<text x="201" y="249" font-size="18" font-weight="400" text-anchor="middle" fill="#142D45">dextRuntime.mjs</text>
+<path d="M201 269 L201 858" stroke="#B9CBD8" stroke-width="1.8" fill="none" stroke-dasharray="7 7"/>
+<rect x="438" y="186" width="290" height="83" rx="10" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
+<text x="583" y="219" font-size="22" font-weight="700" text-anchor="middle" fill="#6945A5">扩展宿主 · 通信</text>
+<text x="583" y="249" font-size="18" font-weight="400" text-anchor="middle" fill="#142D45">DextHost / DextLiveViews</text>
+<path d="M583 269 L583 858" stroke="#B9CBD8" stroke-width="1.8" fill="none" stroke-dasharray="7 7"/>
+<rect x="840" y="186" width="290" height="83" rx="10" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
+<text x="985" y="219" font-size="22" font-weight="700" text-anchor="middle" fill="#006F66">扩展宿主 · 会话</text>
+<text x="985" y="249" font-size="18" font-weight="400" text-anchor="middle" fill="#142D45">UiInteractionBroker</text>
+<path d="M985 269 L985 858" stroke="#B9CBD8" stroke-width="1.8" fill="none" stroke-dasharray="7 7"/>
+<rect x="1235" y="186" width="290" height="83" rx="10" fill="#FFF1D9" stroke="none" stroke-width="1.5"/>
+<text x="1380" y="219" font-size="22" font-weight="700" text-anchor="middle" fill="#995003">侧栏 Webview</text>
+<text x="1380" y="249" font-size="18" font-weight="400" text-anchor="middle" fill="#142D45">AgentInputView</text>
+<path d="M1380 269 L1380 858" stroke="#B9CBD8" stroke-width="1.8" fill="none" stroke-dasharray="7 7"/>
+<path d="M204 317 L579 317" stroke="#205DB3" stroke-width="2.3" fill="none" marker-end="url(#arrow205DB3)" />
+<text x="392.0" y="307" font-size="19" font-weight="700" text-anchor="middle" fill="#205DB3">01   uiRequest  ·  open</text>
+<rect x="1055" y="288" width="439" height="34" rx="7" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="1274.5" y="312" font-size="17" font-weight="700" text-anchor="middle" fill="#205DB3">脚本回调留在子进程，跨进程只传数据</text>
+<path d="M586 369 L981 369" stroke="#6945A5" stroke-width="2.3" fill="none" marker-end="url(#arrow6945A5)" />
+<text x="784.0" y="359" font-size="19" font-weight="700" text-anchor="middle" fill="#6945A5">02   openUi → composeUiForm</text>
+<path d="M988 421 L1376 421" stroke="#006F66" stroke-width="2.3" fill="none" marker-end="url(#arrow006F66)" />
+<text x="1182.5" y="411" font-size="19" font-weight="700" text-anchor="middle" fill="#006F66">03   uiInteraction  ·  waiting</text>
+<rect x="92" y="393" width="610" height="34" rx="7" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
+<text x="397.0" y="417" font-size="17" font-weight="700" text-anchor="middle" fill="#006F66">登记 sessionId、turnId、requestId，初始 revision 为 0</text>
+<path d="M580 474 L205 474" stroke="#205DB3" stroke-width="2.3" fill="none" marker-end="url(#arrow205DB3)"  stroke-dasharray="7 7"/>
+<text x="392.0" y="464" font-size="19" font-weight="700" text-anchor="middle" fill="#205DB3">04   打开确认，返回句柄</text>
+<rect x="1067" y="445" width="430" height="34" rx="7" fill="#FFF1D9" stroke="none" stroke-width="1.5"/>
+<text x="1282.0" y="469" font-size="17" font-weight="700" text-anchor="middle" fill="#995003">InteractionForm 挂载字段，Dialog 包装表单</text>
+<rect x="72" y="498" width="1456" height="197" rx="10" fill="none" stroke="#A8BDCF" stroke-width="1.5"/>
+<rect x="86" y="509" width="91" height="32" rx="7" fill="#E8EFF5" stroke="none" stroke-width="1.5"/>
+<text x="131.5" y="532" font-size="17" font-weight="700" text-anchor="middle" fill="#536C84">可重复</text>
+<path d="M1377 543 L989 543" stroke="#995003" stroke-width="2.3" fill="none" marker-end="url(#arrow995003)"  stroke-dasharray="7 7"/>
+<text x="1182.5" y="533" font-size="19" font-weight="700" text-anchor="middle" fill="#995003">05   uiResponse  ·  值与版本</text>
+<path d="M982 584 L587 584" stroke="#006F66" stroke-width="2.3" fill="none" marker-end="url(#arrow006F66)"  stroke-dasharray="7 7"/>
+<text x="784.0" y="574" font-size="19" font-weight="700" text-anchor="middle" fill="#006F66">06   校验通过，转发事件</text>
+<path d="M580 624 L205 624" stroke="#6945A5" stroke-width="2.3" fill="none" marker-end="url(#arrow6945A5)"  stroke-dasharray="7 7"/>
+<text x="392.0" y="614" font-size="19" font-weight="700" text-anchor="middle" fill="#6945A5">07   uiAction 触发工作流回调</text>
+<rect x="1050" y="596" width="444" height="34" rx="7" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
+<text x="1272.0" y="620" font-size="17" font-weight="700" text-anchor="middle" fill="#6945A5">onChange 需要显式订阅，onAction 处理按钮</text>
+<path d="M204 674 L579 674" stroke="#205DB3" stroke-width="2.3" fill="none" marker-end="url(#arrow205DB3)" />
+<text x="392.0" y="664" font-size="19" font-weight="700" text-anchor="middle" fill="#205DB3">08   updateFields / setErrors</text>
+<path d="M586 674 L981 674" stroke="#6945A5" stroke-width="2.3" fill="none" marker-end="url(#arrow6945A5)" />
+<text x="784.0" y="664" font-size="19" font-weight="700" text-anchor="middle" fill="#6945A5">应用更新并推进 revision</text>
+<path d="M988 674 L1376 674" stroke="#006F66" stroke-width="2.3" fill="none" marker-end="url(#arrow006F66)" />
+<text x="1182.5" y="664" font-size="19" font-weight="700" text-anchor="middle" fill="#006F66">推送状态，刷新控件</text>
+<path d="M204 743 L579 743" stroke="#205DB3" stroke-width="2.3" fill="none" marker-end="url(#arrow205DB3)" />
+<text x="392.0" y="733" font-size="19" font-weight="700" text-anchor="middle" fill="#205DB3">09   complete  ·  submit = true</text>
+<path d="M586 743 L981 743" stroke="#6945A5" stroke-width="2.3" fill="none" marker-end="url(#arrow6945A5)" />
+<text x="784.0" y="733" font-size="19" font-weight="700" text-anchor="middle" fill="#6945A5">结算一次，释放待处理请求</text>
+<path d="M988 743 L1376 743" stroke="#006F66" stroke-width="2.3" fill="none" marker-end="url(#arrow006F66)" />
+<text x="1182.5" y="733" font-size="19" font-weight="700" text-anchor="middle" fill="#006F66">展示只读摘要</text>
+<path d="M580 812 L205 812" stroke="#6945A5" stroke-width="2.3" fill="none" marker-end="url(#arrow6945A5)"  stroke-dasharray="7 7"/>
+<text x="392.0" y="802" font-size="19" font-weight="700" text-anchor="middle" fill="#6945A5">10   uiClosed → view.closed</text>
+<rect x="636" y="784" width="855" height="34" rx="7" fill="#E8EFF5" stroke="none" stroke-width="1.5"/>
+<text x="1063.5" y="808" font-size="17" font-weight="700" text-anchor="middle" fill="#536C84">此处展示提交分支。取消返回 cancelled，主动 close 可无结果结束，运行中断会终止等待。</text>
+<rect x="54" y="882" width="1492" height="71" rx="11" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="78" y="925.5" font-size="23" font-weight="700" text-anchor="start" fill="#205DB3">ui.show 与 ui.render</text>
+<path d="M414 896 L414 939" stroke="#205DB3" stroke-width="1.5" fill="none"/>
+<text x="438" y="924.5" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">ui.show 直接等待提交或取消，省去实时回调循环。ui.render 只产生展示结果，无需登记交互请求。</text>
+<path d="M54 980 L1546 980" stroke="#CAD8E2" stroke-width="2" fill="none"/>
+<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">关键路径    src/runner/dextLiveViews.ts   ·   uiInteractionBroker.ts   ·   liveUiRequest.ts   ·   agentInputView.ts   ·   src/webview/main.ts</text>
+<text x="1546" y="1016" font-size="17" font-weight="400" text-anchor="end" fill="#486077">工作区快照    2026.12.24</text>
+</svg>

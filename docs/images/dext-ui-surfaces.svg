@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif"><title id="title">六类 Webview 的接入方式</title><desc id="desc">从界面找到宿主入口，再沿每行查看共享部件与页面专属职责。Conversation 与 Composer 同处侧栏，图片和视频共用标注面板类型。</desc><defs>
+<marker id="arrow205DB3" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#205DB3" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow006F66" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#006F66" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow6945A5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#6945A5" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow995003" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#995003" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow536C84" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#536C84" d="M0 0 L11 6 L0 12 Z"/></marker>
+</defs>
+<rect x="0" y="0" width="1600" height="1040" rx="0" fill="#F4F7FA" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1600" height="8" rx="0" fill="#006F66" stroke="none" stroke-width="1.5"/>
+<text x="54" y="54" font-size="19" font-weight="700" text-anchor="start" fill="#006F66">DEXT    /    UI ARCHITECTURE</text>
+<text x="1546" y="54" font-size="20" font-weight="700" text-anchor="end" fill="#486077">04    /    04</text>
+<text x="52" y="111" font-size="42" font-weight="700" text-anchor="start" fill="#142D45">六类 Webview 的接入方式</text>
+<text x="54" y="153" font-size="22" font-weight="400" text-anchor="start" fill="#486077">从界面找到宿主入口，再沿每行查看共享部件与页面专属职责。Conversation 与 Composer 同处侧栏，图片和视频共用标注面板类型。</text>
+<text x="54" y="208" font-size="20" font-weight="700" text-anchor="start" fill="#486077">01    Webview 类型</text>
+<text x="447" y="208" font-size="20" font-weight="700" text-anchor="start" fill="#486077">02    宿主与渲染入口</text>
+<text x="989" y="208" font-size="20" font-weight="700" text-anchor="start" fill="#486077">03    共享能力与页面职责</text>
+<rect x="54" y="232" width="344" height="90" rx="12" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
+<text x="74" y="268" font-size="22" font-weight="700" text-anchor="start" fill="#006F66">会话与输入框</text>
+<text x="74" y="300" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.sidebar</text>
+<path d="M406 277 L437 277" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="232" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="268" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">DextSidebarProvider  ·  main.ts</text>
+<text x="464" y="300" font-size="19" font-weight="400" text-anchor="start" fill="#486077">TranscriptView  ·  AgentInputView</text>
+<path d="M947 277 L979 277" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="232" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="268" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">菜单、回合详情、表单与 Monaco</text>
+<text x="1008" y="300" font-size="19" font-weight="400" text-anchor="start" fill="#486077">页面协调流式更新、草稿、引用和焦点。</text>
+<rect x="54" y="333" width="344" height="90" rx="12" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
+<text x="74" y="369" font-size="22" font-weight="700" text-anchor="start" fill="#006F66">历史记录</text>
+<text x="74" y="401" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.history</text>
+<path d="M406 378 L437 378" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="333" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="369" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">DextHistoryPanel  ·  historyRender.ts</text>
+<text x="464" y="401" font-size="19" font-weight="400" text-anchor="start" fill="#486077">history.ts  ·  renderInteractionAnswer</text>
+<path d="M947 378 L979 378" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="333" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="369" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用回合、耗时与 Token 折叠组件</text>
+<text x="1008" y="401" font-size="19" font-weight="400" text-anchor="start" fill="#486077">按需加载历史内容，只读回放已完成的应答。</text>
+<rect x="54" y="434" width="344" height="90" rx="12" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="74" y="470" font-size="22" font-weight="700" text-anchor="start" fill="#205DB3">资源浏览与文档</text>
+<text x="74" y="502" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.globalResources</text>
+<path d="M406 479 L437 479" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="434" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="470" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">ResourceBrowserProvider</text>
+<text x="464" y="502" font-size="18" font-weight="400" text-anchor="start" fill="#486077">globalResourcesPanel.ts  ·  resourceDocuments.ts</text>
+<path d="M947 479 L979 479" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="434" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="470" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用工具栏、导航、代码块与参数列表</text>
+<text x="1008" y="502" font-size="19" font-weight="400" text-anchor="start" fill="#486077">编辑器标签负责恢复，页面管理搜索和局部刷新。</text>
+<rect x="54" y="535" width="344" height="90" rx="12" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="74" y="571" font-size="22" font-weight="700" text-anchor="start" fill="#205DB3">资源草稿预览</text>
+<text x="74" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.resourcePreview</text>
+<path d="M406 580 L437 580" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="535" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">DextSidebarProvider.previewResource</text>
+<text x="464" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">renderResourcePreview  ·  renderEditorTabHtml</text>
+<path d="M947 580 L979 580" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="535" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="571" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用 Toolbar、Section 与 CodeBlock</text>
+<text x="1008" y="603" font-size="19" font-weight="400" text-anchor="start" fill="#486077">只读展示草稿、流程图与源码。</text>
+<rect x="54" y="636" width="344" height="90" rx="12" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
+<text x="74" y="672" font-size="22" font-weight="700" text-anchor="start" fill="#6945A5">图片与视频标注</text>
+<text x="74" y="704" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.imageAnnotator</text>
+<path d="M406 681 L437 681" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="636" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="672" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">imageAnnotatorPanel.ts</text>
+<text x="464" y="704" font-size="19" font-weight="400" text-anchor="start" fill="#486077">ImageAnnotator  ·  VideoAnnotator</text>
+<path d="M947 681 L979 681" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="636" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="672" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">共用媒体加载、画布缩放和标注工具栏</text>
+<text x="1008" y="704" font-size="19" font-weight="400" text-anchor="start" fill="#486077">页面维护缩放、时间轴、标记和撤销记录。</text>
+<rect x="54" y="737" width="344" height="90" rx="12" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
+<text x="74" y="773" font-size="22" font-weight="700" text-anchor="start" fill="#6945A5">视频取帧</text>
+<text x="74" y="805" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">dext.videoFrames</text>
+<path d="M406 782 L437 782" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="447" y="737" width="492" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="464" y="773" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">VideoFrames  ·  videoFramesPage.ts</text>
+<text x="464" y="805" font-size="19" font-weight="400" text-anchor="start" fill="#486077">loadLocalVideo  ·  captureFrame</text>
+<path d="M947 782 L979 782" stroke="#536C84" stroke-width="2" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="989" y="737" width="557" height="90" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<text x="1008" y="773" font-size="20" font-weight="700" text-anchor="start" fill="#142D45">复用视频解码与 JPEG 帧导出</text>
+<text x="1008" y="805" font-size="19" font-weight="400" text-anchor="start" fill="#486077">按请求时间取帧，宿主接收结果后关闭面板。</text>
+<rect x="54" y="851" width="1492" height="51" rx="11" fill="#E8EFF5" stroke="none" stroke-width="1.5"/>
+<text x="78" y="884.5" font-size="23" font-weight="700" text-anchor="start" fill="#536C84">VS Code 原生界面</text>
+<path d="M414 865 L414 888" stroke="#536C84" stroke-width="1.5" fill="none"/>
+<text x="438" y="883.5" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">命令面板、QuickPick、通知与原生菜单由 VS Code 绘制，Dext 注册命令并处理结果。</text>
+<rect x="54" y="914" width="1492" height="51" rx="11" fill="#E8EFF5" stroke="none" stroke-width="1.5"/>
+<text x="78" y="947.5" font-size="23" font-weight="700" text-anchor="start" fill="#536C84">架构检查</text>
+<path d="M414 928 L414 951" stroke="#536C84" stroke-width="1.5" fill="none"/>
+<text x="438" y="946.5" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">打包前检查常见控件的直接创建与静态标签。动态标签、间接调用和业务布局仍需代码审查。</text>
+<path d="M54 980 L1546 980" stroke="#CAD8E2" stroke-width="2" fill="none"/>
+<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">登记与核验    src/extension.ts   ·   docs/ui-foundation-coverage.zh-CN.md   ·   scripts/checkModuleBoundaries.mjs</text>
+<text x="1546" y="1016" font-size="17" font-weight="400" text-anchor="end" fill="#486077">工作区快照    2026.12.24</text>
+</svg>

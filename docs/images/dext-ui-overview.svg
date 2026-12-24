@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif"><title id="title">两条入口如何共用渲染层</title><desc id="desc">内置页面直接组合部件，工作流声明界面树。两者共享组件实现，最终由适配器生成 HTML 或 DOM。</desc><defs>
+<marker id="arrow205DB3" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#205DB3" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow006F66" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#006F66" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow6945A5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#6945A5" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow995003" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#995003" d="M0 0 L11 6 L0 12 Z"/></marker>
+<marker id="arrow536C84" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path fill="#536C84" d="M0 0 L11 6 L0 12 Z"/></marker>
+</defs>
+<rect x="0" y="0" width="1600" height="1040" rx="0" fill="#F4F7FA" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1600" height="8" rx="0" fill="#006F66" stroke="none" stroke-width="1.5"/>
+<text x="54" y="54" font-size="19" font-weight="700" text-anchor="start" fill="#006F66">DEXT    /    UI ARCHITECTURE</text>
+<text x="1546" y="54" font-size="20" font-weight="700" text-anchor="end" fill="#486077">01    /    04</text>
+<text x="52" y="111" font-size="42" font-weight="700" text-anchor="start" fill="#142D45">两条入口如何共用渲染层</text>
+<text x="54" y="153" font-size="22" font-weight="400" text-anchor="start" fill="#486077">内置页面直接组合部件，工作流声明界面树。两者共享组件实现，最终由适配器生成 HTML 或 DOM。</text>
+<rect x="54" y="190" width="474" height="123" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="73" y="210" width="6" height="25" rx="3" fill="#006F66" stroke="none" stroke-width="1.5"/>
+<text x="92" y="232" font-size="24" font-weight="700" text-anchor="start" fill="#006F66">内置界面</text>
+<text x="74" y="267" font-size="19" font-weight="400" text-anchor="start" fill="#142D45">Conversation · Composer · Resources · History</text>
+<text x="74" y="297" font-size="20" font-weight="400" text-anchor="start" fill="#486077">页面组织业务状态、局部布局和事件</text>
+<rect x="564" y="190" width="982" height="123" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="583" y="210" width="6" height="25" rx="3" fill="#205DB3" stroke="none" stroke-width="1.5"/>
+<text x="602" y="232" font-size="24" font-weight="700" text-anchor="start" fill="#205DB3">用户工作流  /  Code 子进程</text>
+<text x="584" y="267" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">从 dext 导入 ui，组合 Stack、Dialog、Image 等纯数据节点</text>
+<text x="584" y="297" font-size="20" font-weight="400" text-anchor="start" fill="#486077">dextRuntime.mjs 绑定调用方法，toDextJson 校验数据并限制体积</text>
+<path d="M291 313 L291 370" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
+<text x="309" y="350" font-size="17" font-weight="700" text-anchor="start" fill="#006F66">直接调用</text>
+<path d="M1055 313 L1055 336" stroke="#205DB3" stroke-width="2.5" fill="none"/>
+<path d="M800 336 L1310 336" stroke="#205DB3" stroke-width="2.5" fill="none"/>
+<path d="M800 336 L800 370" stroke="#205DB3" stroke-width="2.5" fill="none" marker-end="url(#arrow205DB3)" />
+<path d="M1310 336 L1310 370" stroke="#205DB3" stroke-width="2.5" fill="none" marker-end="url(#arrow205DB3)" />
+<text x="1070" y="362" font-size="17" font-weight="700" text-anchor="start" fill="#205DB3">IPC  ·  DextHost</text>
+<rect x="54" y="373" width="474" height="154" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="73" y="393" width="6" height="25" rx="3" fill="#006F66" stroke="none" stroke-width="1.5"/>
+<text x="92" y="415" font-size="24" font-weight="700" text-anchor="start" fill="#006F66">页面组合与内置交互</text>
+<text x="74" y="450" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">调用 Button、Toolbar、Disclosure 等</text>
+<text x="74" y="480" font-size="20" font-weight="400" text-anchor="start" fill="#486077">宿主审批也可复用 interactionUi</text>
+<text x="74" y="510" font-size="20" font-weight="400" text-anchor="start" fill="#486077">本地确认弹窗可通过 dialogUi 直接打开</text>
+<rect x="564" y="373" width="472" height="154" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="583" y="393" width="6" height="25" rx="3" fill="#205DB3" stroke="none" stroke-width="1.5"/>
+<text x="602" y="415" font-size="24" font-weight="700" text-anchor="start" fill="#205DB3">只读输出  /  ui.render</text>
+<text x="584" y="450" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">DextRuntime 生成 kind 为 view 的结果</text>
+<text x="584" y="480" font-size="20" font-weight="400" text-anchor="start" fill="#486077">会话输出或历史回放读取节点</text>
+<text x="584" y="510" font-size="20" font-weight="400" text-anchor="start" fill="#486077">renderUiView 校验并遍历展示树</text>
+<rect x="1072" y="373" width="474" height="154" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="1091" y="393" width="6" height="25" rx="3" fill="#205DB3" stroke="none" stroke-width="1.5"/>
+<text x="1110" y="415" font-size="24" font-weight="700" text-anchor="start" fill="#205DB3">交互请求  /  ui.show · ui.open</text>
+<text x="1092" y="450" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">showUi 或 openUi 调用 composeUiForm</text>
+<text x="1092" y="480" font-size="20" font-weight="400" text-anchor="start" fill="#486077">宿主登记请求，Webview 接收交互状态</text>
+<text x="1092" y="510" font-size="20" font-weight="400" text-anchor="start" fill="#486077">renderUiFields 按布局放入字段或摘要</text>
+<path d="M291 527 L291 561" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
+<path d="M800 527 L800 561" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
+<path d="M1310 527 L1310 561" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
+<rect x="54" y="564" width="1492" height="72" rx="11" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
+<text x="78" y="608.0" font-size="23" font-weight="700" text-anchor="start" fill="#006F66">共享组件   src/shared/lib/ui</text>
+<path d="M414 578 L414 622" stroke="#006F66" stroke-width="1.5" fill="none"/>
+<text x="438" y="607.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">布局、内容、反馈、输入、导航与弹窗通过同一套适配器接口构建。组件本身无需访问 VS Code。</text>
+<path d="M417 636 L417 669" stroke="#536C84" stroke-width="2.5" fill="none" marker-end="url(#arrow536C84)" />
+<path d="M1183 636 L1183 669" stroke="#536C84" stroke-width="2.5" fill="none" marker-end="url(#arrow536C84)" />
+<rect x="54" y="672" width="728" height="126" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="73" y="692" width="6" height="25" rx="3" fill="#6945A5" stroke="none" stroke-width="1.5"/>
+<text x="92" y="714" font-size="24" font-weight="700" text-anchor="start" fill="#6945A5">HTML 适配器  /  htmlUiAdapter</text>
+<text x="74" y="749" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">生成转义后的 HTML 片段，供扩展宿主组装页面</text>
+<text x="74" y="779" font-size="20" font-weight="400" text-anchor="start" fill="#486077">History 回放、Resources 详情、初始页面结构</text>
+<rect x="818" y="672" width="728" height="126" rx="13" fill="#FFFFFF" stroke="#CAD8E2" stroke-width="1.5"/>
+<rect x="837" y="692" width="6" height="25" rx="3" fill="#6945A5" stroke="none" stroke-width="1.5"/>
+<text x="856" y="714" font-size="24" font-weight="700" text-anchor="start" fill="#6945A5">DOM 适配器  /  domUiAdapter</text>
+<text x="838" y="749" font-size="20" font-weight="400" text-anchor="start" fill="#142D45">在指定 Document 中创建元素，由浏览器控制器绑定行为</text>
+<text x="838" y="779" font-size="20" font-weight="400" text-anchor="start" fill="#486077">实时会话、表单控件、菜单与局部更新</text>
+<path d="M417 798 L417 831" stroke="#6945A5" stroke-width="2.5" fill="none" marker-end="url(#arrow6945A5)" />
+<path d="M1183 798 L1183 831" stroke="#6945A5" stroke-width="2.5" fill="none" marker-end="url(#arrow6945A5)" />
+<rect x="54" y="834" width="1492" height="64" rx="11" fill="#F1EBFE" stroke="none" stroke-width="1.5"/>
+<text x="78" y="874.0" font-size="23" font-weight="700" text-anchor="start" fill="#6945A5">Webview 展示与交互</text>
+<path d="M414 848 L414 884" stroke="#6945A5" stroke-width="1.5" fill="none"/>
+<text x="438" y="873.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">浏览器加载标记和样式，按需挂载媒体与 Monaco。需要宿主能力的操作通过类型化消息返回扩展。</text>
+<rect x="54" y="912" width="1492" height="52" rx="11" fill="#E8EFF5" stroke="none" stroke-width="1.5"/>
+<text x="78" y="946.0" font-size="23" font-weight="700" text-anchor="start" fill="#536C84">共用主题</text>
+<path d="M414 926 L414 950" stroke="#536C84" stroke-width="1.5" fill="none"/>
+<text x="438" y="945.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">VS Code 主题与 Dext 外观设置提供颜色、间距、焦点和选中态。组件样式集中在 media/ui.css。</text>
+<path d="M54 980 L1546 980" stroke="#CAD8E2" stroke-width="2" fill="none"/>
+<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">主要入口    src/runner/dextRuntime.mjs   ·   src/shared/lib/ui/uiViewPresentation.ts   ·   src/shared/lib/ui/renderAdapter.ts</text>
+<text x="1546" y="1016" font-size="17" font-weight="400" text-anchor="end" fill="#486077">工作区快照    2026.12.24</text>
+</svg>

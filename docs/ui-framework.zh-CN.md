@@ -1,5 +1,7 @@
 # Dext UI 架构与 API
 
+[查看 UI 架构图与源码索引](./ui-architecture.zh-CN.md) · [组件目录](./ui-foundation-components.zh-CN.md) · [界面覆盖索引](./ui-foundation-coverage.zh-CN.md)
+
 第一阶段交付可组合的只读输出、单次交互和两者共用的布局。Dext 内部的 Pi 选择、确认、单行输入及编辑弹窗，与用户脚本使用同一套组件构建器和 `ui.show`。可以运行[配置检查任务示例](./examples/ui-task-dialog.ts)体验输入、搜索、按动作校验和提交后的展示。
 
 ## 从组件到结果
