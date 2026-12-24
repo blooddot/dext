@@ -57,19 +57,19 @@ declare module "dext" {
     | { kind: "symbol"; name: string };
 
   /** Every value a Dext API can return. */
-  export type DextResult = AskResult | PlanResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | UiShowResult | SkillResult | McpRawResult;
+  export type DextResult = AskResult | PlanResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | SkillResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | UiShowResult | McpRawResult;
 
-  /** Codex per-call model selection options. */
+  /** Per-call model selection options. */
   export interface AgentModelOptions {
-    model: string;
-    reasoning?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
-    speed?: "standard" | "fast";
+    model: string; // Model ID from the Codex model list.
+    reasoning?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra"; // Reasoning effort for this call.
+    speed?: "standard" | "fast"; // Standard or Fast processing for this call.
   }
 
-  /** Pi per-call model selection; reasoning levels come from the selected model. */
+  /** Per-call model selection options. */
   export interface AgentPiModelOptions {
-    model: string; // Pi provider/modelId.
-    reasoning?: string;
+    model: string; // Pi provider/modelId from Configure Agent.
+    reasoning?: string; // Advertised Pi thinking level.
   }
 
   /** Result of a continuous Agent task; preview-only edits may include a patch, while patch=false returns text only. */
@@ -1162,6 +1162,9 @@ declare module "dext" {
   /** Run Terminal Command — Run a command in a trusted local workspace and return captured output. The command runs without a confirmation prompt, so a workflow decides what is safe to run. */
   export function terminal(options: { command: string; cwd?: string; env?: Record<string, unknown>; timeout_ms?: number }): Promise<TerminalResult>;
 
+  /** Run Skill — Load and execute a standard SKILL.md from the configured project skill directories. Skill calls are read-only by default. */
+  export function skill(options: { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<SkillResult>;
+
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {
     /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
@@ -1367,9 +1370,6 @@ declare module "dext" {
     /** ui.render — Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it. */
     render(options: { nodes: UiNode[] }): Promise<void>;
   };
-
-  /** Run Skill — Load and execute a standard SKILL.md from the configured project skill directories. Skill calls are read-only by default. */
-  export function skill(options: { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<SkillResult>;
 
   /**
    * `mcp.<server>.<tool>` — call a configured MCP tool. Servers and tools are
