@@ -1,7 +1,7 @@
 import type { InteractionForm } from "./interactionForm.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
-import { Dialog } from "../../../shared/lib/ui/overlay/dialog.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import { Button } from "../../../shared/ui/components/input/nativeControls.js";
+import { Dialog } from "../../../shared/ui/components/overlay/dialog.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 /** The dialog and the inline card share the whole-view toggle: the button names
  * the size it switches to, and the surface carries the class. */

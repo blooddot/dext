@@ -1,17 +1,17 @@
 import { InteractionComponents, syncButton } from "./interactionComponents.js";
 import { registerUiNavigation, revealUiField } from "./navigation.js";
-import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
 import { selectField } from "./selectField.js";
 import { interactionMarkdown } from "./interactionMarkdown.js";
 import { scalarControl, createEditor, interactionField, interactionTextInput, type FieldControl, type CreateReferenceField } from "./interactionControls.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
-import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
-import { Alert } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
-import { Form } from "../../../shared/lib/ui/input/formComponents.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderInteractionSummary } from "../../../shared/ui/components/content/interactionSummary.js";
+import { renderUiFields } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { Alert } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { Button } from "../../../shared/ui/components/input/nativeControls.js";
+import { Form } from "../../../shared/ui/components/input/formComponents.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 let fieldErrorId = 0;
 

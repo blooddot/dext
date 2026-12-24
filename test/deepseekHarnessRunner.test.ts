@@ -3,14 +3,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { DeepSeekHarnessRunner, acpMcpServers } from "../src/features/agents/host/deepseekHarnessRunner.js";
-import { DeepSeekHarnessTransport, HarnessConnection } from "../src/features/agents/host/deepseekHarnessTransport.js";
+import { DeepSeekHarnessRunner, acpMcpServers } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessRunner.js";
+import { DeepSeekHarnessTransport, HarnessConnection } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessTransport.js";
 import type { AgentInputRequest, AgentStreamEvent } from "../src/shared/contracts/types.js";
-import { decodeHarnessSession, encodeHarnessSession } from "../src/features/agents/host/deepseekHarnessPolicy.js";
-import type { AgentConversationRequest, AgentExecutionRequest } from "../src/features/agents/host/agentRunner.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { decodeHarnessSession, encodeHarnessSession } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessPolicy.js";
+import type { AgentConversationRequest, AgentExecutionRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
-import * as presets from "../src/features/agents/host/harnessPresets.js";
+import * as presets from "../src/features/agents/host/adapters/deepseek/harnessPresets.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
@@ -288,7 +288,8 @@ describe("Harness runner", () => {
     expect(events.map((event) => event.text).join("\n")).toContain("could not restore Harness session missing");
   });
   it("discovers models and reasoning without submitting prompts", async () => {
-    const options = await runner().discoverModels(request().profile, process.cwd());
+    const { options, defaults } = await runner().discoverModels(request().profile, process.cwd());
+    expect(defaults).toMatchObject({ model: "model-a" });
     expect(options.map((item) => item.id)).toEqual(["model-a", "model-b"]);
     expect(options.map((item) => item.group)).toEqual(["DeepSeek", "openai"]);
       expect(options.every((item) => item.reasoningEfforts.join() === "low,high")).toBe(true);

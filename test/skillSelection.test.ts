@@ -8,7 +8,7 @@ import {
   selectionLabel,
   togglePack
 } from "../src/features/conversations/browser/skillSelection.js";
-import type { SkillCommandSummary, SkillSummary } from "../src/features/workflow/contracts/skill.js";
+import type { SkillCommandSummary, SkillSummary } from "../src/features/dextApi/contracts/skill.js";
 
 const skill = (id: string, packId?: string): SkillSummary => ({
   id, title: id, description: `${id} description`, commandIds: [],

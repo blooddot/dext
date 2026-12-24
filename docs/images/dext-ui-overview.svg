@@ -50,7 +50,7 @@
 <path d="M800 527 L800 561" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
 <path d="M1310 527 L1310 561" stroke="#006F66" stroke-width="2.5" fill="none" marker-end="url(#arrow006F66)" />
 <rect x="54" y="564" width="1492" height="72" rx="11" fill="#DEF5EF" stroke="none" stroke-width="1.5"/>
-<text x="78" y="608.0" font-size="23" font-weight="700" text-anchor="start" fill="#006F66">共享组件   src/shared/lib/ui</text>
+<text x="78" y="608.0" font-size="23" font-weight="700" text-anchor="start" fill="#006F66">共享组件   src/shared/ui</text>
 <path d="M414 578 L414 622" stroke="#006F66" stroke-width="1.5" fill="none"/>
 <text x="438" y="607.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">布局、内容、反馈、输入、导航与弹窗通过同一套适配器接口构建。组件本身无需访问 VS Code。</text>
 <path d="M417 636 L417 669" stroke="#536C84" stroke-width="2.5" fill="none" marker-end="url(#arrow536C84)" />
@@ -76,6 +76,6 @@
 <path d="M414 926 L414 950" stroke="#536C84" stroke-width="1.5" fill="none"/>
 <text x="438" y="945.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">VS Code 主题与 Dext 外观设置提供颜色、间距、焦点和选中态。组件样式集中在 media/ui.css。</text>
 <path d="M54 980 L1546 980" stroke="#CAD8E2" stroke-width="2" fill="none"/>
-<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">主要入口    src/runner/dextRuntime.mjs   ·   src/shared/lib/ui/uiViewPresentation.ts   ·   src/shared/lib/ui/renderAdapter.ts</text>
+<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">主要入口    src/runner/dextRuntime.mjs   ·   src/shared/ui/rendering/uiViewPresentation.ts   ·   src/shared/ui/rendering/renderAdapter.ts</text>
 <text x="1546" y="1016" font-size="17" font-weight="400" text-anchor="end" fill="#486077">工作区快照    2026.12.24</text>
 </svg>

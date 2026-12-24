@@ -10,29 +10,29 @@
 
 | 想追踪的调用 | 入口 | 后续路径 |
 | --- | --- | --- |
-| 工作流输出报告 | [ui.render](../src/runner/dextRuntime.mjs) | [DextRuntime](../src/features/workflow/host/runtime.ts) 生成展示结果，[renderTurnResult](../src/features/conversations/presentation/turnComponents.ts) 调用 [renderUiView](../src/shared/lib/ui/uiViewPresentation.ts) |
-| 工作流收集一次输入 | [ui.show](../src/runner/dextRuntime.mjs) | [showUi](../src/shared/lib/ui/interactionUi.ts) 编译表单，等待宿主返回提交或取消结果 |
+| 工作流输出报告 | [ui.render](../src/runner/dextRuntime.mjs) | [DextRuntime](../src/features/dextApi/host/runtime.ts) 生成展示结果，[renderTurnResult](../src/features/conversations/presentation/turnComponents.ts) 调用 [renderUiView](../src/shared/ui/rendering/uiViewPresentation.ts) |
+| 工作流收集一次输入 | [ui.show](../src/runner/dextRuntime.mjs) | [showUi](../src/shared/ui/api/interactionUi.ts) 编译表单，等待宿主返回提交或取消结果 |
 | 工作流持续更新弹窗 | [ui.open](../src/runner/dextRuntime.mjs) | [DextLiveViews](../src/runner/dextLiveViews.ts) 在子进程与宿主之间转发更新、动作和关闭消息 |
-| 内置工具审批 | [toolApproval](../src/features/agents/host/toolApproval.ts) | 通过 [interactionUi](../src/shared/lib/ui/interactionUi.ts) 绑定当前交互宿主 |
+| 内置工具审批 | [toolApproval](../src/features/agents/host/components/toolApproval.ts) | 通过 [interactionUi](../src/shared/ui/api/interactionUi.ts) 绑定当前交互宿主 |
 | Webview 本地弹窗 | [dialogUi](../src/platform/browser/ui/dialogUi.ts) | 在当前文档挂载表单和弹窗，直接处理本地交互 |
 
 ## 2. 组件与适配器
 
 [![全部 61 个公开构建器、共享组件和专用能力](./images/dext-ui-components.svg)](./images/dext-ui-components.svg)
 
-[uiComponents.ts](../src/shared/lib/ui/uiComponents.ts) 定义 44 个展示与布局构建器（含 Tabs 专用的 Tab）和 16 个交互构建器。见[自适应网格与检查报告](./examples/ui-grid-dialog.ts)和[弹窗示例](./examples/ui-flex-dialog.ts)。[uiView.ts](../src/shared/contracts/uiView.ts) 定义只读展示树，[uiComposition.ts](../src/shared/contracts/uiComposition.ts) 将表单正文中的具名控件提取为字段，原位置保留插槽。实时控件和历史答案因此能沿用同一份布局。
+[uiComponents.ts](../src/shared/ui/api/uiComponents.ts) 定义 44 个展示与布局构建器（含 Tabs 专用的 Tab）和 16 个交互构建器。见[自适应网格与检查报告](./examples/ui-grid-dialog.ts)和[弹窗示例](./examples/ui-flex-dialog.ts)。[uiView.ts](../src/shared/ui/contracts/uiView.ts) 定义只读展示树，[uiComposition.ts](../src/shared/ui/contracts/uiComposition.ts) 将表单正文中的具名控件提取为字段，原位置保留插槽。实时控件和历史答案因此能沿用同一份布局。
 
 ### 组件契约如何生成声明
 
 1. 在共享契约中定义属性和可用位置。普通容器通过 `groupSchemas(children)` 分别接入展示树与交互树，复用同一份属性及校验。Tabs、Trace 等组件保留各自的子项限制。
 2. 在 `UI_COMPONENTS` 登记名称与说明。TypeScript 对照共享组件联合类型检查漏项和多余项。内核和内置界面从这份目录创建相同的同步构建器，构建节点时无需加载校验库。
-3. [类型目录](../src/features/workflow/domain/builtinTypeDefinitions.ts)从 Zod 规则读取字段、必填性、枚举、联合与数组，按名称引用递归子树。[签名生成器](../src/features/workflow/domain/uiComponentTypes.ts)保留字段名、动作及嵌套返回值推导。数值范围、跨字段限制、节点数量等继续由运行时校验。
+3. [类型目录](../src/features/dextApi/domain/builtinTypeDefinitions.ts)从 Zod 规则读取字段、必填性、枚举、联合与数组，按名称引用递归子树。[签名生成器](../src/features/dextApi/domain/uiComponentTypes.ts)保留字段名、动作及嵌套返回值推导。数值范围、跨字段限制、节点数量等继续由运行时校验。
 4. [契约测试](../test/builtinTypeDefinitions.test.ts)检查构建器和校验属性，[声明测试](../test/dextTypes.test.ts)编译脚本示例，[API 参考测试](../test/apiReference.test.ts)核对发布目录中的构建器与说明。
 
 ### 渲染与专用适配器
 
 - [History](../src/webview/history.ts) 将图表入口与历史渲染打入同一个脚本，共用依赖。Mermaid 按需加载。[选择控件](../src/platform/browser/ui/selectField.ts)在首次展开时创建选项，后续打开复用节点。
-- [UiRenderAdapter](../src/shared/lib/ui/renderAdapter.ts) 提供元素创建接口。`MarkupAdapter` 还允许可信渲染器插入标记。[HTML 适配器](../src/shared/lib/ui/htmlUiAdapter.ts) 转义字符串，[DOM 适配器](../src/platform/browser/domUiAdapter.ts) 使用目标文档创建节点。
+- [UiRenderAdapter](../src/shared/ui/rendering/renderAdapter.ts) 提供元素创建接口。`MarkupAdapter` 还允许可信渲染器插入标记。[HTML 适配器](../src/shared/ui/rendering/htmlUiAdapter.ts) 转义字符串，[DOM 适配器](../src/platform/browser/ui/domUiAdapter.ts) 使用目标文档创建节点。
 - [媒体组件](../src/platform/browser/ui/media.ts) 创建图片、视频和画布，处理临时视频地址、解码失败和取帧。[媒体加载](../src/platform/browser/markdownImages.ts) 与 [Canvas 绘制](../src/platform/browser/ui/canvas.ts) 按可见性工作。每张画布计一个组件，最多 512 个图形，图形数据仍计入请求字节数。
 - [Editor](../src/webview/monacoEnvironment.ts) 将 `ui.Editor` 的 `mode`、`language`、行号、换行与高度映射到 Monaco。[引用编辑器](../src/webview/referenceEditor.ts) 负责文件引用和粘贴，[工作流编辑器](../src/webview/codeEditorField.ts) 返回原始文本。密码、搜索和数字字段沿用各自的原生输入控件。
 
@@ -40,7 +40,7 @@
 
 [![ui.open 从打开、响应和局部更新到提交的时序](./images/dext-ui-interaction.svg)](./images/dext-ui-interaction.svg)
 
-[组件更新](../src/shared/lib/ui/liveComponents.ts)按 id 定位目标并复用创建时的校验规则。字段更新沿用字段协议，展示节点只复制目标和祖先。脚本传递属性差量，宿主仍向 Webview 发布带版本号的完整快照。[浏览器绑定](../src/platform/browser/ui/interactionComponents.ts)只替换内容变化的展示节点，按钮和导航在原节点上更新。未声明 id 的有状态组件在当前挂载期间保留本地绑定，整张表单重置时也能恢复初始状态。绑定随控件一起释放。历史回放不注册这些回调。MCP Assistant 使用同一套 updateComponent 控制主按钮。
+[组件更新](../src/shared/ui/components/liveComponents.ts)按 id 定位目标并复用创建时的校验规则。字段更新沿用字段协议，展示节点只复制目标和祖先。脚本传递属性差量，宿主仍向 Webview 发布带版本号的完整快照。[浏览器绑定](../src/platform/browser/ui/interactionComponents.ts)只替换内容变化的展示节点，按钮和导航在原节点上更新。未声明 id 的有状态组件在当前挂载期间保留本地绑定，整张表单重置时也能恢复初始状态。绑定随控件一起释放。历史回放不注册这些回调。MCP Assistant 使用同一套 updateComponent 控制主按钮。
 
 图中第 5 至 8 步可以重复。下面两组标识分别用于跨进程通信和界面应答。
 
@@ -53,7 +53,7 @@
 
 读取草稿、校验和聚焦使用带编号的临时查询。同一视图串行处理查询，在业务回调等待时仍可接收对应的 Webview 回执。查询在关闭和超时时释放。输入值不会作为查询结果写入历史。最终提交继续经过宿主独立校验。
 
-[openLiveRequest](../src/shared/lib/ui/liveUiRequest.ts) 校验字段和状态。执行异步动作时仍可取消。已结算请求会从等待集合中移除。[AgentInputView](../src/features/conversations/browser/agentInputView.ts) 和 [History](../src/features/conversations/presentation/historyRender.ts) 共用[应答摘要](../src/features/conversations/presentation/uiInteractionPresentation.ts)，回放不会再次触发工作流回调。
+[openLiveRequest](../src/shared/ui/rendering/liveUiRequest.ts) 校验字段和状态。执行异步动作时仍可取消。已结算请求会从等待集合中移除。[AgentInputView](../src/features/conversations/browser/agentInputView.ts) 和 [History](../src/features/conversations/presentation/historyRender.ts) 共用[应答摘要](../src/features/conversations/presentation/uiInteractionPresentation.ts)，回放不会再次触发工作流回调。
 
 切换会话时，[侧栏](../src/webview/main.ts)会释放即将丢弃的交互控件及其编辑器、监听器。释放控件不会提交或取消等待中的请求。返回会话时可从非敏感草稿重建表单，无交互控件的会话仍可复用缓存。
 
@@ -76,7 +76,7 @@
 | [Configure Agent](../src/webview/agentSettings.ts) | Dialog、Select、Input、字段联动和错误反馈 | 仅宿主发起设置请求并保存当前配置。侧栏不可用时回退到原生选择和输入框，取消不会触发回退 |
 | [MCP Assistant](../src/webview/mcpAssistantView.ts) | Dialog、Disclosure、Trace、Textarea、CheckboxGroup、Editor 和动态按钮 | 生成、停止、发现与保存按请求标识匹配。大文本、工具清单和增量过程行通过[本地适配器](../src/platform/browser/ui/localContent.ts)挂载 |
 
-静态页面使用[共享渲染函数](../src/shared/lib/ui/pageControls.ts)，本地弹窗使用[浏览器适配器](../src/platform/browser/ui/dialogUi.ts)。原生属性和挂载回调保留在受信任的适配器中。工作流仍然只传递可序列化的组件树，不能注册宿主命令、传入 DOM 节点或指定挂载函数。
+静态页面使用[共享渲染函数](../src/shared/ui/components/pageControls.ts)，本地弹窗使用[浏览器适配器](../src/platform/browser/ui/dialogUi.ts)。原生属性和挂载回调保留在受信任的适配器中。工作流仍然只传递可序列化的组件树，不能注册宿主命令、传入 DOM 节点或指定挂载函数。
 
 ### 高频交互与局部更新
 

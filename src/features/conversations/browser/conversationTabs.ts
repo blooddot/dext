@@ -1,10 +1,10 @@
 import type { ConversationSummary } from "../contracts/protocol.js";
-import { Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { Spinner } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { syncButton } from "../../../platform/browser/ui/interactionComponents.js";
-import { renderTab } from "../../../shared/lib/ui/navigation/navigationComponents.js";
+import { renderTab } from "../../../shared/ui/components/navigation/navigationComponents.js";
 
 export interface ConversationTabActions {
   select(sessionId: string): void;

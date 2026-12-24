@@ -1,9 +1,9 @@
-import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
-import { Input } from "../../../shared/lib/ui/input/formComponents.js";
-import { Menu, MenuItem, MenuTrigger } from "../../../shared/lib/ui/navigation/navigationComponents.js";
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
+import type { UiFieldAnswer, UiSelectionField } from "../../../shared/ui/contracts/uiForm.js";
+import { Input } from "../../../shared/ui/components/input/formComponents.js";
+import { Menu, MenuItem, MenuTrigger } from "../../../shared/ui/components/navigation/navigationComponents.js";
+import { Button } from "../../../shared/ui/components/input/nativeControls.js";
 import { interactionOptionDescription, type FieldControl } from "./interactionControls.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 let popupId = 0;
 const SEARCH_THRESHOLD = 10;

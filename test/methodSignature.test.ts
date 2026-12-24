@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodResultType } from "../src/features/workflow/domain/methodSignature.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodResultType } from "../src/features/dextApi/domain/methodSignature.js";
 import type { CallableDefinition, FieldDefinition } from "../src/shared/contracts/types.js";
 
 describe("API parameter contracts", () => {

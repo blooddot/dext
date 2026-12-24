@@ -2,7 +2,7 @@ import type { AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contract
 import {
   agentAcceptanceProgressLabel, agentTodoProgress, buildAgentAcceptanceRows, buildAgentTodoRows, buildAgentTodoSection
 } from "../presentation/agentTodoPresentation.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 
 /** Own state per turn so cached conversations retain both progress and the
  * user's disclosure choice. The provider remains the only source of status. */

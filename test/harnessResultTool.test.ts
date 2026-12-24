@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { HARNESS_RESULT_TOOL, harnessResultTool, parseHarnessResultRequest } from "../src/features/agents/domain/harnessResultTool.js";
 

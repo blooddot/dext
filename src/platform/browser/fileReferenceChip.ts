@@ -1,7 +1,7 @@
-import { FileReferenceChip, type FileReferenceChipDescriptor } from "../../shared/lib/ui/content/fileReferenceChip.js";
-import { domUiAdapter } from "./domUiAdapter.js";
+import { FileReferenceChip, type FileReferenceChipDescriptor } from "../../shared/ui/components/content/fileReferenceChip.js";
+import { domUiAdapter } from "./ui/domUiAdapter.js";
 
-export { fileReferenceChipDescriptor, type FileReferenceChipDescriptor } from "../../shared/lib/ui/content/fileReferenceChip.js";
+export { fileReferenceChipDescriptor, type FileReferenceChipDescriptor } from "../../shared/ui/components/content/fileReferenceChip.js";
 
 export interface FileReferenceChipOptions extends FileReferenceChipDescriptor {
   document: Document;

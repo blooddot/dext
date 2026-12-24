@@ -1,6 +1,6 @@
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
 
 export function createInputNotificationView(respond: (id: string, open: boolean) => void): (ids: string[]) => void {
   const adapter = domUiAdapter(document);

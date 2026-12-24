@@ -1,12 +1,12 @@
 import type { AgentInputAnswers, AgentInputRequest, AgentInputState } from "../../../shared/contracts/types.js";
 import {
   uiFieldAnswer, type UiField, type UiFieldAnswer, type UiFormDefinition, type UiFormResult, type UiInteractionState
-} from "../../../shared/contracts/uiForm.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { renderInteractionSummary } from "../../../shared/lib/ui/content/interactionSummary.js";
-import { renderUiFields } from "../../../shared/lib/ui/uiViewPresentation.js";
-import { Trace, TraceChevron, TraceIcon, TraceLine } from "../../../shared/lib/ui/content/traceComponents.js";
-import type { MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+} from "../../../shared/ui/contracts/uiForm.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import { renderInteractionSummary } from "../../../shared/ui/components/content/interactionSummary.js";
+import { renderUiFields } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { Trace, TraceChevron, TraceIcon, TraceLine } from "../../../shared/ui/components/content/traceComponents.js";
+import type { MarkupAdapter, UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
 
 /** Older turns also store approvals as inline confirmations. Network-only
  * requests share the title but have no command to show as a shell prompt. */

@@ -1,5 +1,5 @@
-import type { RuleSummary } from "../../workflow/contracts/rule.js";
-import type { SkillCommandSummary, SkillSummary } from "../../workflow/contracts/skill.js";
+import type { RuleSummary } from "../../dextApi/contracts/rule.js";
+import type { SkillCommandSummary, SkillSummary } from "../../dextApi/contracts/skill.js";
 import { dedupeSkillIds, MAX_SELECTED_SKILLS } from "../domain/agentSelection.js";
 
 export type PackCheckState = "checked" | "mixed" | "unchecked";

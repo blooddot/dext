@@ -1,7 +1,7 @@
 import { javascriptDefaults, typescriptDefaults } from "monaco-editor/languages/features/typescript/register.js";
 import { mountUiGallery } from "../features/resources/browser/uiGallery.js";
 import { registerEditor } from "../platform/browser/ui/interactionControls.js";
-import { ui } from "../shared/lib/ui/uiComponents.js";
+import { ui } from "../shared/ui/api/uiComponents.js";
 import { createMonacoField } from "./codeEditorField.js";
 import { Editor, initializeMonacoWorkers } from "./monacoEnvironment.js";
 import { setEditorTokenTheme } from "./monacoTheme.js";

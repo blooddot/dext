@@ -1,6 +1,6 @@
 import { monaco } from "./monacoEnvironment.js";
 import { DEXT_COMPOSER_SCHEME } from "./monacoTypescript.js";
-import type { SkillCommandSummary } from "../features/workflow/contracts/skill.js";
+import type { SkillCommandSummary } from "../features/dextApi/contracts/skill.js";
 import { commandsForSelection, isSlashCommandPrefix } from "../features/conversations/browser/skillSelection.js";
 
 export interface SlashCommandContext {

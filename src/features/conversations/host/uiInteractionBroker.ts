@@ -1,8 +1,8 @@
-import type { UiLiveHandle, UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
-import { openLiveRequest } from "../../../shared/lib/ui/liveUiRequest.js";
+import type { UiLiveHandle, UiLiveHandlers } from "../../../shared/ui/contracts/uiLive.js";
+import { openLiveRequest } from "../../../shared/ui/rendering/liveUiRequest.js";
 import { randomBytes } from "node:crypto";
 import { ExecutionCancelledError } from "../../../shared/protocol/executionErrors.js";
-import { validateUiFormResult, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import { validateUiFormResult, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 
 /** Only a matching live request may consume a response. Answers are validated
  * against the host's definition, never a definition supplied by the Webview. */

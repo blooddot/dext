@@ -4,17 +4,17 @@ import type { ApplyResult, DextResult, RuntimeResponse, WorkflowStepResponse } f
 import { turnTimestamp, TURN_ADD_TO_INPUT_ACTION, patchApplicationText, resultCopyText, type TurnModePresentation, type TurnRenderModel } from "./turnPresentation.js";
 import type { AgentMessagePresentation } from "./agentMessagePresentation.js";
 import { formatJsonOutput } from "../../../shared/lib/jsonOutput.js";
-import { renderUiView } from "../../../shared/lib/ui/uiViewPresentation.js";
-import type { Children, MarkupAdapter, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
-import { CodeBlock, Markdown, Text } from "../../../shared/lib/ui/content/contentComponents.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { Alert, Spinner } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { renderUiView } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import type { Children, MarkupAdapter, UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
+import { CodeBlock, Markdown, Text } from "../../../shared/ui/components/content/contentComponents.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import { Alert, Spinner } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
 import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   renderTraceNode, TraceDescription, TraceTitle
-} from "../../../shared/lib/ui/content/traceComponents.js";
+} from "../../../shared/ui/components/content/traceComponents.js";
 
 interface TurnHeader<E> {
   name: string;

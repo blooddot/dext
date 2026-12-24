@@ -1,19 +1,19 @@
-import type { ApiReferenceMember, ApiReferenceModule } from "../../workflow/contracts/apiReference.js";
-import type { ApiFlow } from "../../workflow/contracts/apiFlow.js";
+import type { ApiReferenceMember, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
+import type { ApiFlow } from "../../dextApi/contracts/apiFlow.js";
 import { UI_GALLERY_ID, skillEntryId, type ResourceDefinitionDocument, type ResourceEntry, type ResourceListDocument, type ResourcePackRef, type ResourcePanelOptions, type ResourceTreeNode } from "../contracts/resourceDocuments.js";
 import { RESOURCE_LABELS, RESOURCE_PAGE_LABELS, resourceDirectorySegments, type ResourceKind, type ResourcePage } from "../contracts/resourceSession.js";
 import { renderApiFlow } from "./apiFlowDiagram.js";
 import { escapeHtml as escapeResourceHtml } from "../../../shared/lib/html.js";
-import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { Table, Code, CodeBlock, DefinitionList } from "../../../shared/lib/ui/content/contentComponents.js";
-import { Section } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { Alert, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
-import { renderTextControl, renderToolbar, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { Menu, MenuItem, MenuTrigger, Navigation } from "../../../shared/lib/ui/navigation/navigationComponents.js";
-import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
-import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceIcon, TraceLine } from "../../../shared/lib/ui/content/traceComponents.js";
+import { htmlUiAdapter, type HtmlFragment } from "../../../shared/ui/rendering/htmlUiAdapter.js";
+import { Table, Code, CodeBlock, DefinitionList } from "../../../shared/ui/components/content/contentComponents.js";
+import { Section } from "../../../shared/ui/components/layout/layoutComponents.js";
+import { Alert, renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { Checkbox } from "../../../shared/ui/components/input/nativeControls.js";
+import { renderTextControl, renderToolbar, renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { Menu, MenuItem, MenuTrigger, Navigation } from "../../../shared/ui/components/navigation/navigationComponents.js";
+import type { ComponentAttributes } from "../../../shared/ui/rendering/renderAdapter.js";
+import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceIcon, TraceLine } from "../../../shared/ui/components/content/traceComponents.js";
 
 
 export function resourceEntryId(entry: Pick<ResourceEntry, "kind" | "scope" | "path">): string {

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentResult, PatchResult, ResolvedInvocation } from "../src/shared/contracts/types.js";
-import { DextRuntime, type DeterministicHandler } from "../src/features/workflow/host/runtime.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
-import type { AgentExecutionRequest } from "../src/features/agents/host/agentRunner.js";
+import { DextRuntime, type DeterministicHandler } from "../src/features/dextApi/host/runtime.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
+import type { AgentExecutionRequest } from "../src/features/agents/contracts/agentRunner.js";
 
 const vscodeState = vi.hoisted(() => ({
   trusted: true,

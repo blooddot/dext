@@ -1,6 +1,6 @@
-import { htmlUiAdapter } from "./ui/htmlUiAdapter.js";
-import { Toolbar } from "./ui/layout/layoutComponents.js";
-import { Button } from "./ui/input/nativeControls.js";
+import { htmlUiAdapter } from "../ui/rendering/htmlUiAdapter.js";
+import { Toolbar } from "../ui/components/layout/layoutComponents.js";
+import { Button } from "../ui/components/input/nativeControls.js";
 import type MarkdownIt from "markdown-it";
 
 /** Keep copy controls outside pre so they stay put when long code lines scroll. */

@@ -1,5 +1,5 @@
 import { resourceFilePathSegments, type ResourceDocument } from "../contracts/resourceSession.js";
-import { isSkillId } from "../../workflow/contracts/skill.js";
+import { isSkillId } from "../../dextApi/contracts/skill.js";
 import {
   SKILL_PACK_MANIFEST_FILE,
   SKILL_PACK_SOURCE_FILE,

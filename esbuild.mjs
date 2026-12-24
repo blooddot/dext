@@ -28,7 +28,7 @@ const contexts = await Promise.all([
       extensionHostTest: "test/extensionHost.ts",
       // The video-frame tool a provider launches: it has no Webview of its own and
       // asks the extension over a private pipe, so it is its own Node process.
-      framesMcp: "src/features/agents/host/framesMcp.ts"
+      framesMcp: "src/features/agents/host/components/framesMcp.ts"
     },
     bundle: true,
     outdir: "dist",

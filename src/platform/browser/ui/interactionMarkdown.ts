@@ -1,4 +1,4 @@
-import { domUiAdapter } from "../domUiAdapter.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 import { renderMarkdownDiagrams } from "../markdownDiagrams.js";
 import { dextMarkdown } from "../../../shared/lib/markdown.js";
 

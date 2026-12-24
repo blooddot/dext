@@ -1,8 +1,8 @@
-import type { UiControl } from "../../../shared/contracts/uiComposition.js";
-import type { UiTraceLine } from "../../../shared/contracts/uiView.js";
-import { renderTextControl } from "../../../shared/lib/ui/pageControls.js";
-import { renderUiNode } from "../../../shared/lib/ui/uiViewPresentation.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import type { UiControl } from "../../../shared/ui/contracts/uiComposition.js";
+import type { UiTraceLine } from "../../../shared/ui/contracts/uiView.js";
+import { renderTextControl } from "../../../shared/ui/components/pageControls.js";
+import { renderUiNode } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 import { interactionField } from "./interactionControls.js";
 import { localCheckboxGroup } from "./selectionGroupField.js";
 

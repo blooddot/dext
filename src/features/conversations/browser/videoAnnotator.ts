@@ -8,12 +8,12 @@ import {
   MAX_PLANNED_FRAMES, composeVideoAnnotationText, formatTimecode, planContextFrames, snapFrameKey,
   type AnnotationFrame, type FrameMarks
 } from "./videoAnnotation.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { AnnotationHistory } from "./annotationHistory.js";
-import { Alert, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderUiButton, renderSlider } from "../../../shared/lib/ui/pageControls.js";
-import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
+import { Alert, renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderUiButton, renderSlider } from "../../../shared/ui/components/pageControls.js";
+import { Toolbar } from "../../../shared/ui/components/layout/layoutComponents.js";
 
 export interface VideoAnnotatorOptions {
   /** Attachment reference the composed block points at. */

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 import type { RuntimeResponse } from "../src/shared/contracts/types.js";
-import { parseUiForm, type UiFormDefinition } from "../src/shared/contracts/uiForm.js";
+import { parseUiForm, type UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
 import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START } from "../src/features/conversations/domain/planResponse.js";
 
 /** Choice rows a submitted question card rendered, as [extra classes, icon]. */

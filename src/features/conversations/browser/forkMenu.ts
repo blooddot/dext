@@ -1,9 +1,9 @@
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { bindMenuKeys, focusMenuItem } from "../../../platform/browser/navigationBindings.js";
 import { dialogUi as ui } from "../../../platform/browser/ui/dialogUi.js";
 import { localCheckboxGroup } from "../../../platform/browser/ui/selectionGroupField.js";
-import { renderMenuAction } from "../../../shared/lib/ui/pageControls.js";
-import { Menu } from "../../../shared/lib/ui/navigation/navigationComponents.js";
+import { renderMenuAction } from "../../../shared/ui/components/pageControls.js";
+import { Menu } from "../../../shared/ui/components/navigation/navigationComponents.js";
 import type { CompactForkRequest, ForkChoices } from "../contracts/protocol.js";
 import { HISTORY_CONTEXT_LIMIT } from "../domain/conversationFork.js";
 

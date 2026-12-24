@@ -6,7 +6,7 @@ import { DextHistoryStore } from "../src/features/conversations/host/historyStor
 import { MemoryHistoryBackend } from "./historyBackend.js";
 import { conversationTitle } from "../src/features/conversations/presentation/historyRender.js";
 import type { ResourceDocument, ResourceSession, ResourceTarget } from "../src/features/resources/contracts/resourceSession.js";
-import type { ApiFlow } from "../src/features/workflow/contracts/apiFlow.js";
+import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import { conversation, createConversationHarness, HarnessState, seedHistory } from "./conversationHarness.js";

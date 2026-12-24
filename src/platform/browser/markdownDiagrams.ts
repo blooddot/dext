@@ -1,5 +1,5 @@
-import { domUiAdapter } from "./domUiAdapter.js";
-import { Disclosure, DisclosureTrigger } from "../../shared/lib/ui/content/disclosure.js";
+import { domUiAdapter } from "./ui/domUiAdapter.js";
+import { Disclosure, DisclosureTrigger } from "../../shared/ui/components/content/disclosure.js";
 import type { DextMermaidRenderer } from "./mermaidRenderer.js";
 
 const MERMAID_META = 'meta[name="dext-mermaid"]';

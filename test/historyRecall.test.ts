@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { createConversationHarness, conversation } from "./conversationHarness.js";
 import { forkChoices, needsHistory } from "../src/features/conversations/domain/conversationFork.js";
 import { historyLookup } from "../src/features/conversations/domain/historyRecall.js";
-import { framesResponse } from "../src/features/agents/host/framesMcp.js";
+import { framesResponse } from "../src/features/agents/host/components/framesMcp.js";
 import type { DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 
 function turn(id: string, input: string, output = ""): DextHistoryRecord {

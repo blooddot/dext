@@ -1,7 +1,7 @@
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { TraceIcon } from "../../../shared/lib/ui/content/traceComponents.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { TraceIcon } from "../../../shared/ui/components/content/traceComponents.js";
 
 export type PlanStatus = "new" | "active" | "running" | "completed" | "failed";
 

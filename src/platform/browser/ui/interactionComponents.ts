@@ -1,10 +1,10 @@
 import { bindTable } from "./dataComponents.js";
-import type { UiButton, UiSlot } from "../../../shared/contracts/uiComposition.js";
-import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/contracts/uiForm.js";
-import type { UiNode } from "../../../shared/contracts/uiView.js";
-import { layoutNodes } from "../../../shared/lib/ui/liveComponents.js";
-import { renderUiNode } from "../../../shared/lib/ui/uiViewPresentation.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import type { UiButton, UiSlot } from "../../../shared/ui/contracts/uiComposition.js";
+import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
+import type { UiNode } from "../../../shared/ui/contracts/uiView.js";
+import { layoutNodes } from "../../../shared/ui/components/liveComponents.js";
+import { renderUiNode } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 export function syncButton(button: HTMLButtonElement, props: UiButton | UiFormAction): void {
   const icon = props.loading ? "loading" : props.icon;

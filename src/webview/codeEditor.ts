@@ -1,4 +1,4 @@
-import { ui } from "../shared/lib/ui/uiComponents.js";
+import { ui } from "../shared/ui/api/uiComponents.js";
 import { editorOptions, monaco, initializeMonacoWorkers } from "./monacoEnvironment.js";
 import { DEXT_COMPOSER_SCHEME, installDextTypescript } from "./monacoTypescript.js";
 import { fileReferenceInsertion } from "./inputInsertion.js";

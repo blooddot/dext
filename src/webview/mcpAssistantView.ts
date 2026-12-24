@@ -4,8 +4,8 @@ import { mcpDraftSchema } from "../features/mcp/contracts/mcpDraft.js";
 import { formatDuration } from "../shared/lib/duration.js";
 import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
 import { localChoices, localTextarea, localTrace } from "../platform/browser/ui/localContent.js";
-import { UI_LIMITS } from "../shared/contracts/uiForm.js";
-import type { UiShowResult } from "../shared/contracts/uiComposition.js";
+import { UI_LIMITS } from "../shared/ui/contracts/uiForm.js";
+import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
 
 export interface McpAssistantHost {
   post: (message: WebviewRequest) => void;

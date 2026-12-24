@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { categories, galleryExample, isGalleryName, parseGalleryCode } from "../src/features/resources/presentation/uiGallery.js";
-import { UI_COMPONENTS } from "../src/shared/lib/ui/uiComponents.js";
+import { UI_COMPONENTS } from "../src/shared/ui/api/uiComponents.js";
 
 describe("UI Kit workflow examples", () => {
   const names = Object.values(categories).flat();

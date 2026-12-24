@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentTodoEvent, normalizeAgentTodos } from "../src/features/agents/domain/agentTodoTracking.js";
-import { ClaudeStreamState, CliAgentRunner, parseClaudeStreamEvents } from "../src/features/agents/host/agentRunner.js";
+import { ClaudeStreamState, parseClaudeStreamEvents } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
+import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 import { agentTodoProgress, agentTodoRows, latestAgentTodos, planExecutionLabel, renderAgentTodos } from "../src/features/conversations/presentation/agentTodoPresentation.js";
 import { planAcceptanceItems, planTodoItems, PlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";

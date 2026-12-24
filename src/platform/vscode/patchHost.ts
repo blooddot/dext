@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { patchResultFrom } from "../../shared/protocol/patch.js";
 import { contentHash } from "../node/hash.js";
 import type { ApplyResult, CodeRef, PatchChange, Range } from "../../shared/contracts/types.js";
-import type { DeterministicHandler } from "../../features/workflow/contracts/runtime.js";
+import type { DeterministicHandler } from "../../features/dextApi/contracts/runtime.js";
 
 function vscodeRange(range: Range): vscode.Range {
   return new vscode.Range(

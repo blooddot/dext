@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { approveToolCall } from "../src/features/agents/host/toolApproval.js";
-import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
-import { UI_LIMITS, type UiFormDefinition, type UiFormResult } from "../src/shared/contracts/uiForm.js";
+import { approveToolCall } from "../src/features/agents/host/components/toolApproval.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { UI_LIMITS, type UiFormDefinition, type UiFormResult } from "../src/shared/ui/contracts/uiForm.js";
 import { dextMarkdown } from "../src/shared/lib/markdown.js";
 
 function setup() {

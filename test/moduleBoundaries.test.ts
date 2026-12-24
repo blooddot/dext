@@ -46,7 +46,7 @@ describe("shared UI construction", () => {
     ["navigation/navigationComponents", "Tab", "Tab"]
   ])("reports direct page imports of %s/%s even under an alias", (path, name, builder) => {
     const file = "src/features/example/browser/view.ts";
-    const source = `import { ${name} as Native } from "../../../shared/lib/ui/${path}.js";`;
+    const source = `import { ${name} as Native } from "../../../shared/ui/components/${path}.js";`;
     expect(checkModuleBoundaries({ [file]: source })).toContain(
       `${file}: line 1: use ui.${builder} with its page renderer`);
   });
@@ -54,7 +54,7 @@ describe("shared UI construction", () => {
   it("allows control implementations, shared calls, selectors and layout", () => {
     expect(checkModuleBoundaries({
       "src/platform/browser/ui/media.ts": 'document.createElement("video")',
-      "src/shared/lib/ui/content/disclosure.ts": 'element("details", {}, children)',
+      "src/shared/ui/components/content/disclosure.ts": 'element("details", {}, children)',
       "src/webview/monacoEnvironment.ts": "monaco.editor.create(parent, {})",
       "src/features/example/browser/view.ts": 'adapter.element("div", {}, [Button(adapter)]); root.querySelector("button")'
     })).toEqual([]);
@@ -127,11 +127,11 @@ describe("layer boundaries", () => {
       "src/features/a/host/run.ts": 'import "../../b/host/other.js";',
       "src/features/b/host/other.ts": "export {}"
     }, "unregistered cross-feature host coupling")).toBe(true);
-    expect(checkModuleBoundaries({
-      "src/features/workflow/host/runtime.ts": 'import { DefaultAgentRunner } from "../../agents/host/agentRouter.js";',
+    expect(flags({
+      "src/features/dextApi/host/runtime.ts": 'import { DefaultAgentRunner } from "../../agents/host/agentRouter.js";',
       "src/features/agents/host/agentRouter.ts": "export class DefaultAgentRunner {}"
-    })).toEqual([]);
-    expect(crossFeatureHostCouplings).toHaveLength(3);
+    }, "unregistered cross-feature host coupling")).toBe(true);
+    expect(crossFeatureHostCouplings).toHaveLength(0);
   });
 
   it("keeps the webview and the runner out of host and feature code", () => {
@@ -156,7 +156,7 @@ describe("layer boundaries", () => {
   });
 
   it("keeps shared UI independent of the DOM and Conversation", () => {
-    const component = "src/shared/lib/ui/content/example.ts";
+    const component = "src/shared/ui/components/content/example.ts";
     expect(checkModuleBoundaries({
       [component]: 'import type { Turn } from "../../../../features/conversations/contracts/turn.js"; const root = document;'
     })).toEqual([
@@ -165,7 +165,7 @@ describe("layer boundaries", () => {
     ]);
     expect(checkModuleBoundaries({
       [component]: 'export function Text(value: string) { return value; }',
-      "src/platform/browser/example.ts": 'import { Text } from "../../shared/lib/ui/content/example.js"; document.body.append(Text("ready"));'
+      "src/platform/browser/example.ts": 'import { Text } from "../../shared/ui/components/content/example.js"; document.body.append(Text("ready"));'
     })).toEqual([]);
   });
 
@@ -178,14 +178,14 @@ describe("layer boundaries", () => {
     "function local(value = document.title) { return value; }",
     "class Example extends document.Component {}"
   ])("detects shared UI DOM reads in %s", (source) => {
-    const component = "src/shared/lib/ui/content/example.ts";
+    const component = "src/shared/ui/components/content/example.ts";
     expect(checkModuleBoundaries({ [component]: source })).toEqual([
       `${component}: DOM global document in a non-browser module`
     ]);
   });
 
   it("allows local bindings, property names and type references in shared UI", () => {
-    const component = "src/shared/lib/ui/content/example.ts";
+    const component = "src/shared/ui/components/content/example.ts";
     expect(checkModuleBoundaries({
       [component]: `type browser = typeof globalThis.document;
         export function local({ document }: { document: string }) { return { document }; }

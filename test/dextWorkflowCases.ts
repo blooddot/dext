@@ -2,12 +2,12 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
-import type { UiInteractionState } from "../src/shared/contracts/uiForm.js";
+import type { UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DextRunError, ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 import type { InvocationAst, RuntimeResponse, UiInteraction } from "../src/shared/contracts/types.js";
 import { DextKernelHost } from "../src/runner/dextHost.js";
-import { uiViewResultSchema } from "../src/shared/contracts/uiView.js";
+import { uiViewResultSchema } from "../src/shared/ui/contracts/uiView.js";
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;

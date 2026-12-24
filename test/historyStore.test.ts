@@ -1,5 +1,5 @@
 import { appendAgentEvent } from "../src/features/conversations/domain/agentEventLog.js";
-import { uiCallForm } from "../src/shared/contracts/uiForm.js";
+import { uiCallForm } from "../src/shared/ui/contracts/uiForm.js";
 import { describe, expect, it } from "vitest";
 import { DextHistoryStore } from "../src/features/conversations/host/historyStore.js";
 import { MemoryHistoryBackend } from "./historyBackend.js";

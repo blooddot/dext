@@ -49,7 +49,7 @@ async function sidebarHarness(options: {
   let models = ["cached-model"];
   const discovery = deferred();
   const storage = deferred();
-  const discoverHarnessModels = vi.fn(async () => {
+  const discoverSessionModels = vi.fn(async () => {
     await discovery.promise;
     models = ["discovered-model"];
   });
@@ -57,16 +57,15 @@ async function sidebarHarness(options: {
   const setConversationSelection = vi.fn(() => storage.promise);
   const messages: WebviewResponse[] = [];
   const application = {
-    state: () => ({ agentSelection: { ...selection }, agentProfiles: [{ id: options.provider ?? "deepseek-harness", models: [...models] }] }),
+    state: () => ({ agentSelection: { ...selection }, agentProfiles: [{ id: options.provider ?? "deepseek-harness", provider: options.provider ?? "deepseek-harness", models: [...models] }] }),
     setAgentSelection,
     endAgentSession: vi.fn(),
-    agentProfiles: () => [{ id: options.provider ?? "deepseek-harness" }],
+    agentProfiles: () => [{ id: options.provider ?? "deepseek-harness", provider: options.provider ?? "deepseek-harness" }],
     outputLanguage: () => undefined,
     rules: [{ id: "project:docs/audit.md" }, { id: "global:docs/audit.md" }],
     skills: { list: () => [{ id: "ponytail" }, { id: "ponytail-review" }] },
-    discoverHarnessModels,
-    discoverPiModels: discoverHarnessModels,
-    piDiscoveryKey: () => "pi-command-and-workspace",
+    discoverSessionModels,
+    modelDiscoveryKey: () => "pi-command-and-workspace",
     executeConversation: vi.fn(options.executeConversation ?? emptyResponse),
     executeInput: vi.fn(),
     draftResource: vi.fn(),
@@ -107,17 +106,31 @@ async function sidebarHarness(options: {
   });
   const states = () => messages.flatMap((message) => message.type === "state" ? [message.state] : []);
   return {
-    internals, messages, application, discovery, storage, discoverHarnessModels,
+    internals, messages, application, discovery, storage, discoverSessionModels,
     setAgentSelection, setConversationSelection, select, states, sidebar,
     selection: () => selection
   };
 }
 
 describe("sidebar agent selection synchronization", () => {
+  it.each([
+    ["pi", 2], ["deepseek-harness", 1]
+  ] as const)("uses the %s discovery scope when switching models on the same backend", async (provider, calls) => {
+    const h = await sidebarHarness({ provider });
+    h.storage.resolve();
+    await h.select(provider, { model: "first" });
+    await h.select(provider, { model: "first" });
+    await h.select(provider, { model: "second" });
+    expect(h.discoverSessionModels).toHaveBeenCalledTimes(calls);
+    h.discovery.resolve();
+    await vi.waitFor(() => expect(h.states().at(-1)?.agentProfiles[0]?.models).toEqual(["discovered-model"]));
+    expect(h.selection().model).toBe("second");
+  });
+
   it("deduplicates Pi discovery and preserves a newer selection after a late reply", async () => {
     const h = await sidebarHarness({ provider: "pi" }); h.storage.resolve();
     await h.select("pi"); await h.select("codex"); await h.select("pi"); await h.select("claude");
-    expect(h.discoverHarnessModels).toHaveBeenCalledOnce();
+    expect(h.discoverSessionModels).toHaveBeenCalledOnce();
     h.discovery.resolve();
     await vi.waitFor(() => expect(h.states().at(-1)?.agentProfiles[0]?.models).toEqual(["discovered-model"]));
     expect(h.states().at(-1)?.agentSelection.profileId).toBe("claude");
@@ -130,7 +143,7 @@ describe("sidebar agent selection synchronization", () => {
     await vi.waitFor(() => expect(h.states()).toHaveLength(1));
     expect(h.states()[0]?.agentProfiles[0]?.models).toEqual(["cached-model"]);
     await h.select("codex"); await h.select("pi");
-    await vi.waitFor(() => expect(h.discoverHarnessModels).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(h.discoverSessionModels).toHaveBeenCalledTimes(2));
   });
   it("publishes and commits DeepSeek before storage and model discovery complete", async () => {
     const h = await sidebarHarness();
@@ -141,7 +154,7 @@ describe("sidebar agent selection synchronization", () => {
     h.storage.resolve();
     await request;
     // The handler is done even though ACP has not returned a model list.
-    expect(h.discoverHarnessModels).toHaveBeenCalledOnce();
+    expect(h.discoverSessionModels).toHaveBeenCalledOnce();
     h.discovery.resolve();
     await vi.waitFor(() => expect(h.states().at(-1)?.agentProfiles[0]?.models).toEqual(["discovered-model"]));
   });
@@ -163,7 +176,7 @@ describe("sidebar agent selection synchronization", () => {
     await h.select("deepseek-harness");
     await h.select("codex");
     await h.select("deepseek-harness");
-    expect(h.discoverHarnessModels).toHaveBeenCalledOnce();
+    expect(h.discoverSessionModels).toHaveBeenCalledOnce();
     h.discovery.resolve();
     await vi.waitFor(() => expect(h.states().at(-1)?.agentProfiles[0]?.models).toEqual(["discovered-model"]));
   });
@@ -181,7 +194,7 @@ describe("sidebar agent selection synchronization", () => {
     // again retries instead of staying permanently "already discovered".
     await h.select("codex");
     await h.select("deepseek-harness");
-    await vi.waitFor(() => expect(h.discoverHarnessModels).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(h.discoverSessionModels).toHaveBeenCalledTimes(2));
   });
 
   it("keeps installed rules in selection order across Agent changes until explicitly cleared", async () => {

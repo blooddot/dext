@@ -1,7 +1,7 @@
 import type { AgentTokenUsage, AgentToolKind, TurnTiming } from "../../../shared/contracts/types.js";
 import { formatDuration } from "../../../shared/lib/duration.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import type { UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
 import { formatCompactionChange } from "../../agents/domain/contextCompaction.js";
 import { formatTurnTokenUsage, turnDurationMs, turnTimestamp, turnTokenTotal } from "./turnPresentation.js";
 

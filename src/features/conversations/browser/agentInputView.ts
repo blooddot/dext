@@ -1,11 +1,11 @@
 import type { AgentInputAnswers, AgentInputState } from "../../../shared/contracts/types.js";
-import type { UiQueryResponse, UiComponentResponse, UiFormChange, UiFormAnswers, UiFormResult, UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { UiQueryResponse, UiComponentResponse, UiFormChange, UiFormAnswers, UiFormResult, UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import {
   agentFormAnswers, agentInputCard, interactionCardClass, renderInteractionAnswer, renderInteractionHistory, type InteractionCard
 } from "../presentation/uiInteractionPresentation.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import type { CreateReferenceField } from "../../../platform/browser/ui/interactionControls.js";
 import { InteractionDialog, interactionFullscreen } from "../../../platform/browser/ui/interactionDialog.js";

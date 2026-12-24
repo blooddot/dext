@@ -4,7 +4,7 @@ import {
   COMPOSER_GLOBAL_API_PATHS,
   composerApiId,
   composerGlobalApiModules
-} from "../src/features/workflow/domain/composerApiModules.js";
+} from "../src/features/dextApi/domain/composerApiModules.js";
 import { dextApiSymbols, dextSymbolsFor } from "../src/webview/dextApiSymbols.js";
 
 const project = {

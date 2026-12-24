@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { harnessPolicyPatch, harnessBinding, encodeHarnessSession, decodeHarnessSession, harnessLaunchSettingsFromYaml, harnessLaunchSettingsFromProfilePatch, readHarnessLaunchSettings } from "../src/features/agents/host/deepseekHarnessPolicy.js";
+import { harnessPolicyPatch, harnessBinding, encodeHarnessSession, decodeHarnessSession, harnessLaunchSettingsFromYaml, harnessLaunchSettingsFromProfilePatch, readHarnessLaunchSettings } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessPolicy.js";
 describe("Harness policy", () => {
   it("keeps interactive Ask read-only and isolates the approval policy from unattended sessions", async () => {
     const cwd = process.cwd();

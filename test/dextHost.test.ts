@@ -3,18 +3,18 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
-import { DextRuntime } from "../src/features/workflow/host/runtime.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import type { ExecutionMetadata, InvocationAst, RuntimeResponse } from "../src/shared/contracts/types.js";
 import { DextKernelHost } from "../src/runner/dextHost.js";
 import { workflowCases } from "./dextWorkflowCases.js";
 import { conversation, createConversationHarness } from "./conversationHarness.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
-import { UI_VIEW_MAX_BYTES, UI_VIEW_MAX_NODES } from "../src/shared/contracts/uiView.js";
+import { UI_VIEW_MAX_BYTES, UI_VIEW_MAX_NODES } from "../src/shared/ui/contracts/uiView.js";
 
 const runnerDirectory = resolve("src", "runner");
 workflowCases(runnerDirectory);

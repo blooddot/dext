@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { insideRoot, sameLocalPath } from "../../../platform/node/localPath.js";
 import type { ResourceEntry } from "../contracts/resourceDocuments.js";
 import { RESOURCE_DIRECTORIES, resourcePathSegments } from "../contracts/resourceSession.js";
-import { isSkillId } from "../../workflow/contracts/skill.js";
+import { isSkillId } from "../../dextApi/contracts/skill.js";
 import { isSkillPackId, normalizeSkillPackManifest, type SkillPackManifest } from "../domain/skillPack.js";
 
 export interface ResourceRemovalPlan {

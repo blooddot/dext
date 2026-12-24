@@ -1,8 +1,8 @@
 import { f, type AxSignature } from "@ax-llm/ax";
 import { z, type ZodType } from "zod";
 import { formatDiagnostics } from "../../../shared/protocol/resultBoundary.js";
-import { uiShowSchema } from "../../../shared/contracts/uiComposition.js";
-import { uiRenderArgumentsSchema, uiViewResultSchema } from "../../../shared/contracts/uiView.js";
+import { uiShowSchema } from "../../../shared/ui/contracts/uiComposition.js";
+import { uiRenderArgumentsSchema, uiViewResultSchema } from "../../../shared/ui/contracts/uiView.js";
 import {
   askResultSchema,
   agentResultSchema,

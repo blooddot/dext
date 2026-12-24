@@ -1,11 +1,12 @@
+import { agentCapabilities } from "./features/agents/domain/agentCapabilities.js";
 import { workspaceFileUri } from "./platform/vscode/contextHost.js";
 import * as vscode from "vscode";
 import { DextApplication } from "./app/application.js";
 import { DextConversationPreferences } from "./features/conversations/host/conversationPreferences.js";
 import { defaultConversationSelection } from "./features/conversations/domain/agentSelection.js";
-import { createApiReferenceSource } from "./features/workflow/host/apiReference.js";
-import { describeApiSource } from "./features/workflow/host/apiSource.js";
-import { describeApiFlow } from "./features/workflow/host/apiFlow.js";
+import { createApiReferenceSource } from "./features/dextApi/host/apiReference.js";
+import { describeApiSource } from "./features/dextApi/host/apiSource.js";
+import { describeApiFlow } from "./features/dextApi/host/apiFlow.js";
 import { redactedMcpUrl } from "./features/mcp/host/mcpRegistry.js";
 import { skillEntryId, type ResourceEditorDataSource } from "./features/resources/contracts/resourceDocuments.js";
 import type { ResourcePage, ResourceScope } from "./features/resources/contracts/resourceSession.js";
@@ -957,7 +958,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const profiles = application.agentProfiles();
       const options = profiles.map(profile => ({
         id: profile.id, label: profile.label, command: profile.command,
-        ...(profile.provider !== "pi" && profile.provider !== "deepseek-harness" &&
+        ...(agentCapabilities(profile.provider).discovery === "cli" &&
           { models: (application.agents.configured(profile.id) ?? profile).models.join(", ") })
       }));
       let settings = await sidebar.editAgentSettings(options);
@@ -985,12 +986,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const profile = application.agentProfiles().find(item => item.id === id);
       if (!profile || !options.some(option => option.id === id)) return;
       const command = settings.command.trim();
-      if (profile.provider === "pi" || profile.provider === "deepseek-harness") {
+      if (agentCapabilities(profile.provider).discovery !== "cli") {
         application.updateAgentProfile({ ...profile, command });
-        const pi = profile.provider === "pi";
-        try { await (pi ? application.discoverPiModels() : application.discoverHarnessModels()); }
+        try { await application.discoverSessionModels({ ...profile, command }); }
         catch (error) {
-          const saved = pi ? "Pi command saved" : "Harness settings saved";
+          const saved = profile.label + " settings saved";
           await vscode.window.showWarningMessage(`${saved}; model discovery failed: ${String(error)}`);
         }
       } else {

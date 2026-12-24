@@ -1,7 +1,7 @@
 import { createImage } from "../platform/browser/ui/media.js";
-import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
-import { ui } from "../shared/lib/ui/uiComponents.js";
-import { renderUiButton } from "../shared/lib/ui/pageControls.js";
+import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
+import { ui } from "../shared/ui/api/uiComponents.js";
+import { renderUiButton } from "../shared/ui/components/pageControls.js";
 import type { DraftAttachment } from "../features/conversations/browser/composerController.js";
 
 export interface ImageAttachmentHost {

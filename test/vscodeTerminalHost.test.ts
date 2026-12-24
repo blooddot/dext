@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedInvocation } from "../src/shared/contracts/types.js";
-import type { DeterministicHandler } from "../src/features/workflow/host/runtime.js";
+import type { DeterministicHandler } from "../src/features/dextApi/host/runtime.js";
 
 const vscodeState = vi.hoisted(() => ({
   trusted: true,
@@ -58,7 +58,7 @@ describe("VS Code terminal host", () => {
   });
 
   it("describes itself as running without a confirmation step, which is what it does", async () => {
-    const { BUILTIN_METHODS } = await import("../src/features/workflow/domain/builtins.js");
+    const { BUILTIN_METHODS } = await import("../src/features/dextApi/domain/builtins.js");
     const terminal = BUILTIN_METHODS.find((method) => method.id === "terminal");
     // The old wording promised a confirmation the handler never performs.
     expect(terminal?.description).not.toContain("confirmed command");

@@ -5,14 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { DextApplication } from "../src/app/application.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import type { ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
-import type { ApiFlow } from "../src/features/workflow/contracts/apiFlow.js";
+import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import { EDITOR_TAB_VIEW_TYPES } from "../src/platform/editor-tabs/editorTabTypes.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
-import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
-import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceLine } from "../src/shared/lib/ui/content/traceComponents.js";
-import { Form, Input } from "../src/shared/lib/ui/input/formComponents.js";
-import { Button, Label } from "../src/shared/lib/ui/input/nativeControls.js";
-import { Dialog } from "../src/shared/lib/ui/overlay/dialog.js";
+import { htmlUiAdapter } from "../src/shared/ui/rendering/htmlUiAdapter.js";
+import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceLine } from "../src/shared/ui/components/content/traceComponents.js";
+import { Form, Input } from "../src/shared/ui/components/input/formComponents.js";
+import { Button, Label } from "../src/shared/ui/components/input/nativeControls.js";
+import { Dialog } from "../src/shared/ui/components/overlay/dialog.js";
 
 const createWebviewPanel = vi.hoisted(() => vi.fn());
 const native = vi.hoisted(() => ({

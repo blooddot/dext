@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
 import { builtinCliFields, CLI_BUILTIN_IDS, specializeBuiltinCli } from "../src/features/agents/domain/builtinCli.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
-import { DextRuntime } from "../src/features/workflow/host/runtime.js";
-import type { AgentExecutionRequest } from "../src/features/agents/host/agentRunner.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
+import type { AgentExecutionRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { ExecutionMetadata, InvocationValue } from "../src/shared/contracts/types.js";
 
 const profiles: AgentProfile[] = [

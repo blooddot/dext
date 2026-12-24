@@ -1,7 +1,7 @@
-import { isRuleId, MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
+import { isRuleId, MAX_SELECTED_RULES } from "../../dextApi/contracts/rule.js";
 import { z } from "zod";
 import type { AgentStreamEvent, TurnTiming, InputExecutionResponse, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { UI_LIMITS, uiQueryResponseSchema, uiComponentResponseSchema, uiChangeSchema, uiFormResultSchema } from "../../../shared/contracts/uiForm.js";
+import { UI_LIMITS, uiQueryResponseSchema, uiComponentResponseSchema, uiChangeSchema, uiFormResultSchema } from "../../../shared/ui/contracts/uiForm.js";
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type { DextHistorySession, PlanStatus } from "./history.js";

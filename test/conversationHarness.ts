@@ -13,7 +13,7 @@ import { PlanController } from "../src/features/conversations/host/planControlle
 import { TurnExecutionCoordinator } from "../src/features/conversations/host/turnExecutionCoordinator.js";
 import type { ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
 import type { ResourceDocument, ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
-import type { SkillCommandResolution } from "../src/features/workflow/contracts/skill.js";
+import type { SkillCommandResolution } from "../src/features/dextApi/contracts/skill.js";
 import type { TurnExecutionHost } from "../src/features/conversations/contracts/execution.js";
 
 /** A shared in-memory memento for controllers and preferences. */

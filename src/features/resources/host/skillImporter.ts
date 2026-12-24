@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
-import { isSkillCommandId, isSkillId } from "../../workflow/contracts/skill.js";
-import { parseSkillMetadata, type SkillMetadata } from "../../workflow/domain/skillMetadata.js";
-import { parseCommandSource, type ParsedSkillCommand } from "../../workflow/domain/skillCommand.js";
+import { isSkillCommandId, isSkillId } from "../../dextApi/contracts/skill.js";
+import { parseSkillMetadata, type SkillMetadata } from "../../dextApi/domain/skillMetadata.js";
+import { parseCommandSource, type ParsedSkillCommand } from "../../dextApi/domain/skillCommand.js";
 import type { ResourceDocument, ResourceFile } from "../contracts/resourceSession.js";
 import { parseGithubUrl, githubTreeUrl, type GithubSource } from "../domain/skillSource.js";
 import {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ResourceBrowserProvider } from "../src/features/resources/host/resourceBrowserProvider.js";
 import { createApiDataSource } from "../src/features/resources/host/resourceEditorProvider.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { EditorTabManager, type EditorTabCallbacks, type EditorTabPanelHandle } from "../src/platform/editor-tabs/editorTabManager.js";
 import { EditorTabRestorer } from "../src/platform/editor-tabs/editorTabSerializer.js";
 import type { ResourceEditorDataSource, ResourceEntry } from "../src/features/resources/contracts/resourceDocuments.js";

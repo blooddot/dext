@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
-import { DextRuntime } from "../src/features/workflow/host/runtime.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { parseAgentResult } from "../src/shared/protocol/resultBoundary.js";
 import type { AgentResult, InvocationValue } from "../src/shared/contracts/types.js";
 

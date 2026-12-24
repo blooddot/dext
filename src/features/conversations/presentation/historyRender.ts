@@ -2,17 +2,17 @@ import { agentInputCard, interactionCardClass, renderInteractionAnswer, renderIn
 import { readHistoryResponse } from "../domain/historyResponse.js";
 import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
-import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/lib/ui/content/fileReferenceChip.js";
-import { renderUiButton, renderToolbar } from "../../../shared/lib/ui/pageControls.js";
+import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/ui/components/content/fileReferenceChip.js";
+import { renderUiButton, renderToolbar } from "../../../shared/ui/components/pageControls.js";
 import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
-import { htmlUiAdapter, type HtmlFragment } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { CodeBlock, Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { htmlUiAdapter, type HtmlFragment } from "../../../shared/ui/rendering/htmlUiAdapter.js";
+import { CodeBlock, Markdown } from "../../../shared/ui/components/content/contentComponents.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import { renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
 import {
   TraceChevron, TraceDescription, TraceTitle
-} from "../../../shared/lib/ui/content/traceComponents.js";
+} from "../../../shared/ui/components/content/traceComponents.js";
 import { latestAgentTodos, renderAgentTodos, planExecutionLabel } from "./agentTodoPresentation.js";
 import type { AgentStreamEvent, InputExecutionResponse, PlanAcceptanceItem, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord, type DextHistorySession, type DextHistorySummary } from "../contracts/history.js";

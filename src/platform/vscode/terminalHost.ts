@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import * as vscode from "vscode";
 import { insideRoot } from "../node/localPath.js";
-import type { DeterministicHandler } from "../../features/workflow/contracts/runtime.js";
+import type { DeterministicHandler } from "../../features/dextApi/contracts/runtime.js";
 import type { TerminalResult } from "../../shared/contracts/types.js";
 
 const DEFAULT_TIMEOUT_MS = 120_000;

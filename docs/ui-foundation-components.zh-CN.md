@@ -8,19 +8,19 @@
 
 | 职责 | 源码入口 |
 | --- | --- |
-| 介质无关构建 | [UiRenderAdapter 和 MarkupAdapter](../src/shared/lib/ui/renderAdapter.ts) |
-| HTML 渲染 | [htmlUiAdapter](../src/shared/lib/ui/htmlUiAdapter.ts)，供宿主和历史回放使用 |
-| DOM 渲染 | [domUiAdapter](../src/platform/browser/domUiAdapter.ts)，由页面注入所属文档 |
-| 内容、Trace 与原生披露 | [contentComponents.ts](../src/shared/lib/ui/content/contentComponents.ts)、[traceComponents.ts](../src/shared/lib/ui/content/traceComponents.ts) 和 [disclosure.ts](../src/shared/lib/ui/content/disclosure.ts) |
-| 条目状态、提示、反馈与空态 | [feedbackComponents.ts](../src/shared/lib/ui/feedback/feedbackComponents.ts) |
-| 堆叠、行内布局与分段 | [layoutComponents.ts](../src/shared/lib/ui/layout/layoutComponents.ts) |
-| 原生按钮、图标按钮、单选、复选与标签 | [nativeControls.ts](../src/shared/lib/ui/input/nativeControls.ts)。`IconButton` 统一生成按钮名称和装饰图标，供侧栏、历史和资源操作使用 |
-| 文件引用标签 | [fileReferenceChip.ts](../src/shared/lib/ui/content/fileReferenceChip.ts)。输入区和会话记录共用打开按钮，允许移除引用时才显示移除按钮 |
+| 介质无关构建 | [UiRenderAdapter 和 MarkupAdapter](../src/shared/ui/rendering/renderAdapter.ts) |
+| HTML 渲染 | [htmlUiAdapter](../src/shared/ui/rendering/htmlUiAdapter.ts)，供宿主和历史回放使用 |
+| DOM 渲染 | [domUiAdapter](../src/platform/browser/ui/domUiAdapter.ts)，由页面注入所属文档 |
+| 内容、Trace 与原生披露 | [contentComponents.ts](../src/shared/ui/components/content/contentComponents.ts)、[traceComponents.ts](../src/shared/ui/components/content/traceComponents.ts) 和 [disclosure.ts](../src/shared/ui/components/content/disclosure.ts) |
+| 条目状态、提示、反馈与空态 | [feedbackComponents.ts](../src/shared/ui/components/feedback/feedbackComponents.ts) |
+| 堆叠、行内布局与分段 | [layoutComponents.ts](../src/shared/ui/components/layout/layoutComponents.ts) |
+| 原生按钮、图标按钮、单选、复选与标签 | [nativeControls.ts](../src/shared/ui/components/input/nativeControls.ts)。`IconButton` 统一生成按钮名称和装饰图标，供侧栏、历史和资源操作使用 |
+| 文件引用标签 | [fileReferenceChip.ts](../src/shared/ui/components/content/fileReferenceChip.ts)。输入区和会话记录共用打开按钮，允许移除引用时才显示移除按钮 |
 | 会话文件变更表 | [turnComponents.ts](../src/features/conversations/presentation/turnComponents.ts)。实时会话和历史回放共用表头、文件链接及行操作，各自绑定对应会话和轮次 |
-| 表单与对话框结构 | [formComponents.ts](../src/shared/lib/ui/input/formComponents.ts) 和 [dialog.ts](../src/shared/lib/ui/overlay/dialog.ts)，由 [InteractionForm](../src/platform/browser/ui/interactionForm.ts) 和 [InteractionDialog](../src/platform/browser/ui/interactionDialog.ts) 接入 |
+| 表单与对话框结构 | [formComponents.ts](../src/shared/ui/components/input/formComponents.ts) 和 [dialog.ts](../src/shared/ui/components/overlay/dialog.ts)，由 [InteractionForm](../src/platform/browser/ui/interactionForm.ts) 和 [InteractionDialog](../src/platform/browser/ui/interactionDialog.ts) 接入 |
 | 标签与 Composer 菜单组合 | [conversationTabs.ts](../src/features/conversations/browser/conversationTabs.ts) 和 [composerMenu.ts](../src/features/conversations/browser/composerMenu.ts) |
 | 导航状态、菜单键盘与焦点绑定 | [navigationBindings.ts](../src/platform/browser/navigationBindings.ts) |
-| 脚本只读树与应答数据 | [uiView.ts](../src/shared/contracts/uiView.ts) 和 [uiForm.ts](../src/shared/contracts/uiForm.ts) |
+| 脚本只读树与应答数据 | [uiView.ts](../src/shared/ui/contracts/uiView.ts) 和 [uiForm.ts](../src/shared/ui/contracts/uiForm.ts) |
 | 组件样式与主题默认值 | [ui.css](../media/ui.css) 读取 VS Code 颜色。侧栏和媒体标注经 `main.css` 打包，History 经 `styles.css` 加载，Resources 与草稿预览经 `editorTabs.css` 加载 |
 
 基础组件可以依赖共享契约，并通过适配器生成标记。功能层传入内容与状态，平台层提供所属文档、键盘绑定和原生 API。请求信封、选定会话、目录查询、历史分页和媒体时间轴由各功能持有。运行 `node scripts/checkModuleBoundaries.mjs` 可以检查基础层与宿主之间的依赖方向。

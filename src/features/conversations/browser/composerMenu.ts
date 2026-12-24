@@ -1,13 +1,13 @@
 import { packCheckState, togglePack } from "./skillSelection.js";
 import { MAX_SELECTED_SKILLS } from "../domain/agentSelection.js";
-import { MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
-import { renderMenuAction } from "../../../shared/lib/ui/pageControls.js";
-import { MenuItem } from "../../../shared/lib/ui/navigation/navigationComponents.js";
-import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { TraceIcon, TraceTitle } from "../../../shared/lib/ui/content/traceComponents.js";
-import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { MAX_SELECTED_RULES } from "../../dextApi/contracts/rule.js";
+import { renderMenuAction } from "../../../shared/ui/components/pageControls.js";
+import { MenuItem } from "../../../shared/ui/components/navigation/navigationComponents.js";
+import { renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { TraceIcon, TraceTitle } from "../../../shared/ui/components/content/traceComponents.js";
+import type { ComponentAttributes } from "../../../shared/ui/rendering/renderAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 
 export function composerMenuItem(
   attributes: ComponentAttributes, children: HTMLElement[], onClick: (event: MouseEvent) => void

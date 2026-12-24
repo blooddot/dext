@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { displayName, name, version } from "../package.json";
-import { runCodexConversation, codexAppServerArguments } from "../src/features/agents/host/codexConversationRunner.js";
-import { CodexConversationConnection } from "../src/features/agents/host/codexConversationConnection.js";
-import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
+import { runCodexConversation, codexAppServerArguments } from "../src/features/agents/host/adapters/codex/codexConversationRunner.js";
+import { CodexConversationConnection } from "../src/features/agents/host/adapters/codex/codexConversationConnection.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata } from "../src/shared/contracts/types.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 

@@ -48,7 +48,7 @@ try {
     export { EditorTabRestorer } from "./src/platform/editor-tabs/editorTabSerializer.ts";
     export { ResourceBrowserProvider } from "./src/features/resources/host/resourceBrowserProvider.ts";
     export { createApiDataSource } from "./src/features/resources/host/resourceEditorProvider.ts";
-    export { BUILTIN_METHODS } from "./src/features/workflow/domain/builtins.ts";
+    export { BUILTIN_METHODS } from "./src/features/dextApi/domain/builtins.ts";
     export { buildResourceList, renderResourceDefinition, buildResourceDefinition } from "./src/features/resources/presentation/resourceDocuments.ts";
     export { renderApiList } from "./src/features/resources/presentation/apiPanel.ts";
     export { galleryExample } from "./src/features/resources/presentation/uiGallery.ts";

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { piSandboxCommand, runPiSandbox } from "../src/features/agents/host/piSandbox.js";
+import { piSandboxCommand, runPiSandbox } from "../src/features/agents/host/adapters/pi/piSandbox.js";
 
 // Opt in to local sandbox execution. No login or model call is needed.
 it.skipIf(!process.env.DEXT_TEST_PI_SANDBOX)("reads in the Pi turn directory and refuses to overwrite a file", async () => {

@@ -1,8 +1,8 @@
-import { interactionUi } from "../src/shared/lib/ui/interactionUi.js";
-import type { UiLiveHandlers } from "../src/shared/contracts/uiLive.js";
+import { interactionUi } from "../src/shared/ui/api/interactionUi.js";
+import type { UiLiveHandlers } from "../src/shared/ui/contracts/uiLive.js";
 import { compactAgentEvents } from "../src/features/conversations/domain/agentEventLog.js";
 import { describe, expect, it, vi } from "vitest";
-import { UI_LIMITS, uiCallForm } from "../src/shared/contracts/uiForm.js";
+import { UI_LIMITS, uiCallForm } from "../src/shared/ui/contracts/uiForm.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 import { InteractionController } from "../src/features/conversations/host/interactionController.js";
 import type { InputNotificationTarget } from "../src/features/conversations/host/inputNotifications.js";

@@ -3,7 +3,7 @@ import type { ResourceDocument, ResourceSession } from "../features/resources/co
 import type { ConversationHistoryStore } from "../features/conversations/contracts/history.js";
 import type { ConversationPreferences } from "../features/conversations/contracts/preferences.js";
 import type { TurnExecutionHost } from "../features/conversations/contracts/execution.js";
-import type { SkillCommandResolution } from "../features/workflow/contracts/skill.js";
+import type { SkillCommandResolution } from "../features/dextApi/contracts/skill.js";
 import type { ExecutionMetadata, InputExecutionResponse } from "../shared/contracts/types.js";
 import type { WebviewResponse } from "../platform/webviewProtocol.js";
 import { AgentEventStream } from "../features/conversations/host/agentEventStream.js";

@@ -1,7 +1,7 @@
-import type { UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
-import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { renderTextControl, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
+import type { UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
+import { renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { renderTextControl, renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { imageBoxToDisplay, type DisplayRect, type ImageMark } from "./imageAnnotation.js";
 
 const POINT_SIZE = 18;

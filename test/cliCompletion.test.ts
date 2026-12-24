@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cliCompletion } from "../src/features/agents/domain/cliCompletion.js";
-import { CliAgentRunner, boundedTail, runProcess } from "../src/features/agents/host/agentRunner.js";
+import { CliAgentRunner, runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { boundedTail } from "../src/features/agents/host/adapters/cli/cliOutput.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 describe("boundedTail", () => {

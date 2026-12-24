@@ -1,10 +1,10 @@
 import type { AgentStreamEvent, AgentToolKind } from "../../../shared/contracts/types.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { CodeBlock } from "../../../shared/lib/ui/content/contentComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { CodeBlock } from "../../../shared/ui/components/content/contentComponents.js";
 import {
   renderTraceNode, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger
-} from "../../../shared/lib/ui/content/traceComponents.js";
-import type { Children, UiRenderAdapter } from "../../../shared/lib/ui/renderAdapter.js";
+} from "../../../shared/ui/components/content/traceComponents.js";
+import type { Children, UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
 import { terminalSegments } from "./terminalText.js";
 
 const TOOL_ICONS = {

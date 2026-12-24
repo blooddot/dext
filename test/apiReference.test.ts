@@ -1,15 +1,15 @@
-import { ui as builders } from "../src/shared/lib/ui/uiComponents.js";
+import { ui as builders } from "../src/shared/ui/api/uiComponents.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { brotliCompressSync } from "node:zlib";
-import { createApiReferenceSource, parseApiReference, type ApiReferenceCatalog } from "../src/features/workflow/host/apiReference.js";
+import { createApiReferenceSource, parseApiReference, type ApiReferenceCatalog } from "../src/features/dextApi/host/apiReference.js";
 import { createApiDataSource, createFileResourceDataSource, apiReferenceEntries } from "../src/features/resources/host/resourceEditorProvider.js";
 import { buildResourceList, renderResourceDefinition, renderResourceList } from "../src/features/resources/presentation/resourceDocuments.js";
 import { ResourceBrowserProvider } from "../src/features/resources/host/resourceBrowserProvider.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { EditorTabManager, type EditorTabCallbacks, type EditorTabPanelHandle } from "../src/platform/editor-tabs/editorTabManager.js";
 import { EditorTabRestorer } from "../src/platform/editor-tabs/editorTabSerializer.js";
 import type { SidebarState } from "../src/platform/webviewProtocol.js";

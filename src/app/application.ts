@@ -1,35 +1,36 @@
+import type { AgentDiscovery } from "../features/agents/contracts/agentRunner.js";
+import { agentCapabilities } from "../features/agents/domain/agentCapabilities.js";
 import { applyEdits, modify } from "jsonc-parser/lib/esm/main.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
-import type { AgentAssertionSnapshot } from "../features/agents/host/agentAssertions.js";
+import type { AgentAssertionSnapshot } from "../features/agents/host/components/agentAssertions.js";
 import { DefaultAgentRunner } from "../features/agents/host/agentRouter.js";
-import { FramesBridge } from "../features/agents/host/framesBridge.js";
+import { FramesBridge } from "../features/agents/host/components/framesBridge.js";
 import { VideoFrames } from "../features/conversations/host/videoFrames.js";
-import { piDiscoveryIdentity, prunePiSessions } from "../features/agents/host/piAgentRunner.js";
-import { installedPiPlugins } from "../features/agents/host/piPlugins.js";
-import { runSingleTurnCli } from "../features/agents/host/agentRunner.js";
+import { prunePiSessions } from "../features/agents/host/adapters/pi/piAgentRunner.js";
+import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { DEFAULT_AGENT_IDLE_TIMEOUT_MS, DEFAULT_AGENT_TIMEOUT_MS, MAX_AGENT_TIMEOUT_MS } from "../features/agents/domain/agentTimeout.js";
 import { resolveOutputLanguage, type ResolvedOutputLanguage } from "../features/agents/domain/outputLanguage.js";
 import type { ConversationTurnContext } from "../features/agents/domain/conversationInstructions.js";
 import { REPAIR_OUTPUT_FIELD } from "../features/agents/domain/axAdapter.js";
-import { BUILTIN_METHODS } from "../features/workflow/domain/builtins.js";
-import { describeApiFlowIssue, type ApiFlow, type ApiFlowIssue } from "../features/workflow/contracts/apiFlow.js";
-import { ContextResolver } from "../features/workflow/host/contextResolver.js";
-import { DEXT_API_DIRECTORY, DEXT_DECLARATION_DIRECTORY, DEXT_DECLARATION_FILE, DEXT_TYPES_PATH, dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../features/workflow/domain/dextApiTypes.js";
-import { COMPOSER_GLOBAL_API_PATHS, composerGlobalApiModules, type ComposerApiSource } from "../features/workflow/domain/composerApiModules.js";
+import { BUILTIN_METHODS } from "../features/dextApi/domain/builtins.js";
+import { describeApiFlowIssue, type ApiFlow, type ApiFlowIssue } from "../features/dextApi/contracts/apiFlow.js";
+import { ContextResolver } from "../features/dextApi/host/contextResolver.js";
+import { DEXT_API_DIRECTORY, DEXT_DECLARATION_DIRECTORY, DEXT_DECLARATION_FILE, DEXT_TYPES_PATH, dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../features/dextApi/domain/dextApiTypes.js";
+import { COMPOSER_GLOBAL_API_PATHS, composerGlobalApiModules, type ComposerApiSource } from "../features/dextApi/domain/composerApiModules.js";
 import { inputReferenceDisplayParts } from "../features/workspace/domain/fileReference.js";
-import { clearHarnessPresetCache, listHarnessPresets } from "../features/agents/host/harnessPresets.js";
+import { clearHarnessPresetCache, listHarnessPresets } from "../features/agents/host/adapters/deepseek/harnessPresets.js";
 import { isIgnored, parseIgnoreRules, type IgnoreRule } from "../features/workspace/domain/ignoreRules.js";
-import { MethodRegistry } from "../features/workflow/domain/registry.js";
+import { MethodRegistry } from "../features/dextApi/domain/registry.js";
 import { agentResultCandidates, parseAgentResult } from "../shared/protocol/resultBoundary.js";
-import { createResultRepair } from "../features/agents/host/resultRepair.js";
-import { DextRuntime } from "../features/workflow/host/runtime.js";
-import type { RuleSummary } from "../features/workflow/contracts/rule.js";
-import { catalogRules } from "../features/workflow/host/ruleCatalog.js";
-import { SkillCatalog } from "../features/workflow/host/skillCatalog.js";
-import { isSkillId } from "../features/workflow/contracts/skill.js";
+import { createResultRepair } from "../features/agents/host/components/resultRepair.js";
+import { DextRuntime } from "../features/dextApi/host/runtime.js";
+import type { RuleSummary } from "../features/dextApi/contracts/rule.js";
+import { catalogRules } from "../features/dextApi/host/ruleCatalog.js";
+import { SkillCatalog } from "../features/dextApi/host/skillCatalog.js";
+import { isSkillId } from "../features/dextApi/contracts/skill.js";
 import type { CallableDefinition, CodeRef, ExecutionMetadata, InputExecutionResponse, InvocationAst, RuntimeResponse } from "../shared/contracts/types.js";
 import { AGENT_PERMISSIONS, DEFAULT_AGENT_PROFILE_IDS, SUPPORTED_AGENT_PROFILE_IDS, type AgentProfile, type AgentProvider, type AgentSelection, type WritableAgentPermission } from "../features/agents/contracts/agent.js";
 import { AgentProfileStore } from "../features/agents/host/agentProfiles.js";
@@ -39,8 +40,8 @@ import { applyPatchHandler } from "../platform/vscode/patchHost.js";
 import { execute, terminalRunHandler } from "../platform/vscode/terminalHost.js";
 import { loadEditorTokenTheme } from "../platform/vscode/theme.js";
 import type { SidebarState } from "../platform/webviewProtocol.js";
-import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, type UiOption } from "../shared/contracts/uiForm.js";
-import { selectionReviewUi } from "../shared/lib/ui/interactionUi.js";
+import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, type UiOption } from "../shared/ui/contracts/uiForm.js";
+import { selectionReviewUi } from "../shared/ui/api/interactionUi.js";
 
 import { parseMcpManifest } from "../features/mcp/domain/mcpManifest.js";
 import { McpToolRegistry, authDiagnostic, mcpCredentialKind, redactedMcpUrl } from "../features/mcp/host/mcpRegistry.js";
@@ -524,10 +525,8 @@ export class DextApplication {
     this.agents = new AgentProfileStore(globalState);
     this.agentRunner.pi.onModels = (profile, discovery, discoveryKey) => {
       const saved = this.agents.list().find((item) => item.id === profile.id);
-      if (saved?.command !== profile.command || discoveryKey !== this.piDiscoveryKey()) return;
-      const previous = new Map((saved.modelOptions ?? []).map((option) => [option.id, option]));
-      const modelOptions = discovery.options.map((option) => option.reasoningEfforts.length ? option : { ...option, reasoningEfforts: previous.get(option.id)?.reasoningEfforts ?? [] });
-      this.updateAgentProfile({ ...saved, models: modelOptions.map((option) => option.id), modelOptions, defaults: discovery.defaults });
+      if (saved?.command !== profile.command || discoveryKey !== this.modelDiscoveryKey(saved)) return;
+      this.saveDiscoveredModels(saved, discovery);
     };
     this.agentRunner.harness.onModels = (profile, options) => {
       const saved = this.agents.list().find((item) => item.id === profile.id);
@@ -579,14 +578,11 @@ export class DextApplication {
     this.runtime.setResultRepair({
       parse: parseAgentResult,
       repair: async (request) => {
-        if (request.profile.provider !== "codex" && request.profile.provider !== "claude") {
-          return { diagnostics: `Result repair is not available for '${request.profile.label}'.` };
-        }
         const snapshot = await this.resultRepairSnapshot();
         return createResultRepair({
           contract: request.contract,
           outputField: REPAIR_OUTPUT_FIELD,
-          transport: (prompt, signal) => runSingleTurnCli({
+          transport: (prompt, signal) => this.agentRunner.repair({
             profile: request.profile,
             cwd: request.cwd,
             prompt,
@@ -879,27 +875,9 @@ export class DextApplication {
     } finally {
       finish?.();
     }
-    if (invocation.method !== "plan") return response;
-    const result = response.result;
-    if (result.kind !== "plan" || !result.text.trim()) return response;
-    const args = new Map(invocation.arguments.map((argument) => [argument.name, argument.value]));
-    // The declared `default: true` is applied by the runtime's zod contract, which
-    // this wrapper never sees, so an absent `save` means "save".
-    if (args.get("save") === false) return response;
-    const requested = args.get("location");
-    const location: StorageLocation = requested === "global" || requested === "workspace"
-      ? requested
-      : this.storage.location();
-    const input = args.get("input");
-    const written = await this.writePlanFile(typeof input === "string" ? input : "", result.text.trim(), location);
-    if (!written) return response;
-    // The `.dext-global/...` reference is only resolvable inside Dext, so global
-    // storage hands out the file's own path. The workspace location already
-    // produces the workspace-relative plan path UI history stores.
-    return {
-      ...response,
-      result: { ...result, planPath: location === "global" ? written.filePath : written.reference }
-    };
+    if (method !== "plan") return response;
+    const input = invocation.arguments.find(argument => argument.name === "input")?.value;
+    return this.savePlan(typeof input === "string" ? input : "", response);
   }
 
   /** Keeps one idle kernel warm for the next run and disposes the rest: a finished
@@ -1710,7 +1688,7 @@ export class DextApplication {
       announce();
       const prompt = skillImportPrompt(request);
       let text: string;
-      if (profile?.provider === "deepseek-harness") {
+      if (profile && agentCapabilities(profile.provider).structuredOutput !== "native") {
         const response = await this.runtime.executeConversation("ask", prompt, narrow);
         if (response.result.kind !== "ask") throw new Error("The analyzer did not return text.");
         text = response.result.text;
@@ -1936,8 +1914,9 @@ export class DextApplication {
     const previous = this.agents.currentSelection();
     this.agents.setSelection(selection);
     this.runtime.setAgentSelection(selection);
-    if (selection.profileId === "deepseek-harness" && previous.profileId !== "deepseek-harness") {
-      void this.agentRunner.harness.refreshSettings();
+    if (selection.profileId !== previous.profileId) {
+      const profile = this.agents.list().find(item => item.id === selection.profileId);
+      if (profile) void this.agentRunner.adapter(profile.provider).refreshSettings?.();
     }
   }
 
@@ -1979,7 +1958,7 @@ export class DextApplication {
   }
 
   updateAgentProfile(profile: AgentProfile): void {
-    if (profile.provider === "codex" || profile.provider === "claude") this.resetCliDiscovery();
+    if (agentCapabilities(profile.provider).discovery === "cli") this.resetCliDiscovery();
     this.agents.update(profile);
     this.refreshAgentProfiles();
   }
@@ -2022,16 +2001,16 @@ export class DextApplication {
   }
 
   async discoverCliModels(id: string): Promise<boolean> {
-    if (!this.isTrustedLocalWorkspace() || (id !== "codex" && id !== "claude")) return false;
+    if (!this.isTrustedLocalWorkspace()) return false;
     const profile = this.agentProfiles().find((item) => item.id === id);
-    if (!profile) return false;
+    if (!profile || agentCapabilities(profile.provider).discovery !== "cli") return false;
     const root = this.workspaceRoot;
     const args = vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {})[id] ?? [];
     const key = JSON.stringify([root, profile.command, args]);
     if (this.cliDiscoveryKeys.get(id) === key) return false;
     this.cliDiscoveryKeys.set(id, key);
     try {
-      const result = await this.agentRunner.cli.discoverModels(profile, root, args);
+      const result = await this.agentRunner.adapter(profile.provider).discoverModels(profile, root, args);
       if (this.cliDiscoveryKeys.get(id) !== key || !this.workspaceTrusted || this.workspaceRoot !== root) return false;
       this.agents.setDiscovery(id, result);
       this.refreshAgentProfiles();
@@ -2042,36 +2021,35 @@ export class DextApplication {
     }
   }
 
-  piDiscoveryKey(): string {
-    const profile = this.agents.list().find((item) => item.provider === "pi");
-    const args = this.workspaceTrusted ? vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {}).pi ?? [] : [];
-    return piDiscoveryIdentity(this.workspaceRoot, this.workspaceTrusted, profile?.command, args);
-  }
-
-  async discoverPiModels(model?: string): Promise<void> {
-    const key = this.piDiscoveryKey(), root = this.workspaceRoot;
-    const profile = this.agents.list().find((item) => item.provider === "pi");
-    if (!profile) return;
-    const args = this.workspaceTrusted ? vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {}).pi ?? [] : [];
-    const discovery = await this.agentRunner.pi.discoverModels(profile, root, args, model, this.workspaceTrusted);
-    if (key !== this.piDiscoveryKey()) return;
-    this.agentRunner.pi.onModels?.(profile, discovery, key);
-  }
-
-  async discoverHarnessModels(): Promise<void> {
-    const profile = this.agents.list().find((item) => item.provider === "deepseek-harness");
-    if (!profile) return;
-    await this.discoverHarnessPresets();
-    const args = this.workspaceTrusted
-      ? vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {})["deepseek-harness"] ?? []
+  private discoveryArgs(profile: AgentProfile): string[] {
+    return this.workspaceTrusted
+      ? vscode.workspace.getConfiguration("dext").get<Record<string, string[]>>("agentCliArgs", {})[profile.provider] ?? []
       : [];
-    await this.agentRunner.harness.refreshSettings();
-    const modelOptions = await this.agentRunner.harness.discoverModels(profile, this.workspaceRoot, args);
-    const defaultModel = modelOptions.find((item) => item.isDefault);
-    this.updateAgentProfile({ ...profile, presets: this.agents.list().find((item) => item.id === profile.id)?.presets ?? [], models: modelOptions.map((item) => item.id), modelOptions, defaults: {
-      ...(defaultModel ? { model: defaultModel.id } : {}),
-      ...(defaultModel?.defaultReasoningEffort ? { reasoningEffort: defaultModel.defaultReasoningEffort } : {})
-    } });
+  }
+
+  modelDiscoveryKey(profile: AgentProfile): string {
+    const args = this.discoveryArgs(profile);
+    return this.agentRunner.adapter(profile.provider).discoveryIdentity?.(this.workspaceRoot, this.workspaceTrusted, profile.command, args)
+      ?? JSON.stringify([profile.id, this.workspaceRoot, this.workspaceTrusted, profile.command, args]);
+  }
+
+  async discoverSessionModels(profile: AgentProfile, model?: string): Promise<void> {
+    const key = this.modelDiscoveryKey(profile);
+    const adapter = this.agentRunner.adapter(profile.provider);
+    if (agentCapabilities(profile.provider).preset) await this.discoverHarnessPresets();
+    await adapter.refreshSettings?.();
+    const discovery = await adapter.discoverModels(profile, this.workspaceRoot, this.discoveryArgs(profile), model, this.workspaceTrusted);
+    const saved = this.agents.list().find(item => item.id === profile.id);
+    if (!saved || key !== this.modelDiscoveryKey(saved)) return;
+    this.saveDiscoveredModels(saved, discovery);
+  }
+
+  private saveDiscoveredModels(profile: AgentProfile, discovery: AgentDiscovery): void {
+    const previous = new Map((profile.modelOptions ?? []).map(option => [option.id, option]));
+    const perModel = agentCapabilities(profile.provider).discovery === "model";
+    const modelOptions = discovery.options.map(option => perModel && !option.reasoningEfforts.length
+      ? { ...option, reasoningEfforts: previous.get(option.id)?.reasoningEfforts ?? [] } : option);
+    this.updateAgentProfile({ ...profile, models: modelOptions.map(option => option.id), modelOptions, defaults: discovery.defaults });
   }
 
   /**
@@ -2193,18 +2171,25 @@ export class DextApplication {
     };
   }
 
-  /** A plan is only useful if it survives the turn. The model's document goes
-   * to the configured storage location, while its concise explanation remains
-   * in the chat beside the file reference. */
-  private async savePlan(input: string, response: InputExecutionResponse["executions"][number], existingPath?: string, expectedFileHash?: string, previousDocument?: string, language?: ResolvedOutputLanguage | null): Promise<InputExecutionResponse["executions"][number]> {
+  /** Both callers save through the same policy. Scripts keep the document
+   * and a Node-readable path. Chat keeps the explanation and a history reference. */
+  private async savePlan(
+    input: string, response: RuntimeResponse, existingPath?: string, expectedFileHash?: string,
+    previousDocument?: string, language?: ResolvedOutputLanguage | null
+  ): Promise<RuntimeResponse> {
     const result = response.result;
-    if (result.kind !== "plan" || !result.text.trim()) return response;
-    const plan = splitPlanResponse(result.text);
+    if (result.kind !== "plan" || result.executePlan || !result.text.trim()) return response;
+    const script = response.invocation?.source === "code";
+    const args = new Map(response.invocation?.arguments.map(({ name, value }) => [name, value]));
+    if (args.get("save") === false) return response;
+    const requested = args.get("location");
+    const location = requested === "global" || requested === "workspace" ? requested : this.storage.location();
+    const plan = script ? { document: result.text.trim(), conversation: result.text } : splitPlanResponse(result.text);
     if (!plan.document) return response;
-    const written = await this.writePlanFile(input, plan.document, this.storage.location(), existingPath, expectedFileHash);
+    const written = await this.writePlanFile(input, plan.document, location, existingPath, expectedFileHash);
     if (!written) return response;
-    const planPath = written.reference;
-    const text = planSummary(plan, previousDocument, language);
+    const planPath = script && location === "global" ? written.filePath : written.reference;
+    const text = script ? result.text : planSummary(plan, previousDocument, language);
     return { ...response, result: { ...result, text, planPath } };
   }
 

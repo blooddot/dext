@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
 
 const host: ContextHost = {

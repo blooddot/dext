@@ -1,7 +1,7 @@
 import { formatDuration } from "../../../shared/lib/duration.js";
 import type { InputExecutionResponse, AgentResult, AgentStreamEvent, AgentTokenUsage, ApplyResult, DextResult, TurnTiming, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { uiResultText } from "./uiInteractionPresentation.js";
-import { uiViewText } from "../../../shared/lib/ui/uiViewPresentation.js";
+import { uiViewText } from "../../../shared/ui/rendering/uiViewPresentation.js";
 
 /** Shared labels and icons for the live conversation and History toolbars. */
 export const TURN_EDIT_ACTION = { icon: "edit", label: "Edit input in Dext" } as const;

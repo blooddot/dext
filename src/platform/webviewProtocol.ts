@@ -3,8 +3,8 @@ import { mcpDraftSchema } from "../features/mcp/contracts/mcpDraft.js";
 import type { McpDiscoveredTool, McpServerConfig } from "../features/mcp/contracts/mcp.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../shared/contracts/types.js";
 import type { AgentProfile, AgentSelection } from "../features/agents/contracts/agent.js";
-import type { RuleSummary } from "../features/workflow/contracts/rule.js";
-import type { SkillCommandSummary, SkillSummary } from "../features/workflow/contracts/skill.js";
+import type { RuleSummary } from "../features/dextApi/contracts/rule.js";
+import type { SkillCommandSummary, SkillSummary } from "../features/dextApi/contracts/skill.js";
 import {
   conversationRequestSchemas,
   type ConversationSummary as ConversationSummaryContract,

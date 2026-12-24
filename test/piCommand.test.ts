@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
-import { checkPiVersion, piAppendArguments, piArguments, piCommand, piExtraArguments, piPermission, piTools } from "../src/features/agents/host/piCommand.js";
+import { checkPiVersion, piAppendArguments, piArguments, piCommand, piExtraArguments, piPermission, piTools } from "../src/features/agents/host/adapters/pi/piCommand.js";
 
 describe("associating an installed Pi command", () => {
   it("offers the Dext bridge tools to a trusted read-only turn", () => {

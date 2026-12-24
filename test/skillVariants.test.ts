@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { importSkillPack } from "../src/features/resources/host/skillImporter.js";
 import type { FetchedArchive } from "../src/features/resources/host/githubArchive.js";
-import { SkillCatalog } from "../src/features/workflow/host/skillCatalog.js";
+import { SkillCatalog } from "../src/features/dextApi/host/skillCatalog.js";
 import { normalizeSkillPackManifest } from "../src/features/resources/domain/skillPack.js";
 
 vi.mock("node:fs/promises", { spy: true });

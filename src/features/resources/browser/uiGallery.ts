@@ -1,14 +1,14 @@
 import "../../../platform/browser/webviewValidation.js";
 import type { editor } from "monaco-editor/editor/editor.api.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { registerUiCanvas } from "../../../platform/browser/ui/canvas.js";
 import { InteractionDialog } from "../../../platform/browser/ui/interactionDialog.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import { createImage, createVideo, enablePreview } from "../../../platform/browser/ui/media.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { Input } from "../../../shared/lib/ui/input/formComponents.js";
-import { renderTextControl, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
-import { ui, UI_COMPONENTS } from "../../../shared/lib/ui/uiComponents.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import { Input } from "../../../shared/ui/components/input/formComponents.js";
+import { renderTextControl, renderUiButton } from "../../../shared/ui/components/pageControls.js";
+import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
 import { categories, galleryExample, parseGalleryCode, type GalleryName } from "../presentation/uiGallery.js";
 
 registerUiCanvas();

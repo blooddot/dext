@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 
 const manifest = `{

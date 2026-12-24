@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fileReferenceChipDescriptor, FileReferenceChip } from "../src/shared/lib/ui/content/fileReferenceChip.js";
-import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
+import { fileReferenceChipDescriptor, FileReferenceChip } from "../src/shared/ui/components/content/fileReferenceChip.js";
+import { htmlUiAdapter } from "../src/shared/ui/rendering/htmlUiAdapter.js";
 
 describe("Shared file reference chip", () => {
   it("uses the same visible and accessible labels for Chat and Code", () => {

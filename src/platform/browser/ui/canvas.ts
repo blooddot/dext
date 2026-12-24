@@ -1,5 +1,5 @@
 import { createCanvas } from "./media.js";
-import { canvasSchema } from "../../../shared/contracts/uiView.js";
+import { canvasSchema } from "../../../shared/ui/contracts/uiView.js";
 
 /** Allocate bitmaps for visible drawings only, including restored history. */
 export function registerUiCanvas(): void {

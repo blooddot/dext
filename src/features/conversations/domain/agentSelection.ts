@@ -1,7 +1,7 @@
 import type { AgentSelection } from "../../agents/contracts/agent.js";
 import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault.js";
-import { isRuleId, MAX_SELECTED_RULES } from "../../workflow/contracts/rule.js";
-import { isSkillId } from "../../workflow/contracts/skill.js";
+import { isRuleId, MAX_SELECTED_RULES } from "../../dextApi/contracts/rule.js";
+import { isSkillId } from "../../dextApi/contracts/skill.js";
 
 /** A conversation may select at most this many skills. The cap bounds the
  * prompt prefix and the composer menu at the same time. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { piQuestion, piUi } from "../src/features/agents/host/piInteractions.js";
+import { piQuestion, piUi } from "../src/features/agents/host/adapters/pi/piInteractions.js";
 import { agentTimeout } from "../src/features/agents/domain/agentTimeout.js";
-import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { AgentStreamEvent, UiInteraction } from "../src/shared/contracts/types.js";
 describe("Pi interactions", () => {
   it("round-trips multi-select and custom answers without recording secrets", async () => {

@@ -22,18 +22,18 @@ import {
   presentTurnMode,
   type TurnRenderModel
 } from "../presentation/turnPresentation.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import type { UiButton } from "../../../shared/contracts/uiComposition.js";
-import { renderToolbar, renderUiButton } from "../../../shared/lib/ui/pageControls.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import type { UiButton } from "../../../shared/ui/contracts/uiComposition.js";
+import { renderToolbar, renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
 import { openForkMenu } from "./forkMenu.js";
 import type { CompactForkRequest } from "../contracts/protocol.js";
 import { turnMetrics } from "../presentation/turnMetrics.js";
 import type { AgentTokenUsage, TurnTiming } from "../../../shared/contracts/types.js";
 import { TurnTitle } from "./turnTitle.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
-import { Toolbar } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { Disclosure } from "../../../shared/lib/ui/content/disclosure.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { Toolbar } from "../../../shared/ui/components/layout/layoutComponents.js";
+import { Disclosure } from "../../../shared/ui/components/content/disclosure.js";
 
 export interface OutputTurnElements {
   disclosure: HTMLDetailsElement;

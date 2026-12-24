@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createFileResourceDataSource } from "../src/features/resources/host/resourceEditorProvider.js";
 import { renderApiFlow, renderApiFlowMermaid } from "../src/features/resources/presentation/apiFlowDiagram.js";
 import { buildResourceDefinition, renderResourceDefinition } from "../src/features/resources/presentation/resourceDocuments.js";
-import type { ApiFlow } from "../src/features/workflow/contracts/apiFlow.js";
-import { describeApiFlow } from "../src/features/workflow/host/apiFlow.js";
-import { describeApiSource } from "../src/features/workflow/host/apiSource.js";
+import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
+import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
+import { describeApiSource } from "../src/features/dextApi/host/apiSource.js";
 
 describe("API flow analysis", () => {
   it("reads declarations, arrows, export aliases and their direct calls", async () => {

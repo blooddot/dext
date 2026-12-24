@@ -1,4 +1,4 @@
-import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import type { EditorFactory } from "../platform/browser/ui/interactionControls.js";
 import { createTokenizationSupport } from "monaco-editor/languages/features/json/tokenization.js";
 import { Editor, monaco } from "./monacoEnvironment.js";

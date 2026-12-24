@@ -67,7 +67,7 @@ npx vitest run test/apiReference.test.ts test/apiSource.test.ts test/editorTabSt
 | Plan 工具栏与回合内的 Plan/打开操作 | `features/conversations/browser/planControls.ts` | 依据宿主状态重建 |
 | Webview 生命周期、HTML 外壳、消息分发、资源/MCP/附件 | `app/sidebarProvider.ts` | VS Code 对象 |
 
-窄接口位于 `contracts/`：`TurnExecutionHost`、`TurnInteractionPort`、`ConversationSessionPort`、`TurnNotifier`、`ConversationHistoryStore`、`ConversationPreferences`；计划文件读取与进度保存通过 `PlanFileHost` / `PlanSessionPort`，补丁由 `features/workflow/host/runtime.ts` 在返回 Agent 结果前调用 apply 宿主自动处理；历史只展示结果，旧补丁明确忽略。会话模块不导入 `DextApplication`、`DextSidebarProvider`、`webview/main.ts`，也不接收整个侧栏状态。`ConversationSummary` 与会话消息 schema 位于 `contracts/protocol.ts`，`src/platform/webviewProtocol.ts` 只做组合。
+窄接口位于 `contracts/`：`TurnExecutionHost`、`TurnInteractionPort`、`ConversationSessionPort`、`TurnNotifier`、`ConversationHistoryStore`、`ConversationPreferences`；计划文件读取与进度保存通过 `PlanFileHost` / `PlanSessionPort`，补丁由 `features/dextApi/host/runtime.ts` 在返回 Agent 结果前调用 apply 宿主自动处理；历史只展示结果，旧补丁明确忽略。会话模块不导入 `DextApplication`、`DextSidebarProvider`、`webview/main.ts`，也不接收整个侧栏状态。`ConversationSummary` 与会话消息 schema 位于 `contracts/protocol.ts`，`src/platform/webviewProtocol.ts` 只做组合。
 
 ### 回收迁移前的存储
 
@@ -123,7 +123,7 @@ Provider 会话 id 按 Provider 分别保存，且只会由上报它的 Provider
 | `features/conversations/presentation/historyRender.ts` | `features/workspace/domain/fileReference.ts`、`shared/lib/markdownCopy.ts` | 跨 feature domain 与共享内核 |
 | `features/conversations/host/historyStore.ts` | `features/workspace/domain/fileReference.ts` | 跨 feature domain |
 | `features/conversations/host/historyEditorProvider.ts` | `platform/vscode/contextHost.ts` | host → VS Code 适配器允许 |
-| `features/conversations/host/uiInteractionBroker.ts` | `shared/contracts/uiForm.ts`、`shared/protocol/executionErrors.ts` | 共享内核 |
+| `features/conversations/host/uiInteractionBroker.ts` | `shared/ui/contracts/uiForm.ts`、`shared/protocol/executionErrors.ts` | 共享内核 |
 | `features/conversations/browser/transcriptView.ts` | `features/workspace/domain/fileReference.ts`、`platform/browser/fileReferenceChip.ts` | browser → 共享 workspace domain 与 chip 基础组件 |
 
-剩余的跨 feature host 耦合登记在 `crossFeatureHostCouplings`：`workflow/host/runtime` → `agents/host/*`。下一轮通过 `app` 注入端口后删除登记。
+当前由 `app` 注入 Agent 运行器，`crossFeatureHostCouplings` 已清空。详见 [Dext 的三套 API](./architecture.zh-CN.md)。

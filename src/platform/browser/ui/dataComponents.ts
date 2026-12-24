@@ -1,8 +1,8 @@
-import type { UiComponentResponse } from "../../../shared/contracts/uiForm.js";
-import { tableKeys, tableRows, type UiTable } from "../../../shared/contracts/uiView.js";
-import { Button, Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
-import { Navigation } from "../../../shared/lib/ui/navigation/navigationComponents.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
+import { tableKeys, tableRows, type UiTable } from "../../../shared/ui/contracts/uiView.js";
+import { Button, Checkbox } from "../../../shared/ui/components/input/nativeControls.js";
+import { Navigation } from "../../../shared/ui/components/navigation/navigationComponents.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 type RowKey = string | number;
 type Notify = (event: NonNullable<UiComponentResponse["event"]>, value?: UiComponentResponse["value"], direction?: "asc" | "desc") => void;

@@ -45,7 +45,7 @@ symbol, not by filename:
 - Agent types and constants come from `features/agents/contracts/agent.ts`; only
   `AgentProfileStore` comes
   from the host module. Consumers: `app/application.ts`,
-  `features/agents/host/*`, `features/workflow/domain|host/*`,
+  `features/agents/host/*`, `features/dextApi/domain|host/*`,
   `shared/contracts/types.ts`, `platform/webviewProtocol.ts`, `webview/main.ts`,
   `app/sidebarProvider.ts`, `conversationPreferences.ts` and the matching tests.
 - Resources are split three ways: contracts (`resourceDocuments.ts`,
@@ -114,7 +114,7 @@ Narrow ports live in `contracts/`:
   controllers and tests depend on.
 - `PlanFileHost` / `PlanSessionPort` (in `host/planController.ts`) — the plan controller
   reads the file and saves progress through these, so it never imports `vscode`.
-- `features/workflow/host/runtime.ts` automatically applies Agent patches before returning.
+- `features/dextApi/host/runtime.ts` automatically applies Agent patches before returning.
   File writes stay in `src/platform/vscode/patchHost.ts`, connected by `app/application.ts`.
   History only displays outcomes; legacy patches are explicitly ignored.
 
@@ -200,10 +200,7 @@ owner.
 | `features/conversations/presentation/historyRender.ts` | `features/workspace/domain/fileReference.ts`, `shared/lib/markdownCopy.ts` | cross-feature domain and the shared kernel |
 | `features/conversations/host/historyStore.ts` | `features/workspace/domain/fileReference.ts` | cross-feature domain |
 | `features/conversations/host/historyEditorProvider.ts` | `platform/vscode/contextHost.ts` | host → VS Code adapter is allowed |
-| `features/conversations/host/uiInteractionBroker.ts` | `shared/contracts/uiForm.ts`, `shared/protocol/executionErrors.ts` | shared kernel |
+| `features/conversations/host/uiInteractionBroker.ts` | `shared/ui/contracts/uiForm.ts`, `shared/protocol/executionErrors.ts` | shared kernel |
 | `features/conversations/browser/transcriptView.ts` | `features/workspace/domain/fileReference.ts`, `platform/browser/fileReferenceChip.ts` | browser → shared workspace domain and chip primitive |
 
-The remaining cross-feature host couplings are registered in
-`crossFeatureHostCouplings` (`workflow/host/runtime` → `agents/host/*`). The next round
-injects those through `app` and removes the table entries.
-
+The application injects the Agent runner. The cross-feature host allowlist is empty.

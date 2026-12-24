@@ -1,14 +1,14 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanAcceptanceItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { Spinner, renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
+import { Spinner, renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import {
   Trace, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle
-} from "../../../shared/lib/ui/content/traceComponents.js";
-import type { MarkupAdapter } from "../../../shared/lib/ui/renderAdapter.js";
-import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
+} from "../../../shared/ui/components/content/traceComponents.js";
+import type { MarkupAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
+import { htmlUiAdapter } from "../../../shared/ui/rendering/htmlUiAdapter.js";
+import { Checkbox } from "../../../shared/ui/components/input/nativeControls.js";
 import { TASK_VERIFY } from "../domain/planSections.js";
 
 export function planExecutionLabel(

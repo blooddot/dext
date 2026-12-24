@@ -12,8 +12,8 @@
  */
 
 import { z } from "zod";
-import { actionPatch, uiFieldPatches, type UiChangeEvent, type UiComponentEvent } from "../shared/contracts/uiLive.js";
-import type { UiShowResult } from "../shared/contracts/uiComposition.js";
+import { actionPatch, uiFieldPatches, type UiChangeEvent, type UiComponentEvent } from "../shared/ui/contracts/uiLive.js";
+import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
 
 const sequence = z.int().positive();
 /** The shared openUi boundary validates the entire surface before publishing it. */

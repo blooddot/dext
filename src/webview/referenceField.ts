@@ -1,5 +1,5 @@
-import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
-import { ui } from "../shared/lib/ui/uiComponents.js";
+import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
+import { ui } from "../shared/ui/api/uiComponents.js";
 import { monaco } from "./monacoEnvironment.js";
 import { ReferenceEditor, type ReferenceEditorOptions } from "./referenceEditor.js";
 import { referenceInsertion } from "../platform/browser/fileDrop.js";

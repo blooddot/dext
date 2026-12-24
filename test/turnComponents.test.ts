@@ -5,22 +5,22 @@ import { renderTurnSteps, renderTurnHeader, renderTurnResult, renderTurnSection,
 import {
   renderProcessMessage, renderProcessPanel, renderProcessProgress, renderTerminalText, renderToolCommand, renderToolGroup
 } from "../src/features/conversations/presentation/processComponents.js";
-import { htmlUiAdapter } from "../src/shared/lib/ui/htmlUiAdapter.js";
-import { domUiAdapter } from "../src/platform/browser/domUiAdapter.js";
-import { Spinner, renderFeedback } from "../src/shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../src/shared/lib/ui/uiComponents.js";
-import { Code, CodeBlock, Markdown, Separator, Text } from "../src/shared/lib/ui/content/contentComponents.js";
+import { htmlUiAdapter } from "../src/shared/ui/rendering/htmlUiAdapter.js";
+import { domUiAdapter } from "../src/platform/browser/ui/domUiAdapter.js";
+import { Spinner, renderFeedback } from "../src/shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../src/shared/ui/api/uiComponents.js";
+import { Code, CodeBlock, Markdown, Separator, Text } from "../src/shared/ui/components/content/contentComponents.js";
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle
-} from "../src/shared/lib/ui/content/traceComponents.js";
-import type { MarkupAdapter } from "../src/shared/lib/ui/renderAdapter.js";
-import { renderUiView, uiViewText } from "../src/shared/lib/ui/uiViewPresentation.js";
-import { Dialog } from "../src/shared/lib/ui/overlay/dialog.js";
-import { Field, Form, Textarea } from "../src/shared/lib/ui/input/formComponents.js";
-import { Button } from "../src/shared/lib/ui/input/nativeControls.js";
+} from "../src/shared/ui/components/content/traceComponents.js";
+import type { MarkupAdapter } from "../src/shared/ui/rendering/renderAdapter.js";
+import { renderUiView, uiViewText } from "../src/shared/ui/rendering/uiViewPresentation.js";
+import { Dialog } from "../src/shared/ui/components/overlay/dialog.js";
+import { Field, Form, Textarea } from "../src/shared/ui/components/input/formComponents.js";
+import { Button } from "../src/shared/ui/components/input/nativeControls.js";
 import { presentTurn, presentTurnMode, resultCopyText } from "../src/features/conversations/presentation/turnPresentation.js";
-import type { UiViewResult } from "../src/shared/contracts/uiView.js";
+import type { UiViewResult } from "../src/shared/ui/contracts/uiView.js";
 import { presentAgentMessage } from "../src/features/conversations/presentation/agentMessagePresentation.js";
 
 type ParsedElement = DefaultTreeAdapterTypes.Element;

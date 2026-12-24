@@ -1,5 +1,7 @@
 import type { AgentStreamEvent, AgentTodoItem, PlanExecutionOutcome } from "../../../shared/contracts/types.js";
-import { PlanTodoProgress, planTodoInstruction, type PlanReportChannel } from "./planTodoProgress.js";
+import { PlanTodoProgress } from "./planTodoProgress.js";
+import { planTodoInstruction } from "../../agents/domain/planReporting.js";
+import type { PlanReportChannel } from "../../agents/contracts/agentRunner.js";
 
 /** A resumed run keeps its progress by the task's stable position id, so editing
  * a task's wording in the plan does not wipe completed work. */

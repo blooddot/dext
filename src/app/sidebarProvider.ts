@@ -1,3 +1,4 @@
+import { agentCapabilities } from "../features/agents/domain/agentCapabilities.js";
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
@@ -11,7 +12,7 @@ AttachmentStore,
 MAX_PASTED_VIDEO_BYTES,
 writeExactClipboardText
 } from "../shared/lib/attachmentStore.js";
-import type { AgentSelection } from "../features/agents/contracts/agent.js";
+import type { AgentProfile, AgentSelection } from "../features/agents/contracts/agent.js";
 import { DEFAULT_HISTORY_LIMITS, TRANSCRIPT_PAGE_SIZE, type ConversationHistoryStore, type DextHistorySession } from "../features/conversations/contracts/history.js";
 import type { ConversationPreferences } from "../features/conversations/contracts/preferences.js";
 import { planPathSegments } from "../features/conversations/domain/planFile.js";
@@ -19,7 +20,7 @@ import type { InputNotificationTarget } from "../features/conversations/host/inp
 import { InputNotificationPresenter } from "../features/conversations/host/inputNotificationPresenter.js";
 import { normalizeInputReferenceSource } from "../features/workspace/domain/fileReference.js";
 import { harnessPresetOrDefault } from "../features/agents/domain/harnessPresetDefault.js";
-import { installedPiPlugins } from "../features/agents/host/piPlugins.js";
+import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
 import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
@@ -44,19 +45,19 @@ import { openDextFileReference, openExternalLink, resolveMarkdownImage } from ".
 import { appearanceColorStyle } from "../platform/vscode/appearanceColors.js";
 import { changedWorkspaceFiles, dirtyBaseline, type DirtyBaseline } from "../platform/vscode/gitChanges.js";
 import { TurnSnapshots } from "../platform/vscode/turnSnapshots.js";
-import { dextBuiltinNames } from "../features/workflow/domain/dextTypesStatus.js";
+import { dextBuiltinNames } from "../features/dextApi/domain/dextTypesStatus.js";
 import type { AgentSettings, AgentSettingsOption, WebviewResponse } from "../platform/webviewProtocol.js";
 import { isRecord } from "../shared/lib/record.js";
 import { webviewRequestSchema } from "../platform/webviewProtocol.js";
 import type { DextAppearanceController } from "../platform/vscode/appearance.js";
 import type { DextAppearance } from "../shared/contracts/appearance.js";
-import { htmlUiAdapter } from "../shared/lib/ui/htmlUiAdapter.js";
-import { Inline, Stack } from "../shared/lib/ui/layout/layoutComponents.js";
-import { Menu, renderTab, TabList } from "../shared/lib/ui/navigation/navigationComponents.js";
-import { TraceIcon } from "../shared/lib/ui/content/traceComponents.js";
-import { Alert, renderFeedback } from "../shared/lib/ui/feedback/feedbackComponents.js";
-import { renderToolbar, renderUiButton } from "../shared/lib/ui/pageControls.js";
-import { ui } from "../shared/lib/ui/uiComponents.js";
+import { htmlUiAdapter } from "../shared/ui/rendering/htmlUiAdapter.js";
+import { Inline, Stack } from "../shared/ui/components/layout/layoutComponents.js";
+import { Menu, renderTab, TabList } from "../shared/ui/components/navigation/navigationComponents.js";
+import { TraceIcon } from "../shared/ui/components/content/traceComponents.js";
+import { Alert, renderFeedback } from "../shared/ui/components/feedback/feedbackComponents.js";
+import { renderToolbar, renderUiButton } from "../shared/ui/components/pageControls.js";
+import { ui } from "../shared/ui/api/uiComponents.js";
 
 function imageExtension(mimeType: string): string | undefined {
   const normalized = mimeType.toLowerCase().split(";")[0]!.trim();
@@ -125,13 +126,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   private imageAnnotatorPanel: ImageAnnotatorPanel | undefined;
   private fileSearch = new FileSearchController(response => this.post(response));
   private disposed = false;
-  // Model discovery opens an ACP session. Run it once when this sidebar first
-  // needs Harness, or when the user explicitly switches to Harness, rather
-  // than before every turn.
-  private harnessModelsDiscovered = false;
-  private harnessModelDiscovery: Promise<void> | undefined;
-  private readonly piModelsDiscovered = new Set<string>();
-  private readonly piModelDiscoveries = new Map<string, Promise<void>>();
+  private readonly discoveredModels = new Set<string>();
+  private readonly modelDiscoveries = new Map<string, Promise<void>>();
   /** Git's dirty files when each running turn started, keyed by turn id. */
   private readonly turnBaselines = new Map<string, Promise<DirtyBaseline>>();
   private readonly forkDisplay = new CleanForkDisplay();
@@ -289,13 +285,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw));
     view.onDidChangeVisibility(() => this.inputNotices.refresh());
     this.inputNotices.refresh();
-    void this.discoverHarnessModelsOnce().then(
-      () => this.refresh(),
-      // The picker remains usable with the last known models when dsh is not
-      // installed or its provider is temporarily unavailable.
-      () => undefined
-    );
-    void this.discoverPiModelsOnce().then(() => this.refresh()).catch(() => undefined);
+    this.discoverSessionModels();
     view.onDidDispose(() => {
       if (this.view === view) {
         this.finishAgentSettings(null);
@@ -323,7 +313,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const state = this.application.state();
     const selected = this.conversation.controller.selection(session.id)?.profileId ?? state.agentSelection.profileId;
     const profile = state.agentProfiles?.find((item) => item.id === selected) ?? state.agentProfiles?.[0];
-    if (profile) this.discoverCliModels(profile.id);
+    if (profile) this.discoverCliModels(profile);
     state.agentSelection = this.validateInstalledResources(state.agentSelection);
     await this.post({ type: "state", state });
     await this.conversation.controller.postPlanContext();
@@ -617,42 +607,37 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await this.conversation.controller.rename(sessionId, title);
   }
 
-  private discoverCliModels(id?: string): void {
-    if (id !== "codex" && id !== "claude") return;
-    void this.application.discoverCliModels(id).then((changed) => {
+  private discoverCliModels(profile: AgentProfile): void {
+    if (agentCapabilities(profile.provider).discovery !== "cli") return;
+    void this.application.discoverCliModels(profile.id).then((changed) => {
       if (changed && !this.disposed) return this.refresh();
     }).catch(() => undefined);
   }
 
-  private discoverHarnessModelsOnce(): Promise<void> {
-    const selection = this.conversation.controller.selection(this.activeSession.id)
-      ?? this.application.state().agentSelection;
-    if (
-      this.harnessModelsDiscovered
-      || selection.profileId !== "deepseek-harness"
-      || !this.application.agentProfiles().some((profile) => profile.id === "deepseek-harness")
-    ) return Promise.resolve();
-    if (this.harnessModelDiscovery) return this.harnessModelDiscovery;
-    this.harnessModelDiscovery = this.application.discoverHarnessModels()
-      .then(() => { this.harnessModelsDiscovered = true; })
-      .finally(() => { this.harnessModelDiscovery = undefined; });
-    return this.harnessModelDiscovery;
+  /** A session probe is costly. Coalesce concurrent requests and refresh
+   * only the current selection after discovery, even when tabs have changed. */
+  private discoverSessionModels(switched = false): void {
+    const selection = this.conversation.controller.selection(this.activeSession.id) ?? this.application.state().agentSelection;
+    const profile = this.application.agentProfiles().find(item => item.id === selection.profileId);
+    if (!profile) return;
+    const policy = agentCapabilities(profile.provider).discovery;
+    if (policy === "cli") return;
+    const model = policy === "model" ? selection.model || undefined : undefined;
+    const key = JSON.stringify([profile.id, this.application.modelDiscoveryKey(profile), model]);
+    if (policy === "selection" && switched) this.discoveredModels.delete(key);
+    if (this.discoveredModels.has(key) || this.modelDiscoveries.has(key)) return;
+    const operation = this.application.discoverSessionModels(profile, model).then(async () => {
+      this.discoveredModels.add(key);
+      if (!this.disposed) await this.refresh();
+    }).catch(() => {
+      // Keep cached models available and allow a later selection to retry.
+    }).finally(() => this.modelDiscoveries.delete(key));
+    this.modelDiscoveries.set(key, operation);
   }
 
   private async refreshHarnessPresets(): Promise<void> {
     await this.application.discoverHarnessPresets();
     await this.refresh();
-  }
-
-  private discoverPiModelsOnce(): Promise<void> {
-    const selection = this.conversation.controller.selection(this.activeSession.id) ?? this.application.state().agentSelection;
-    if (selection.profileId !== "pi" || !this.application.agentProfiles().some((profile) => profile.id === "pi")) return Promise.resolve();
-    const key = `${this.application.piDiscoveryKey()}\u0000${selection.model ?? ""}`;
-    if (this.piModelsDiscovered.has(key)) return Promise.resolve();
-    const previous = this.piModelDiscoveries.get(key); if (previous) return previous;
-    const operation = this.application.discoverPiModels(selection.model || undefined).then(() => { this.piModelsDiscovered.add(key); })
-      .finally(() => this.piModelDiscoveries.delete(key));
-    this.piModelDiscoveries.set(key, operation); return operation;
   }
 
   async pinConversation(sessionId: string, pinned: boolean): Promise<void> {
@@ -1117,20 +1102,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // Publish the accepted selection before storage or ACP discovery can
           // delay it. Execution must also see it if the user sends immediately.
           const refresh = this.refresh();
-          if (selection.profileId === "pi") {
-            void this.discoverPiModelsOnce().then(() => { if (!this.disposed) return this.refresh(); }).catch(() => undefined);
-          }
-          if (selection.profileId === "deepseek-harness" && previousProfileId !== "deepseek-harness") {
-            this.harnessModelsDiscovered = false;
-            void this.discoverHarnessModelsOnce()
-              .then(() => {
-                // Refresh current state, never the selection that started this
-                // request: the user may have changed models or conversations.
-                if (!this.disposed) return this.refresh();
-              })
-              // Keep the last known models usable if discovery is unavailable.
-              .catch(() => undefined);
-          }
+          this.discoverSessionModels(selection.profileId !== previousProfileId);
           await Promise.all([refresh, this.preferences.setConversationSelection(sessionId, selection)]);
           break;
           }

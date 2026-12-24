@@ -1,5 +1,5 @@
 import type { AgentInputAnswers, AgentInputRequest, AgentStreamEvent, UiInteraction } from "../../../shared/contracts/types.js";
-import type { UiInteractionState } from "../../../shared/contracts/uiForm.js";
+import type { UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import { AgentInputBroker } from "./agentInputBroker.js";
 import { InputNotifications, type InputNotificationTarget } from "./inputNotifications.js";
 import { UiInteractionBroker } from "./uiInteractionBroker.js";

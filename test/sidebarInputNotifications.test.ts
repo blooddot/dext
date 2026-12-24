@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStreamEvent, ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
 import type { ConversationWebviewResponse } from "../src/features/conversations/contracts/protocol.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
-import { uiCallForm } from "../src/shared/contracts/uiForm.js";
+import { uiCallForm } from "../src/shared/ui/contracts/uiForm.js";
 
 const host = vi.hoisted(() => ({ withProgress: vi.fn(), executeCommand: vi.fn() }));
 vi.mock("vscode", () => ({

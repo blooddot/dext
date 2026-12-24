@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FRAMES_TOOL, framesResponse, type CaptureFrames } from "../src/features/agents/host/framesMcp.js";
+import { FRAMES_TOOL, framesResponse, type CaptureFrames } from "../src/features/agents/host/components/framesMcp.js";
 
 interface Content {
   type: string;

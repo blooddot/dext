@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PiBridge } from "../src/features/agents/host/piBridge.js";
+import { PiBridge } from "../src/features/agents/host/adapters/pi/piBridge.js";
 interface Tool { name: string; parameters: unknown; constrainedSampling?: unknown; execute(id: string, args: unknown, signal?: AbortSignal): Promise<{ content: { text: string }[]; isError: boolean; terminate?: boolean }> }
 interface SettleEvent { outcome: string; context: { canContinue: boolean } }
 interface Boundary { continue?: boolean; entries?: { type: string; display: boolean }[] }

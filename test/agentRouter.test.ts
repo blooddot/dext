@@ -1,10 +1,57 @@
 import { describe, expect, it, vi } from "vitest";
 import { DefaultAgentRunner } from "../src/features/agents/host/agentRouter.js";
-import { CliAgentRunner, type AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
-import { DeepSeekHarnessRunner } from "../src/features/agents/host/deepseekHarnessRunner.js";
-import { PiAgentRunner } from "../src/features/agents/host/piAgentRunner.js";
+import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { DeepSeekHarnessRunner } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessRunner.js";
+import { PiAgentRunner } from "../src/features/agents/host/adapters/pi/piAgentRunner.js";
 import { conversationInstructionDelivery } from "../src/features/agents/domain/conversationInstructions.js";
 describe("Agent routing", () => {
+  it.each(["pi", "deepseek-harness"] as const)("repairs %s results in an isolated read-only turn and forwards measured usage", async provider => {
+    const router = new DefaultAgentRunner();
+    const adapter = router.adapter(provider);
+    const signal = new AbortController().signal;
+    const turn = vi.spyOn(adapter, "runConversation").mockImplementation(async request => {
+      request.onEvent?.({ phase: "status", text: "", usage: { totalTokens: 23 } });
+      return "corrected";
+    });
+    try {
+      const result = await router.repair({
+        profile: { provider, id: provider, command: provider, label: provider, models: [] },
+        cwd: process.cwd(), prompt: "Repair", signal
+      });
+      expect(result).toEqual({ text: "corrected", usage: { totalTokens: 23 } });
+      expect(turn).toHaveBeenCalledWith(expect.objectContaining({
+        mode: "ask", allowWorkspaceWrite: false, permission: "read-only", input: "Repair", signal
+      }));
+      expect(turn.mock.calls[0]?.[0].metadata).not.toHaveProperty("agentSessionId");
+      expect(() => router.runStructured({
+        profile: { provider, id: provider, command: provider, label: provider, models: [] },
+        cwd: process.cwd(), input: "Strict", outputSchema: {}
+      })).toThrow("does not support the provider's native structured output");
+      expect(turn).toHaveBeenCalledOnce();
+    } finally {
+      turn.mockRestore();
+      await router.dispose();
+    }
+  });
+
+  it("updates shared CLI timeouts once per transport and forwards idle limits to every adapter", async () => {
+    const router = new DefaultAgentRunner();
+    const adapters = [router.adapter("codex"), router.adapter("pi"), router.adapter("deepseek-harness")];
+    const timeouts = adapters.map(adapter => vi.spyOn(adapter, "setTimeoutMs"));
+    const idle = adapters.map(adapter => vi.spyOn(adapter, "setIdleTimeoutMs"));
+    try {
+      router.setTimeouts({ agentIdleTimeoutMs: 9800 });
+      expect(timeouts.every(update => !update.mock.calls.length)).toBe(true);
+      router.setTimeouts({ agentTimeoutMs: 42000 });
+      for (const update of timeouts) expect(update.mock.calls).toEqual([[42000]]);
+      for (const update of idle) expect(update.mock.calls).toEqual([[9800]]);
+    } finally {
+      for (const update of [...timeouts, ...idle]) update.mockRestore();
+      await router.dispose();
+    }
+  });
+
   it("routes each supported backend explicitly and rejects unknown providers", async () => {
     const cli = new CliAgentRunner(), harness = new DeepSeekHarnessRunner();
     const cliRun = vi.spyOn(cli, "runConversation").mockResolvedValue("cli");

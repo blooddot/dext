@@ -5,23 +5,25 @@ import { join } from "node:path";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { conversationInstructionDelivery, inlineConversationInput } from "../src/features/agents/domain/conversationInstructions.js";
 import { DefaultAgentRunner } from "../src/features/agents/host/agentRouter.js";
-import { PiAgentRunner } from "../src/features/agents/host/piAgentRunner.js";
-import { DeepSeekHarnessRunner } from "../src/features/agents/host/deepseekHarnessRunner.js";
+import { PiAgentRunner } from "../src/features/agents/host/adapters/pi/piAgentRunner.js";
+import { DeepSeekHarnessRunner } from "../src/features/agents/host/adapters/deepseek/deepseekHarnessRunner.js";
 import type { ResolvedOutputLanguage } from "../src/shared/contracts/conversationInstructions.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { ContextHost } from "../src/shared/contracts/context.js";
 import { ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { parseAgentResult } from "../src/shared/protocol/resultBoundary.js";
-import { DextRuntime, type RuntimeResultRepairRequest, type DeterministicHandler } from "../src/features/workflow/host/runtime.js";
+import { DextRuntime, type RuntimeResultRepairRequest, type DeterministicHandler } from "../src/features/dextApi/host/runtime.js";
 import { dextResultSchema, mcpRawResultSchema } from "../src/shared/contracts/schemas.js";
-import { UI_VIEW_MAX_BYTES, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/contracts/uiView.js";
+import { UI_VIEW_MAX_BYTES, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, UI_VIEW_NODE_TYPES } from "../src/shared/ui/contracts/uiView.js";
 import { prepareHistoryTrace } from "../src/features/conversations/domain/agentTraceReplay.js";
 import { renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
-import { agentPayload, CliAgentRunner, type AgentConversationRequest, type AgentExecutionRequest, type AgentStructuredRequest } from "../src/features/agents/host/agentRunner.js";
-import type { UiFormDefinition } from "../src/shared/contracts/uiForm.js";
+import { agentPayload } from "../src/features/agents/host/components/agentInput.js";
+import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import type { AgentConversationRequest, AgentExecutionRequest, AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
+import type { UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
 import type {
   AgentResult,
   AgentStreamEvent,
@@ -108,6 +110,43 @@ function mcpSetup(manifest: unknown): { registry: MethodRegistry; runtime: DextR
 }
 
 describe("Dext runtime", () => {
+  it.each(["codex", "claude", "deepseek-harness", "pi"] as const)(
+    "binds chat and script Ask to the same %s selection and read-only policy without inheriting a different model",
+    async provider => {
+      const { runtime } = setup();
+      const requests: Array<AgentExecutionRequest | AgentConversationRequest> = [];
+      runtime.setAgentProfiles([{ provider, command: provider, label: provider, id: provider, models: [] }]);
+      runtime.setAgentSelection({ profileId: "other", model: "wrong-model", speed: "fast", reasoningEffort: "high" });
+      runtime.setAgentRunner({
+        run: async request => { requests.push(request); return { kind: "ask", text: "ok" }; },
+        runConversation: async request => { requests.push(request); return "ok"; }
+      });
+      const metadata = { agent: provider, agentSessionId: "session", agentPermission: "full-access" as const };
+
+      const chat = await runtime.executeConversation("ask", "hello", metadata);
+      const code = await runtime.execute(invoke("ask", [arg("input", "hello")]), [], metadata);
+
+      expect(code.method).toEqual(chat.method);
+      expect(code.result).toEqual(chat.result);
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request).toMatchObject({ permission: "read-only", allowWorkspaceWrite: false, profile: { provider } });
+        expect(request.model).toBeUndefined();
+        expect(request.reasoningEffort).toBeUndefined();
+        expect(request.speed).toBeUndefined();
+      }
+      expect(requests[0]?.metadata.agentSessionId).toBe("session\u0000conversation");
+      expect(requests[1]).toMatchObject({ structuredApi: true });
+    }
+  );
+
+  it("validates interactive replies against the builtin result contract", async () => {
+    const { runtime } = setup();
+    selectFakeAgent(runtime);
+    runtime.setAgentRunner({ run: async () => ({}), runConversation: async () => 12 as unknown as string });
+    await expect(runtime.executeConversation("ask", "hello")).rejects.toThrow(/text.*string/i);
+  });
+
   describe("ui.render", () => {
     const call = (nodes: unknown) => invoke("ui.render", [arg("nodes", nodes as InvocationValue)]);
     const leaf = { type: "Text", text: "Visible" };

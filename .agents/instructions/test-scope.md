@@ -2,7 +2,7 @@
 
 ## 覆盖哪些行为
 
-- 从改动影响的入口验证 `src/` 的可观察行为，按风险覆盖成功、失败和边界场景。范围包括 `src/extension.ts` 的扩展激活和命令注册、`src/runner/` 的 Code 子进程和模块加载、`src/features/workflow/` 的内置方法，以及 `src/webview/` 和对应功能模块的界面交互。
+- 从改动影响的入口验证 `src/` 的可观察行为，按风险覆盖成功、失败和边界场景。范围包括 `src/extension.ts` 的扩展激活和命令注册、`src/runner/` 的 Code 子进程和模块加载、`src/features/dextApi/` 的内置方法，以及 `src/webview/` 和对应功能模块的界面交互。
 - `.dext/api/` 下的真实自定义工作流是项目资源，其业务行为排除在项目测试和打包检查之外。验证宿主对 `dext/api/*` 的加载、执行或隔离时，在临时工作区创建最小脚本，或复用 `test/fixtures/` 中的独立脚本，断言对应的 `src/` 行为。模块解析场景可参考 `test/dextHost.test.ts`。
 - 修改构建入口、生成文件或打包规则时，运行 `npm run check:build`，检查受影响的构建产物及 VSIX 文件清单。产物包括 `dist/extension.js`、`dist/dextLoader.mjs`、`dist/dextKernel.mjs`、`dist/` 下的运行时模块、`dist/webview/` 资源、`dist/dext.d.ts` 和 `dist/api-reference.json.br`。修改 Code 内核、加载器或运行时时，先运行 `npm run build`，再运行 `npm test -- test/dextHost.test.ts test/dextKernelBundle.test.ts`，验证源码与新构建产物的执行行为。
 

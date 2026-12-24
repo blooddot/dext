@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { piPlugins } from "../src/features/agents/host/piPlugins.js";
+import { piPlugins } from "../src/features/agents/host/adapters/pi/piPlugins.js";
 
 describe("resolving installed Pi packages", () => {
   it("maps npm and local entries to directories and skips what this run cannot load", () => {

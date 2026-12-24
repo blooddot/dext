@@ -1,9 +1,9 @@
 import { join, resolve } from "node:path";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { checkPiVersion } from "../src/features/agents/host/piCommand.js";
+import { checkPiVersion } from "../src/features/agents/host/adapters/pi/piCommand.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { PiRpcTransport } from "../src/features/agents/host/piRpcTransport.js";
+import { PiRpcTransport } from "../src/features/agents/host/adapters/pi/piRpcTransport.js";
 const connections: PiRpcTransport[] = [];
 function connection(...args: string[]): PiRpcTransport {
   const transport = new PiRpcTransport(process.execPath, [resolve("test/fixtures/piAgent.mjs"), ...args], process.cwd());

@@ -1,0 +1,81 @@
+import type { TabPanel, UiBody, UiButton, UiControl, UiSurface } from "../contracts/uiComposition.js";
+import type { UiNode } from "../contracts/uiView.js";
+
+type Component = UiBody | UiButton | TabPanel<UiControl> | Exclude<UiNode, { type: UiBody["type"] }>;
+type ComponentName = Component["type"] | UiSurface["type"];
+
+/** The kernel loads this module without Zod. The schema union checks every key in both directions. */
+export const UI_COMPONENTS = {
+  Grid: "Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one.",
+  Box: "Group children with themed padding, optional border and vertical spacing.",
+  Card: "A bordered section with a title and optional description.",
+  ScrollArea: "A named scrolling region capped at 32–4096 pixels. Defaults to 240.",
+  NumberInput: "A numeric field with optional bounds and step.",
+  SearchInput: "A search field with a clear action.",
+  PasswordInput: "A secret field omitted from drafts, change events and history.",
+  List: "Each direct child forms one list item.",
+  Tree: "A collapsible branch. Nest Tree children to create a hierarchy.",
+  KeyValue: "One labelled value.",
+  Pagination: "Page through children locally, 1–500 per page (default 10).",
+  Toast: "Dismissible status message.",
+  Loading: "Centered loading state for a content area. Replace it with the result or an error when ready.",
+  Popover: "Open contextual content from a labelled button.",
+  Drawer: "Open a side panel from a labelled button.",
+  Skeleton: "Loading placeholder with 1–12 lines (default 3).",
+  Diff: "Read-only unified patch of up to 4096 lines. Use inline (default) for a single view or side-by-side for Before and After columns.",
+  FileTree: "Display up to 500 relative paths as folders and files. Does not read files.",
+  TerminalOutput: "Read-only terminal transcript. Does not run commands.",
+  Flex: "Flexbox container. Defaults to row, stretch, start, no wrap and md spacing.",
+  FlexItem: "Size one group of children inside Flex. Basis is auto, pixels or an integer percentage.",
+  Toolbar: "A named wrapping row of content or form controls.",
+  Tabs: "A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index.",
+  Tab: "One titled panel inside Tabs.",
+  Disclosure: "A collapsible group. Collapsed by default.",
+  Table: "A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection.",
+  Progress: "Progress from zero to max (default 100). Omit value for indeterminate progress.",
+  Tooltip: "A text label with additional help on focus or hover.",
+  Menu: "A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed).",
+  Switch: "A boolean toggle.",
+  Slider: "A numeric range control.",
+  Stack: "A vertical sequence of display nodes.",
+  Inline: "A horizontal sequence that wraps by default.",
+  Section: "A titled section. The first section heading is h3 and nested sections increment to h6.",
+  Empty: "An explicitly empty state.",
+  Text: "A plain-text node.",
+  Markdown: "Read-only Markdown with inert links, images and raw HTML.",
+  Image: "Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments.",
+  Video: "Play a local MP4, WebM or OGV with native controls. Codec support depends on the Webview.",
+  Canvas: "Draw up to 512 shapes in order. Dimensions are 1–2048 pixels. Colors are #RRGGBB or #RRGGBBAA.",
+  Editor: "Editable text or code for ui.show and ui.open. Text wraps by default. Code shows line numbers and uses language for highlighting. Returns a string.",
+  Code: "Inline code with literal text.",
+  CodeBlock: "Preformatted code with literal text. Script output keeps its copy control disabled.",
+  Separator: "A thematic break with no additional fields.",
+  Badge: "A visible label for a task or general feedback.",
+  Spinner: "A read-only busy indicator.",
+  Alert: "A static feedback message.",
+  Trace: "A list of process rows.",
+  TraceLine: "A process row. A standalone root row is supported for compatibility.",
+  TraceIcon: "A decorative icon for a process row.",
+  TraceTitle: "The title of a process row.",
+  TraceDescription: "A description for a process row.",
+  Input: "A single-line text field.",
+  Textarea: "A multiline text field.",
+  Select: "Choose one option from a dropdown.",
+  MultiSelect: "Choose multiple options from a dropdown.",
+  RadioGroup: "Choose one radio option.",
+  CheckboxGroup: "Choose multiple options.",
+  Button: "A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss.",
+  Dialog: "A modal form for ui.show or ui.open.",
+  Form: "An inline form for ui.show or ui.open."
+} satisfies Record<ComponentName, string>;
+
+type Props<K extends ComponentName> = Omit<K extends UiSurface["type"] ? UiSurface :
+  K extends "Menu" ? Extract<UiControl, { type: K }> : Extract<Component, { type: K }>, "type">;
+type ActionMenuBuilder = (props: Omit<Extract<UiBody, { items: unknown }>, "type">) => Extract<UiBody, { items: unknown }>;
+type Builder<K extends ComponentName> = K extends "Separator" ? (props?: Props<K>) => { type: K; id?: string | undefined }
+  : <const P extends Props<K>>(props: P & Record<Exclude<keyof P, keyof Props<K>>, never>) => P & { type: K };
+
+/** Keep construction local. The rendering or interaction boundary validates the whole tree. */
+export const ui = Object.fromEntries(Object.keys(UI_COMPONENTS).map(type => [
+  type, (props: object) => ({ ...props, type })
+])) as { [K in ComponentName]: K extends "Menu" ? Builder<K> & ActionMenuBuilder : Builder<K> };

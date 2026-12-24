@@ -1,7 +1,7 @@
 import { registerUiNavigation } from "./ui/navigation.js";
 import { enablePreview, createImage, createVideo, loadImage, loadLocalVideo } from "./ui/media.js";
 import { registerUiCanvas } from "./ui/canvas.js";
-import { domUiAdapter } from "./domUiAdapter.js";
+import { domUiAdapter } from "./ui/domUiAdapter.js";
 import type { MarkdownImageRequest, MarkdownImageResponse } from "../../features/conversations/contracts/protocol.js";
 import { outputLinkReference } from "../../features/workspace/domain/outputLink.js";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSkillMetadata, splitFrontMatter } from "../src/features/workflow/domain/skillMetadata.js";
+import { parseSkillMetadata, splitFrontMatter } from "../src/features/dextApi/domain/skillMetadata.js";
 
 describe("parseSkillMetadata", () => {
   it("parses folded and quoted scalars instead of showing the YAML marker", () => {

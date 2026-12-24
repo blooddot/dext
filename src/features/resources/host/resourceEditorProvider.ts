@@ -1,10 +1,10 @@
-import type { ApiReferenceCatalog, ApiReferenceModule } from "../../workflow/contracts/apiReference.js";
-import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodReturnType } from "../../workflow/domain/methodSignature.js";
+import type { ApiReferenceCatalog, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
+import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodReturnType } from "../../dextApi/domain/methodSignature.js";
 import { editorTabKey } from "../../../platform/editor-tabs/editorTabTypes.js";
 import type { ApiCallable, ApiDataSourceOptions, FileResourceDataSourceOptions, ResourceEditorDataSource, ResourceEditorProviderOptions, ResourceEditorShowResult, ResourceEntry } from "../contracts/resourceDocuments.js";
 import { RESOURCE_DIRECTORIES, resourceDirectorySegments, type ResourceKind, type ResourceScope } from "../contracts/resourceSession.js";
 import { filterResourceEntries, resourceEntryId } from "../presentation/resourceDocuments.js";
-import { uiDisplaySchemas } from "../../../shared/contracts/uiView.js";
+import { uiDisplaySchemas } from "../../../shared/ui/contracts/uiView.js";
 
 const UI_RENDER_TYPES = new Set(["UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiTableColumn", "UiTablePage",
   ...uiDisplaySchemas.map(schema => `Ui${schema.shape.type.value}`)]);

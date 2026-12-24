@@ -1,5 +1,5 @@
-import { UI_LIMITS, uiFormResultSchema } from "./uiForm.js";
-import { uiViewResultSchema } from "./uiView.js";
+import { UI_LIMITS, uiFormResultSchema } from "../ui/contracts/uiForm.js";
+import { uiViewResultSchema } from "../ui/contracts/uiView.js";
 import { z } from "zod";
 
 const positionSchema = z.object({

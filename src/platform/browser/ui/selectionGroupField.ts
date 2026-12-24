@@ -1,7 +1,7 @@
-import type { UiFieldAnswer, UiSelectionField } from "../../../shared/contracts/uiForm.js";
-import { Button, Checkbox, Label, Radio } from "../../../shared/lib/ui/input/nativeControls.js";
+import type { UiFieldAnswer, UiSelectionField } from "../../../shared/ui/contracts/uiForm.js";
+import { Button, Checkbox, Label, Radio } from "../../../shared/ui/components/input/nativeControls.js";
 import { interactionOptionDescription, interactionTextInput, type FieldControl, type CreateReferenceField, type InteractionReferenceField } from "./interactionControls.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 let groupId = 0;
 

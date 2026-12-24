@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { catalogRules, conversationRules } from "../src/features/workflow/host/ruleCatalog.js";
+import { catalogRules, conversationRules } from "../src/features/dextApi/host/ruleCatalog.js";
 
 let root: string;
 beforeEach(async () => {

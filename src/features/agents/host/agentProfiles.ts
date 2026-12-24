@@ -1,7 +1,7 @@
+import type { AgentDiscovery } from "../contracts/agentRunner.js";
 import type * as vscode from "vscode";
 import type { AgentModelOption, AgentProfile, AgentSelection, StoredAgentProfile } from "../contracts/agent.js";
 import { SUPPORTED_AGENT_PROFILE_IDS } from "../contracts/agent.js";
-import type { CliDiscovery } from "./cliDiscovery.js";
 export { AGENT_PERMISSIONS, SUPPORTED_AGENT_PROFILE_IDS } from "../contracts/agent.js";
 export type { AgentModelOption, AgentPermission, AgentProfile, AgentProvider, AgentSelection, HarnessPresetOption, StoredAgentProfile, WritableAgentPermission } from "../contracts/agent.js";
 
@@ -32,7 +32,7 @@ function mergeProfiles(stored: readonly StoredAgentProfile[] | undefined): Agent
     return {
       ...defaults,
       ...saved,
-      ...(defaults.provider === "pi" ? { writablePermissions: ["full-access" as const] } : {}),
+      ...(defaults.writablePermissions ? { writablePermissions: [...defaults.writablePermissions] } : {}),
       models,
       ...(modelOptions.length ? { modelOptions } : {})
     };
@@ -44,7 +44,7 @@ function mergeProfiles(stored: readonly StoredAgentProfile[] | undefined): Agent
 }
 
 export class AgentProfileStore {
-  private readonly discoveries = new Map<string, CliDiscovery>();
+  private readonly discoveries = new Map<string, AgentDiscovery>();
   private profiles: AgentProfile[];
   private selection: AgentSelection = {};
 
@@ -62,7 +62,7 @@ export class AgentProfileStore {
       : globalSelection;
   }
 
-  setDiscovery(id: string, discovery: CliDiscovery): void {
+  setDiscovery(id: string, discovery: AgentDiscovery): void {
     if (discovery.options.length) this.discoveries.set(id, discovery);
   }
 

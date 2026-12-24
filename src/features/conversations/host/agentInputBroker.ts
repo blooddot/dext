@@ -1,7 +1,7 @@
 import type { AgentInputAnswers, AgentInputRequest } from "../../../shared/contracts/types.js";
 import { UiInteractionBroker } from "./uiInteractionBroker.js";
 import { agentInputForm, agentFormAnswers } from "../presentation/uiInteractionPresentation.js";
-import type { UiFormAnswers } from "../../../shared/contracts/uiForm.js";
+import type { UiFormAnswers } from "../../../shared/ui/contracts/uiForm.js";
 
 export class AgentInputBroker {
   private readonly broker = new UiInteractionBroker();

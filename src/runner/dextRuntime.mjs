@@ -10,7 +10,8 @@
  * maps the bare `dext` specifier to this file for the kernel and user code alike.
  */
 
-import { ui as components } from "../shared/lib/ui/uiComponents.ts";
+import { createDextApi } from "../shared/lib/dextApi.ts";
+import { ui as components } from "../shared/ui/api/uiComponents.ts";
 import { toDextJson } from "./dextSerialization.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -192,45 +193,7 @@ async function invoke(method, options) {
   return reply.response.result;
 }
 
-/** Ask a question and get its result. */
-export async function ask(options) {
-  return invoke("ask", options);
-}
-
-/** Draft or revise a plan document. */
-export async function plan(options) {
-  return invoke("plan", options);
-}
-
-/** Queue a saved plan to build after this Code turn. */
-export async function executePlan(options) {
-  return invoke("executePlan", options);
-}
-
-/** Hand a task to the selected Agent CLI. */
-export async function agent(options) {
-  return invoke("agent", options);
-}
-
-/** Apply the patch carried by an Agent result. */
-export async function apply(options) {
-  return invoke("apply", options);
-}
-
-/** Run a command in the workspace and get its captured output. */
-export async function terminal(options) {
-  return invoke("terminal", options);
-}
-
-/** Run a Dext skill through the selected Agent CLI. */
-export async function skill(options) {
-  return invoke("skill", options);
-}
-
-/** Render a Dext template with model-supplied field values. */
-export async function template(options) {
-  return invoke("template", options);
-}
+export const { ask, plan, executePlan, agent, apply, terminal, skill, template } = createDextApi(invoke);
 
 /** Callbacks never leave this process. Only the surface, validated actions and
  * small control updates cross IPC. The caller chooses when to await closed. */

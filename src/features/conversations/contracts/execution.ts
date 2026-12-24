@@ -15,7 +15,7 @@ import type {
   UiInteraction
 } from "../../../shared/contracts/types.js";
 import type { DextHistoryRecord, DextHistorySession } from "./history.js";
-import type { SkillCommandResolution } from "../../workflow/contracts/skill.js";
+import type { SkillCommandResolution } from "../../dextApi/contracts/skill.js";
 
 /** A conversation turn mode. */
 export type ConversationMode = "agent" | "ask" | "plan" | "code";

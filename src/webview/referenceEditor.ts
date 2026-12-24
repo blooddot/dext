@@ -1,5 +1,5 @@
 import { Editor, editorOptions, monaco } from "./monacoEnvironment.js";
-import type { UiEditor } from "../shared/contracts/uiComposition.js";
+import type { UiEditor } from "../shared/ui/contracts/uiComposition.js";
 import { applyMonacoTheme } from "./monacoTheme.js";
 import { ReferenceProjection, referenceDecorations } from "./monacoReferences.js";
 import type { ClipboardClient } from "./clipboardClient.js";

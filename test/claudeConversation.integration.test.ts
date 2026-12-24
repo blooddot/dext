@@ -2,8 +2,10 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { CliAgentRunner, resolveCliCommand, runClaudeConversation } from "../src/features/agents/host/agentRunner.js";
-import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
+import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { resolveCliCommand } from "../src/features/agents/host/components/cliCommand.js";
+import { runClaudeConversation } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { AgentInputRequest, UiFormResult, ExecutionMetadata } from "../src/shared/contracts/types.js";
 
 // Opt-in native integration: it makes real model calls with the installed CLI's

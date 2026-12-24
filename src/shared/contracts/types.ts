@@ -1,7 +1,7 @@
-import type { UiLiveHandle, UiLiveHandlers } from "./uiLive.js";
-import type { UiShowResult } from "./uiComposition.js";
-import type { UiFormDefinition, UiFormResult, UiInteractionState } from "./uiForm.js";
-import type { UiViewResult } from "./uiView.js";
+import type { UiLiveHandle, UiLiveHandlers } from "../ui/contracts/uiLive.js";
+import type { UiShowResult } from "../ui/contracts/uiComposition.js";
+import type { UiFormDefinition, UiFormResult, UiInteractionState } from "../ui/contracts/uiForm.js";
+import type { UiViewResult } from "../ui/contracts/uiView.js";
 import type { WritableAgentPermission } from "./permissions.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "./conversationInstructions.js";
 export type MethodKind = "command" | "skill";
@@ -229,7 +229,7 @@ export interface UiCheckboxResult extends DextResultBase {
 export interface UiAlertResult extends DextResultBase {
   kind: "ui"; type: "alert"; status: "acknowledged" | "dismissed";
 }
-export type { UiFormResult } from "./uiForm.js";
+export type { UiFormResult } from "../ui/contracts/uiForm.js";
 
 export interface UiConfirmResult extends DextResultBase {
   kind: "ui";

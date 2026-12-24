@@ -1,9 +1,10 @@
-import type { AgentProfile, AgentSelection } from "../contracts/agent.js";
+import { AGENT_METHODS } from "../../../shared/lib/dextApi.js";
+import { SUPPORTED_AGENT_PROFILE_IDS, type AgentProfile, type AgentSelection } from "../contracts/agent.js";
 import { harnessPresetOrDefault } from "./harnessPresetDefault.js";
 import { parsePiModelId } from "./piModels.js";
 import type { CallableDefinition, ExecutionMetadata, FieldDefinition } from "../../../shared/contracts/types.js";
 
-export const CLI_BUILTIN_IDS = new Set(["agent", "ask", "plan", "template", "skill", "create"]);
+export const CLI_BUILTIN_IDS = new Set([...AGENT_METHODS, "create"]);
 export const CODEX_REASONING = ["low", "medium", "high", "xhigh", "max", "ultra"];
 export const CLI_SPEEDS = ["standard", "fast"];
 
@@ -11,7 +12,7 @@ export function builtinCliFields(profiles: readonly AgentProfile[] = []): FieldD
   const codex = profiles.find((profile) => profile.id === "codex");
   const models = [...new Set([...(codex?.models ?? []), ...(codex?.modelOptions?.map((model) => model.id) ?? [])])];
   return [
-    { name: "cli", type: "enum", values: ["codex", "claude", "deepseek-harness", "pi"], description: "CLI for this call. When set, omitted model options use CLI defaults, not Input settings. Omit both cli and model to use the current Input selection." },
+    { name: "cli", type: "enum", values: [...SUPPORTED_AGENT_PROFILE_IDS], description: "CLI for this call. When set, omitted model options use CLI defaults, not Input settings. Omit both cli and model to use the current Input selection." },
     {
       name: "model", type: "enum", values: ["sonnet", "opus"], accepts: ["object"],
       shapeType: "agent.ModelOptions | agent.PiModelOptions",
@@ -28,7 +29,7 @@ export function builtinCliFields(profiles: readonly AgentProfile[] = []): FieldD
 /** The same provider-dependent contract is used by compilation, completion,
  * and execution; callers with a dynamic CLI retain the union until runtime. */
 export function specializeBuiltinCli<T extends CallableDefinition>(method: T, cli: unknown): T {
-  if (!CLI_BUILTIN_IDS.has(method.id) || (cli !== "codex" && cli !== "claude" && cli !== "deepseek-harness" && cli !== "pi")) return method;
+  if (!CLI_BUILTIN_IDS.has(method.id) || !SUPPORTED_AGENT_PROFILE_IDS.some(id => id === cli)) return method;
   return {
     ...method,
     input: method.input.map((field) => {

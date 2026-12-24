@@ -603,7 +603,7 @@ describe("TurnExecutionCoordinator", () => {
     });
     const h = createConversationHarness({ resolveSkillCommand, executeInput, draftResource });
     await h.seed([
-      conversation("code"),
+      conversation("code", [{ id: "before", input: "earlier question", output: "earlier answer", createdAt: 1, process: [] }]),
       { ...conversation("resource"), resource: { type: "skill", scope: "project" } }
     ]);
     for (const id of ["code", "resource"]) {
@@ -613,6 +613,7 @@ describe("TurnExecutionCoordinator", () => {
     h.controller.activate(h.controller.session("code")!);
     await h.coordinator.execute(h.controller.session("code")!, "code", "/review src/a.ts");
     expect(executeInput.mock.calls[0]?.[0]).toBe("/review src/a.ts");
+    expect(executeInput.mock.calls[0]?.[1].conversationContext).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].rules).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].skills).toBeUndefined();
     expect(executeInput.mock.calls[0]?.[1].commandInstruction).toBeUndefined();

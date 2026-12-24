@@ -1,7 +1,7 @@
 import { createServer, get, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { jsDelivr, piAddressBlocked, piFetch, type PiFetchReply } from "../src/features/agents/host/piFetch.js";
+import { jsDelivr, piAddressBlocked, piFetch, type PiFetchReply } from "../src/features/agents/host/adapters/pi/piFetch.js";
 
 let server: Server, port = 0, hits = 0;
 beforeAll(async () => {

@@ -26,7 +26,7 @@ import type {
   TurnRecordContext
 } from "../contracts/history.js";
 import { recordProviderSession } from "../contracts/history.js";
-import { splitCommandInput } from "../../workflow/contracts/skill.js";
+import { splitCommandInput } from "../../dextApi/contracts/skill.js";
 import type {
   ActiveExecution,
   ConversationSessionPort,
@@ -40,7 +40,9 @@ import { historyLookup } from "../domain/historyRecall.js";
 import type { AgentEventStream } from "./agentEventStream.js";
 import type { InteractionController } from "./interactionController.js";
 import type { PlanController, PlanRunContext } from "./planController.js";
-import { planTodoInstruction, stripPlanTodoProgress } from "../domain/planTodoProgress.js";
+import { agentCapabilities } from "../../agents/domain/agentCapabilities.js";
+import { planTodoInstruction } from "../../agents/domain/planReporting.js";
+import { stripPlanTodoProgress } from "../domain/planTodoProgress.js";
 import { harnessPresetOrDefault } from "../../agents/domain/harnessPresetDefault.js";
 
 /** A run Pi started on its own after the turn settled, for example because a
@@ -388,7 +390,9 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         this.options.events.append(sessionId, events, initial);
       }
       clock.enter("context");
-      const priorConversation = conversationContext(session.turns);
+      // A Code script owns its inputs. Only conversational requests bootstrap
+      // automatically from the tab's history.
+      const priorConversation = mode === "code" ? undefined : conversationContext(session.turns);
       let recall = useConversationResources && needsHistory(session);
       clock.enter("other");
       // The turn this one follows decides whether the provider session still
@@ -459,8 +463,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         onAgentWake: (report: AgentWakeReport) => this.agentWake(sessionId, report)
       };
       let response: InputExecutionResponse;
-      const channel = profile?.provider === "pi" ? "tool"
-        : profile?.provider === "codex" || profile?.provider === "claude" ? "schema" : "comment";
+      const channel = todoProgress && profile ? agentCapabilities(profile.provider).planReport : "comment";
       let roundSource = todoProgress ? `${taskSource}\n\nCurrent host task state (takes precedence over the document's unchecked boxes):\n${planTodoInstruction(todoProgress.snapshot(), channel)}` : taskSource;
       for (;;) {
         if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");

@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { PiAgentRunner } from "../src/features/agents/host/piAgentRunner.js";
-import { PiRpcTransport } from "../src/features/agents/host/piRpcTransport.js";
-import { piSupportsAppend } from "../src/features/agents/host/piCommand.js";
-import type { AgentExecutionRequest } from "../src/features/agents/host/agentRunner.js";
+import { PiAgentRunner } from "../src/features/agents/host/adapters/pi/piAgentRunner.js";
+import { PiRpcTransport } from "../src/features/agents/host/adapters/pi/piRpcTransport.js";
+import { piSupportsAppend } from "../src/features/agents/host/adapters/pi/piCommand.js";
+import type { AgentExecutionRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { NativeConversationBaseline } from "../src/shared/contracts/conversationInstructions.js";
 
 describe("Pi structured result parity", { timeout: 30000 }, () => {

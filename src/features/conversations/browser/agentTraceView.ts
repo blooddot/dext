@@ -3,13 +3,13 @@ import type { LiveAgentEvent } from "../contracts/protocol.js";
 import { TRUNCATION_MARKER, truncateMiddle } from "../domain/truncation.js";
 import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
 import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { Markdown } from "../../../shared/lib/ui/content/contentComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import {
   commandCountLabel, commandLabel, renderProcessMessage, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
 } from "../presentation/processComponents.js";
 import { renderMarkdownDiagrams } from "../../../platform/browser/markdownDiagrams.js";
-import { domUiAdapter } from "../../../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 
 const LONG_MESSAGE_LENGTH = 4096;
 const LONG_MESSAGE_INTERVAL_MS = 100;

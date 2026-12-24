@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareNativeSkills, skillInput, type NativeSkills } from "../src/features/agents/host/nativeSkills.js";
+import { prepareNativeSkills, skillInput, type NativeSkills } from "../src/features/agents/host/components/nativeSkills.js";
 import type { AgentSkill } from "../src/features/agents/contracts/agent.js";
 
 const roots: string[] = [];

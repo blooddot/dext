@@ -2,20 +2,20 @@ import "../platform/browser/webviewValidation.js";
 import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
 import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";
-import { Alert } from "../shared/lib/ui/feedback/feedbackComponents.js";
-import { Toolbar } from "../shared/lib/ui/layout/layoutComponents.js";
-import { renderUiButton } from "../shared/lib/ui/pageControls.js";
+import { Alert } from "../shared/ui/components/feedback/feedbackComponents.js";
+import { Toolbar } from "../shared/ui/components/layout/layoutComponents.js";
+import { renderUiButton } from "../shared/ui/components/pageControls.js";
 import { syncButton } from "../platform/browser/ui/interactionComponents.js";
-import { domUiAdapter } from "../platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
 import { prepareHistoryTrace } from "../features/conversations/domain/agentTraceReplay.js";
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
 import { renderTurnError, renderTurnSteps, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
-import { CodeBlock, Markdown } from "../shared/lib/ui/content/contentComponents.js";
+import { CodeBlock, Markdown } from "../shared/ui/components/content/contentComponents.js";
 import { selectForkTurns } from "../features/conversations/browser/forkMenu.js";
 import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
-import { TraceIcon, TraceTitle } from "../shared/lib/ui/content/traceComponents.js";
+import { TraceIcon, TraceTitle } from "../shared/ui/components/content/traceComponents.js";
 import { turnChanges } from "../features/conversations/domain/turnDiff.js";
 import {
   presentTurn,
@@ -33,7 +33,7 @@ import type {
   PlanExecutionOutcome,
   RuntimeResponse
 } from "../shared/contracts/types.js";
-import type { UiFormAnswers } from "../shared/contracts/uiForm.js";
+import type { UiFormAnswers } from "../shared/ui/contracts/uiForm.js";
 import { MAX_PASTED_VIDEO_BYTES } from "../shared/lib/attachmentStore.js";
 import { ClipboardClient } from "./clipboardClient.js";
 import { DextCodeEditor } from "./codeEditor.js";

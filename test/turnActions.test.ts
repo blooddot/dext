@@ -5,7 +5,7 @@ import { DextConversationPreferences } from "../src/features/conversations/host/
 import type { DextHistorySession } from "../src/features/conversations/contracts/history.js";
 import type { AgentSelection } from "../src/features/agents/contracts/agent.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
-import { CliAgentRunner } from "../src/features/agents/host/agentRunner.js";
+import { CliAgentRunner } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
 import type { ExecutionMetadata } from "../src/shared/contracts/types.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 

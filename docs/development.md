@@ -70,12 +70,12 @@ To update the VS Code Marketplace listing, use a version higher than the publish
 
 MCP initialization reads the client name and version from `package.json`. Protocol versions are maintained separately under `dext.mcpProtocolVersions.stdio` and `dext.mcpProtocolVersions.http`; the HTTP request header uses the same HTTP value. These values are bundled at build time. Change protocol versions only when the corresponding transport supports that revision, then rebuild; they are not end-user settings.
 
-- `src/features/workflow/host/contextResolver.ts` and `src/shared/contracts/context.ts`: immutable context snapshots and their host port.
+- `src/features/dextApi/host/contextResolver.ts` and `src/shared/contracts/context.ts`: immutable context snapshots and their host port.
 - `src/features/agents/domain/axAdapter.ts`: Ax/Zod/JSON Schema contract boundary.
-- `src/features/workflow/host/runtime.ts`: deterministic executor allowlist.
-- `src/features/workflow/domain/dextApiTypes.ts`: the generated `dext` declaration and the `.dext/tsconfig.json` project, both derived from the registry.
-- `src/features/agents/host/agentRunner.ts`: structured Codex/Claude CLI adapter boundary.
-- `src/shared/` is the cross-feature kernel (`contracts/`, `protocol/`, `lib/`); `src/platform/` holds environment adapters (`vscode/`, `node/`, `browser/`, `editor-tabs/`, `webviewProtocol.ts`). `src/core/` no longer exists.
+- `src/features/dextApi/host/runtime.ts`: deterministic executor allowlist.
+- `src/features/dextApi/domain/dextApiTypes.ts`: the generated `dext` declaration and the `.dext/tsconfig.json` project, both derived from the registry.
+- `src/features/agents/host/adapters/cli/cliAgentRunner.ts`: structured Codex/Claude CLI adapter boundary.
+- `src/shared/` is the cross-feature kernel (`contracts/`, `protocol/`, `ui/`, `lib/`); `src/platform/` holds environment adapters (`vscode/`, `node/`, `browser/`, `editor-tabs/`, `webviewProtocol.ts`). `src/core/` no longer exists.
 - `src/webview/referenceEditor.ts` manages Monaco, reference chips, clipboard operations, drops, attachment pastes and focus for **Add to Dext**. Each editor owns its model and undo history.
 - `src/webview/codeEditor.ts` adds the main composer's submission shortcuts, TypeScript services and diagnostics. `src/webview/referenceField.ts` handles plain-text queue edits and form answers, including single-line submission. Passwords use native inputs.
 
@@ -84,8 +84,8 @@ MCP initialization reads the client name and version from `package.json`. Protoc
 - `src/app/` is the composition root (`application.ts`, `sidebarProvider.ts`, the two setup modules). It may import anything except the browser entry.
 - `src/features/<slice>/` owns product behaviour, split by environment: `contracts/`, `domain/`, `knowledge/` and `presentation/` are environment-free; `host/` is Node/VS Code; `browser/` is DOM. A feature collaborates with another only through `contracts`/`domain`, plus the explicitly registered host couplings in `crossFeatureHostCouplings`.
 - `src/platform/` holds environment adapters only: `vscode/`, `node/`, `browser/`, `editor-tabs/` and the wire-protocol composition `webviewProtocol.ts`. It is not the shared-code bucket.
-- `src/shared/` is the cross-feature kernel and only allows `contracts/`, `protocol/` and `lib/`. `core`, `common`, `base`, `modules` and `utils` are not roots in this repository: `core` is the dissolved directory, `common`/`base` would duplicate `shared` and `platform`, and `utils` invites an unstructured dump.
-- Every feature contract is a directory with topic files (`agents/contracts/agent.ts`, `workspace/contracts/fileSearch.ts`, `workflow/contracts/runtime.ts`, `mcp/contracts/mcp.ts`). `contracts.ts` and `contracts/index.ts` are rejected; consumers import the specific file.
+- `src/shared/` is the cross-feature kernel and only allows `contracts/`, `protocol/`, `ui/` and `lib/`. `core`, `common`, `base`, `modules` and `utils` are not roots in this repository: `core` is the dissolved directory, `common`/`base` would duplicate `shared` and `platform`, and `utils` invites an unstructured dump.
+- Every feature contract is a directory with topic files (`agents/contracts/agent.ts`, `workspace/contracts/fileSearch.ts`, `dextApi/contracts/runtime.ts`, `mcp/contracts/mcp.ts`). `contracts.ts` and `contracts/index.ts` are rejected; consumers import the specific file.
 
 `src/runner/` is the Node workflow kernel and may only depend on `shared/`, Node builtins and its own modules. `src/app/application.ts` constructs the kernel host; the dependency is one-way, and the kernel never imports upward.
 
@@ -128,7 +128,7 @@ Host requests capture their child, run, metadata and context before dispatch. Re
 
 - `src/app/sidebarProvider.ts` keeps the Webview lifecycle and the features outside the conversation round. Conversation state lives in `src/features/conversations/host/` (`conversationController.ts`, `turnExecutionCoordinator.ts`, `agentEventStream.ts`, `planController.ts`, `interactionController.ts`) and is assembled once by `src/app/conversationSetup.ts`. Plan completion retains its separate automatic verification round. See [conversation-development.md](conversation-development.md).
 - `src/platform/editor-tabs/editorTabManager.ts` owns panel creation, reuse, disposal, and message routing for every editor tab. `editorTabSerializer.ts` deduplicates restores so a serializer callback and a proactive restore cannot open the same page twice.
-- Resources read from a file-only data source: `src/features/resources/host/resourceEditorProvider.ts` lists and opens resources without executing them, and `src/features/resources/presentation/resourceDocuments.ts` renders them. API lists also read source metadata through `src/features/workflow/host/apiSource.ts`, using the shared Tree-sitter loader in `src/platform/node/syntaxParser.ts`. Resources and APIs share the signature, parameter, return type and source-preview renderer. Types come from annotations or simple parameter defaults; unresolved types are shown as `unknown`, without executing modules or running the TypeScript compiler. The tab's **Dext** scope separately combines the built-in callable contracts with the Node/JavaScript references, while the **Project** and **Global** scopes never read the runtime registry or sidebar resource cache; the registry remains responsible for execution dispatch and argument contracts.
+- Resources read from a file-only data source: `src/features/resources/host/resourceEditorProvider.ts` lists and opens resources without executing them, and `src/features/resources/presentation/resourceDocuments.ts` renders them. API lists also read source metadata through `src/features/dextApi/host/apiSource.ts`, using the shared Tree-sitter loader in `src/platform/node/syntaxParser.ts`. Resources and APIs share the signature, parameter, return type and source-preview renderer. Types come from annotations or simple parameter defaults; unresolved types are shown as `unknown`, without executing modules or running the TypeScript compiler. The tab's **Dext** scope separately combines the built-in callable contracts with the Node/JavaScript references, while the **Project** and **Global** scopes never read the runtime registry or sidebar resource cache; the registry remains responsible for execution dispatch and argument contracts.
 
 Imports use the owning contract or implementation directly. The first-wave forwarding files
 in `src/` are gone, and `scripts/checkModuleBoundaries.mjs` fails when one is restored or

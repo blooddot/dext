@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expandCommandArguments, parseCommandMetadata, parseCommandSource } from "../src/features/workflow/domain/skillCommand.js";
-import { canonicalCommandToken, splitCommandInput } from "../src/features/workflow/contracts/skill.js";
+import { expandCommandArguments, parseCommandMetadata, parseCommandSource } from "../src/features/dextApi/domain/skillCommand.js";
+import { canonicalCommandToken, splitCommandInput } from "../src/features/dextApi/contracts/skill.js";
 
 describe("command metadata", () => {
   it("reads description, argument hint and skill mapping", () => {

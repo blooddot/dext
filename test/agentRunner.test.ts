@@ -2,37 +2,17 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  agentPayload,
-  agentProcessEnvironment,
-  claudeConversationArguments,
-  claudeCliArguments,
-  claudePermissionMode,
-  ClaudeStreamState,
-  parseClaudeStreamEvents,
-  CliAgentRunner,
-  codexConversationArguments,
-  codexCliArguments,
-  codexOutputSchema,
-  codexSandbox,
-  permissionForWrite,
-  extractConversationText,
-  extractCodexThreadId,
-  extractClaudeResult,
-  agentTokenUsage,
-  parseClaudeStreamLine,
-  parseCodexStreamLine,
-  resolveCliCommand,
-  runProcess,
-  type AgentConversationRequest,
-  type AgentExecutionRequest,
-  type AgentStructuredRequest
-} from "../src/features/agents/host/agentRunner.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
+import { agentPayload, resultToolTurn } from "../src/features/agents/host/components/agentInput.js";
+import { agentProcessEnvironment, CliAgentRunner, codexConversationArguments, codexCliArguments, codexOutputSchema, codexSandbox, permissionForWrite, extractConversationText, extractCodexThreadId, parseCodexStreamLine, runProcess } from "../src/features/agents/host/adapters/cli/cliAgentRunner.js";
+import { claudeConversationArguments, claudeCliArguments, claudePermissionMode, ClaudeStreamState, parseClaudeStreamEvents, extractClaudeResult, parseClaudeStreamLine } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
+import { agentTokenUsage } from "../src/features/agents/host/adapters/cli/cliOutput.js";
+import { resolveCliCommand } from "../src/features/agents/host/components/cliCommand.js";
+import type { AgentConversationRequest, AgentExecutionRequest, AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { AxAdapter } from "../src/features/agents/domain/axAdapter.js";
 import { serializeResultForAgent } from "../src/shared/protocol/resultSerialization.js";
-import { CodexConversationConnection } from "../src/features/agents/host/codexConversationConnection.js";
-import { imageInput } from "../src/features/agents/host/imageInput.js";
+import { CodexConversationConnection } from "../src/features/agents/host/adapters/codex/codexConversationConnection.js";
+import { imageInput } from "../src/features/agents/host/components/imageInput.js";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
 import type { AgentStreamEvent, RegisteredCallable } from "../src/shared/contracts/types.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
@@ -87,6 +67,18 @@ function conversationRequest(input: string, agentSessionId: string): AgentConver
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+it("isolates result-tool sessions and live controls while keeping explicitly supplied context", () => {
+  const metadata = {
+    agentSessionId: "parent", conversationProviderSessionId: "native", conversationContext: "explicit context",
+    conversationForkFrom: "source", conversationForkAt: "boundary", onAgentSessionId: vi.fn(),
+    onAgentTurnId: vi.fn(), registerSteer: vi.fn(), onAgentWake: vi.fn(), onTurnPhase: vi.fn()
+  };
+  const turn = resultToolTurn({ ...request(), metadata, structuredApi: true });
+  expect(turn.metadata).toEqual({ onTurnPhase: metadata.onTurnPhase, conversationContext: "explicit context" });
+  expect(turn.input).toContain("Hello");
+  expect(metadata.agentSessionId).toBe("parent");
 });
 
 describe("native image input", () => {

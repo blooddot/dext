@@ -6,10 +6,10 @@ import { join } from "node:path";
 vi.mock("vscode", async () => (await import("./planHostMock.js")).createVscodeMock());
 
 import { DextApplication } from "../src/app/application.js";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { ContextResolver } from "../src/features/workflow/host/contextResolver.js";
-import { DextRuntime } from "../src/features/workflow/host/runtime.js";
-import { MethodRegistry } from "../src/features/workflow/domain/registry.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
+import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
+import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { planFileName } from "../src/features/conversations/domain/planFile.js";
 import { toBoundaryJson } from "../src/shared/protocol/resultSerialization.js";
 import { DextStorage } from "../src/platform/vscode/dextStorage.js";

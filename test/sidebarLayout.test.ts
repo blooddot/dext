@@ -75,12 +75,10 @@ describe("sidebar panel layout", () => {
     expect(css).toMatch(/\.turn-section-body > \.agent-stream-panel \{\s*padding-top: 0;/);
   });
 
-  it("starts background Harness model discovery when the sidebar opens or Harness is selected", async () => {
+  it("requests session model discovery on open and after accepting a selection", async () => {
     const sidebar = await source("src/app/sidebarProvider.ts");
-    expect(sidebar).toContain("private harnessModelsDiscovered = false;");
-    expect(sidebar).toMatch(/resolveWebviewView[\s\S]*?discoverHarnessModelsOnce\(\)\.then/);
-    expect(sidebar).toMatch(/case "agentSelection":[\s\S]*?selection\.profileId === "deepseek-harness" && previousProfileId !== "deepseek-harness"[\s\S]*?void this\.discoverHarnessModelsOnce\(\)\s*\.then/);
-    expect(sidebar).toMatch(/private discoverHarnessModelsOnce\(\): Promise<void>[\s\S]*?this\.harnessModelsDiscovered = true/);
+    expect(sidebar).toMatch(/resolveWebviewView[\s\S]*?this\.discoverSessionModels\(\)/);
+    expect(sidebar).toMatch(/case "agentSelection":[\s\S]*?this\.discoverSessionModels\(selection\.profileId !== previousProfileId\)/);
   });
 
   it("renders Harness model-provider groups in the model choices", async () => {
@@ -267,7 +265,7 @@ describe("sidebar panel layout", () => {
     const main = await source("src/webview/main.ts");
     const application = await source("src/app/application.ts");
     const history = await source("src/features/conversations/presentation/historyRender.ts");
-    const builtins = await source("src/features/workflow/domain/builtins.ts");
+    const builtins = await source("src/shared/lib/dextApi.ts");
     const planControls = await source("src/features/conversations/browser/planControls.ts");
     expect(main).toMatch(/renderComposerMenu\(elements\.modeMenu, \[[\s\S]*?\["plan", "Plan", "codicon-checklist"\]/);
     expect(main).toContain('plan: "Plan"');

@@ -1,6 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PiBridge } from "../src/features/agents/host/piBridge.js";
+import { PiBridge } from "../src/features/agents/host/adapters/pi/piBridge.js";
 const bridges: PiBridge[] = [], sockets: Socket[] = [];
 afterEach(() => { sockets.splice(0).forEach((socket) => socket.destroy()); bridges.splice(0).forEach((bridge) => bridge.dispose()); });
 function peer(bridge: PiBridge, token = bridge.token) {

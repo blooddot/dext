@@ -1,7 +1,7 @@
 import type { UiInteraction } from "../shared/contracts/types.js";
-import type { UiChangeEvent, UiComponentEvent, UiLiveHandle } from "../shared/contracts/uiLive.js";
-import type { UiShowResult } from "../shared/contracts/uiComposition.js";
-import { openUi } from "../shared/lib/ui/interactionUi.js";
+import type { UiChangeEvent, UiComponentEvent, UiLiveHandle } from "../shared/ui/contracts/uiLive.js";
+import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
+import { openUi } from "../shared/ui/api/interactionUi.js";
 import { uiRequestSchema, type DextHostMessage, type UiRequest } from "./dextProtocol.js";
 
 interface PendingAction {

@@ -41,12 +41,12 @@ if (result.status === "submitted") {
 
 | 层次 | 共享职责 | 入口 |
 | --- | --- | --- |
-| 组件 API | 构造带有 type 的节点，保留属性和子节点顺序 | [uiComponents.ts](../src/shared/lib/ui/uiComponents.ts) |
-| 声明与文档 | 从共享校验规则生成属性和递归类型，结合构建器签名生成 TypeScript 声明与 API 参考 | [uiComponentTypes.ts](../src/features/workflow/domain/uiComponentTypes.ts)、[generateApiReference.mjs](../scripts/generateApiReference.mjs) |
-| 传输 | 用户脚本通过内核发出一次请求。内置业务用 interactionUi 绑定当次宿主和取消信号 | [dextRuntime.mjs](../src/runner/dextRuntime.mjs)、[Pi 弹窗](../src/features/agents/host/piInteractions.ts) |
-| 组件契约 | 只读树与交互树复用展示和布局规则。交互树将控件提取为字段，在原位置留下字段引用 | [uiView.ts](../src/shared/contracts/uiView.ts)、[uiComposition.ts](../src/shared/contracts/uiComposition.ts) |
-| 交互 | 校验原始请求、实际动作、答案和取消状态，折叠为面向业务的返回值 | [interactionUi.ts](../src/shared/lib/ui/interactionUi.ts)、[uiForm.ts](../src/shared/contracts/uiForm.ts) |
-| 视图 | 同一遍历处理只读树、实时控件和历史答案，按介质生成 DOM 或 HTML | [uiViewPresentation.ts](../src/shared/lib/ui/uiViewPresentation.ts)、[InteractionForm](../src/platform/browser/ui/interactionForm.ts) |
+| 组件 API | 构造带有 type 的节点，保留属性和子节点顺序 | [uiComponents.ts](../src/shared/ui/api/uiComponents.ts) |
+| 声明与文档 | 从共享校验规则生成属性和递归类型，结合构建器签名生成 TypeScript 声明与 API 参考 | [uiComponentTypes.ts](../src/features/dextApi/domain/uiComponentTypes.ts)、[generateApiReference.mjs](../scripts/generateApiReference.mjs) |
+| 传输 | 用户脚本通过内核发出一次请求。内置业务用 interactionUi 绑定当次宿主和取消信号 | [dextRuntime.mjs](../src/runner/dextRuntime.mjs)、[Pi 弹窗](../src/features/agents/host/adapters/pi/piInteractions.ts) |
+| 组件契约 | 只读树与交互树复用展示和布局规则。交互树将控件提取为字段，在原位置留下字段引用 | [uiView.ts](../src/shared/ui/contracts/uiView.ts)、[uiComposition.ts](../src/shared/ui/contracts/uiComposition.ts) |
+| 交互 | 校验原始请求、实际动作、答案和取消状态，折叠为面向业务的返回值 | [interactionUi.ts](../src/shared/ui/api/interactionUi.ts)、[uiForm.ts](../src/shared/ui/contracts/uiForm.ts) |
+| 视图 | 同一遍历处理只读树、实时控件和历史答案，按介质生成 DOM 或 HTML | [uiViewPresentation.ts](../src/shared/ui/rendering/uiViewPresentation.ts)、[InteractionForm](../src/platform/browser/ui/interactionForm.ts) |
 
 ## 属性与兼容性
 
@@ -79,9 +79,9 @@ const answer = await ui.confirm({
 
 - [Conversation](../src/features/conversations/browser/transcriptView.ts) 用 `ui.Toolbar` 和 `ui.Button` 声明编辑、复制、重试、创建分支、添加到输入与删除操作。实时过程和历史用同一组 `ui.Trace`、`ui.TraceLine`、`ui.TraceIcon`、`ui.TraceTitle` 和 `ui.TraceDescription` 渲染节点。
 - [Composer](../src/webview/main.ts) 的输入模式、权限菜单、发送与停止按钮复用 `ui.Menu`、`ui.Button`。`ui.Editor` 和主输入框在 [Monaco 适配器](../src/webview/monacoEnvironment.ts)内共享语言、换行和行号等设置。工作流字段保留原文，主输入框单独处理引用、附件和执行命令。
-- [Resources](../src/features/resources/presentation/resourceDocuments.ts) 和 [History](../src/features/conversations/host/historyEditorProvider.ts) 使用 `ui.Toolbar`、`ui.SearchInput`、`ui.Button` 等构建器。两页通过[共享渲染函数](../src/shared/lib/ui/pageControls.ts)生成 HTML 或挂载 DOM，宿主负责导航和命令。资源新建菜单使用 `ui.Menu`，API 参数表使用 `ui.Table`。
+- [Resources](../src/features/resources/presentation/resourceDocuments.ts) 和 [History](../src/features/conversations/host/historyEditorProvider.ts) 使用 `ui.Toolbar`、`ui.SearchInput`、`ui.Button` 等构建器。两页通过[共享渲染函数](../src/shared/ui/components/pageControls.ts)生成 HTML 或挂载 DOM，宿主负责导航和命令。资源新建菜单使用 `ui.Menu`，API 参数表使用 `ui.Table`。
 - [Agent 设置](../src/webview/agentSettings.ts)通过 `ui.open` 联动配置、命令和模型列表。在同一个弹窗内切换配置会保留草稿，保存只提交当前配置，取消会放弃所有草稿。命令启动时侧栏尚未就绪则使用 VS Code 原生选择和输入框。
-- [工具审批](../src/features/agents/host/toolApproval.ts)用 `interactionUi` 绑定本次请求。会话负责等待、取消、历史回放和权限判断。行内审批使用 `ui.Form`，弹窗审批使用 `ui.Dialog`。
+- [工具审批](../src/features/agents/host/components/toolApproval.ts)用 `interactionUi` 绑定本次请求。会话负责等待、取消、历史回放和权限判断。行内审批使用 `ui.Form`，弹窗审批使用 `ui.Dialog`。
 - [侧栏](../src/webview/main.ts)用 [dialogUi](../src/platform/browser/ui/dialogUi.ts) 确认丢弃未发送消息或资源草稿。标题等用户内容通过 `ui.Text` 显示为纯文本。结果只交给本地调用者，不进入会话记录。
 - [浏览器控件](../src/platform/browser/ui/)负责表单校验反馈、选择、键盘操作、全屏和焦点。会话可以注入带引用的编辑器，本地弹窗默认使用原生输入框。
 - [Skill 导入](../src/app/application.ts)通过 `ui.show(ui.Form(...))` 组合多组 `ui.CheckboxGroup`。每组最多 200 项，跨组统一计数和筛选。宿主按标识补充长描述、来源路径和跳过原因，返回值只包含选中的标识。
@@ -283,7 +283,7 @@ if (result?.status === "submitted") {
 - 错误显示在对应控件下方，首条提示会滚动到可见区域。提交按钮暂时禁用，用户仍可取消。编辑任一字段会清除该字段的错误，其他字段保留。校验等待期间已修改的字段会忽略旧结果。每次操作独立校验，回调设置了错误后即使返回 `"submit"` 也会保留表单。临时错误不会写入历史。
 - `view.closed` 在提交或用户取消时返回与 `ui.show` 相同的结果。用户取消时会先等待可选的 `onCancel()`，取消结果不包含草稿。主动调用 `await view.close()` 时，`view.closed` 返回 `undefined`，不会触发 `onCancel`。回调异常会让 `view.closed` 拒绝。停止运行时宿主直接清理界面。
 - 回调留在脚本进程中。宿主内部的 `interactionUi.open` 使用相同组件和动作语义，可同步取得句柄和更新控件。[脚本通信](../src/runner/dextLiveViews.ts)按运行、视图和动作匹配回执。
-- [共享交互逻辑](../src/shared/lib/ui/liveUiRequest.ts)统一处理按钮锁定、异步回调、字段更新、校验和关闭结果。浏览器本地弹窗同步创建句柄，工作流通过进程消息异步取得句柄。两者都可以等待 view.closed。会话[请求代理](../src/features/conversations/host/uiInteractionBroker.ts)负责匹配会话、回合和请求。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
+- [共享交互逻辑](../src/shared/ui/rendering/liveUiRequest.ts)统一处理按钮锁定、异步回调、字段更新、校验和关闭结果。浏览器本地弹窗同步创建句柄，工作流通过进程消息异步取得句柄。两者都可以等待 view.closed。会话[请求代理](../src/features/conversations/host/uiInteractionBroker.ts)负责匹配会话、回合和请求。Webview 忽略过期快照，重放最后一次有效状态。历史只保留最终公开表单与已提交的答案，预览、临时提示和回调不会写入历史。
 - Skill 导入超过 10 项时，在支持持续交互的会话里提供 `Preview selection`。它显示上次预览时的选中项，包括当前筛选隐藏的项。修改选择后可以刷新预览。只有 `Continue import` 会继续导入，最终以这次提交的选择为准。
 - MCP Assistant 在浏览器内使用相同的按钮更新和状态提示。它直接处理本地事件，通过 MCP 请求标识匹配生成与保存回执。
 

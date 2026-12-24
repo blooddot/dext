@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { ui } from "../src/shared/lib/ui/uiComponents.js";
-import { uiButton, uiControls, uiSurfaceSchema } from "../src/shared/contracts/uiComposition.js";
-import { uiDisplaySchemas } from "../src/shared/contracts/uiView.js";
+import { ui } from "../src/shared/ui/api/uiComponents.js";
+import { uiButton, uiControls, uiSurfaceSchema } from "../src/shared/ui/contracts/uiComposition.js";
+import { uiDisplaySchemas } from "../src/shared/ui/contracts/uiView.js";
 import { describe, expect, it } from "vitest";
-import { builtinTypeDefinition, RESERVED_UI_TYPE_DEFINITIONS } from "../src/features/workflow/domain/builtinTypeDefinitions.js";
+import { builtinTypeDefinition, RESERVED_UI_TYPE_DEFINITIONS } from "../src/features/dextApi/domain/builtinTypeDefinitions.js";
 
 describe("built-in Dext type definitions", () => {
   it("declares Pi model identity and dynamic reasoning without Codex speed", () => {

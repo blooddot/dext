@@ -1,7 +1,7 @@
 import { parse, type Expression, type ObjectExpression, type SpreadElement } from "acorn";
-import { composeUiForm, type UiBody, type UiSurface } from "../../../shared/contracts/uiComposition.js";
-import { uiViewResultSchema, type UiNode, type UiTab } from "../../../shared/contracts/uiView.js";
-import { ui, UI_COMPONENTS } from "../../../shared/lib/ui/uiComponents.js";
+import { composeUiForm, type UiBody, type UiSurface } from "../../../shared/ui/contracts/uiComposition.js";
+import { uiViewResultSchema, type UiNode, type UiTab } from "../../../shared/ui/contracts/uiView.js";
+import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
 
 export type GalleryName = keyof typeof UI_COMPONENTS;
 type ExampleNode = UiBody | UiNode | UiTab | UiSurface;

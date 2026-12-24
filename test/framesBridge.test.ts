@@ -1,7 +1,7 @@
 import { createConnection } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FramesBridge } from "../src/features/agents/host/framesBridge.js";
+import { FramesBridge } from "../src/features/agents/host/components/framesBridge.js";
 import type { VideoFrameCapture } from "../src/features/conversations/contracts/videoFrames.js";
 import { VideoFrames } from "../src/features/conversations/host/videoFrames.js";
 import type { DextStorage } from "../src/platform/vscode/dextStorage.js";

@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
-import { BUILTIN_METHODS } from "../src/features/workflow/domain/builtins.js";
-import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/workflow/domain/dextApiTypes.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
+import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/dextApi/domain/dextApiTypes.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
-import { methodReturnType } from "../src/features/workflow/domain/methodSignature.js";
+import { methodReturnType } from "../src/features/dextApi/domain/methodSignature.js";
 
 /**
  * Decision (recorded for the kernel/editor contract): Dext keeps Node's native

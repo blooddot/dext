@@ -14,11 +14,11 @@ import { appearanceColorStyle } from "../../../platform/vscode/appearanceColors.
 import type { DextStorage } from "../../../platform/vscode/dextStorage.js";
 import type { DextAppearanceController } from "../../../platform/vscode/appearance.js";
 import { isDextAppearance, type DextAppearance } from "../../../shared/contracts/appearance.js";
-import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
-import { Stack } from "../../../shared/lib/ui/layout/layoutComponents.js";
-import { renderTextControl, renderToolbar } from "../../../shared/lib/ui/pageControls.js";
-import { renderFeedback } from "../../../shared/lib/ui/feedback/feedbackComponents.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import { htmlUiAdapter } from "../../../shared/ui/rendering/htmlUiAdapter.js";
+import { Stack } from "../../../shared/ui/components/layout/layoutComponents.js";
+import { renderTextControl, renderToolbar } from "../../../shared/ui/components/pageControls.js";
+import { renderFeedback } from "../../../shared/ui/components/feedback/feedbackComponents.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
 
 const HISTORY_SEARCH_CACHE_ENTRIES = 256;
 const HISTORY_SEARCH_CACHE_CHARS = 4 * 1024 * 1024;

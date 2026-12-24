@@ -83,6 +83,6 @@
 <path d="M414 928 L414 950" stroke="#536C84" stroke-width="1.5" fill="none"/>
 <text x="438" y="946.0" font-size="21" font-weight="400" text-anchor="start" fill="#142D45">select、radio、checkbox、input、confirm、alert、form 也可以直接发起交互。</text>
 <path d="M54 980 L1546 980" stroke="#CAD8E2" stroke-width="2" fill="none"/>
-<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">导出清单    src/shared/lib/ui/uiComponents.ts   ·   src/shared/contracts/uiView.ts   ·   src/shared/contracts/uiComposition.ts</text>
+<text x="54" y="1016" font-size="17" font-weight="400" text-anchor="start" fill="#486077">导出清单    src/shared/ui/api/uiComponents.ts   ·   src/shared/ui/contracts/uiView.ts   ·   src/shared/ui/contracts/uiComposition.ts</text>
 <text x="1546" y="1016" font-size="17" font-weight="400" text-anchor="end" fill="#486077">工作区快照    2026.12.24</text>
 </svg>

@@ -1,7 +1,7 @@
-import type { ApiFlow } from "../../workflow/contracts/apiFlow.js";
-import type { ApiReferenceCatalog, ApiReferenceMember, ApiReferenceModule, ApiSourceFunction } from "../../workflow/contracts/apiReference.js";
+import type { ApiFlow } from "../../dextApi/contracts/apiFlow.js";
+import type { ApiReferenceCatalog, ApiReferenceMember, ApiReferenceModule, ApiSourceFunction } from "../../dextApi/contracts/apiReference.js";
 import type { RegisteredCallable } from "../../../shared/contracts/types.js";
-import { isSkillId } from "../../workflow/contracts/skill.js";
+import { isSkillId } from "../../dextApi/contracts/skill.js";
 import { type EditorTabManager } from "../../../platform/editor-tabs/editorTabManager.js";
 import type { EditorTabRestorer } from "../../../platform/editor-tabs/editorTabSerializer.js";
 import type { EditorTabState } from "../../../platform/editor-tabs/editorTabState.js";

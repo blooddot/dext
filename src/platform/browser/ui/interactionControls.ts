@@ -1,10 +1,10 @@
-import { Checkbox } from "../../../shared/lib/ui/input/nativeControls.js";
-import type { UiFieldAnswer, UiScalar } from "../../../shared/contracts/uiForm.js";
-import type { UiEditor } from "../../../shared/contracts/uiComposition.js";
-import type { ComponentAttributes } from "../../../shared/lib/ui/renderAdapter.js";
-import { domUiAdapter } from "../domUiAdapter.js";
-import { renderSlider, renderTextControl } from "../../../shared/lib/ui/pageControls.js";
-import { Field } from "../../../shared/lib/ui/input/formComponents.js";
+import { Checkbox } from "../../../shared/ui/components/input/nativeControls.js";
+import type { UiFieldAnswer, UiScalar } from "../../../shared/ui/contracts/uiForm.js";
+import type { UiEditor } from "../../../shared/ui/contracts/uiComposition.js";
+import type { ComponentAttributes } from "../../../shared/ui/rendering/renderAdapter.js";
+import { domUiAdapter } from "./domUiAdapter.js";
+import { renderSlider, renderTextControl } from "../../../shared/ui/components/pageControls.js";
+import { Field } from "../../../shared/ui/components/input/formComponents.js";
 
 export type CreateReferenceField = (options: InteractionReferenceFieldOptions) => InteractionReferenceField;
 

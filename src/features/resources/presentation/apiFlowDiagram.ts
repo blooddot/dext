@@ -1,8 +1,8 @@
-import type { ApiFlow, ApiFlowEntry, ApiFlowFunction, ApiFlowIssue, ApiFlowStep } from "../../workflow/contracts/apiFlow.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
-import { CodeBlock } from "../../../shared/lib/ui/content/contentComponents.js";
-import { Disclosure, DisclosureTrigger } from "../../../shared/lib/ui/content/disclosure.js";
-import { htmlUiAdapter } from "../../../shared/lib/ui/htmlUiAdapter.js";
+import type { ApiFlow, ApiFlowEntry, ApiFlowFunction, ApiFlowIssue, ApiFlowStep } from "../../dextApi/contracts/apiFlow.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { CodeBlock } from "../../../shared/ui/components/content/contentComponents.js";
+import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
+import { htmlUiAdapter } from "../../../shared/ui/rendering/htmlUiAdapter.js";
 import { escapeHtml } from "../../../shared/lib/html.js";
 
 /** Entity-escape a Mermaid label so user text cannot become markup. A double quote

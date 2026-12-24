@@ -34,22 +34,8 @@ export const declaredTypeEdges = [
   }
 ];
 
-/** The known cross-feature host couplings that survived this round. They are
- * registered so a new one fails until `app` supplies a narrow port. */
-export const crossFeatureHostCouplings = [
-  {
-    from: "src/features/workflow/host/runtime.ts",
-    to: "src/features/agents/host/agentRouter.ts"
-  },
-  {
-    from: "src/features/workflow/host/runtime.ts",
-    to: "src/features/agents/host/agentRunner.ts"
-  },
-  {
-    from: "src/features/workflow/host/runtime.ts",
-    to: "src/features/agents/host/resultRepair.ts"
-  }
-];
+/** Feature hosts communicate through injected contracts. */
+export const crossFeatureHostCouplings = [];
 
 /** Every path this and the previous migration replaced. None of them may come
  * back: a restored file, a static or type-only import, a literal dynamic load,
@@ -211,10 +197,10 @@ export function checkRemovedModuleReferences(sources, removed = removedModulePat
 
 /** Type-only edges are recorded separately: they cannot load a host implementation. */
 const controlOwners = new Map([
-  ["src/shared/lib/ui/input/nativeControls.ts", ["button", "input", "label"]],
-  ["src/shared/lib/ui/input/formComponents.ts", ["form", "fieldset", "input", "textarea", "select", "option"]],
-  ["src/shared/lib/ui/overlay/dialog.ts", ["dialog"]],
-  ["src/shared/lib/ui/content/disclosure.ts", ["details", "summary"]],
+  ["src/shared/ui/components/input/nativeControls.ts", ["button", "input", "label"]],
+  ["src/shared/ui/components/input/formComponents.ts", ["form", "fieldset", "input", "textarea", "select", "option"]],
+  ["src/shared/ui/components/overlay/dialog.ts", ["dialog"]],
+  ["src/shared/ui/components/content/disclosure.ts", ["details", "summary"]],
   ["src/platform/browser/ui/media.ts", ["img", "video", "canvas"]],
   ["src/webview/monacoEnvironment.ts", ["monaco.editor.create"]]
 ]);
@@ -226,7 +212,7 @@ function checkUiConstruction(file, node, add) {
   // Page controls use the public builders. Keep native rendering inside adapters.
   if (/^src\/(app|features|webview)\//.test(file) && ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) && !node.importClause?.isTypeOnly &&
-      /\/shared\/lib\/ui\/(?:input\/(?:nativeControls|formComponents)|navigation\/navigationComponents)\.js$/.test(node.moduleSpecifier.text)) {
+      /\/shared\/ui\/components\/(?:input\/(?:nativeControls|formComponents)|navigation\/navigationComponents)\.js$/.test(node.moduleSpecifier.text)) {
     const bindings = node.importClause?.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
       const name = (item.propertyName ?? item.name).text;
@@ -373,12 +359,12 @@ export function checkModuleBoundaries(sources) {
 
     // Shared kernel: only contracts/protocol/lib, no environment at all.
     if (isShared(file)) {
-      if (!/^src\/shared\/(contracts|protocol|lib)\//.test(file)) add("shared may only contain contracts/, protocol/ and lib/");
+      if (!/^src\/shared\/(contracts|protocol|lib|ui)\//.test(file)) add("shared may only contain contracts/, protocol/, ui/ and lib/");
       for (const edge of edges) {
         if (edge.to.startsWith("src/") && !edge.to.startsWith("src/shared/")) add(`shared depends on ${edge.to}`);
         if (isNodeBuiltin(edge.to) || edge.to === "vscode") add(`shared depends on ${edge.to}`);
       }
-      if (file.startsWith("src/shared/lib/ui/")) checkDom(file, source, violations);
+      if (file.startsWith("src/shared/ui/")) checkDom(file, source, violations);
     }
 
     // Platform: environment adapters, never feature implementations or the app.

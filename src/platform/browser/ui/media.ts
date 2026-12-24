@@ -1,6 +1,6 @@
-import { Button } from "../../../shared/lib/ui/input/nativeControls.js";
-import { Dialog } from "../../../shared/lib/ui/overlay/dialog.js";
-import { domUiAdapter } from "../domUiAdapter.js";
+import { Button } from "../../../shared/ui/components/input/nativeControls.js";
+import { Dialog } from "../../../shared/ui/components/overlay/dialog.js";
+import { domUiAdapter } from "./domUiAdapter.js";
 
 /** Preview reuses the resolved local URL and closes when its media node is replaced. */
 export function enablePreview(target: HTMLElement, image: HTMLImageElement, signal: AbortSignal): void {

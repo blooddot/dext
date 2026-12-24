@@ -4,7 +4,7 @@
 
 - 新增文件前，先查看 `package.json` 的入口和 `contributes`，再沿调用路径确认功能归属。`src/extension.ts` 负责 VS Code 扩展激活和注册，`src/app/` 组装服务与宿主适配器，`src/webview/main.ts` 组装侧栏浏览器入口。
 - 功能代码放在 `src/features/<slice>/`。`contracts/` 放契约与校验，`domain/` 和 `knowledge/` 放与运行环境无关的逻辑，`presentation/` 生成展示内容，`host/` 处理 Node 或 VS Code 操作，`browser/` 处理 DOM 交互。
-- 通用环境适配放在 `src/platform/` 对应的 `vscode/`、`node/`、`browser/` 或 `editor-tabs/`。跨功能且与环境无关的代码放在 `src/shared/` 的 `contracts/`、`protocol/` 或 `lib/`。Code 和自定义 API 的子进程、模块加载及进程协议由 `src/runner/` 负责。
+- 通用环境适配放在 `src/platform/` 对应的 `vscode/`、`node/`、`browser/` 或 `editor-tabs/`。跨功能且与环境无关的代码放在 `src/shared/` 的 `contracts/`、`protocol/`、`ui/` 或 `lib/`。Code 和自定义 API 的子进程、模块加载及进程协议由 `src/runner/` 负责。
 - 测试放在 `test/`，可复用的独立夹具放在 `test/fixtures/`。`.dext/api/` 保存本项目的自定义工作流，由 `.vscodeignore` 排除在扩展包之外。验证 `dext/api/*` 的加载、执行或隔离时，使用独立夹具或临时工作区中的最小脚本，断言对应的 `src/` 行为。
 
 ## 跨模块依赖

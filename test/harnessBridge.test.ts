@@ -1,6 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { HarnessBridge } from "../src/features/agents/host/harnessBridge.js";
+import { HarnessBridge } from "../src/features/agents/host/adapters/deepseek/harnessBridge.js";
 import type { HarnessQuestionOutcome } from "../src/features/agents/domain/harnessQuestions.js";
 import type { HarnessResultOutcome } from "../src/features/agents/domain/harnessResultTool.js";
 

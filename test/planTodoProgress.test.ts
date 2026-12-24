@@ -1,5 +1,6 @@
+import { planTodoInstruction } from "../src/features/agents/domain/planReporting.js";
 import { describe, expect, it } from "vitest";
-import { planAcceptanceItems, planTodoItems, planTodoInstruction, PlanTodoProgress, stripPlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";
+import { planAcceptanceItems, planTodoItems, PlanTodoProgress, stripPlanTodoProgress } from "../src/features/conversations/domain/planTodoProgress.js";
 import { latestAgentTodos } from "../src/features/conversations/presentation/agentTodoPresentation.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 

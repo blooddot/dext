@@ -6,7 +6,7 @@ import type { ResourceEntry } from "../src/features/resources/contracts/resource
 import { RESOURCE_DIRECTORIES } from "../src/features/resources/contracts/resourceSession.js";
 import { managedResourcePath, removeManagedResource, resourceRemovalPlan, type ResourceRemovalPlan } from "../src/features/resources/host/resourceActions.js";
 import { importSkillPack } from "../src/features/resources/host/skillImporter.js";
-import { SkillCatalog } from "../src/features/workflow/host/skillCatalog.js";
+import { SkillCatalog } from "../src/features/dextApi/host/skillCatalog.js";
 
 let workspace: string;
 let root: string;

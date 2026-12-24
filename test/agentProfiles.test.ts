@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as vscode from "vscode";
 import { AgentProfileStore } from "../src/features/agents/host/agentProfiles.js";
-import { codexDiscovery, claudeDiscovery } from "../src/features/agents/host/cliDiscovery.js";
+import { codexDiscovery, claudeDiscovery } from "../src/features/agents/host/adapters/cli/cliDiscovery.js";
 
 describe("Agent profile defaults", () => {
   afterEach(() => vi.unstubAllEnvs());

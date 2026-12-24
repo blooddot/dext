@@ -6,7 +6,7 @@ import { prepareHistoryTrace } from "../src/features/conversations/domain/agentT
 import { readHistoryResponse } from "../src/features/conversations/domain/historyResponse.js";
 import { turnUsage, presentTurn } from "../src/features/conversations/presentation/turnPresentation.js";
 import { renderTurnResult } from "../src/features/conversations/presentation/turnComponents.js";
-import { domUiAdapter } from "../src/platform/browser/domUiAdapter.js";
+import { domUiAdapter } from "../src/platform/browser/ui/domUiAdapter.js";
 import type { AgentStreamEvent } from "../src/shared/contracts/types.js";
 
 // The hydration path still lives in the webview entry, but its stateful parts

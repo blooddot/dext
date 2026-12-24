@@ -1,11 +1,10 @@
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  agentTokenUsage, claudeAnswerMap, claudeAskUserQuestion, claudeControlArguments, claudePermissionMode, runClaudeConversation
-} from "../src/features/agents/host/agentRunner.js";
-import type { AgentConversationRequest } from "../src/features/agents/host/agentRunner.js";
+import { agentTokenUsage } from "../src/features/agents/host/adapters/cli/cliOutput.js";
+import { claudeAnswerMap, claudeAskUserQuestion, claudeControlArguments, claudePermissionMode, runClaudeConversation } from "../src/features/agents/host/adapters/claude/claudeConversationRunner.js";
+import type { AgentConversationRequest } from "../src/features/agents/contracts/agentRunner.js";
 import type { AgentInputRequest, AgentStreamEvent, ExecutionMetadata, UiFormResult } from "../src/shared/contracts/types.js";
-import type { UiFormDefinition } from "../src/shared/contracts/uiForm.js";
+import type { UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
 import { AGENT_PROCESS_TIMEOUT_MS } from "./fixtures/agentProcess.js";
 
 const fixture = resolve("test/fixtures/claudeAgent.mjs");

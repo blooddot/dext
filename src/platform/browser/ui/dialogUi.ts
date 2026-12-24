@@ -1,9 +1,9 @@
-import type { UiFormDefinition, UiFormResult } from "../../../shared/contracts/uiForm.js";
-import { composeUiForm, type UiSurface } from "../../../shared/contracts/uiComposition.js";
-import type { UiLiveHandlers } from "../../../shared/contracts/uiLive.js";
-import { openLiveRequest } from "../../../shared/lib/ui/liveUiRequest.js";
-import { showUi } from "../../../shared/lib/ui/interactionUi.js";
-import { ui } from "../../../shared/lib/ui/uiComponents.js";
+import type { UiFormDefinition, UiFormResult } from "../../../shared/ui/contracts/uiForm.js";
+import { composeUiForm, type UiSurface } from "../../../shared/ui/contracts/uiComposition.js";
+import type { UiLiveHandlers } from "../../../shared/ui/contracts/uiLive.js";
+import { openLiveRequest } from "../../../shared/ui/rendering/liveUiRequest.js";
+import { showUi } from "../../../shared/ui/api/interactionUi.js";
+import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { InteractionDialog } from "./interactionDialog.js";
 import { InteractionForm } from "./interactionForm.js";
 
