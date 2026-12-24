@@ -74,7 +74,8 @@ Dext 把文件放在每个工作区一个长期存活的 Node 子进程中运行
 
 ## 内置 API
 
-- 点击侧栏 Resources 面板中的 **New API / New MCP / New Rule / New Skill**，打开复用 Conversation 和 Input 布局的专用 Tab。底部选择 **API / MCP / Rule / Skill** 和 **Project / Global**（菜单显示保存目录）。可以选择 **New resource** 新建，或选择已有资源描述修改；预览草稿后保存，对话里只列出草稿文件。新建 Skill 时还提供 **Describe | Import**：Import 以确定性方式安装 GitHub Skill 包，仅在候选有歧义时调用 Agent，并且仍需显式 Create。草稿可包含独立的 rules、模板和 skill 支持文件；API 通过文件名引用规则。预览用一个只读 Tab 列出全部草稿文件，草稿是 API 时还画出执行流程；保存会检查所有文件的冲突并一起写入。保存后保留 Tab，方便继续修改；更改已有资源的保存位置表示连同关联文件另存一份。资源目标、关联文件、草稿和对话会随历史记录恢复。
+- 在 **Resources** 中选择 **New API / New Rule / New Skill**，确认 **Project / Global** 范围。描述需求后，Dext 校验主文件和配套文件，创建并打开主文件。点文件名可选择关联文件，API 还可查看执行流程。文件未被修改时，可用 **Undo creation** 撤销本次创建。继续在原对话中描述修改，在 VS Code 差异视图核对后用 **Apply** 写入。保存冲突会保留草稿。切换保存范围会复制关联文件。
+- **New MCP** 先生成可编辑的连接配置。核对命令或地址后点击 **Discover tools**，勾选所需工具，点击 **Save MCP**。**New Skill → Import** 从 GitHub 导入时，核对候选和文件后点击 **Install**。
 - `ask({ input, workspace?, cli?, model?, echo? }) -> AskResult`：只读解释和分析。
 - `plan({ input, save=true, location?, workspace?, cli?, model?, echo? }) -> PlanResult`：创建、维护和执行实施计划；`save=false` 只返回计划文本，不写文件也没有 `planPath`；`location`（`"global"` 或 `"workspace"`）决定这次保存到哪里，缺省跟随 `dext.storage.location`。
 - `agent({ input, apply=true, patch=true, workspace?, cli?, model?, echo? }) -> AgentResult`：执行持续性任务；`patch=false` 时只以 text 汇报结论，不产出补丁。
@@ -444,7 +445,7 @@ Dext 固定 commit 后，读取链接范围内候选的 `SKILL.md`。与仓库�
 
 单个公开 Skill 或同一逻辑目录下的多个同级 Skill（包括仓库根目录）通常无需模型分析。若候选跨不同目录，或可能是文档、示例、测试副本，当前 Agent 会收到候选路径、id、限制长度的名称和描述、文件数和校验状态。Dext 校验返回的路径与置信度，分析失败时列出候选的直接链接。
 
-有多个可选 Skill 时，导入对话中的多选卡片会显示名称、路径、描述和默认选择原因。展开 **Skipped candidates** 可查看跳过的候选及原因。搜索长列表时，已勾选的项目会保留。每项包含该 Skill 所有符合条件的 Agent 版本。点击 **Continue import** 后，Dext 下载所选 Skill 的附件、范围内的命令、声明的 hook 文件和根许可证。预览草稿后点击 **Create** 保存。`SOURCE.md` 和 `pack.json` 记录每个候选入选或跳过的原因。更新时保留用户对默认勾选项的调整。
+有多个可选 Skill 时，导入对话中的多选卡片会显示名称、路径、描述和默认选择原因。展开 **Skipped candidates** 可查看跳过的候选及原因。搜索长列表时，已勾选的项目会保留。每项包含该 Skill 所有符合条件的 Agent 版本。点击 **Continue import** 后，Dext 下载所选 Skill 的附件、范围内的命令、声明的 hook 文件和根许可证。核对文件后点击 **Install** 保存。`SOURCE.md` 和 `pack.json` 记录每个候选入选或跳过的原因。更新时保留用户对默认勾选项的调整。
 
 按需下载的文件合计上限为 50 MiB、5,000 个文件。如果 GitHub API 被限流，或递归目录被截断，Dext 会回退到整仓归档下载，上限为压缩 100 MiB、解压 200 MiB、5,000 个文件。下载期间一旦超限就停止，即使响应未声明大小也会检查。每个网络阶段超时为 60 秒，并支持停止。下载限制与下述最终 Skill 包的校验限制分开计算。
 
@@ -452,9 +453,9 @@ Dext 固定 commit 后，读取链接范围内候选的 `SKILL.md`。与仓库�
 
 Command 校验后也按每一轮的“Agent 专用版 → 共享版”解析。兼容的 OpenCode 提示词模板会转换为共享 Dext command，并记录原始来源；不兼容的专用模板不会阻挡可用的共享模板。预览和保存的 `SOURCE.md` 会列出所有导入版本、来源路径、忽略的命令路由字段，以及未安装的原生插件功能。各版本分别保留自己的附属文件。Dext 不会改写正文中的 Agent 专用工具名或路径，也不会启用原生 hooks。清单声明了 `hooks` 时，这些文件会按仓库原路径复制到 `.dext/skill-packs/<pack>/upstream/`，它的 command handler 记录在包清单里，因此上游只改 hook 也会进入内容比对；Dext 不执行其中任何东西。新导入使用版本 2 包清单；已有版本 1 包仍可使用原来安装的内容，需要重新导入才能获得额外版本。`version` 表示清单格式，不是仓库发布版本；仓库导入会记录已发布 Release 的 `releaseTag`、仓库在 `package.json` 或插件清单中声明的 `upstreamVersion`，以及解析后的 `commit`。
 
-Create 之前，每个被选中的 Skill 都会完整校验（front matter、标量 description、非空正文、id、安全路径、每个包最多 999 个附属文件、`SKILL.md` 上限 1 MiB、单文件上限 25 MiB、整包上限 50 MiB）；任一选中项失败则整包失败。其他资源草稿的 32 个文件、单文件 200 KB、总计 1 MB 限制不适用于 Skill 包。front matter 格式非法会失败，但缺少 front matter 只是警告。草稿把每个 Skill 放在 `skills/<id>/`，在 `skill-packs/<pack>/` 下写入清单和报告，把可用提示词命令复制到 `skill-packs/<pack>/commands/`，并在仓库提供 LICENSE 时保留它。Import 本身不写盘。Create 原子写入整个包，重新检查已存在的包目录和 Skill 目录，并且不会自动启用新 Skill；之后需在 Skills 控件中勾选。
+Install 之前，每个被选中的 Skill 都会完整校验（front matter、标量 description、非空正文、id、安全路径、每个包最多 999 个附属文件、`SKILL.md` 上限 1 MiB、单文件上限 25 MiB、整包上限 50 MiB）；任一选中项失败则整包失败。其他资源草稿的 32 个文件、单文件 200 KB、总计 1 MB 限制不适用于 Skill 包。front matter 格式非法会失败，但缺少 front matter 只是警告。草稿把每个 Skill 放在 `skills/<id>/`，在 `skill-packs/<pack>/` 下写入清单和报告，把可用提示词命令复制到 `skill-packs/<pack>/commands/`，并在仓库提供 LICENSE 时保留它。Import 本身不写盘。Install 统一写入整个包，重新检查已存在的包目录和 Skill 目录，并且不会自动启用新 Skill；之后需在 Skills 控件中勾选。
 
-修改已有资源时，打开 **Resources** 并切换到它所在的 **Project / Global**，悬浮或键盘聚焦资源行，可选择 **Edit in Dext**、打开文件、打开所在目录、删除。**Edit in Dext** 会以该文档为初始目标打开资源对话——就是 **New API / New MCP / New Rule / New Skill** 打开的那个专用 Tab——描述改动、预览草稿后再保存。移除旧版本时使用同一行的删除按钮。独立 Skill 会连同自己的附属文件目录一起移除；导入包中的任意 Skill 的删除按钮会卸载整个包，包括所有 Skill、Agent 版本、commands、清单和报告，确认框会列出范围。删除使用系统回收站，存在未保存文件时会阻止操作。删除后 Resources 和 Input 会刷新。
+修改已有资源时，打开 **Resources** 并切换到它所在的 **Project / Global**，悬浮或键盘聚焦资源行，可选择 **Edit in Dext**、打开文件、打开所在目录、删除。**Edit in Dext** 会以该文档为初始目标打开资源对话。描述改动，在 VS Code 差异视图中核对后点击 **Apply**。移除旧版本时使用同一行的删除按钮。独立 Skill 会连同自己的附属文件目录一起移除；导入包中的任意 Skill 的删除按钮会卸载整个包，包括所有 Skill、Agent 版本、commands、清单和报告，确认框会列出范围。删除使用系统回收站，存在未保存文件时会阻止操作。删除后 Resources 和 Input 会刷新。
 
 **Skill** 分类会按导入包分组。包所在行会显示发布版本（没有 Release 时显示短 commit），悬浮或键盘聚焦时出现 **Update Skill pack**。更新会从保存的 GitHub 来源重新导入：裸仓库链接跟随最新发布的 Release，`tree`/`blob` 链接跟随链接里指定的分支或 tag；随后在真正改动前请求确认。确认框会列出旧/新版本、新增和移除的 Skill，以及所有将移入回收站的目录。存在未保存文件、新 Skill id 被其他包或独立 Skill 占用、或确认期间清单发生变化时，更新会被拒绝。写入失败时会从内存恢复原有文件。对话中的 Skill 选择会保留；新版本不再安装的 Skill 会变为不可用。同一 commit 也能补齐之前遗漏的 Skill 或 hook。若选择范围和 hook 均未变化，Dext 会提示已是最新。
 
