@@ -850,7 +850,7 @@ describe("sidebar panel layout", () => {
     expect(trace).toContain("private group: AgentToolGroup | undefined;");
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?if \(event\.phase === "tool"\)[\s\S]*?this\.createToolCommand\(event, group\?\.body \?\? panel, group\)/);
     expect(trace).toMatch(/renderEvent\([^)]*\): void \{[\s\S]*?this\.group = undefined;[\s\S]*?panel\.append\(item\.row\);/);
-    expect(trace).toMatch(/private renderMessageItem[\s\S]*?body\.replaceChildren\(\.\.\.renderTurnMessage/);
+    expect(trace).toMatch(/private renderMessageItem[\s\S]*?const nodes = renderTurnMessage\([\s\S]*?patchMarkdown\(previous, nodes\[0\]\)[\s\S]*?body\.replaceChildren\(\.\.\.nodes\)/);
     expect(css).toMatch(/\.terminal-output \{[\s\S]*?max-height: 360px;[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;/);
     // Process has one whole-timeline copy control in its title bar; individual
     // messages and commands no longer add their own floating copies.

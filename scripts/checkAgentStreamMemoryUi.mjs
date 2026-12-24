@@ -140,6 +140,50 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
     return until(()=>message.querySelector('a')?.textContent==='guide');
   })()`);
   assert.equal(linked, true, 'a trailing chunk resolves an earlier Markdown reference without a final event');
+  await click('[data-turn-id="terminal"] [data-process-view="text"]');
+  const streamed = await evaluate(`(async () => {
+    const emit=(text,options={})=>host({type:'agentEvent',sessionId:'active',
+      event:{phase:'message',id:'preview',text,...options}});
+    const until=async predicate=>{
+      const deadline=performance.now()+3000;
+      while(!predicate()){
+        if(performance.now()>=deadline)throw new Error('Timed out waiting for '+predicate);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    const source='./preview.png';
+    const requests=()=>messages.filter(m=>m.type==='resolveMarkdownImage' && m.source===source).length;
+    emit('## Result');
+    const body=terminalTurn.querySelector('.agent-trace-message:last-child .agent-stream-text');
+    await until(()=>body.querySelector('h2'));
+    const heading=body.querySelector('h2');
+    emit('\\n\\n![Preview]('+source+')');
+    await until(()=>body.querySelector('dext-local-image'));
+    body.scrollIntoView({block:'center'});
+    await until(()=>requests()>0);
+    emit('\\n\\n| Key | Value |\\n|---|---|\\n| a | 1 |');
+    await until(()=>body.querySelector('table'));
+    host({type:'markdownImage',source,uri:document.createElement('canvas').toDataURL()});
+    await until(()=>body.querySelector('img')?.naturalWidth);
+    const image=body.querySelector('img'), row=body.querySelector('tbody tr');
+    const top=()=>body.querySelector('table').getBoundingClientRect().top-body.getBoundingClientRect().top;
+    const start=top();
+    const offsets=[];
+    for(const [text,done] of [['\\n| b | 2 |',false],['\\n\\nMore',false],[' output',true]]){
+      emit(text,{done});
+      await until(()=>!body.hasAttribute('data-trace-pending'));
+      offsets.push(top()-start);
+    }
+    const result={requests:requests(),offsets,image:image.isConnected,heading:heading.isConnected,row:row.isConnected,
+      rows:body.querySelectorAll('tbody tr').length,tail:body.lastElementChild.lastElementChild.textContent};
+    emit('## Result\\n\\n![Preview](./other.png)',{replace:true,done:true});
+    await until(()=>body.querySelector('dext-local-image')?.dataset.source==='./other.png');
+    return {...result,replaced:!image.isConnected && !body.querySelector('table')};
+  })()`);
+  assert.deepEqual(streamed,{requests:1,offsets:[0,0,0],image:true,heading:true,row:true,rows:2,tail:'More output',replaced:true},
+    'Thinking keeps the decoded preview and existing text in place while the table and prose stream through completion');
+  console.log('PASS streamed Markdown preserves pending and loaded images, table position and existing rows');
+  await click('[data-turn-id="terminal"] [data-process-view="all"]');
   const wire = [], rollingLog = [];
   const rolling = new AgentEventStream({ activeSessionId: () => 'active', disposed: () => false,
     maxTextLength: () => 128, post: message => wire.push(message), schedule: () => 0, cancelSchedule: () => {} });

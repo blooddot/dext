@@ -37,6 +37,43 @@ function streamText(previous: string, event: LiveAgentEvent): string {
   return event.previewLimit === undefined ? text : truncateMiddle(text, event.previewLimit);
 }
 
+// A later definition can change earlier Markdown. Compare the full render, but
+// leave unchanged blocks and their selections, scroll positions and images live.
+function patchMarkdown(parent: Element, rendered: Element): void {
+  let cursor = parent.firstChild;
+  for (const next of Array.from(rendered.childNodes)) {
+    const current = cursor;
+    if (!current) {
+      parent.append(next);
+      continue;
+    }
+    cursor = current.nextSibling;
+    if (current.isEqualNode(next)) continue;
+    if (current instanceof Text && next instanceof Text) {
+      if (next.data.startsWith(current.data)) current.appendData(next.data.slice(current.length));
+      else current.data = next.data;
+      continue;
+    }
+    if (current instanceof Element && next instanceof Element && current.localName === next.localName
+      && current.attributes.length === next.attributes.length
+      && next.getAttributeNames().every(name => current.getAttribute(name) === next.getAttribute(name))) {
+      if (current.localName !== "dext-local-image") {
+        patchMarkdown(current, next);
+        continue;
+      }
+      // The image resolver replaces the original alt text with a link, then an img.
+      const alt = current.querySelector("img")?.alt ?? current.textContent;
+      if (alt === next.textContent) continue;
+    }
+    current.replaceWith(next);
+  }
+  while (cursor) {
+    const extra = cursor;
+    cursor = extra.nextSibling;
+    extra.remove();
+  }
+}
+
 export interface AgentToolCommand {
   body: HTMLElement;
   code: HTMLElement;
@@ -328,22 +365,25 @@ export class AgentTraceView {
 
   private renderMessageItem(body: HTMLElement, state: MessageBody): void {
     const presentation = presentAgentMessage(state.raw);
-    const adapter = domUiAdapter(this.host.document);
-    body.replaceChildren(...renderTurnMessage({
+    const previous = body.querySelector<HTMLElement>(":scope > .markdown-body");
+    // An inert document avoids loading images in the comparison tree.
+    const document = this.host.document;
+    const adapter = domUiAdapter(previous && !presentation.structured
+      ? document.createElement("template").content.ownerDocument : document);
+    const nodes = renderTurnMessage({
       ...adapter,
-      prose: (text) => {
-        const content = Markdown(adapter, ui.Markdown({ source: text }), { trustedLinks: true, copyCode: true });
-        // A streaming row is rewritten every frame; a half-written fence would
-        // queue a diagram render and a tokenize per frame, so only a finished row
-        // renders either.
-        if (state.final) {
-          renderMarkdownDiagrams(content);
-          this.host.colorizeCode?.(content);
-        }
-        return content;
-      },
+      prose: (text) => Markdown(adapter, ui.Markdown({ source: text }), { trustedLinks: true, copyCode: true }),
       code: (text) => this.host.codeBlock(text),
-    }, presentation));
+    }, presentation);
+    if (previous && !presentation.structured && nodes[0]) patchMarkdown(previous, nodes[0]);
+    else body.replaceChildren(...nodes);
+    // Only finished fences should start diagram rendering and tokenization.
+    if (state.final) {
+      for (const content of body.querySelectorAll<HTMLElement>(".markdown-body")) {
+        renderMarkdownDiagrams(content);
+        this.host.colorizeCode?.(content);
+      }
+    }
   }
 
   private terminalFragment(text: string): DocumentFragment {
