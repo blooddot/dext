@@ -325,6 +325,33 @@ describe("resource documents", () => {
     expect(await readFile(join(root, "rules/review.md"), "utf8")).toBe("Original\n");
   });
 
+  it("sends only project and global pack members and their commands to the composer", async () => {
+    const global = join(root, "storage");
+    const project = join(root, ".dext");
+    Object.assign(vscode.workspace, { isTrusted: true, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    for (const [base, id] of [[project, "local"], [global, "shared"], [project, "loose"]] as const) {
+      const directory = join(base, "skills", id);
+      await mkdir(join(directory, "commands"), { recursive: true });
+      await writeFile(join(directory, "SKILL.md"), `# ${id}\n`);
+      await writeFile(join(directory, "commands", `${id}.md`), `Run ${id}.\n`);
+      if (id === "loose") continue;
+      const pack = join(base, "skill-packs", id);
+      await mkdir(pack, { recursive: true });
+      await writeFile(join(pack, "pack.json"), JSON.stringify({ skills: [{ id }] }));
+    }
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(global));
+    try {
+      await app.reload();
+      const state = app.state();
+
+      expect(state.skills?.map((item) => item.id)).toEqual(["local", "shared"]);
+      expect(state.skillCommands?.map((item) => item.id)).toEqual(["local", "shared"]);
+      await expect(app.skills.describeForConversation("loose", root, "codex")).resolves.toMatchObject({ id: "loose" });
+    } finally {
+      await app.dispose();
+    }
+  });
+
   it("tags canonical Skills with the pack that owns them", async () => {
     Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     Object.assign(application, { workspaceTrusted: true });
