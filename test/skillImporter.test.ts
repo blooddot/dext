@@ -8,8 +8,8 @@ import type { SkillImportAnalysisRequest } from "../src/features/resources/domai
 const encoder = new TextEncoder();
 
 const source: GithubSource = {
-  kind: "repo", owner: "acme", repo: "ponytail", path: "",
-  repositoryUrl: "https://github.com/acme/ponytail"
+  kind: "repo", owner: "acme", repo: "demo", path: "",
+  repositoryUrl: "https://github.com/acme/demo"
 };
 
 function archive(files: Record<string, string>): FetchedArchive {
@@ -17,7 +17,7 @@ function archive(files: Record<string, string>): FetchedArchive {
     source,
     ref: "main",
     commit: "abc1234",
-    root: "ponytail-abc1234",
+    root: "demo-abc1234",
     files: new Map(Object.entries(files).map(([path, content]) => [path, encoder.encode(content)]))
   };
 }
@@ -30,17 +30,12 @@ function internalSkill(id: string): string {
   return skill(id).replace("\n---\n", "\nmetadata:\n  internal: true\n---\n");
 }
 
-function ponytailFiles(): Record<string, string> {
-  const skills = ["ponytail", "ponytail-audit", "ponytail-review", "ponytail-debt", "ponytail-gain", "ponytail-lite"];
-  const files: Record<string, string> = {
-    "LICENSE": "MIT License\n",
-    ".opencode/command/ponytail-review.md": "---\ndescription: Review a change\nskill: ponytail-review\n---\n\nReview $ARGUMENTS.\n"
-  };
+function siblingSkillFiles(): Record<string, string> {
+  const skills = ["demo", "demo-audit", "demo-review", "demo-build", "demo-test", "demo-docs"];
+  const files: Record<string, string> = { "LICENSE": "MIT License\n" };
   for (const id of skills) {
     files[`skills/${id}/SKILL.md`] = skill(id);
     files[`skills/${id}/reference.md`] = `Reference for ${id}`;
-  }
-  for (const id of skills) {
     files[`.opencode/command/${id}.md`] = `---\ndescription: ${id}\n---\n\nRun ${id}.\n`;
   }
   return files;
@@ -49,44 +44,44 @@ function ponytailFiles(): Record<string, string> {
 describe("skill pack import", () => {
   it("imports a deterministic sibling set without calling the analyzer", async () => {
     const analyzer = vi.fn();
-    const result = await importSkillPack("https://github.com/acme/ponytail", { archive: archive(ponytailFiles()), analyzer });
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: archive(siblingSkillFiles()), analyzer });
     expect(analyzer).not.toHaveBeenCalled();
-    expect(result.primarySkillId).toBe("ponytail");
-    expect(result.draft.name).toBe("ponytail");
+    expect(result.primarySkillId).toBe("demo");
+    expect(result.draft.name).toBe("demo");
     expect(result.manifest.analysis.mode).toBe("deterministic");
     expect(result.manifest.skills).toHaveLength(6);
     expect(result.manifest.commands.filter((command) => command.status === "available")).toHaveLength(6);
     expect(result.manifest.license).toBe("LICENSE");
-    expect(result.draft.content).toContain("name: ponytail");
+    expect(result.draft.content).toContain("name: demo");
     const paths = new Set((result.draft.files ?? []).map((file) => file.path));
-    expect(paths.has("skill-packs/ponytail/pack.json")).toBe(true);
-    expect(paths.has("skill-packs/ponytail/SOURCE.md")).toBe(true);
-    expect(paths.has("skill-packs/ponytail/LICENSE")).toBe(true);
-    expect(paths.has("skills/ponytail-review/SKILL.md")).toBe(true);
-    expect(paths.has("skills/ponytail-review/reference.md")).toBe(true);
-    expect(paths.has("skill-packs/ponytail/commands/shared/ponytail-review.md")).toBe(true);
+    expect(paths.has("skill-packs/demo/pack.json")).toBe(true);
+    expect(paths.has("skill-packs/demo/SOURCE.md")).toBe(true);
+    expect(paths.has("skill-packs/demo/LICENSE")).toBe(true);
+    expect(paths.has("skills/demo-review/SKILL.md")).toBe(true);
+    expect(paths.has("skills/demo-review/reference.md")).toBe(true);
+    expect(paths.has("skill-packs/demo/commands/shared/demo-review.md")).toBe(true);
     // The primary skill file is the draft content, never a duplicate companion.
-    expect(paths.has("skills/ponytail/SKILL.md")).toBe(false);
-    expect(paths.has("skills/ponytail/reference.md")).toBe(true);
+    expect(paths.has("skills/demo/SKILL.md")).toBe(false);
+    expect(paths.has("skills/demo/reference.md")).toBe(true);
     expect(result.report).toContain("Discovery: deterministic");
-    expect(result.report).toContain("ponytail-review (available)");
+    expect(result.report).toContain("demo-review (available)");
   });
 
   it("records the repository release beside the pinned commit", async () => {
-    const files = ponytailFiles();
-    files["package.json"] = JSON.stringify({ name: "ponytail", version: "5.3.2" });
-    files[".codex-plugin/plugin.json"] = JSON.stringify({ name: "ponytail", version: "5.3.2" });
-    const result = await importSkillPack("https://github.com/acme/ponytail", { archive: archive(files) });
-    expect(result.manifest.upstreamVersion).toBe("5.3.2");
-    expect(result.report).toContain("Upstream version: 5.3.2");
+    const files = siblingSkillFiles();
+    files["package.json"] = JSON.stringify({ name: "demo", version: "1.2.3" });
+    files[".codex-plugin/plugin.json"] = JSON.stringify({ name: "demo", version: "1.2.3" });
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: archive(files) });
+    expect(result.manifest.upstreamVersion).toBe("1.2.3");
+    expect(result.report).toContain("Upstream version: 1.2.3");
     expect(result.report).toContain("Commit: abc1234");
   });
 
   it("falls back to plugin metadata and ignores a malformed version manifest", async () => {
-    const files = ponytailFiles();
+    const files = siblingSkillFiles();
     files["package.json"] = "{not json";
     files[".codex-plugin/plugin.json"] = JSON.stringify({ version: "2.1.5" });
-    const result = await importSkillPack("https://github.com/acme/ponytail", { archive: archive(files) });
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: archive(files) });
     expect(result.manifest.upstreamVersion).toBe("2.1.5");
   });
 
@@ -196,7 +191,7 @@ describe("skill pack import", () => {
     [undefined, "stopped by user"], [[], "Select at least one"], [["missing"], "Unknown Skill selection"]
   ] as const)("refuses an incomplete picker result %j", async (picked, message) => {
     await expect(importSkillPack("https://github.com/acme/pack", {
-      archive: archive(ponytailFiles()), chooseSkills: async () => picked
+      archive: archive(siblingSkillFiles()), chooseSkills: async () => picked
     })).rejects.toThrow(message);
   });
 
@@ -290,9 +285,9 @@ describe("skill pack import", () => {
   });
 
   it("fails the whole pack when one selected skill violates a file limit", async () => {
-    const files = ponytailFiles();
-    files["skills/ponytail-audit/huge.bin"] = "x".repeat(SKILL_SUPPORT_FILE_MAX_BYTES + 1);
-    await expect(importSkillPack("https://github.com/acme/ponytail", { archive: archive(files) }))
+    const files = siblingSkillFiles();
+    files["skills/demo-audit/huge.bin"] = "x".repeat(SKILL_SUPPORT_FILE_MAX_BYTES + 1);
+    await expect(importSkillPack("https://github.com/acme/demo", { archive: archive(files) }))
       .rejects.toThrow(`larger than ${SKILL_SUPPORT_FILE_MAX_BYTES} bytes`);
   });
 
@@ -378,14 +373,14 @@ describe("skill pack import", () => {
 
   it("keeps nested references as supporting files of a root Skill", async () => {
     const files = archive({
-      "SKILL.md": skill("ponytail"),
+      "SKILL.md": skill("demo"),
       "references/inner/SKILL.md": skill("inner"),
       "references/guide.md": "Guide"
     });
-    const result = await importSkillPack("https://github.com/acme/ponytail", { archive: files });
-    expect(result.manifest.skills.map((item) => item.id)).toEqual(["ponytail"]);
-    expect((result.draft.files ?? []).map((file) => file.path)).toContain("skills/ponytail/references/inner/SKILL.md");
-    expect((result.draft.files ?? []).map((file) => file.path)).toContain("skills/ponytail/references/guide.md");
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: files });
+    expect(result.manifest.skills.map((item) => item.id)).toEqual(["demo"]);
+    expect((result.draft.files ?? []).map((file) => file.path)).toContain("skills/demo/references/inner/SKILL.md");
+    expect((result.draft.files ?? []).map((file) => file.path)).toContain("skills/demo/references/guide.md");
   });
 
   it("reports unsupported and unmapped commands but never copies them", async () => {
@@ -484,14 +479,14 @@ describe("skill pack import", () => {
   });
 
   it("preflights existing pack and skill directories and warns about cross-scope shadowing", async () => {
-    const result = await importSkillPack("https://github.com/acme/ponytail", { archive: archive(ponytailFiles()) });
-    await expect(preflightSkillPack(result.draft, { exists: async (path) => path === "skill-packs/ponytail" }))
+    const result = await importSkillPack("https://github.com/acme/demo", { archive: archive(siblingSkillFiles()) });
+    await expect(preflightSkillPack(result.draft, { exists: async (path) => path === "skill-packs/demo" }))
       .rejects.toThrow("already installed");
-    await expect(preflightSkillPack(result.draft, { exists: async (path) => path === "skills/ponytail-review" }))
-      .rejects.toThrow("Skill 'ponytail-review' already exists");
+    await expect(preflightSkillPack(result.draft, { exists: async (path) => path === "skills/demo-review" }))
+      .rejects.toThrow("Skill 'demo-review' already exists");
     await expect(preflightSkillPack(result.draft, {
       exists: async () => false,
-      otherScopeExists: async (path) => path === "skills/ponytail"
+      otherScopeExists: async (path) => path === "skills/demo"
     })).resolves.toMatchObject({ warnings: [expect.stringContaining("other scope")] });
 
     await expect(preflightSkillPack({

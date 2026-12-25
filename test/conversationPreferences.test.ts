@@ -118,8 +118,8 @@ describe("conversation preferences", () => {
     await state.update("dext.conversationSelections", { legacy: { ...legacy, skillLoading: "every-turn" } });
     expect(store.conversationSelection("legacy")).toEqual(legacy);
 
-    await store.setConversationSelection("skills", { ...legacy, skills: ["ponytail", " ponytail ", "ponytail", "bad/id"] });
-    expect(store.conversationSelection("skills")?.skills).toEqual(["ponytail"]);
+    await store.setConversationSelection("skills", { ...legacy, skills: ["demo", " demo ", "demo", "bad/id"] });
+    expect(store.conversationSelection("skills")?.skills).toEqual(["demo"]);
 
     await store.setConversationSelection("many", { ...legacy, skills: Array.from({ length: 70 }, (_, index) => `skill-${index}`) });
     expect(store.conversationSelection("many")?.skills).toHaveLength(64);

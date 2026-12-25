@@ -462,10 +462,10 @@ describe("TurnExecutionCoordinator", () => {
     const resolveSkillCommand = vi.fn(() => ({
       status: "ok" as const,
       command: {
-        id: "ponytail-review",
+        id: "demo-review",
         title: "Review",
         description: "Review the change",
-        skillId: "ponytail-review",
+        skillId: "demo-review",
         template: "Review $ARGUMENTS.",
         instruction: "Review src/a.ts.",
         arguments: "src/a.ts"
@@ -481,22 +481,22 @@ describe("TurnExecutionCoordinator", () => {
     });
     await h.seed([conversation("session")]);
     h.controller.activate(h.controller.session("session")!);
-    h.controller.setSelection("session", { ...defaultSelection, rules: ["project:style.md"], skills: ["ponytail-review"] });
-    await h.coordinator.execute(h.controller.session("session")!, "agent", "/ponytail-review src/a.ts");
+    h.controller.setSelection("session", { ...defaultSelection, rules: ["project:style.md"], skills: ["demo-review"] });
+    await h.coordinator.execute(h.controller.session("session")!, "agent", "/demo-review src/a.ts");
 
     expect(resolveSkillCommand).toHaveBeenCalledOnce();
-    expect(resolveSkillCommand).toHaveBeenCalledWith("ponytail-review", ["ponytail-review"], "src/a.ts", "codex");
+    expect(resolveSkillCommand).toHaveBeenCalledWith("demo-review", ["demo-review"], "src/a.ts", "codex");
     expect(h.executeConversation.mock.calls[0]?.[1]).toBe("src/a.ts");
     expect(seen[0]?.commandInstruction).toContain("Review src/a.ts.");
-    expect(seen[0]?.commandSkillId).toBe("ponytail-review");
+    expect(seen[0]?.commandSkillId).toBe("demo-review");
     expect(seen[0]?.rules).toEqual(["project:style.md"]);
-    expect(seen[0]?.skills).toEqual(["ponytail-review"]);
+    expect(seen[0]?.skills).toEqual(["demo-review"]);
 
     const turn = (await h.history.sessions())[0]!.turns[0]!;
-    expect(turn.input).toBe("/ponytail-review src/a.ts");
-    expect(turn.command).toEqual({ id: "ponytail-review", skillId: "ponytail-review" });
+    expect(turn.input).toBe("/demo-review src/a.ts");
+    expect(turn.command).toEqual({ id: "demo-review", skillId: "demo-review" });
     expect(turn.rules).toEqual(["project:style.md"]);
-    expect(turn.skills).toEqual(["ponytail-review"]);
+    expect(turn.skills).toEqual(["demo-review"]);
   });
 
   it("keeps the command's Skill snapshot for Plan verification and drops the command next turn", async () => {
@@ -608,7 +608,7 @@ describe("TurnExecutionCoordinator", () => {
     ]);
     for (const id of ["code", "resource"]) {
       h.controller.activate(h.controller.session(id)!);
-      h.controller.setSelection(id, { ...defaultSelection, rules: ["project:style.md"], skills: ["ponytail-review"] });
+      h.controller.setSelection(id, { ...defaultSelection, rules: ["project:style.md"], skills: ["demo-review"] });
     }
     h.controller.activate(h.controller.session("code")!);
     await h.coordinator.execute(h.controller.session("code")!, "code", "/review src/a.ts");

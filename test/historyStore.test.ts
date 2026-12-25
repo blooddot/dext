@@ -76,15 +76,15 @@ describe("DextHistoryStore", () => {
     const backend = new MemoryHistoryBackend();
     const store = memoryStore(backend);
     const context = {
-      skills: ["ponytail-review"],
-      command: { id: "ponytail-review", skillId: "ponytail-review" },
+      skills: ["demo-review"],
+      command: { id: "demo-review", skillId: "demo-review" },
       resourceSource: "import" as const
     };
-    await store.addSuccess("/ponytail-review src/a.ts", [], { kind: "workflow", executions: [] }, "session", "agent", "success", context);
-    await store.addFailure("/ponytail-review src/a.ts", [], new Error("failed"), "session", "agent", "failure", context);
+    await store.addSuccess("/demo-review src/a.ts", [], { kind: "workflow", executions: [] }, "session", "agent", "success", context);
+    await store.addFailure("/demo-review src/a.ts", [], new Error("failed"), "session", "agent", "failure", context);
     const turns = (await memoryStore(backend).sessions())[0]!.turns;
-    expect(turns[0]).toMatchObject({ ...context, input: "/ponytail-review src/a.ts" });
-    expect(turns[1]).toMatchObject({ ...context, input: "/ponytail-review src/a.ts", error: "failed" });
+    expect(turns[0]).toMatchObject({ ...context, input: "/demo-review src/a.ts" });
+    expect(turns[1]).toMatchObject({ ...context, input: "/demo-review src/a.ts", error: "failed" });
   });
 
   it("keeps CLI bindings after deleting the final Dext record and reloading", async () => {

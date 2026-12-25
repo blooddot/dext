@@ -24,14 +24,14 @@ it("leaves the composer empty when rule files exist without packs", async () => 
 it("lists only installed rules from valid packs in manifest order and in the matching scope", async () => {
   const project = join(root, ".dext");
   const packs = join(project, "rule-packs");
-  await mkdir(join(packs, "docs"), { recursive: true });
+  await mkdir(join(packs, "team"), { recursive: true });
   await mkdir(join(packs, "bad"));
   const global = join(root, "global");
   await mkdir(join(global, "rule-packs", "shared"), { recursive: true });
   await writeFile(join(global, "rule-packs", "shared", "pack.json"), JSON.stringify({ rules: ["rules/review.md"] }));
   await writeFile(join(packs, "bad", "pack.json"), "{");
-  await writeFile(join(packs, "docs", "pack.json"), JSON.stringify({
-    name: "Docs", rules: ["rules/style.md", "rules/audit.md", "rules/style.md", "rules/gone.md", "rules/../other.md"]
+  await writeFile(join(packs, "team", "pack.json"), JSON.stringify({
+    name: "Team", rules: ["rules/style.md", "rules/audit.md", "rules/style.md", "rules/gone.md", "rules/../other.md"]
   }));
   const rules = await catalogRules([
     { name: "audit", scope: "project", path: "audit.md" },
@@ -41,8 +41,8 @@ it("lists only installed rules from valid packs in manifest order and in the mat
     { name: "style", scope: "project", path: "style.md" }
   ], { project, global });
   expect(rules).toEqual([
-    { id: "project:style.md", title: "style", packId: "project:docs", packName: "Docs" },
-    { id: "project:audit.md", title: "audit", packId: "project:docs", packName: "Docs" },
+    { id: "project:style.md", title: "style", packId: "project:team", packName: "Team" },
+    { id: "project:audit.md", title: "audit", packId: "project:team", packName: "Team" },
     { id: "global:review.md", title: "review", packId: "global:shared", packName: "shared" }
   ]);
 });

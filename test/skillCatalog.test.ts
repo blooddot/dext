@@ -21,13 +21,13 @@ async function tempRoot(): Promise<string> {
 
 function manifest(skills: Array<{ id: string; directory?: string }>, commands: Array<Record<string, unknown>> = []) {
   return {
-    name: "ponytail",
-    source: "https://github.com/DietrichGebert/ponytail",
+    name: "demo",
+    source: "https://github.com/acme/demo",
     importedAt: "2026-10-26T00:00:00.000Z",
     skills: skills.map((skill) => ({
       id: skill.id,
       name: skill.id,
-      description: "Lean code",
+      description: "Example skill",
       directory: skill.directory ?? `skills/${skill.id}`,
       commands: commands.filter((command) => command.skillId === skill.id).map((command) => command.id),
       warnings: []
@@ -123,18 +123,18 @@ describe("SkillCatalog", () => {
 
   it("reads pack manifests and maps installed commands to their skills", async () => {
     const root = await tempRoot();
-    await mkdir(join(root, ".dext", "skills", "ponytail-review"), { recursive: true });
-    await writeFile(join(root, ".dext", "skills", "ponytail-review", "SKILL.md"), "---\nname: Review\ndescription: >\n  Review a change\n  before shipping.\n---\n# Review\n", "utf8");
-    await mkdir(join(root, ".dext", "skill-packs", "ponytail", "commands"), { recursive: true });
-    await writeFile(join(root, ".dext", "skill-packs", "ponytail", "pack.json"), JSON.stringify(manifest(
-      [{ id: "ponytail-review" }],
+    await mkdir(join(root, ".dext", "skills", "demo-review"), { recursive: true });
+    await writeFile(join(root, ".dext", "skills", "demo-review", "SKILL.md"), "---\nname: Review\ndescription: >\n  Review a change\n  before shipping.\n---\n# Review\n", "utf8");
+    await mkdir(join(root, ".dext", "skill-packs", "demo", "commands"), { recursive: true });
+    await writeFile(join(root, ".dext", "skill-packs", "demo", "pack.json"), JSON.stringify(manifest(
+      [{ id: "demo-review" }],
       [{
-        id: "ponytail-review", title: "Review", description: "Review a change",
-        skillId: "ponytail-review", source: ".opencode/command/review.md",
-        file: "skill-packs/ponytail/commands/ponytail-review.md", status: "available"
+        id: "demo-review", title: "Review", description: "Review a change",
+        skillId: "demo-review", source: ".opencode/command/review.md",
+        file: "skill-packs/demo/commands/demo-review.md", status: "available"
       }]
     )), "utf8");
-    await writeFile(join(root, ".dext", "skill-packs", "ponytail", "commands", "ponytail-review.md"), [
+    await writeFile(join(root, ".dext", "skill-packs", "demo", "commands", "demo-review.md"), [
       "---",
       "description: Review a change",
       "argument-hint: <paths>",
@@ -145,24 +145,24 @@ describe("SkillCatalog", () => {
     const catalog = new SkillCatalog();
     await catalog.reload(root);
     expect(catalog.list()).toMatchObject([{
-      id: "ponytail-review",
+      id: "demo-review",
       title: "Review",
       description: "Review a change before shipping.",
-      packId: "ponytail",
-      packName: "ponytail",
-      commandIds: ["ponytail-review"]
+      packId: "demo",
+      packName: "demo",
+      commandIds: ["demo-review"]
     }]);
     expect(catalog.commands()).toMatchObject([{
-      id: "ponytail-review", skillId: "ponytail-review", syntax: "/ponytail-review", argumentHint: "<paths>"
+      id: "demo-review", skillId: "demo-review", syntax: "/demo-review", argumentHint: "<paths>"
     }]);
-    const resolved = catalog.resolveCommand("ponytail-review", ["ponytail-review"], "src/a.ts");
+    const resolved = catalog.resolveCommand("demo-review", ["demo-review"], "src/a.ts");
     expect(resolved.status).toBe("ok");
     if (resolved.status === "ok") {
       expect(resolved.command.instruction).toBe("Review src/a.ts.");
       expect(resolved.command.template).toBe("Review $ARGUMENTS.");
     }
-    expect(catalog.resolveCommand("ponytail-review", [])).toMatchObject({ status: "inactive" });
-    expect(catalog.resolveCommand("missing", ["ponytail-review"])).toMatchObject({ status: "unknown" });
+    expect(catalog.resolveCommand("demo-review", [])).toMatchObject({ status: "inactive" });
+    expect(catalog.resolveCommand("missing", ["demo-review"])).toMatchObject({ status: "unknown" });
   });
 
   it("finds a vendored library that writes its own nested layout", async () => {

@@ -62,11 +62,11 @@ describe("ConversationController", () => {
     expect(h.preferences.conversationSelection(first.id)?.skills).toBeUndefined();
     expect(h.controller.selection(first.id)?.skills).toBeUndefined();
     expect(h.controller.selection(first.id)?.rules).toBeUndefined();
-    h.controller.setSelection(first.id, { ...h.controller.selection(first.id)!, skills: ["ponytail"] });
+    h.controller.setSelection(first.id, { ...h.controller.selection(first.id)!, skills: ["demo"] });
     const next = await h.controller.start();
     expect(h.controller.selection(next.id)?.skills).toBeUndefined();
     expect(h.preferences.conversationSelection(next.id)?.skills).toBeUndefined();
-    h.controller.setSelection(next.id, { ...h.controller.selection(next.id)!, skills: ["ponytail"] });
+    h.controller.setSelection(next.id, { ...h.controller.selection(next.id)!, skills: ["demo"] });
     const cleared = await h.controller.start(true);
     expect(h.controller.ordered()).not.toContain(next.id);
     expect(h.controller.selection(cleared.id)?.skills).toBeUndefined();

@@ -64,10 +64,10 @@ describe("Agent profile defaults", () => {
     // A pre-existing globally persisted skills value is dropped on read.
     expect(store.currentSelection().skills).toBeUndefined();
     expect(store.currentSelection().rules).toBeUndefined();
-    store.setSelection({ profileId: "codex", rules: ["project:rule.md"], skills: ["ponytail", "ponytail-review"] });
+    store.setSelection({ profileId: "codex", rules: ["project:rule.md"], skills: ["demo", "demo-review"] });
     expect(store.currentSelection().rules).toEqual(["project:rule.md"]);
     expect(updates.get("dext.agentSelection")).not.toHaveProperty("rules");
-    expect(store.currentSelection().skills).toEqual(["ponytail", "ponytail-review"]);
+    expect(store.currentSelection().skills).toEqual(["demo", "demo-review"]);
     expect((updates.get("dext.agentSelection") as { skills?: string[] }).skills).toBeUndefined();
   });
 

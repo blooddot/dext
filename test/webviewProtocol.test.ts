@@ -9,17 +9,17 @@ describe("Webview protocol", () => {
       agentProfiles: [], agentSelection: {},
       skillsEnabled: true,
       skills: [{
-        id: "ponytail-review", title: "Review", description: "Review a change",
-        packId: "ponytail", packName: "Ponytail", commandIds: ["ponytail-review"]
+        id: "demo-review", title: "Review", description: "Review a change",
+        packId: "demo", packName: "Demo", commandIds: ["demo-review"]
       }],
       skillCommands: [{
-        id: "ponytail-review", title: "Review", description: "Review a change",
-        skillId: "ponytail-review", packId: "ponytail", packName: "Ponytail",
-        syntax: "/ponytail-review"
+        id: "demo-review", title: "Review", description: "Review a change",
+        skillId: "demo-review", packId: "demo", packName: "Demo",
+        syntax: "/demo-review"
       }]
     };
-    expect(state.skills?.[0]?.packId).toBe("ponytail");
-    expect(state.skillCommands?.[0]?.syntax).toBe("/ponytail-review");
+    expect(state.skills?.[0]?.packId).toBe("demo");
+    expect(state.skillCommands?.[0]?.syntax).toBe("/demo-review");
     expect(JSON.stringify(state)).not.toContain("sourcePath");
     const disabled: SidebarState = { ...state, skillsEnabled: false, skillsDisabledReason: "Skills require a trusted local workspace." };
     expect(disabled.skillsDisabledReason).toContain("trusted");

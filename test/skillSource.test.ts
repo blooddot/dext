@@ -15,8 +15,8 @@ function error(value: string): string {
 
 describe("GitHub skill source URLs", () => {
   it("parses a repository root", () => {
-    expect(parsed("https://github.com/DietrichGebert/ponytail")).toMatchObject({
-      kind: "repo", owner: "DietrichGebert", repo: "ponytail", path: "", repositoryUrl: "https://github.com/DietrichGebert/ponytail"
+    expect(parsed("https://github.com/AcmeTools/demo")).toMatchObject({
+      kind: "repo", owner: "AcmeTools", repo: "demo", path: "", repositoryUrl: "https://github.com/AcmeTools/demo"
     });
     expect(parsed("https://github.com/acme/skills.git").repo).toBe("skills");
   });

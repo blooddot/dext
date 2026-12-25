@@ -232,7 +232,7 @@ describe("global resources panel", () => {
     });
     const managed = {
       ...skillEntry("review"),
-      pack: { id: "ponytail", name: "ponytail", upstreamVersion: "5.3.2", commit: "09c434ab", updatable: true }
+      pack: { id: "demo", name: "demo", upstreamVersion: "1.2.3", commit: "abc12345", updatable: true }
     };
     const document = buildResourceList({
       kind: "skill",
@@ -241,14 +241,14 @@ describe("global resources panel", () => {
       entries: [managed, skillEntry("standalone")]
     });
     const html = renderGlobalResources(document, { createKinds: ["mcp", "rule", "skill"] });
-    const collapsed = renderGlobalResources(document, { createKinds: ["mcp", "rule", "skill"], collapsed: ["Skill/ponytail"] });
-    const packHeading = (page: string) => page.match(/<details[^>]*data-resource-node="Skill\/ponytail"[^>]*><summary>.*?<\/summary>/)?.[0];
+    const collapsed = renderGlobalResources(document, { createKinds: ["mcp", "rule", "skill"], collapsed: ["Skill/demo"] });
+    const packHeading = (page: string) => page.match(/<details[^>]*data-resource-node="Skill\/demo"[^>]*><summary>.*?<\/summary>/)?.[0];
     expect(packHeading(html)).toContain(" open>");
     expect(packHeading(collapsed)).not.toContain(" open>");
-    expect(packHeading(collapsed)).toContain('data-resource-toggle="Skill/ponytail"');
+    expect(packHeading(collapsed)).toContain('data-resource-toggle="Skill/demo"');
     expect(packHeading(collapsed)).toContain('class="resource-count">1</span>');
-    expect(html).toContain('data-resource-pack="ponytail"');
-    expect(html).toContain('class="resource-pack-version">v5.3.2');
+    expect(html).toContain('data-resource-pack="demo"');
+    expect(html).toContain('class="resource-pack-version">v1.2.3');
     expect(html).toContain('data-resource-command="dext.upgradeSkillPack"');
     expect(html).toContain('data-resource-id="skill:global:standalone/SKILL.md"');
     expect(html).toContain('data-resource-id="skill:global:review/SKILL.md"');
@@ -275,7 +275,7 @@ describe("global resources panel", () => {
       path: `${name}/SKILL.md`,
       ...(hidden ? { hidden: true } : {})
     });
-    const pack = { id: "ponytail", name: "ponytail", updatable: false };
+    const pack = { id: "demo", name: "demo", updatable: false };
     const document = buildResourceList({
       kind: "skill",
       scope: "global",
@@ -290,7 +290,7 @@ describe("global resources panel", () => {
     // One checkbox per Skill row, none inside the hover toolbar.
     expect(html.match(/class="resource-entry-visibility"/g)).toHaveLength(3);
     expect(html).toContain('data-resource-command="dext.toggleSkillPackVisibility"');
-    expect(html).toContain('data-resource-pack="ponytail" data-resource-kind="skill"');
+    expect(html).toContain('data-resource-pack="demo" data-resource-kind="skill"');
     // A pack with one hidden Skill of two reads as mixed.
     expect(html).toContain('data-resource-indeterminate="1"');
     expect(html).toContain('aria-label="Show in the Input skills menu" checked>');

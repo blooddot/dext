@@ -4,11 +4,11 @@ import { canonicalCommandToken, splitCommandInput } from "../src/features/dextAp
 
 describe("command metadata", () => {
   it("reads description, argument hint and skill mapping", () => {
-    const command = parseCommandMetadata("---\ndescription: Review changes\nargument-hint: <paths>\nskill: ponytail-review\nagent: build\n---\n\nReview $ARGUMENTS.");
+    const command = parseCommandMetadata("---\ndescription: Review changes\nargument-hint: <paths>\nskill: demo-review\nagent: build\n---\n\nReview $ARGUMENTS.");
     expect(command).toMatchObject({
       description: "Review changes",
       argumentHint: "<paths>",
-      skillId: "ponytail-review",
+      skillId: "demo-review",
       body: "Review $ARGUMENTS.",
       unsupportedKeys: [],
       ignoredKeys: ["agent"]
@@ -33,14 +33,14 @@ describe("command metadata", () => {
   });
 
   it("accepts a plain prompt template", () => {
-    const command = parseCommandSource("ponytail-review", "# Review\n\nReview the current change.");
-    expect(command).toMatchObject({ id: "ponytail-review", title: "Review", supported: true });
+    const command = parseCommandSource("demo-review", "# Review\n\nReview the current change.");
+    expect(command).toMatchObject({ id: "demo-review", title: "Review", supported: true });
   });
 
   it("accepts markdown code spans and an unquoted description with a colon", () => {
-    const command = parseCommandSource("ponytail-debt", "---\ndescription: Harvest `shortcut:` comments: into a ledger\n---\n\nGrep for `shortcut:` markers.");
+    const command = parseCommandSource("demo-todos", "---\ndescription: List `TODO:` comments: group by file\n---\n\nGrep for `TODO:` markers.");
     expect(command.supported).toBe(true);
-    expect(command.description).toBe("Harvest `shortcut:` comments: into a ledger");
+    expect(command.description).toBe("List `TODO:` comments: group by file");
   });
 
   it("rejects an empty command and an invalid id", () => {
@@ -64,7 +64,7 @@ describe("expandCommandArguments", () => {
 
 describe("canonical command token", () => {
   it("normalizes the slash form and rejects prose slashes", () => {
-    expect(canonicalCommandToken("/ponytail-review")).toBe("/ponytail-review");
+    expect(canonicalCommandToken("/demo-review")).toBe("/demo-review");
     expect(canonicalCommandToken("  /review   src/a.ts")).toBe("/review");
     expect(canonicalCommandToken("please /review")).toBeUndefined();
     expect(canonicalCommandToken("/review/deeper")).toBeUndefined();

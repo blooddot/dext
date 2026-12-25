@@ -1604,12 +1604,12 @@ describe("Dext runtime", () => {
     });
 
     await runtime.executeConversation("plan", "Add a cache", {
-      skills: ["ponytail", "ponytail-review"],
-      commandInstruction: "The user invoked /ponytail-review.\n\nReview $ARGUMENTS."
+      skills: ["demo", "demo-review"],
+      commandInstruction: "The user invoked /demo-review.\n\nReview $ARGUMENTS."
     });
     const input = requests[0]!.input;
     expect(input).not.toContain("SKILL.md");
-    expect(input.indexOf("The user invoked /ponytail-review.")).toBeLessThan(input.indexOf("You are in Dext Plan mode."));
+    expect(input.indexOf("The user invoked /demo-review.")).toBeLessThan(input.indexOf("You are in Dext Plan mode."));
     expect(input.indexOf("You are in Dext Plan mode.")).toBeLessThan(input.indexOf("dext-plan:start"));
     expect(input.indexOf("dext-plan:start")).toBeLessThan(input.indexOf("Goal:\n\nAdd a cache"));
     expect(input.endsWith("Goal:\n\nAdd a cache")).toBe(true);
@@ -1853,7 +1853,7 @@ describe("Dext runtime", () => {
 
     const lookup = vi.fn();
     runtime.setConversationSkillLookup(lookup);
-    await expect(runtime.executeConversation("ask", "explain", { skills: ["ponytail"] }))
+    await expect(runtime.executeConversation("ask", "explain", { skills: ["demo"] }))
       .rejects.toThrow("Skills require a trusted local workspace.");
     expect(lookup).not.toHaveBeenCalled();
     runtime.setWorkspaceTrusted(true);

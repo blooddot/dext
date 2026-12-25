@@ -349,11 +349,11 @@ describe("resource conversations", () => {
       resource.origin = "import";
       return defaultDraftResource();
     });
-    await harness.receive({ type: "executeInput", mode: "ask", source: "https://github.com/acme/ponytail", resourceSource: "import" });
+    await harness.receive({ type: "executeInput", mode: "ask", source: "https://github.com/acme/demo", resourceSource: "import" });
     expect(harness.draftResource).toHaveBeenCalledOnce();
     expect(harness.draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
     const stored = (await harness.history.sessions()).find((item) => item.id === sessionId);
-    expect(stored?.turns[0]).toMatchObject({ input: "https://github.com/acme/ponytail", resourceSource: "import" });
+    expect(stored?.turns[0]).toMatchObject({ input: "https://github.com/acme/demo", resourceSource: "import" });
     // The tab is not auto-enabled and no skills leak into its selection.
     const conversation = (harness.sidebar as unknown as {
       conversation: { controller: { selection(id: string): { skills?: string[] } | undefined } };
