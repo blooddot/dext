@@ -1,5 +1,6 @@
+import { referencedAttachmentNames } from "../src/features/workspace/domain/fileReference.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DextStorage, referencedAttachmentNames } from "../src/platform/vscode/dextStorage.js";
+import { DextStorage } from "../src/platform/vscode/dextStorage.js";
 
 const storageState = vi.hoisted(() => ({ attachments: new Map<string, number>(), deleted: [] as string[] }));
 

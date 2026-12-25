@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { createReadStream, type BigIntStats } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type * as vscode from "vscode";
@@ -12,7 +12,7 @@ import {
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import { compactAgentEvents } from "../domain/agentEventLog.js";
 import { turnSearchText } from "../domain/historyResponse.js";
-import { normalizeInputReferenceSource } from "../../workspace/domain/fileReference.js";
+import { normalizeInputReferenceSource, referencedAttachmentNames } from "../../workspace/domain/fileReference.js";
 import { DextHistoryStore } from "./historyStore.js";
 
 const HISTORY_KEY = "dext.history";
@@ -25,6 +25,11 @@ const RESOURCE_SUFFIX = ".resource.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACKUP_MAX_AGE_MS = 7 * DAY_MS;
 const OVERFLOW_MAX_AGE_MS = DAY_MS;
+const REFERENCE_FILE_BATCH = 12;
+
+function isHistoryContentFile(name: string): boolean {
+  return name.endsWith(BODY_SUFFIX) || name.endsWith(RESOURCE_SUFFIX);
+}
 
 function historyKey(key: string): boolean {
   return key === HISTORY_KEY || key === ORDER_KEY || key === IMPORTED_KEY || key.startsWith(SESSION_PREFIX);
@@ -110,22 +115,19 @@ async function renameOver(temporary: string, path: string): Promise<void> {
   }
 }
 
-async function writeDurable(path: string, text: string): Promise<void> {
+async function writeDurable(path: string, text: string): Promise<string> {
   const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   try {
     const file = await open(temporary, "wx");
+    let stamp: string;
     try {
       await file.writeFile(text);
       await file.sync();
+      stamp = fileStamp(await file.stat({ bigint: true }));
     } finally { await file.close(); }
     await renameOver(temporary, path);
+    return stamp;
   } finally { await rm(temporary, { force: true }); }
-}
-
-/** A conversation body is one JSON object per line, so a new turn appends and
- * never rewrites the turns already on disk. */
-function bodyText(turns: readonly DextHistoryRecord[]): string {
-  return turns.map((turn) => `${JSON.stringify(turn)}\n`).join("");
 }
 
 function searchTurn(turn: DextHistoryRecord): HistorySearchTurn {
@@ -146,7 +148,10 @@ interface SearchPage {
 }
 
 async function bodyStamp(path: string): Promise<string> {
-  const file = await stat(path, { bigint: true });
+  return fileStamp(await stat(path, { bigint: true }));
+}
+
+function fileStamp(file: BigIntStats): string {
   return `${file.ino}:${file.size}:${file.mtimeNs}`;
 }
 
@@ -197,22 +202,42 @@ function compactSession(session: DextHistorySession): DextHistorySession {
   };
 }
 
+interface AttachmentRecord {
+  stamp: string;
+  names: string[];
+}
+
+function turnAttachments(text: string, input: string): ReadonlySet<string> {
+  // Older composer inputs encoded references inside ref.file(...) markers.
+  const normalized = normalizeInputReferenceSource(input);
+  return referencedAttachmentNames(normalized === input ? text : text + "\n" + normalized);
+}
+
+function metadataAttachments(summary: DextHistorySummary): string[] {
+  return [...referencedAttachmentNames(JSON.stringify(historySessionOf(summary, [])))];
+}
+
 interface HistoryIndex {
+  metadataAttachments: Record<string, string[]>;
   imported: boolean;
   order: string[];
   sessions: Record<string, DextHistorySummary>;
 }
 
 function emptyIndex(): HistoryIndex {
-  return { imported: false, order: [], sessions: {} };
+  return { metadataAttachments: {}, imported: false, order: [], sessions: {} };
 }
 
-function orderIndex(order: readonly string[], sessions: Record<string, DextHistorySummary>): HistoryIndex {
+function orderIndex(order: readonly string[], sessions: Record<string, DextHistorySummary>, saved?: Record<string, string[]>): HistoryIndex {
   const known = new Set(Object.keys(sessions));
   const listed = [...new Set(order.filter((id) => known.has(id)))];
   const missing = [...known].filter((id) => !listed.includes(id))
     .sort((left, right) => (sessions[left]?.createdAt ?? 0) - (sessions[right]?.createdAt ?? 0));
-  return { ...emptyIndex(), order: [...listed, ...missing], sessions };
+  const refs = Object.fromEntries(Object.entries(sessions).map(([id, summary]) => {
+    const names = saved?.[id];
+    return [id, Array.isArray(names) && names.every(name => typeof name === "string") ? names : metadataAttachments(summary)];
+  }));
+  return { ...emptyIndex(), metadataAttachments: refs, order: [...listed, ...missing], sessions };
 }
 
 async function writeIndexFile(directory: string, index: HistoryIndex): Promise<void> {
@@ -220,7 +245,7 @@ async function writeIndexFile(directory: string, index: HistoryIndex): Promise<v
 }
 
 async function readIndex(directory: string): Promise<HistoryIndex | undefined> {
-  let parsed: { imported?: unknown; order?: unknown; sessions?: unknown };
+  let parsed: { metadataAttachments?: Record<string, string[]>; imported?: unknown; order?: unknown; sessions?: unknown };
   try { parsed = JSON.parse(await readFile(join(directory, INDEX_FILE), "utf8")) as typeof parsed; }
   catch { return undefined; }
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.order)
@@ -229,20 +254,21 @@ async function readIndex(directory: string): Promise<HistoryIndex | undefined> {
   for (const [id, summary] of Object.entries(parsed.sessions as Record<string, DextHistorySummary>)) {
     if (summary && typeof summary.id === "string" && typeof summary.turnCount === "number") sessions[id] = summary;
   }
-  return { ...orderIndex(parsed.order.filter((id): id is string => typeof id === "string"), sessions),
+  return { ...orderIndex(parsed.order.filter((id): id is string => typeof id === "string"), sessions, parsed.metadataAttachments),
     imported: parsed.imported === true };
 }
 
-/** The index is the only thing an activation parses; every conversation body
- * stays on disk until someone opens that conversation. */
+/** A migrated history opens from metadata. Legacy bodies get one reference projection on upgrade. */
 export class HistoryFiles implements HistoryBackend {
+  private readonly attachmentFiles = new Map<string, AttachmentRecord>();
   private constructor(private readonly directory: string, private index: HistoryIndex) {}
 
   /** Skipped files stay on disk; the callback lets activation tell the user
    * which conversations the History page cannot show. */
   static async open(directory: string, onSkipped?: (names: readonly string[]) => void): Promise<HistoryFiles> {
     await mkdir(directory, { recursive: true });
-    const legacy = (await readdir(directory)).filter(isLegacyFile);
+    const entries = await readdir(directory);
+    const legacy = entries.filter(isLegacyFile);
     const stored = await readIndex(directory);
     const skipped = new Set<string>();
     const files = stored
@@ -261,6 +287,16 @@ export class HistoryFiles implements HistoryBackend {
     await files.backup(legacy.filter((name) => !skipped.has(name)));
     await files.pruneOverflow();
     await files.migrateResources();
+    // Upgrade only old files that lack a projection. Healthy histories open from metadata alone.
+    const existing = new Set(entries);
+    const missing = entries.filter(name => isHistoryContentFile(name) &&
+      !existing.has(name + ".attachments"));
+    for (let i = 0; i < missing.length; i += REFERENCE_FILE_BATCH) {
+      await Promise.all(missing.slice(i, i + REFERENCE_FILE_BATCH).map(name =>
+        files.fileAttachments(join(directory, name), name.endsWith(BODY_SUFFIX)).catch(() => {
+          // Retry during pruning. A temporarily unreadable history must still open.
+        })));
+    }
     return files;
   }
 
@@ -269,6 +305,64 @@ export class HistoryFiles implements HistoryBackend {
       const summary = this.index.sessions[id];
       return summary ? [summary] : [];
     });
+  }
+
+  private async attachmentRecord(path: string, stamp: string): Promise<AttachmentRecord | undefined> {
+    const cached = this.attachmentFiles.get(path);
+    if (cached?.stamp === stamp) return cached;
+    try {
+      const saved = JSON.parse(await readFile(path + ".attachments", "utf8")) as AttachmentRecord;
+      if (saved.stamp === stamp && Array.isArray(saved.names) && saved.names.every(name => typeof name === "string")) {
+        this.attachmentFiles.set(path, saved);
+        return saved;
+      }
+    } catch { /* Missing or damaged derived records can be rebuilt from the source file. */ }
+    return undefined;
+  }
+
+  private async saveAttachments(path: string, stamp: string, names: ReadonlySet<string>): Promise<void> {
+    const record = { stamp, names: [...names] };
+    this.attachmentFiles.set(path, record);
+    // A projection failure cannot roll back committed history. The file stamp makes a retry safe.
+    await writeDurable(path + ".attachments", JSON.stringify(record)).catch(() => {});
+  }
+
+  private async fileAttachments(path: string, body: boolean): Promise<readonly string[]> {
+    let stamp: string;
+    try { stamp = await bodyStamp(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const record = await this.attachmentRecord(path, stamp);
+    if (record) return record.names;
+    const names = new Set<string>();
+    if (body) {
+      for await (const line of historyLines(path)) {
+        if (!line.trim()) continue;
+        let turn: DextHistoryRecord;
+        try { turn = JSON.parse(line) as DextHistoryRecord; }
+        catch { continue; }
+        for (const name of turnAttachments(line, turn.input ?? "")) names.add(name);
+      }
+    } else {
+      for (const name of referencedAttachmentNames(await readFile(path, "utf8"))) names.add(name);
+    }
+    await this.saveAttachments(path, stamp, names);
+    return [...names];
+  }
+
+  async referencedAttachments(): Promise<ReadonlySet<string>> {
+    const names = new Set(Object.values(this.index.metadataAttachments).flat());
+    // A crash can leave a committed body that the summary index does not yet list.
+    const sources = (await readdir(this.directory)).filter(isHistoryContentFile);
+    for (let i = 0; i < sources.length; i += REFERENCE_FILE_BATCH) {
+      await Promise.all(sources.slice(i, i + REFERENCE_FILE_BATCH).map(async name => {
+        const referenced = await this.fileAttachments(join(this.directory, name), name.endsWith(BODY_SUFFIX));
+        for (const attachment of referenced) names.add(attachment);
+      }));
+    }
+    return names;
   }
 
   async read(sessionId: string): Promise<DextHistorySession | undefined> {
@@ -296,8 +390,8 @@ export class HistoryFiles implements HistoryBackend {
     // The body is the truth: a crash may have landed between the append and the
     // index write. Repairing here keeps the next History list honest.
     if (turns.length !== summary.turnCount) {
-      this.index.sessions[sessionId] = await this.storedSummary(
-        { ...historySummaryOf(historySessionOf(summary, turns, resource)), contentVersion: randomUUID() }, resource);
+      this.put(await this.storedSummary(
+        { ...historySummaryOf(historySessionOf(summary, turns, resource)), contentVersion: randomUUID() }, resource));
       await this.writeIndex();
     }
     return historySessionOf(summary, turns, resource);
@@ -329,10 +423,21 @@ export class HistoryFiles implements HistoryBackend {
 
   async appendTurn(sessionId: string, turn: DextHistoryRecord): Promise<void> {
     await mkdir(this.directory, { recursive: true });
-    const file = await open(bodyPath(this.directory, sessionId), "a");
+    const path = bodyPath(this.directory, sessionId);
+    const text = JSON.stringify(turn);
+    let projection: { stamp: string; names: Set<string> } | undefined;
+    const file = await open(path, "a");
     try {
-      await file.writeFile(`${JSON.stringify(turn)}\n`);
+      const before = await file.stat({ bigint: true });
+      const previous = before.size ? await this.attachmentRecord(path, fileStamp(before)) : undefined;
+      await file.writeFile(text + "\n");
       await file.sync();
+      const after = await file.stat({ bigint: true });
+      if ((!before.size || previous) && after.size === before.size + BigInt(Buffer.byteLength(text) + 1)) {
+        const names = new Set(previous?.names);
+        for (const name of turnAttachments(text, turn.input)) names.add(name);
+        projection = { stamp: fileStamp(after), names };
+      }
     } finally { await file.close(); }
     // shortcut: the count is incremented, not recounted; a crash between this
     // append and the index write is repaired by read() on the next visit.
@@ -350,11 +455,14 @@ export class HistoryFiles implements HistoryBackend {
       ...(spills && Object.keys(spills).length ? { spills } : {})
     });
     await this.writeIndex();
+    if (projection) await this.saveAttachments(path, projection.stamp, projection.names);
     await this.writeSearchPage(sessionId, version, [turn], prior?.turnCount ? searchVersion(prior) : undefined);
   }
 
   async writeTurns(session: DextHistorySession): Promise<void> {
-    await writeBody(this.directory, session);
+    const { path, stamp, names } = await writeBody(this.directory, session);
+    if (!session.resource && this.index.sessions[session.id]?.resource) await this.removeResource(session.id);
+    await this.saveAttachments(path, stamp, names);
     const summary = await this.storedSummary({ ...historySummaryOf(session), contentVersion: randomUUID() }, session.resource);
     this.put(summary);
     await this.writeIndex();
@@ -374,15 +482,19 @@ export class HistoryFiles implements HistoryBackend {
     } catch { /* Saving derived text must not turn a committed history write into a failed turn. */ }
   }
 
-  async writeMeta(summary: DextHistorySummary): Promise<void> {
-    this.put(await this.storedSummary(summary));
+  async writeMeta(summary: DextHistorySummary, resource?: ResourceSession): Promise<void> {
+    this.put(await this.storedSummary(summary, resource));
     await this.writeIndex();
   }
 
   async remove(sessionId: string): Promise<void> {
     await rm(bodyPath(this.directory, sessionId), { force: true });
     await rm(bodyPath(this.directory, sessionId) + ".search", { force: true }).catch(() => {});
-    await rm(resourcePath(this.directory, sessionId), { force: true });
+    await this.removeResource(sessionId);
+    const body = bodyPath(this.directory, sessionId);
+    this.attachmentFiles.delete(body);
+    await rm(body + ".attachments", { force: true }).catch(() => {});
+    delete this.index.metadataAttachments[sessionId];
     delete this.index.sessions[sessionId];
     this.index.order = this.index.order.filter((id) => id !== sessionId);
     await this.writeIndex();
@@ -432,6 +544,7 @@ export class HistoryFiles implements HistoryBackend {
   }
 
   private put(summary: DextHistorySummary): void {
+    this.index.metadataAttachments[summary.id] = metadataAttachments(summary);
     this.index.sessions[summary.id] = summary;
     if (!this.index.order.includes(summary.id)) this.index.order.push(summary.id);
   }
@@ -441,9 +554,26 @@ export class HistoryFiles implements HistoryBackend {
    * names a resource whose content was never stored. */
   private async storedSummary(summary: DextHistorySummary, resource?: ResourceSession): Promise<DextHistorySummary> {
     const document = resource ?? summary.resource as ResourceSession | undefined;
-    if (!document || !richResource(document)) return summary;
-    await writeDurable(resourcePath(this.directory, summary.id), JSON.stringify(document));
+    const path = resourcePath(this.directory, summary.id);
+    if (!document || !richResource(document)) {
+      // A new lightweight resource replaces its previous draft. Ordinary metadata writes
+      // carry only the summary and must preserve the separate resource document.
+      if (resource && this.index.sessions[summary.id]?.resource) {
+        await this.removeResource(summary.id);
+      }
+      return summary;
+    }
+    const text = JSON.stringify(document);
+    const stamp = await writeDurable(path, text);
+    await this.saveAttachments(path, stamp, referencedAttachmentNames(text));
     return { ...summary, resource: resourceRef(document) };
+  }
+
+  private async removeResource(sessionId: string): Promise<void> {
+    const path = resourcePath(this.directory, sessionId);
+    await rm(path, { force: true });
+    this.attachmentFiles.delete(path);
+    await rm(path + ".attachments", { force: true }).catch(() => {});
   }
 
   private async readResource(sessionId: string): Promise<ResourceSession | undefined> {
@@ -463,6 +593,7 @@ export class HistoryFiles implements HistoryBackend {
       try { await stat(path); }
       catch { await writeDurable(path, JSON.stringify(resource)); }
       summary.resource = resourceRef(resource);
+      this.index.metadataAttachments[summary.id] = metadataAttachments(summary);
     }
     await this.writeIndex();
   }
@@ -500,9 +631,16 @@ export class HistoryFiles implements HistoryBackend {
   }
 }
 
-async function writeBody(directory: string, session: DextHistorySession): Promise<void> {
-  await mkdir(directory, { recursive: true });
-  await writeDurable(bodyPath(directory, session.id), bodyText(session.turns));
+async function writeBody(directory: string, session: DextHistorySession) {
+  const path = bodyPath(directory, session.id);
+  const names = new Set<string>();
+  const lines = session.turns.map(turn => {
+    const text = JSON.stringify(turn);
+    for (const name of turnAttachments(text, turn.input)) names.add(name);
+    return text + "\n";
+  });
+  const stamp = await writeDurable(path, lines.join(""));
+  return { path, stamp, names };
 }
 
 async function readBody(directory: string, name: string): Promise<DextHistorySession | undefined> {
@@ -581,7 +719,10 @@ async function migrateLegacyFiles(
   }
   if (skipped.length) onSkipped?.(skipped);
   const index = orderIndex(order, Object.fromEntries([...sessions.values()].map((session) => [session.id, historySummaryOf(session)])));
-  for (const session of sessions.values()) await writeBody(directory, compactSession(session));
+  for (const session of sessions.values()) {
+    const { path, stamp, names } = await writeBody(directory, compactSession(session));
+    await writeDurable(path + ".attachments", JSON.stringify({ stamp, names: [...names] })).catch(() => {});
+  }
   await writeIndexFile(directory, { ...index, imported });
   return { ...index, imported };
 }

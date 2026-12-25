@@ -184,6 +184,7 @@ export interface HistorySearchHit { turnId: string; number: number; snippet: str
 /** The two-tier persistence the store sits on: an index of summaries that is
  * loaded whole, and one body per conversation that is read on demand. */
 export interface HistoryBackend {
+  referencedAttachments(): Promise<ReadonlySet<string>>;
   /** Every conversation's metadata, in creation order. Synchronous: the index
    * is the only thing an activation reads. */
   summaries(): DextHistorySummary[];
@@ -194,7 +195,7 @@ export interface HistoryBackend {
   /** Replaces a conversation's turns and its summary. */
   writeTurns(session: DextHistorySession): Promise<void>;
   /** Rewrites one conversation's metadata and leaves its body alone. */
-  writeMeta(summary: DextHistorySummary): Promise<void>;
+  writeMeta(summary: DextHistorySummary, resource?: ResourceSession): Promise<void>;
   remove(sessionId: string): Promise<void>;
   setOrder(order: readonly string[]): Promise<void>;
   /** Re-reads what another window may have committed since this one loaded. */
@@ -263,6 +264,7 @@ export function legacyHistorySession(item: DextHistoryRecord | DextHistorySessio
 /** The persistence capabilities a conversation controller needs. The host store
  * implements it; tests and the coordinator depend only on this shape. */
 export interface ConversationHistoryStore {
+  referencedAttachments(): Promise<ReadonlySet<string>>;
   searchTurns(sessionId: string): Promise<HistorySearchTurn[]>;
   summaries(includeArchived?: boolean): DextHistorySummary[];
   session(sessionId: string): Promise<DextHistorySession | undefined>;

@@ -159,6 +159,10 @@ export class DextHistoryStore implements ConversationHistoryStore {
     return session?.turns.map(turn => ({ id: turn.id, content: turnSearchText(turn) })) ?? [];
   }
 
+  referencedAttachments(): Promise<ReadonlySet<string>> {
+    return this.mutate(() => this.backend.referencedAttachments());
+  }
+
   async sessions(includeArchived = false): Promise<DextHistorySession[]> {
     const sessions: DextHistorySession[] = [];
     for (const summary of this.summaries(includeArchived)) {
@@ -192,7 +196,7 @@ export class DextHistoryStore implements ConversationHistoryStore {
     await this.mutate(async () => {
       const summary = this.summary(sessionId) ?? { id: sessionId, createdAt: Date.now(), updatedAt: Date.now(), turnCount: 0 };
       summary.resource = structuredClone(resource);
-      await this.backend.writeMeta(summary);
+      await this.backend.writeMeta(summary, resource);
     });
   }
 

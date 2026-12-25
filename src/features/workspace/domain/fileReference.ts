@@ -297,3 +297,14 @@ export function formatDextDirectoryReference(relativePath: string): DextFileRefe
   const payload = relativePath.replaceAll("\\", "/");
   return { payload, expression: `@${payload}/` };
 }
+
+export const ATTACHMENT_FILE = /^(?:[a-f0-9]{24}\.(?:png|jpg|gif|webp|bmp|mp4|m4v|mov|webm)|terminal-[a-f0-9]{24}\.log|(?:conversation|context|review)-[a-f0-9]{24}\.md)$/i;
+export const ATTACHMENT_REFERENCE = /@((?:\.dext-global|\.dext)\/attachments\/(?:[a-f0-9]{24}\.(?:png|jpg|gif|webp|bmp|mp4|m4v|mov|webm)|terminal-[a-f0-9]{24}\.log|(?:conversation|context|review)-[a-f0-9]{24}\.md))/gi;
+
+/** Attachment file names a history text still references, so pruning keeps them. */
+export function referencedAttachmentNames(text: string): ReadonlySet<string> {
+  const names = [...maskReviewSnapshots(text).matchAll(ATTACHMENT_REFERENCE)]
+    .map((match) => (match[1] ?? "").split("/").at(-1) ?? "")
+    .filter((name) => ATTACHMENT_FILE.test(name));
+  return new Set(names);
+}

@@ -1,3 +1,4 @@
+import { referencedAttachmentNames } from "../src/features/workspace/domain/fileReference.js";
 import {
   historySessionOf, historySummaryOf, legacyHistorySession,
   type DextHistoryRecord, type DextHistorySession, type DextHistorySummary, type HistoryBackend, type HistorySpillPart, type SpillLines
@@ -31,6 +32,11 @@ export class MemoryHistoryBackend implements HistoryBackend {
   /** Stores conversations the way a previous window would have. */
   seed(sessions: readonly DextHistorySession[]): void {
     for (const session of sessions) this.put(structuredClone(session));
+  }
+
+  async referencedAttachments(): Promise<ReadonlySet<string>> {
+    const sessions = await Promise.all(this.order.map(id => this.read(id)));
+    return referencedAttachmentNames(JSON.stringify(sessions));
   }
 
   summaries(): DextHistorySummary[] {

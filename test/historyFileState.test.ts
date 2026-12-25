@@ -1,9 +1,15 @@
+import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as FsPromises from "node:fs/promises";
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
+});
 
 const renameMock = vi.hoisted(() => vi.fn());
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -65,6 +71,64 @@ async function bodyFile(path: string): Promise<string> {
 const workflow = { kind: "workflow" as const, executions: [] };
 
 describe("file history storage", () => {
+  it("keeps shared references across archive and fork, and releases the last deleted reference", async () => {
+    const path = await directory();
+    const store = await openFileHistoryStore(path, new Memento());
+    const name = "a".repeat(24) + ".png";
+    const ref = "@.dext-global/attachments/" + name;
+    await store.addSuccess("initial", [], workflow, "original");
+    await store.addFailure("later", [{ phase: "message", text: ref }], "failed", "original", "agent", "attached");
+    const fork = await store.fork((await store.session("original"))!.turns);
+    await store.setArchived(fork.id, true);
+
+    await store.removeTurn("original", "attached");
+    const reopened = await openFileHistoryStore(path, new Memento());
+    expect(await reopened.referencedAttachments()).toEqual(new Set([name]));
+    await store.remove(fork.id);
+    expect(await reopened.referencedAttachments()).toEqual(new Set());
+  });
+
+  it("rebuilds missing legacy references and detects an append whose projection was never committed", async () => {
+    const path = await directory();
+    const files = await HistoryFiles.open(path);
+    const first = "b".repeat(24) + ".png", next = "c".repeat(24) + ".webp";
+    const body = join(path, bodyName("legacy"));
+    const marker = Buffer.from(JSON.stringify({ kind: "file", payload: ".dext/attachments/" + first })).toString("base64url");
+    await files.writeTurns({ ...session("legacy"), turns: [turn("\uE000" + marker + "\uE001")] });
+    await rm(body + ".attachments");
+
+    const reopened = await HistoryFiles.open(path);
+    expect(await reopened.referencedAttachments()).toEqual(new Set([first]));
+    // A body may also land before the very first summary for a new conversation.
+    await writeFile(join(path, bodyName("orphan")), JSON.stringify(turn("@.dext/attachments/" + next)) + "\n");
+    expect(await reopened.referencedAttachments()).toEqual(new Set([first, next]));
+    await rm(join(path, bodyName("orphan")));
+    const projection = await readFile(body + ".attachments", "utf8");
+    await appendFile(body, JSON.stringify(turn("@.dext/attachments/" + next)) + "\n");
+    expect(await reopened.referencedAttachments()).toEqual(new Set([first, next]));
+    expect(await readFile(body + ".attachments", "utf8")).not.toBe(projection);
+  });
+
+  it("replaces references in a stored resource draft without rereading unchanged conversation bodies", async () => {
+    const path = await directory();
+    const store = await openFileHistoryStore(path, new Memento());
+    const first = "d".repeat(24) + ".png", next = "e".repeat(24) + ".png";
+    const draft = (name: string) => ({ type: "rule" as const, scope: "project" as const,
+      target: { name: "rule", path: "rule.md", content: "@.dext/attachments/" + name } });
+    await store.addSuccess("hello", [], workflow, "draft");
+    await store.updateResourceContext("draft", draft(first));
+    expect(await store.referencedAttachments()).toEqual(new Set([first]));
+    await store.updateResourceContext("draft", draft(next));
+    const reopened = await openFileHistoryStore(path, new Memento());
+    const bodyReads = vi.mocked(fs.createReadStream).mock.calls.length;
+    expect(await reopened.referencedAttachments()).toEqual(new Set([next]));
+    expect(vi.mocked(fs.createReadStream).mock.calls).toHaveLength(bodyReads);
+    await reopened.updateResourceContext("draft", { type: "rule", scope: "project" });
+    expect(await reopened.referencedAttachments()).toEqual(new Set());
+    await reopened.remove("draft");
+    expect((await readdir(path)).filter(name => name.endsWith(".attachments"))).toEqual([]);
+  });
+
   it("backs up raw history, compacts interleaved snapshots and retires all Memento history keys", async () => {
     const legacy = new Memento();
     const process: AgentStreamEvent[] = [];

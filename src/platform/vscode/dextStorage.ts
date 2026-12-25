@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { FRAMES_TOOL } from "../../features/conversations/contracts/videoFrames.js";
-import { maskReviewSnapshots } from "../../features/workspace/domain/fileReference.js";
+import { ATTACHMENT_FILE, ATTACHMENT_REFERENCE, maskReviewSnapshots } from "../../features/workspace/domain/fileReference.js";
 import { attachmentByteLimit, MAX_ATTACHMENT_BYTES } from "../../shared/lib/attachmentStore.js";
 
 export const STORAGE_LOCATIONS = ["global", "workspace"] as const;
@@ -9,8 +9,6 @@ export type StoredDextFile = "attachments" | "plans";
 export const DEFAULT_MAX_ATTACHMENT_FILES = 200;
 
 const GLOBAL_REFERENCE_ROOT = ".dext-global";
-const ATTACHMENT_FILE = /^(?:[a-f0-9]{24}\.(?:png|jpg|gif|webp|bmp|mp4|m4v|mov|webm)|terminal-[a-f0-9]{24}\.log|(?:conversation|context|review)-[a-f0-9]{24}\.md)$/i;
-const ATTACHMENT_REFERENCE = /@((?:\.dext-global|\.dext)\/attachments\/(?:[a-f0-9]{24}\.(?:png|jpg|gif|webp|bmp|mp4|m4v|mov|webm)|terminal-[a-f0-9]{24}\.log|(?:conversation|context|review)-[a-f0-9]{24}\.md))/gi;
 const EXTERNAL_FILE_REFERENCE = /@(file:\/\/\/[^\s@#"'`(){}[\],]+)/gi;
 /** Reading a video as text tells an agent nothing, so a video path has to arrive
  * with the tool that turns it into stills. shortcut: the note names the tool even
@@ -23,14 +21,6 @@ function safeSegments(path: string): string[] | undefined {
   return segments.length && segments.every((segment) => segment && segment !== "." && segment !== "..")
     ? segments
     : undefined;
-}
-
-/** Attachment file names a history text still references, so pruning keeps them. */
-export function referencedAttachmentNames(text: string): ReadonlySet<string> {
-  const names = [...maskReviewSnapshots(text).matchAll(ATTACHMENT_REFERENCE)]
-    .map((match) => (match[1] ?? "").split("/").at(-1) ?? "")
-    .filter((name) => ATTACHMENT_FILE.test(name));
-  return new Set(names);
 }
 
 /** Resolves Dext-owned transient files independently of the workspace. Global

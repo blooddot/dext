@@ -28,7 +28,6 @@ import { ResourceEditors } from "../features/resources/host/resourceEditors.js";
 import { resourceEntryId } from "../features/resources/presentation/resourceDocuments.js";
 import { resourcePathSegments, resourceFilePathSegments } from "../features/resources/contracts/resourceSession.js";
 import { FileSearchController } from "../features/workspace/host/fileSearchController.js";
-import { referencedAttachmentNames } from "../platform/vscode/dextStorage.js";
 import { ReadyMessageQueue } from "../shared/lib/readyMessageQueue.js";
 import {
 attachmentFileReference,
@@ -1553,14 +1552,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (expressions.length) this.postWhenReady({ type: "insertFileReferences", expressions });
   }
 
-  /** Attachment files saved history still points at, so pruning never breaks an
-   * old conversation's image or log. */
-  private async referencedAttachments(): Promise<ReadonlySet<string>> {
-    // Attachments live as long as any conversation mentions them, so this is the
-    // one path that still reads every body.
-    return referencedAttachmentNames((await this.history.sessions(true)).map((session) => JSON.stringify(session)).join("\n"));
-  }
-
   /** `limit` is the base64 bridge's own ceiling for a pasted video; the
    * configured attachment limit applies otherwise. */
   private async storeImage(data: string, mimeType: string, limit = this.application.storage.attachmentByteLimit()): Promise<{ relativePath: string; uri: vscode.Uri; name: string }> {
@@ -1575,7 +1566,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await vscode.workspace.fs.createDirectory(directory);
     const uri = vscode.Uri.joinPath(directory, name);
     await vscode.workspace.fs.writeFile(uri, buffer);
-    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.referencedAttachments());
+    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.history.referencedAttachments());
     return { relativePath: this.application.storage.reference("attachments", name), uri, name };
   }
 
@@ -1590,7 +1581,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await vscode.workspace.fs.createDirectory(directory);
     const uri = vscode.Uri.joinPath(directory, name);
     await vscode.workspace.fs.writeFile(uri, buffer);
-    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.referencedAttachments());
+    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.history.referencedAttachments());
     return { relativePath: this.application.storage.reference("attachments", name), uri, name };
   }
 
@@ -1633,7 +1624,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await vscode.workspace.fs.createDirectory(directory);
     const uri = vscode.Uri.joinPath(directory, name);
     await vscode.workspace.fs.copy(source, uri, { overwrite: true });
-    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.referencedAttachments());
+    await this.application.storage.pruneAttachments(this.application.storage.attachmentLimit(), uri, () => this.history.referencedAttachments());
     return { relativePath: this.application.storage.reference("attachments", name), uri, name };
   }
 
