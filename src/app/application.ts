@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
-import { workspaceHandbook } from "./handbook.js";
+import { workspaceHandbooks } from "./handbook.js";
+import { resolveOutputLanguages } from "./outputLanguage.js";
 import type { AgentAssertionSnapshot } from "../features/agents/host/components/agentAssertions.js";
 import { DefaultAgentRunner } from "../features/agents/host/agentRouter.js";
 import { FramesBridge } from "../features/agents/host/components/framesBridge.js";
@@ -13,7 +14,7 @@ import { VideoFrames } from "../features/conversations/host/videoFrames.js";
 import { prunePiSessions } from "../features/agents/host/adapters/pi/piAgentRunner.js";
 import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { DEFAULT_AGENT_IDLE_TIMEOUT_MS, DEFAULT_AGENT_TIMEOUT_MS, MAX_AGENT_TIMEOUT_MS } from "../features/agents/domain/agentTimeout.js";
-import { resolveOutputLanguage, type ResolvedOutputLanguage } from "../features/agents/domain/outputLanguage.js";
+import type { ResolvedOutputLanguage } from "../features/agents/domain/outputLanguage.js";
 import type { ConversationTurnContext } from "../features/agents/domain/conversationInstructions.js";
 import { REPAIR_OUTPUT_FIELD } from "../features/agents/domain/axAdapter.js";
 import { BUILTIN_METHODS } from "../features/dextApi/domain/builtins.js";
@@ -640,7 +641,8 @@ export class DextApplication {
   }
 
   private typeFilesReady: Promise<void> = Promise.resolve();
-  private handbookAvailable = false;
+  private handbook = workspaceHandbooks.en;
+  private availableHandbook: typeof this.handbook | undefined;
 
   waitForTypeFiles(): Promise<void> { return this.typeFilesReady; }
 
@@ -656,7 +658,7 @@ export class DextApplication {
     this.runtime.setWorkspaceTrusted(this.workspaceTrusted);
     this.applyTimeoutSettings();
     this.applyAgentPermissionSettings();
-    this.applyOutputLanguageSettings();
+    this.readOutputLanguageSettings();
     const skillDirs = this.workspaceDirectories("skillDirectories");
     const mcpManifests = await this.loadMcpManifests(folder);
     // The declaration a project commits is generated from its own manifests only: a
@@ -736,15 +738,16 @@ export class DextApplication {
 
   /** Conversations can use the handbook even in a project without TypeScript APIs. */
   private async writeWorkspaceHandbook(): Promise<void> {
-    this.handbookAvailable = false;
+    this.availableHandbook = undefined;
     if (!this.workspaceTrusted || !this.workspaceUri) return;
     const directory = vscode.Uri.joinPath(this.workspaceUri, ".dext");
-    const target = vscode.Uri.joinPath(directory, workspaceHandbook.path);
+    const handbook = this.handbook;
+    const target = vscode.Uri.joinPath(directory, handbook.path);
     try {
       if (!await insideRealRoot(this.workspaceUri.fsPath, target.fsPath, { allowRoot: false })) return;
       await vscode.workspace.fs.createDirectory(directory);
-      await this.writeIfChanged(target, workspaceHandbook.content, workspaceHandbook.marker);
-      this.handbookAvailable = true;
+      await this.writeIfChanged(target, handbook.content, handbook.marker);
+      this.availableHandbook = handbook;
     } catch (error) {
       this.configDiagnostics.push(`Dext handbook: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -1048,17 +1051,20 @@ export class DextApplication {
     this.runtime.setAgentCliArguments(byProvider);
   }
 
-  /** Resolves the interaction-language setting for the next turn. `auto`
-   * follows `vscode.env.language`, the editor display language, rather than the
-   * operating system locale; an unsupported display language resolves to no
-   * instruction. */
+  private readOutputLanguageSettings(): void {
+    const configured = vscode.workspace.getConfiguration("dext").get<unknown>("outputLanguage", "native");
+    const { agent, handbook } = resolveOutputLanguages(configured);
+    this.resolvedOutputLanguage = agent;
+    this.handbook = workspaceHandbooks[handbook];
+    this.runtime.setOutputLanguage(agent);
+  }
+
   applyOutputLanguageSettings(): void {
-    const configuration = vscode.workspace.getConfiguration("dext");
-    this.resolvedOutputLanguage = resolveOutputLanguage(
-      configuration.get<unknown>("outputLanguage", "native"),
-      vscode.env.language
-    );
-    this.runtime.setOutputLanguage(this.resolvedOutputLanguage);
+    const previous = this.handbook;
+    this.readOutputLanguageSettings();
+    if (this.workspaceTrusted && previous !== this.handbook) {
+      this.typeFilesReady = this.typeFilesReady.then(() => this.writeWorkspaceHandbook());
+    }
   }
 
   outputLanguage(): ResolvedOutputLanguage | undefined {
@@ -1612,8 +1618,8 @@ export class DextApplication {
   private async resourceReferences(type: ResourceKind): Promise<string[]> {
     if (!this.workspaceTrusted) return [];
     await this.typeFilesReady;
-    const chapters = { api: "Code 工作流, 自定义 API, 交互与展示", mcp: "MCP 工具", rule: "Skills 与规则", skill: "Skills 与规则" };
-    const references = this.handbookAvailable ? [`.dext/${workspaceHandbook.path} (${chapters[type]})`] : [];
+    const handbook = this.availableHandbook;
+    const references = handbook ? [`.dext/${handbook.path} (${handbook.chapters[type]})`] : [];
     const declaration = type === "api" ? this.workspaceDeclarationPath() : undefined;
     if (declaration && existsSync(declaration)) references.push(`.dext/${DEXT_TYPES_PATH}`);
     return references.length ? [`Dext references if needed: ${references.join(", ")}`] : [];

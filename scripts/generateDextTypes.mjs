@@ -53,7 +53,8 @@ async function loadGenerator({ workspace = false } = {}) {
     stdin: {
       contents: [
         'export { dextFiles, dextSharedDeclaration, dextModuleDeclaration } from "./src/features/dextApi/domain/dextApiTypes.ts";',
-        workspace ? 'export { workspaceHandbook } from "./src/app/handbook.ts";' : "",
+        workspace ? 'export { workspaceHandbooks } from "./src/app/handbook.ts";' : "",
+        workspace ? 'export { resolveOutputLanguages } from "./src/app/outputLanguage.ts";' : "",
         workspace ? 'export { parseMcpManifest } from "./src/features/mcp/domain/mcpManifest.ts";' : ""
       ].join("\n"),
       resolveDir: root,
@@ -81,7 +82,7 @@ export async function buildDeclaration() {
 }
 
 /**
- * The workspace's `dext.*Directories` settings from `.vscode/settings.json`. The file is
+ * The workspace's Dext settings from `.vscode/settings.json`. The file is
  * committed, so the CLI can read the same paths the extension reads for that
  * workspace — which is what makes `--check` mean something for a project that keeps
  * its manifests or APIs somewhere other than the default.
@@ -168,7 +169,8 @@ export async function buildWorkspaceLayout(workspace) {
     await projectMcpMethods(generator, workspace, settings),
     projectApiDirectories(settings)
   );
-  return [...files, generator.workspaceHandbook];
+  const { handbook } = generator.resolveOutputLanguages(settings["dext.outputLanguage"]);
+  return [...files, generator.workspaceHandbooks[handbook]];
 }
 
 /** Whether `current` is the generated text, ignoring the line endings the checkout
