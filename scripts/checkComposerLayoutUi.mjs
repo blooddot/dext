@@ -14,7 +14,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(await readFile('dist/webview/main.css', 'utf8'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
   await evaluate(`window.selection={profileId:'codex',mode:'plan',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
-    window.layoutState={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection,skills:[{id:'ponytail',title:'Ponytail',description:'Lean code',packId:'ponytail',packName:'Ponytail',commandIds:['ponytail-review']},{id:'ponytail-review',title:'Review',description:'Review',packId:'ponytail',packName:'Ponytail',commandIds:[]}],skillCommands:[{id:'ponytail-review',title:'Review',description:'Review',skillId:'ponytail',packId:'ponytail',packName:'Ponytail',syntax:'/ponytail-review'}],skillsEnabled:true};
+    window.layoutState={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection,skills:[{id:'demo',title:'Demo',description:'Example skill',packId:'demo',packName:'Demo tools',commandIds:['demo-review']},{id:'demo-review',title:'Review',description:'Review',packId:'demo',packName:'Demo tools',commandIds:[]}],skillCommands:[{id:'demo-review',title:'Review',description:'Review',skillId:'demo',packId:'demo',packName:'Demo tools',syntax:'/demo-review'}],skillsEnabled:true};
+    layoutState.rules=['style','audit'].map(title=>({id:'project:team/'+title+'.md',title,packId:'project:team',packName:'Team'}));
     host({type:'state',state:layoutState});
     host({type:'conversations',sessions:[{id:'active',title:'Layout',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});`);
   const bounds = () => evaluate(`{
@@ -99,7 +100,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
     await evaluate(`host({type:'state',state:{...layoutState,agentSelection:sent.findLast(message=>message.type==='agentSelection').selection}})`);
     assert.equal(await evaluate(`document.querySelector('#input-section').dataset.mode`), mode);
     assert.equal(await evaluate(`document.querySelector('#run').getAttribute('aria-label')`), label);
-    assert.equal(await evaluate(`document.querySelector('#rules-menu-shell').hidden`), mode === 'code');
+    for (const name of ['skills', 'rules']) {
+      assert.equal(await evaluate(`document.querySelector('#${name}-menu-shell').hidden`), mode === 'code');
+    }
     assert.deepEqual(await rightPositions(), planPositions, `${mode}: switching modes keeps the right controls in place`);
     if (mode === 'code') {
       for (const [width, next] of [[320, 'composer-more'], [940, 'agent-control']]) {
@@ -148,23 +151,23 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   assert.equal(await evaluate(`document.getElementById('skills-menu-shell').hidden`), false, 'Skills is a primary composer control');
   await evaluate(`document.getElementById('skills-control').click()`);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#skills-menu .composer-skill-option')).map(button=>[button.getAttribute('aria-checked'),button.textContent])`), [
-    ['false', 'Ponytail2 skills'],
-    ['false', 'Ponytail/ponytail-review'],
+    ['false', 'Demo tools2 skills'],
+    ['false', 'Demo/demo-review'],
     ['false', 'Review']
   ]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('#skills-menu > button')].map(row=>[
     row.getAttribute('role'),row.dataset.level,row.querySelector('small')?.textContent??null
-  ])`), [['menuitem',null,null],['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/ponytail-review'],['menuitemcheckbox','1',null]]);
+  ])`), [['menuitem',null,null],['menuitemcheckbox','0','2 skills'],['menuitemcheckbox','1','/demo-review'],['menuitemcheckbox','1',null]]);
   await evaluate(`window.fold = document.querySelector('#skills-menu .composer-pack-disclosure');
     fold.focus(); fold.click();`);
-  assert.deepEqual(await evaluate(`[fold.getAttribute('aria-expanded'),document.querySelector('[data-value="skill:ponytail"]').hidden,
+  assert.deepEqual(await evaluate(`[fold.getAttribute('aria-expanded'),document.querySelector('[data-value="skill:demo"]').hidden,
     document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')]`), ['false',true,'false']);
   await key("End", 35);
-  assert.equal(await evaluate(`document.activeElement.dataset.value`), "pack:ponytail", 'keyboard skips folded members');
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "pack:demo", 'keyboard skips folded members');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#skills-menu .composer-skill-pack > .codicon')).visibility`), "visible");
   await evaluate(`document.querySelector('#skills-menu .composer-skill-pack > .codicon').click()`);
-  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.skills`), ['ponytail','ponytail-review']);
-  await evaluate(`host({type:'state',state:{...layoutState,agentSelection:{...selection,skills:['ponytail','ponytail-review']}}});`);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.skills`), ['demo','demo-review']);
+  await evaluate(`host({type:'state',state:{...layoutState,agentSelection:{...selection,skills:['demo','demo-review']}}});`);
   assert.deepEqual(await evaluate(`[document.querySelector('#skills-menu .composer-pack-disclosure').getAttribute('aria-expanded'),
     document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')]`), ['false','true']);
   await evaluate(`document.querySelector('#skills-menu .composer-skill-pack > span').click()`);
@@ -172,45 +175,54 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
   await evaluate(`host({type:'state',state:layoutState});document.querySelector('#skills-menu .composer-pack-disclosure').click();
     document.querySelector('#skills-menu .composer-skill-pack').focus()`);
   await key("ArrowDown", 40);
-  assert.equal(await evaluate(`document.activeElement?.textContent`), "Ponytail/ponytail-review", 'roving focus reaches a skill row');
+  assert.equal(await evaluate(`document.activeElement?.textContent`), "Demo/demo-review", 'roving focus reaches a skill row');
   await key("ArrowDown", 40);
   assert.equal(await evaluate(`document.activeElement?.textContent`), "Review");
   await key("Escape", 27);
   assert.equal(await evaluate(`document.getElementById('skills-menu').hidden`), true);
   assert.equal(await evaluate(`document.activeElement.id`), 'skills-control');
-  assert.match(await evaluate(`document.querySelector('#rules-menu .composer-menu-empty').textContent`), /rule-packs\/<pack>\/pack\.json/);
-  await evaluate(`layoutState.rules=['style','audit'].map(title=>({id:'project:docs/'+title+'.md',title,packId:'project:docs',packName:'Docs'}));
-    host({type:'state',state:layoutState});document.querySelector('#rules-control').click();
+  const visiblePackControls = () => evaluate(`['skills','rules'].filter(name =>
+    document.getElementById(name+'-control').getClientRects().length)`);
+  await evaluate(`host({type:'state',state:{...layoutState,rules:[]}});document.querySelector('#skills-control').click()`);
+  assert.deepEqual(await visiblePackControls(), ['skills']);
+  await evaluate(`window.looseSkill={id:'loose',title:'Loose',description:'Standalone',commandIds:[]};
+    host({type:'state',state:{...layoutState,skills:[looseSkill]}})`);
+  assert.deepEqual(await visiblePackControls(), ['rules']);
+  assert.equal(await evaluate(`document.querySelector('#skills-menu').hidden`), true, 'removing the last pack closes its menu');
+  await evaluate(`host({type:'state',state:{...layoutState,skills:[looseSkill,...layoutState.skills]}})`);
+  assert.deepEqual(await visiblePackControls(), ['skills','rules']);
+  assert.equal(await evaluate(`document.querySelector('[data-value="skill:loose"]') === null`), true);
+  await evaluate(`document.querySelector('#rules-control').click();
     document.querySelector('#rules-menu .composer-skill-pack').click();`);
-  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.rules`), ['project:docs/style.md','project:docs/audit.md']);
+  assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.rules`), ['project:team/style.md','project:team/audit.md']);
   await evaluate(`document.querySelector('#rules-menu .composer-pack-disclosure').click();
-    host({type:'state',state:{...layoutState,agentSelection:{...selection,rules:['project:docs/style.md']}}});`);
+    host({type:'state',state:{...layoutState,agentSelection:{...selection,rules:['project:team/style.md']}}});`);
   assert.deepEqual(await evaluate(`[document.querySelector('#rules-menu .composer-skill-pack').getAttribute('aria-checked'),
     document.querySelector('#rules-control-value').textContent,document.querySelector('#rules-menu .composer-pack-disclosure').getAttribute('aria-expanded')]`),
     ['mixed','style','false'], 'host replies preserve disclosure state and show partial selection');
   await evaluate(`document.querySelector('#rules-menu .composer-pack-disclosure').click();
-    document.querySelector('[data-value="rule:project:docs/style.md"]').click();`);
+    document.querySelector('[data-value="rule:project:team/style.md"]').click();`);
   assert.deepEqual(await evaluate(`sent.findLast(message=>message.type==='agentSelection').selection.rules`), []);
   await evaluate(`document.querySelector('#rules-control').click()`);
   // The host resolves variants for the active Agent; Input keeps one logical
   // selection and updates its version label and availability on a state change.
   await evaluate(`window.routedSkillsState={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],
     agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']},{id:'claude',provider:'claude',label:'Claude CLI',command:'claude',models:[]}],
-    agentSelection:{...selection,skills:['ponytail']},skillsEnabled:true,skillCommands:[],skills:[
-      {id:'ponytail',title:'Ponytail',description:'Lean code',packId:'ponytail',packName:'Ponytail',commandIds:[],variant:'codex',available:true},
-      {id:'claude-only',title:'Claude only',description:'Claude version',packId:'ponytail',packName:'Ponytail',commandIds:[],available:false}]};
+    agentSelection:{...selection,skills:['demo']},skillsEnabled:true,skillCommands:[],skills:[
+      {id:'demo',title:'Demo',description:'Example skill',packId:'demo',packName:'Demo tools',commandIds:[],variant:'codex',available:true},
+      {id:'claude-only',title:'Claude only',description:'Claude version',packId:'demo',packName:'Demo tools',commandIds:[],available:false}]};
     host({type:'state',state:routedSkillsState});document.getElementById('skills-control').click();`);
-  assert.match(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').textContent`), /Codex version/);
+  assert.match(await evaluate(`document.querySelector('[data-value="skill:demo"]').textContent`), /Codex version/);
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), true);
-  assert.equal(await evaluate(`document.activeElement.dataset.value`), "toggle:ponytail", "skills initially focus the first disclosure");
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "toggle:demo", "skills initially focus the first disclosure");
   await key("End", 35);
-  assert.equal(await evaluate(`document.activeElement.dataset.value`), "skill:ponytail", "End skips the disabled skill");
+  assert.equal(await evaluate(`document.activeElement.dataset.value`), "skill:demo", "End skips the disabled skill");
   await evaluate(`routedSkillsState.agentSelection={...routedSkillsState.agentSelection,profileId:'claude'};
     routedSkillsState.skills[0].variant='shared';routedSkillsState.skills[1]={...routedSkillsState.skills[1],variant:'claude',available:true};
     host({type:'state',state:routedSkillsState});`);
-  assert.match(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').textContent`), /Shared version/);
-  assert.equal(await evaluate(`document.querySelectorAll('[data-value="skill:ponytail"]').length`), 1);
-  assert.equal(await evaluate(`document.querySelector('[data-value="skill:ponytail"]').getAttribute('aria-checked')`), 'true');
+  assert.match(await evaluate(`document.querySelector('[data-value="skill:demo"]').textContent`), /Shared version/);
+  assert.equal(await evaluate(`document.querySelectorAll('[data-value="skill:demo"]').length`), 1);
+  assert.equal(await evaluate(`document.querySelector('[data-value="skill:demo"]').getAttribute('aria-checked')`), 'true');
   assert.equal(await evaluate(`document.querySelector('[data-value="skill:claude-only"]').disabled`), false);
   await key("Escape", 27);
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 600, deviceScaleFactor: 1, mobile: false });
@@ -317,12 +329,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, key, click, artifacts })
         {id:'test-model',label:'Current model',group:'Primary',reasoningEfforts:['low'],speedTiers:[],serviceTiers:[]},
         {id:'other-model',label:'Other model',group:'Secondary',defaultReasoningEffort:'low',reasoningEfforts:['low','medium','high'],speedTiers:[],serviceTiers:[]}
       ]}
-  ]};host({type:'state',state:menuState});document.getElementById('skills-control').click();`);
-  assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-menu-empty').textContent.startsWith('No skills are installed')`), true);
-  // Empty notes are not keyboard options. Close this menu through the trigger.
-  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemcheckbox"]').length`), 0);
-  assert.equal(await evaluate(`document.querySelectorAll('#skills-menu > button[role="menuitemradio"]').length`), 0);
-  await evaluate(`document.getElementById('skills-control').click();document.getElementById('model-control').click();`);
+  ]};host({type:'state',state:menuState});`);
+  assert.deepEqual(await visiblePackControls(), [], 'both controls disappear when neither catalog has packs');
+  await evaluate(`document.getElementById('model-control').click();`);
   await settle();
   assert.equal(await evaluate(`document.activeElement.matches('#model-menu > button.composer-menu-category')`), true);
   await key('ArrowRight', 39);

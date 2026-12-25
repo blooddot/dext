@@ -20,27 +20,25 @@ const command = (id: string, skillId: string, packId?: string): SkillCommandSumm
 });
 
 describe("skill selection tree", () => {
-  it("groups packs before ungrouped skills and attaches their commands", () => {
+  it("shows only packed skills and their commands even for a previous loose selection", () => {
     const groups = groupSkills(
-      [skill("loose"), skill("review", "ponytail"), skill("audit", "ponytail")],
-      [command("review", "review", "ponytail"), command("loose-command", "loose")]
+      [skill("loose"), skill("review", "demo"), skill("audit", "demo")],
+      [command("review", "review", "demo"), command("loose-command", "loose")],
+      ["loose"]
     );
     expect(groups.map((group) => [group.packId, group.name, group.skills.map((item) => item.id)])).toEqual([
-      ["ponytail", "ponytail", ["audit", "review"]],
-      [undefined, "Skills", ["loose"]]
+      ["demo", "demo", ["audit", "review"]]
     ]);
     expect(groups[0]?.commands.map((item) => item.id)).toEqual(["review"]);
-    expect(groups[1]?.commands.map((item) => item.id)).toEqual(["loose-command"]);
   });
 
   it("keeps hidden skills out of the menu unless they are selected", () => {
-    const skills = [skill("loose"), { ...skill("api-only", "ponytail"), hidden: true }, skill("review", "ponytail")];
+    const skills = [skill("loose"), { ...skill("api-only", "demo"), hidden: true }, skill("review", "demo")];
     expect(groupSkills(skills, []).map((group) => [group.packId, group.skills.map((item) => item.id)])).toEqual([
-      ["ponytail", ["review"]],
-      [undefined, ["loose"]]
+      ["demo", ["review"]]
     ]);
     expect(groupSkills(skills, [], ["api-only"]).flatMap((group) => group.skills.map((item) => item.id)))
-      .toEqual(["api-only", "review", "loose"]);
+      .toEqual(["api-only", "review"]);
   });
 
   it("computes tri-state packs and toggles every member", () => {
@@ -59,9 +57,9 @@ describe("skill selection tree", () => {
     expect(selectionLabel([])).toBe("No skills");
     expect(selectionLabel(["a"])).toBe("1 skill");
     expect(selectionLabel(["a", "b"])).toBe("2 skills");
-    const skills = [skill("review", "ponytail"), skill("audit", "ponytail"), skill("loose")];
+    const skills = [skill("review", "demo"), skill("audit", "demo"), skill("loose")];
     expect(selectionLabel(["review"], skills)).toBe("review");
-    expect(selectionLabel(["review", "audit"], skills)).toBe("2 ponytail");
+    expect(selectionLabel(["review", "audit"], skills)).toBe("2 demo");
     expect(selectionLabel(["review", "loose"], skills)).toBe("2 skills");
     expect(selectionLabel(["loose", "gone"], skills)).toBe("2 skills");
     expect(selectionLabel(["gone"], skills)).toBe("1 skill");
@@ -75,7 +73,7 @@ describe("skill selection tree", () => {
 
   it("recognizes only a first-token slash prefix", () => {
     expect(isSlashCommandPrefix("/")).toBe(true);
-    expect(isSlashCommandPrefix("/ponytail-review")).toBe(true);
+    expect(isSlashCommandPrefix("/demo-review")).toBe(true);
     expect(isSlashCommandPrefix("/review src/a.ts")).toBe(false);
     expect(isSlashCommandPrefix("please /review")).toBe(false);
     expect(isSlashCommandPrefix("/review/deeper")).toBe(false);

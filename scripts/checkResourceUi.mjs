@@ -183,10 +183,10 @@ try {
   }
   // Skills tree, slash completion, Describe | Import, AI report and narrow layout.
   const skills = [
-    { id: "ponytail", title: "Ponytail", description: "Lean code", packId: "ponytail", packName: "Ponytail", commandIds: ["ponytail-review"] },
-    { id: "ponytail-review", title: "Review", description: "Review a change", packId: "ponytail", packName: "Ponytail", commandIds: [] }
+    { id: "demo", title: "Demo", description: "Example skill", packId: "demo", packName: "Demo tools", commandIds: ["demo-review"] },
+    { id: "demo-review", title: "Review", description: "Review a change", packId: "demo", packName: "Demo tools", commandIds: [] }
   ];
-  const skillCommands = [{ id: "ponytail-review", title: "Review", description: "Review a change", skillId: "ponytail", packId: "ponytail", packName: "Ponytail", syntax: "/ponytail-review" }];
+  const skillCommands = [{ id: "demo-review", title: "Review", description: "Review a change", skillId: "demo", packId: "demo", packName: "Demo tools", syntax: "/demo-review" }];
   await evaluate(`state={...state,skills:${JSON.stringify(skills)},skillCommands:${JSON.stringify(skillCommands)},skillsEnabled:true};host({type:'state',state});activate('chat');`);
   assert.equal(await evaluate(`document.getElementById('skills-menu-shell').hidden`), false);
   assert.equal(await evaluate(`document.getElementById('skills-control-value').textContent`), "No skills");
@@ -194,14 +194,14 @@ try {
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')`), "false");
   assert.equal(await evaluate(`document.querySelector('#skills-menu').textContent.includes('Review')`), true);
   await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').click()`);
-  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='agentSelection').at(-1).selection.skills`), ["ponytail", "ponytail-review"]);
-  await evaluate(`host({type:'conversations',sessions,activeId:'chat',selection:{...selection,mode:'agent',skills:['ponytail']},planStatus:'new',hostInitiated:true})`);
+  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='agentSelection').at(-1).selection.skills`), ["demo", "demo-review"]);
+  await evaluate(`host({type:'conversations',sessions,activeId:'chat',selection:{...selection,mode:'agent',skills:['demo']},planStatus:'new',hostInitiated:true})`);
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')`), "mixed");
   // A lone skill reads as its own title; the pack name appears only for a multi-skill selection.
-  assert.equal(await evaluate(`document.getElementById('skills-control-value').textContent`), "Ponytail");
+  assert.equal(await evaluate(`document.getElementById('skills-control-value').textContent`), "Demo");
   await evaluate(`Array.from(document.querySelectorAll('#skills-menu .composer-skill-option')).find(button=>button.textContent.includes('Review')).click()`);
-  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='agentSelection').at(-1).selection.skills`), ["ponytail", "ponytail-review"]);
-  await evaluate(`host({type:'conversations',sessions,activeId:'chat',selection:{...selection,mode:'agent',skills:['ponytail','ponytail-review']},planStatus:'new',hostInitiated:true});document.getElementById('skills-control').click()`);
+  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='agentSelection').at(-1).selection.skills`), ["demo", "demo-review"]);
+  await evaluate(`host({type:'conversations',sessions,activeId:'chat',selection:{...selection,mode:'agent',skills:['demo','demo-review']},planStatus:'new',hostInitiated:true});document.getElementById('skills-control').click()`);
   assert.equal(await evaluate(`document.querySelector('#skills-menu .composer-skill-pack').getAttribute('aria-checked')`), "true");
 
   // Slash completion only offers a command whose skill is selected.
@@ -217,7 +217,7 @@ try {
   await evaluate(`host({type:'triggerSuggest'})`);
   await new Promise(done => setTimeout(done, 350));
   const slashRows = await evaluate(`Array.from(document.querySelectorAll('.suggest-widget .monaco-list-row')).map(row=>row.textContent)`);
-  assert.equal(slashRows.some((row) => row.includes("/ponytail-review")), true, `slash suggestions: ${JSON.stringify(slashRows)}`);
+  assert.equal(slashRows.some((row) => row.includes("/demo-review")), true, `slash suggestions: ${JSON.stringify(slashRows)}`);
   await evaluate(`document.querySelector('#code-editor textarea').focus()`);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", windowsVirtualKeyCode: 65, modifiers: 2 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", windowsVirtualKeyCode: 65, modifiers: 2 });
@@ -259,23 +259,23 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", windowsVirtualKeyCode: 65, modifiers: 2 });
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", windowsVirtualKeyCode: 8 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", windowsVirtualKeyCode: 8 });
-  await send("Input.insertText", { text: "https://github.com/acme/ponytail" });
+  await send("Input.insertText", { text: "https://github.com/acme/demo" });
   await new Promise(done => setTimeout(done, 80));
   assert.equal(await evaluate(`document.getElementById('run').disabled`), false);
   assert.equal(await evaluate(`document.getElementById('run').title`), "Import");
   await evaluate(`document.getElementById('run').click()`);
-  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='executeInput').at(-1)`), { type: "executeInput", mode: "ask", source: "https://github.com/acme/ponytail", resourceSource: "import" });
+  assert.deepEqual(await evaluate(`sent.filter(x=>x.type==='executeInput').at(-1)`), { type: "executeInput", mode: "ask", source: "https://github.com/acme/demo", resourceSource: "import" });
 
   // A draft hides the choice, and returning to a pristine Skill resets it to Describe.
-  await evaluate(`host({type:'resourceContext',sessionId:'resource',resource:{type:'skill',scope:'project',draft:{name:'ponytail',content:'# Ponytail'}}})`);
+  await evaluate(`host({type:'resourceContext',sessionId:'resource',resource:{type:'skill',scope:'project',draft:{name:'demo',content:'# Demo'}}})`);
   assert.equal(await evaluate(`document.getElementById('resource-source-toggle').hidden`), true);
   await evaluate(`host({type:'resourceContext',sessionId:'resource',resource:{type:'skill',scope:'project'}})`);
   assert.equal(await evaluate(`document.getElementById('resource-source-toggle').hidden`), false);
   assert.equal(await evaluate(`document.getElementById('resource-source-describe').getAttribute('aria-selected')`), "true");
 
   // The imported report is rendered before the Draft blocks.
-  const report = "# ponytail skill pack\n\nDiscovery: AI-assisted selection\n\nDraft files:\n- skills/ponytail/SKILL.md";
-  await evaluate(`host({type:'executing',sessionId:'resource',value:true,turnId:'import-ai',source:'https://github.com/acme/ponytail',startedAt:Date.now(),mode:'ask'})`);
+  const report = "# demo skill pack\n\nDiscovery: AI-assisted selection\n\nDraft files:\n- skills/demo/SKILL.md";
+  await evaluate(`host({type:'executing',sessionId:'resource',value:true,turnId:'import-ai',source:'https://github.com/acme/demo',startedAt:Date.now(),mode:'ask'})`);
   await evaluate(`host({type:'execution',sessionId:'resource',turnId:'import-ai',response:{kind:'workflow',executions:[{invocation:{kind:'invocation',method:'ask',arguments:[],source:'chat'},method:{id:'ask',title:'Ask',kind:'command',source:'builtin'},durationMs:1,result:{kind:'ask',text:${JSON.stringify(report)}}}]}})`);
   await new Promise(done => setTimeout(done, 120));
   assert.equal(await evaluate(`document.getElementById('result').textContent.includes('Discovery: AI-assisted selection')`), true);

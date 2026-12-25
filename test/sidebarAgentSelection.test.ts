@@ -62,8 +62,8 @@ async function sidebarHarness(options: {
     endAgentSession: vi.fn(),
     agentProfiles: () => [{ id: options.provider ?? "deepseek-harness", provider: options.provider ?? "deepseek-harness" }],
     outputLanguage: () => undefined,
-    rules: [{ id: "project:docs/audit.md" }, { id: "global:docs/audit.md" }],
-    skills: { list: () => [{ id: "ponytail" }, { id: "ponytail-review" }] },
+    rules: [{ id: "project:team/audit.md" }, { id: "global:team/audit.md" }],
+    skills: { list: () => [{ id: "demo", packId: "demo" }, { id: "demo-review", packId: "demo" }, { id: "loose" }] },
     discoverSessionModels,
     modelDiscoveryKey: () => "pi-command-and-workspace",
     executeConversation: vi.fn(options.executeConversation ?? emptyResponse),
@@ -200,38 +200,38 @@ describe("sidebar agent selection synchronization", () => {
   it("keeps installed rules in selection order across Agent changes until explicitly cleared", async () => {
     const h = await sidebarHarness();
     h.storage.resolve();
-    const rules = ["global:docs/audit.md", "project:docs/audit.md"];
+    const rules = ["global:team/audit.md", "project:team/audit.md"];
     await h.select("codex", { rules: [...rules, "project:gone.md", ...rules] });
-    await h.select("claude", { skills: ["ponytail"] });
-    expect(h.selection()).toMatchObject({ rules, skills: ["ponytail"] });
+    await h.select("claude", { skills: ["demo"] });
+    expect(h.selection()).toMatchObject({ rules, skills: ["demo"] });
     await h.select("claude", { rules: [] });
     expect(h.selection().rules).toBeUndefined();
-    expect(h.selection().skills).toEqual(["ponytail"]);
+    expect(h.selection().skills).toEqual(["demo"]);
   });
 
-  it("validates skills against the installed catalog and preserves an absent field", async () => {
+  it("accepts only installed pack members and preserves an absent skills field", async () => {
     const h = await sidebarHarness();
     h.storage.resolve();
-    await h.select("codex", { skills: ["ponytail", "missing", "ponytail"] });
+    await h.select("codex", { skills: ["demo", "loose", "missing", "demo"] });
     const id = h.internals.conversation.controller.active().id;
-    expect(h.internals.conversation.controller.selection(id)?.skills).toEqual(["ponytail"]);
+    expect(h.internals.conversation.controller.selection(id)?.skills).toEqual(["demo"]);
 
     // A menu that does not send skills keeps the conversation's current array.
     await h.select("codex", { model: "changed-model" });
-    expect(h.internals.conversation.controller.selection(id)?.skills).toEqual(["ponytail"]);
+    expect(h.internals.conversation.controller.selection(id)?.skills).toEqual(["demo"]);
 
     // A persisted selection can name a skill uninstalled while the tab was
     // closed; refresh drops it before the composer sees it.
-    h.setAgentSelection({ ...h.selection(), skills: ["gone", "ponytail-review"] } as AgentSelection);
+    h.setAgentSelection({ ...h.selection(), skills: ["gone", "loose", "demo-review"] } as AgentSelection);
     await h.sidebar.refresh();
-    expect(h.states().at(-1)?.agentSelection.skills).toEqual(["ponytail-review"]);
+    expect(h.states().at(-1)?.agentSelection.skills).toEqual(["demo-review"]);
   });
 
   it("preserves pack selection across partial changes and Agent switches", async () => {
     const h = await sidebarHarness();
     h.storage.resolve();
     const id = h.internals.conversation.controller.active().id;
-    const pack = ["ponytail", "ponytail-review"];
+    const pack = ["demo", "demo-review"];
     await h.select("codex", { skills: togglePack([], pack, true) });
     expect(h.selection()).toMatchObject({ skills: pack });
     await h.select("claude");
@@ -271,19 +271,21 @@ describe("sidebar agent selection synchronization", () => {
 });
 
 describe("conversation composer selection", () => {
-  it("drops a rule removed from its pack from the restored menu and the next turn", async () => {
+  it("drops skills and rules removed from their packs from the restored menu and the next turn", async () => {
     const h = await sidebarHarness();
     h.storage.resolve();
-    await h.select("codex", { rules: ["project:docs/audit.md", "global:docs/audit.md"] });
+    await h.select("codex", { skills: ["demo", "demo-review"], rules: ["project:team/audit.md", "global:team/audit.md"] });
     const { controller, coordinator } = h.internals.conversation;
-    h.application.rules = [{ id: "global:docs/audit.md" }];
+    h.application.skills.list = () => [{ id: "demo" }, { id: "demo-review", packId: "demo" }];
+    h.application.rules = [{ id: "global:team/audit.md" }];
 
     await controller.postConversationState();
     const state = h.messages.at(-1);
-    expect(state).toMatchObject({ type: "conversations", selection: { rules: ["global:docs/audit.md"] } });
+    const expected = { skills: ["demo-review"], rules: ["global:team/audit.md"] };
+    expect(state).toMatchObject({ type: "conversations", selection: expected });
     await coordinator.execute(controller.active(), "agent", "Review");
     expect(h.application.executeConversation).toHaveBeenCalledWith("agent", "Review",
-      expect.objectContaining({ rules: ["global:docs/audit.md"] }), expect.anything());
+      expect.objectContaining(expected), expect.anything());
   });
 
   it("clears uninstalled Skills from active and closed saved conversations while preserving other controls", async () => {
@@ -301,16 +303,27 @@ describe("conversation composer selection", () => {
     h.dispose();
   });
 
-  it("reconciles execution and saved selection when Resources removes an installed Skill", async () => {
-    const h = await sidebarHarness(); h.storage.resolve();
-    await h.select("codex", { skills: ["ponytail"] });
+  it.each([
+    { removed: "skill packs", remainingRules: ["project:team/audit.md"] },
+    { removed: "all skill and rule packs", remainingRules: [] }
+  ])("updates active and saved selections when Resources removes $removed", async ({ remainingRules }) => {
+    const h = await sidebarHarness();
+    h.storage.resolve();
+    await h.select("codex", { skills: ["demo"], rules: ["project:team/audit.md"] });
+    const { skills, rules, ...controls } = h.selection();
+    expect(skills).toEqual(["demo"]);
+    expect(rules).toEqual(["project:team/audit.md"]);
     h.application.skills.list = () => [];
+    h.application.rules = remainingRules.map((id) => ({ id }));
+
     await h.sidebar.resourcesChanged();
+
     const id = h.internals.conversation.controller.active().id;
-    expect(h.internals.conversation.controller.selection(id)?.skills).toBeUndefined();
-    expect(h.selection().skills).toBeUndefined();
-    expect(h.states().at(-1)?.agentSelection.skills).toBeUndefined();
-    expect(h.setConversationSelection).toHaveBeenLastCalledWith(id, expect.not.objectContaining({ skills: expect.anything() }));
+    const expected = remainingRules.length ? { ...controls, rules: remainingRules } : controls;
+    expect(h.internals.conversation.controller.selection(id)).toEqual(expected);
+    expect(h.selection()).toEqual(expected);
+    expect(h.states().at(-1)?.agentSelection).toEqual(expected);
+    expect(h.setConversationSelection).toHaveBeenLastCalledWith(id, expected);
   });
 
   it("starts a new tab in Agent mode while keeping the provider and model it came from", async () => {
