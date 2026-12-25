@@ -142,6 +142,7 @@ await runWebviewChecks(async ({ evaluate, send }) => {
   assert.equal(replies[0].status, "submitted");
   assert.equal(replies[0].answers.code.value, "beforeafter");
   console.log(JSON.stringify({ ...results, retained }, null, 2));
+  assert.ok(inputMs.medianMs < 12, "Monaco input exceeded its 12 ms budget");
   assert.equal(report.turns, 48);
   assert.equal(report.bodies, 1);
   assert.equal(report.initialOptions, 0);
