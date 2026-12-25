@@ -1,5 +1,5 @@
 import * as esbuild from "esbuild";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { buildMarkdownStyles } from "./scripts/buildMarkdownStyles.mjs";
 import { buildDeclaration, writeShippedDeclaration } from "./scripts/generateDextTypes.mjs";
 import { buildApiReferenceText, writeApiReference } from "./scripts/generateApiReference.mjs";
@@ -14,7 +14,18 @@ async function buildApiAssets() {
 }
 
 function buildAssets() {
-  return Promise.all([buildMarkdownStyles(), buildStructureIndexAssets(), buildApiAssets()]);
+  return Promise.all([buildMarkdownStyles(), buildCodicons(), buildStructureIndexAssets(), buildApiAssets()]);
+}
+
+// Both the standalone icon font and Monaco's bundled copy set display and animation.
+async function iconStyles(path) {
+  return `@layer dext-base {\n${await readFile(path, "utf8")}\n}\n`;
+}
+
+async function buildCodicons() {
+  await mkdir("dist/codicons", { recursive: true });
+  await writeFile("dist/codicons/codicon.css", await iconStyles("node_modules/@vscode/codicons/dist/codicon.css"));
+  await copyFile("node_modules/@vscode/codicons/dist/codicon.ttf", "dist/codicons/codicon.ttf");
 }
 
 // `dist` is untracked build output, and rebuilds only add or overwrite. A renamed or
@@ -77,6 +88,13 @@ const contexts = await Promise.all([
     bundle: true,
     outdir: "dist/webview",
     platform: "browser",
+    plugins: [{
+      name: "monaco-icon-layer",
+      setup(build) {
+        build.onLoad({ filter: /[\\/]monaco-editor[\\/].*[\\/]codicon(-modifiers)?\.css$/ }, async ({ path }) =>
+          ({ contents: await iconStyles(path), loader: "css" }));
+      }
+    }],
     format: "iife",
     target: "es2022",
     loader: { ".ttf": "file" },
@@ -132,11 +150,6 @@ if (watch) {
   } finally {
     await Promise.all(contexts.map((context) => context.dispose()));
   }
-  await mkdir("dist/codicons", { recursive: true });
-  await Promise.all([
-    copyFile("node_modules/@vscode/codicons/dist/codicon.css", "dist/codicons/codicon.css"),
-    copyFile("node_modules/@vscode/codicons/dist/codicon.ttf", "dist/codicons/codicon.ttf")
-  ]);
   // Build dependency manifest: lets the asset check prove which inputs actually reach the runtime
   // entry instead of trusting that node_modules is hidden from the package.
   const manifest = {

@@ -325,9 +325,13 @@ async function checkSelectForm({ evaluate, click, key, settle, send }, presentat
   await send('Input.insertText', { text: 'missing' });
   await key('Enter', 13);
   assert.equal(await evaluate(`document.querySelector('${popup} [role=status]').innerText`), 'No matching options');
+  assert.equal(await evaluate(`document.querySelector('${popup} [role=status]').checkVisibility()`), true);
   assert.deepEqual(await state(), { label: 'Item 51', open: true, disabled: false });
   await key('a', 65, 2);
   await send('Input.insertText', { text: 'ITEM 5' });
+  assert.deepEqual(await evaluate(`['[role=status]', '[value=v1]', '[value=v5]'].map(selector =>
+    document.querySelector('${popup} ' + selector).checkVisibility())`), [false, false, true],
+    'matching options replace the empty hint and filtered buttons leave the layout');
   await key('ArrowDown', 40);
   await key('ArrowDown', 40);
   assert.equal(await evaluate('document.activeElement.value'), 'v50', 'navigation skips hidden options');

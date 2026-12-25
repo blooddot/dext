@@ -49,7 +49,6 @@ try {
   // editor and the styles Monaco ships with it.
   const referenceBundle = await build({ stdin: { contents: 'export { createMonacoField } from "./src/webview/codeEditorField.ts"; export { monaco } from "./src/webview/monacoEnvironment.ts"; export { ReferenceField } from "./src/webview/referenceField.ts";', resolveDir: process.cwd() }, bundle: true, write: false, outdir: "dist/webview-check", platform: "browser", format: "iife", globalName: "ReferenceUI", target: "es2022", minify: true, logLevel: "silent", loader: { ".ttf": "file" }, assetNames: "assets/[name]-[hash]" });
   const referenceScript = referenceBundle.outputFiles.find((file) => file.path.endsWith(".js"));
-  const referenceStyles = referenceBundle.outputFiles.find((file) => file.path.endsWith(".css"));
   await evaluate(referenceScript.text);
   await evaluate(`document.body.innerHTML='<button id="previous">Previous focus</button><main id="turn"></main><details id="process"><summary>Process</summary></details>'; window.replies=[];window.saved={};
     // A chip that wraps at a line break is painted as two spans, only the first one
@@ -64,13 +63,12 @@ try {
     },options);
     window.createView=()=>{const view=new InteractionUI.AgentInputView((id,answers)=>replies.push({id,answers}),(state,result)=>replies.push({id:state.requestId,result}),'test',{get:key=>saved[key],set:(key,draft)=>{saved[key]=draft}},createField);document.getElementById('turn').append(view.element);view.setRunning(true);return view;};
     window.view=createView();window.state=(id,form)=>({sessionId:'session',turnId:'turn',requestId:id,status:'waiting',form});`);
-  const foundationCss = await readFile("media/ui.css", "utf8");
-  const pageCss = (await readFile("media/styles.css", "utf8")).replace('@import "./ui.css";', () => foundationCss);
-  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(pageCss + "\n" + (referenceStyles?.text ?? ""))};document.head.append(style);const theme=document.createElement('style');theme.id='theme';document.head.append(theme);}`);
+  const pageCss = await readFile("dist/webview/main.css", "utf8");
+  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(pageCss)};document.head.append(style);const theme=document.createElement('style');theme.id='theme';document.head.append(theme);}`);
   // The sidebar links the codicon stylesheet, so the window buttons must show real
   // glyphs; inline the ttf it points at because this harness has no server.
-  const codiconFont = (await readFile("node_modules/@vscode/codicons/dist/codicon.ttf")).toString("base64");
-  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify((await readFile("node_modules/@vscode/codicons/dist/codicon.css", "utf8")).replace(/url\("[^"]+"\)/, `url("data:font/ttf;base64,${codiconFont}")`))};document.head.append(style);}`);
+  const codiconFont = (await readFile("dist/codicons/codicon.ttf")).toString("base64");
+  await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify((await readFile("dist/codicons/codicon.css", "utf8")).replace(/url\("[^"]+"\)/, `url("data:font/ttf;base64,${codiconFont}")`))};document.head.append(style);}`);
   await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   const theme = async (background, foreground, accent) => evaluate(`document.getElementById('theme').textContent=${JSON.stringify(`:root{--vscode-font-family:Segoe UI,sans-serif;--vscode-font-size:13px;--vscode-editor-background:${background};--vscode-sideBar-background:${background};--vscode-foreground:${foreground};--vscode-input-background:${background};--vscode-input-foreground:${foreground};--vscode-descriptionForeground:${foreground};--vscode-widget-border:${foreground};--vscode-focusBorder:${accent};--vscode-button-background:${accent};--vscode-button-foreground:${background};--vscode-list-inactiveSelectionBackground:${background};--vscode-errorForeground:${foreground}} body{background:${background};color:${foreground};padding:8px} main{min-width:0}`)}`);
   await theme("#181818", "#dddddd", "#66aaff");
@@ -147,6 +145,14 @@ try {
       liveInput.value='corrected again';liveInput.dispatchEvent(new Event('input',{bubbles:true}));`);
     assert.deepEqual(await evaluate(`[...liveInput.form.querySelectorAll('.interaction-field-error')].map(el=>el.textContent)`),
       ["","Check detail"], "editing one field leaves the other errors in place");
+    assert.deepEqual(await evaluate(`(() => {
+      const layout = document.createElement('style');
+      layout.textContent = '@layer dext-pages { #turn .interaction-form .interaction-field-error { display: flex } }';
+      document.head.append(layout);
+      try {
+        return [...liveInput.form.querySelectorAll('.interaction-field-error')].map(error => error.checkVisibility());
+      } finally { layout.remove(); }
+    })()`), [false, true], "late page layout keeps corrected errors hidden and outstanding errors visible");
     assert.equal(await evaluate("liveAction.disabled"), true);
     await evaluate(`publishLive(12,'Save',false,{revision:12,messages:{}})`);
     assert.equal(await evaluate(`!liveAction.disabled && !liveInput.form.querySelector('[aria-invalid=true]')`), true);
@@ -222,7 +228,7 @@ try {
   assert.equal(await evaluate(`reviewCard.querySelector('details[open]').textContent.includes('private')`), true);
   await send("Input.insertText", { text: "tool0/" });
   await key("Enter", 13);
-  assert.equal(await evaluate(`reviewCard.querySelectorAll('.interaction-option:not([hidden])').length`), 1);
+  assert.equal(await evaluate(`[...reviewCard.querySelectorAll('.interaction-option')].filter(row => row.checkVisibility()).length`), 1);
   assert.equal(await evaluate(`reviewCard.querySelector('.interaction-review-count').textContent`), "1/11 selected");
   await evaluate(`reviewCard.querySelector('[value=tool0]').click()`);
   assert.equal(await evaluate(`reviewCard.querySelector('button[type=submit]').disabled`), true);
@@ -454,6 +460,7 @@ try {
     assert.equal(await evaluate(`description.querySelectorAll('script, a[href^="javascript:"]').length`), 0);
     assert.equal(await evaluate(`window.markdownInjected===undefined`), true);
     assert.equal(await evaluate(`getComputedStyle(description).whiteSpace`), "normal");
+    assert.equal(await evaluate(`getComputedStyle(description).fontSize`), "13px", "form typography wins over Markdown defaults");
     assert.equal(await evaluate(`parseFloat(getComputedStyle(description.querySelector('p')).marginBottom)>0`), true, "Markdown paragraph spacing survives form styles");
     await evaluate(`description.querySelector('img').scrollIntoView();`);
     assert.equal(await evaluate(`new Promise(resolve=>{const img=description.querySelector('img');if(img.complete)resolve(img.naturalWidth>0);else{img.addEventListener('load',()=>resolve(true),{once:true});img.addEventListener('error',()=>resolve(false),{once:true});setTimeout(()=>resolve(false),5000);}})`), true, `${presentation}: HTTPS image loads under CSP`);
@@ -787,6 +794,7 @@ try {
   assert.deepEqual(await evaluate(`[document.activeElement===reportSearch,reportSearch.value,reportElement('details').open,
     reportElement('summary').textContent,reportElement('tbody td:last-child').textContent,localMessages.length]`),
     [true,'二号',true,'Updated','Updated',0]);
+  assert.equal(await evaluate(`reportElement('[data-ui=empty]').checkVisibility()`), false, 'live updates keep the matched list free of empty hints');
   await evaluate(`localRequest.handle.close();localCards.element.querySelector('details').open=true;
     localCards.element.querySelectorAll('details:not(dext-ui-data details)').forEach(d=>d.open=true)`);
   assert.deepEqual(await evaluate(`[reportElement('input').value,reportElement('details').open,

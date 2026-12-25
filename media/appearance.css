@@ -7,6 +7,7 @@
    `workbench.colorCustomizations` are baked on top of these blocks by
    `appearanceColors.ts`, because VS Code only ships the active theme's colours. */
 
+@layer dext-pages {
 /* One resource palette for the sidebar, History and every resource editor tab:
    these used to be copied into styles.css and editorTabs.css as well. */
 :root {
@@ -482,4 +483,5 @@ body[data-dext-theme="light"]:not(.vscode-high-contrast):not(.vscode-high-contra
 body[data-dext-theme="dark"]:not(.vscode-high-contrast):not(.vscode-high-contrast-light) {
   --dext-scrollbar-thumb: color-mix(in srgb, var(--vscode-foreground) 26%, transparent);
   scrollbar-color: var(--dext-scrollbar-thumb) transparent;
+}
 }

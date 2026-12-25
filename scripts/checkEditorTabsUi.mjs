@@ -148,8 +148,9 @@ try {
       await evaluate(`window.search=document.querySelector('input');search.focus();search.value='read';search.dispatchEvent(new Event('input',{bubbles:true}));`);
       assert.equal(await evaluate(`document.activeElement === search`), true, 'search retains focus');
       assert.equal(await evaluate(`document.querySelectorAll('.resource-entry:not([hidden])').length`), 1);
+      assert.equal(await evaluate(`document.querySelector('[data-resource-no-results]').checkVisibility()`), false);
       await evaluate(`search.value='missing';search.dispatchEvent(new Event('input',{bubbles:true}));`);
-      assert.equal(await evaluate(`document.querySelector('[data-resource-no-results]').hidden`), false);
+      assert.equal(await evaluate(`document.querySelector('[data-resource-no-results]').checkVisibility()`), true);
       await evaluate(`search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-resource-open]').click();`);
       assert.equal(await evaluate(`messages.length`), 1);
       assert.equal(await evaluate(`messages[0].type`), 'resourceOpen');

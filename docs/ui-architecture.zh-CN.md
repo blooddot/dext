@@ -73,6 +73,23 @@
 
 [界面覆盖索引](./ui-foundation-coverage.zh-CN.md) 将 Webview 注册、页面实现、组件导入和回归夹具关联起来。[模块边界检查](../scripts/checkModuleBoundaries.mjs) 在 `npm run check:source` 和打包前检查常见的原生控件创建、静态标签与 Monaco 创建调用。该检查覆盖可静态识别的写法，动态拼接或间接调用仍需人工审查。
 
+### Webview 样式的覆盖顺序
+
+侧栏和历史页通过 [styles.css](../media/styles.css)、编辑器标签页通过 [editorTabs.css](../media/editorTabs.css) 引入 [ui.css](../media/ui.css)。共享样式在文件开头声明层序。普通声明按下表从上往下覆盖，只有同层规则才需要比较选择器优先级。
+
+| 层 | 放置的规则 |
+| --- | --- |
+| `dext-base` | 主题变量、元素默认值、通用间距，以及随包发布的 Markdown 和 Codicon 默认样式 |
+| `dext-components` | 按钮、表格、表单、Markdown 等组件的外观和布局 |
+| `dext-pages` | 侧栏、历史页、资源页的布局及 [外观主题](../media/appearance.css) |
+| `dext-states` | 跨组件的显隐、选中、焦点、全屏和高对比度状态 |
+
+基础选择器用 `:where()` 包住只限定作用范围的部分，避免祖先选择器增加优先级。普通的未分层声明高于所有命名层，页面样式表末尾只保留直接覆盖宿主和 Monaco 动态样式的规则。
+
+组件用原生 `hidden` 控制显隐。共享规则用 `display: none !important` 覆盖内联布局，保留浏览器对 `hidden="until-found"` 的处理。带 `!important` 的声明按相反的层序覆盖，因此 VS Code 的减少动态效果规则和图标库中的重要动画时长声明放在同一基础层。
+
+用浏览器的 `checkVisibility()` 验证搜索命中、无匹配和清空查询后的显示结果。只读取 `hidden` 或 `innerText` 无法发现布局样式覆盖隐藏状态的问题。
+
 ### 内部页面和脚本如何共用组件
 
 | 入口 | 共享组件和交互 | 业务层保留的职责 |

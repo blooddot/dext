@@ -1,5 +1,6 @@
 @import "./ui.css";
 
+@layer dext-base {
 :root {
   scrollbar-gutter: stable;
   color-scheme: light dark;
@@ -9,12 +10,14 @@
   background: var(--vscode-editor-background);
 }
 * { box-sizing: border-box; }
-[hidden] { display: none !important; }
 body { margin: 0; padding: 24px; line-height: 1.5; }
 h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 h2 { font-size: 16px; font-weight: 600; }
 h3 { font-size: 14px; font-weight: 600; }
 p { overflow-wrap: anywhere; }
+}
+
+@layer dext-pages {
 .resource-panel, .resource-definition { max-width: 1040px; margin: 0 auto; min-width: 0; }
 .resource-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; padding: 10px 0; border-bottom: 1px solid var(--vscode-panel-border); }
 .resource-navigation + .resource-toolbar { padding-top: 0; }
@@ -97,7 +100,6 @@ p { overflow-wrap: anywhere; }
 .resource-result-type { cursor: help; border-bottom: 1px dotted var(--vscode-descriptionForeground); }
 .resource-content { padding: 16px; overflow: auto; border: 1px solid var(--vscode-panel-border); border-radius: 4px; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 13px); }
 .resource-content code { white-space: pre; }
-:is(.resource-panel, .resource-definition) code { background: transparent; border: 0; padding: 0; border-radius: 0; color: var(--vscode-editor-foreground, var(--vscode-foreground)); font-family: var(--vscode-editor-font-family, monospace); }
 /* Syntax colour comes from the editor's token palette, not from the symbol icons:
    --vscode-symbolIcon-* paints the outline's icons, where a class is orange, while the
    editor paints that same type teal. VS Code exposes no CSS variable for token colours,
@@ -224,4 +226,15 @@ p { overflow-wrap: anywhere; }
   .gallery-row:has([data-gallery-action="reset"]) h2 { grid-column: span 2; }
   .gallery-row [role="status"] { text-align: right; }
   .gallery-row button { padding-inline: 6px; }
+}
+}
+
+/* Keep API signatures independent of unlayered host inline-code styles. */
+:is(.resource-panel, .resource-definition) code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+  font-family: var(--vscode-editor-font-family, monospace);
 }

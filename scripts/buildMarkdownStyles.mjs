@@ -13,6 +13,6 @@ export async function buildMarkdownStyles() {
   }));
   const { code } = await transform(themes.join("\n"), { loader: "css", minify: true, target: "es2022" });
   await mkdir("dist/markdown", { recursive: true });
-  await writeFile("dist/markdown/github-markdown.css", `/*! github-markdown-css (MIT); see LICENSE */\n${code}`);
+  await writeFile("dist/markdown/github-markdown.css", `/*! github-markdown-css (MIT); see LICENSE */\n@layer dext-base {\n${code}}\n`);
   await copyFile("node_modules/github-markdown-css/license", "dist/markdown/LICENSE");
 }

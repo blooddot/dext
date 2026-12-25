@@ -677,6 +677,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   const partial = structuredClone(browseResponse.steps[0]);
   partial.response.result.nodes[0].dataSource = data.slice(0,2);
   const reportRoot = '[data-turn-id="browse"] dext-ui-data';
+  const visibleHints = () => evaluate(`[...document.querySelectorAll('${reportRoot} > [data-ui=empty]')]
+    .map(hint => hint.checkVisibility() ? hint.innerText : null)`);
   const search = reportRoot + ' input[type=search]';
   const nextPage = reportRoot + ' [aria-label="Next page"]';
   await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'browse',mode:'code',startedAt:Date.now()});
@@ -686,6 +688,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click(search);
   await send('Input.insertText', {text:'timeout'});
   assert.equal(await evaluate(`document.querySelector('${reportRoot} nav span').textContent`),'1 of 2 · 1 / 1');
+  assert.deepEqual(await visibleHints(), [null, null], 'the filtered List and populated Table both hide their empty hints');
   await evaluate(`window.browseInput=document.activeElement;
     host({type:'display',sessionId:'active',turnId:'browse',index:0,componentId:'items',step:${JSON.stringify(browseResponse.steps[0])}})`);
   assert.deepEqual(await evaluate(`[browseInput===document.activeElement,
@@ -702,9 +705,10 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`document.querySelector('${reportRoot} details[open] .markdown-body').innerText.trim()`),'Timeout on retry');
   await click(reportRoot + ' select');
   await key('ArrowDown',40); await key('Enter',13);
-  assert.equal(await evaluate(`document.querySelector('${reportRoot} [role=status]').innerText`),'No matching results');
+  assert.deepEqual(await visibleHints(), ['No matching results', null], 'only the List has no matching rows');
   await click(search); await key('Escape',27);
   assert.equal(await evaluate(`document.querySelector('${reportRoot} summary').innerText.trim()`),'Beta');
+  assert.deepEqual(await visibleHints(), [null, null], 'clearing the query hides the empty hint again');
   console.log('PASS local search during execution, output identity, independent Table, paging, details and combined filter');
 
   const browseSession = {id:'active',createdAt:1,updatedAt:14,turns:[{...record,id:'browse',response:browseResponse}]};
@@ -942,6 +946,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await click(nextPage);
   await click(reportRoot + ' th button');
   await click(reportRoot + ' th button');
+  assert.deepEqual(await visibleHints(), [null, null], 'replayed reports with matches hide their empty hints');
   assert.deepEqual(await evaluate(`[document.querySelector('${reportRoot} summary').innerText.trim(),
     document.querySelector('${reportRoot} tbody').innerText,!!document.querySelector('${reportRoot} input[type=checkbox]'),
     messages.filter(m=>/interaction|execution|agent|command|searchHistory/i.test(m.type))]`),['Gamma','Gamma',false,[]]);

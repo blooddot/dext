@@ -120,6 +120,8 @@ try {
   await evaluate(`window.createdApi={type:'api',scope:'project',target:{name:'docs.review',path:'docs/review.ts',content:'export function review() {}'},saved:true,created:true};
     host({type:'resourceContext',sessionId:'resource',resource:createdApi});`);
   assert.deepEqual(await evaluate(`['flow','undo','discard','save'].map(id => document.getElementById('resource-'+id).hidden)`), [false,false,true,true]);
+  assert.deepEqual(await evaluate(`['flow','undo','discard','save'].map(id => document.getElementById('resource-'+id).checkVisibility())`),
+    [true,true,false,false], 'only actions for a saved resource take up toolbar space');
   for (const [action, type] of [["flow","resourceFlow"],["undo","undoResource"]]) {
     await evaluate(`document.getElementById('resource-${action}').click();host({type:'resourceContext',sessionId:'resource',resource:createdApi});`);
     assert.equal(await evaluate("sent.at(-1).type"), type);

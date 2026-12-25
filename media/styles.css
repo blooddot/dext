@@ -1,5 +1,6 @@
 @import "./ui.css";
 
+@layer dext-base {
 :root {
   color-scheme: light dark;
   font-family: var(--vscode-font-family);
@@ -80,6 +81,66 @@ body {
   background: var(--vscode-sideBar-background);
 }
 
+button {
+  font: inherit;
+  color: inherit;
+}
+
+pre {
+  max-height: none;
+  margin: 0 0 8px;
+  padding: 8px;
+  overflow: visible;
+  background: var(--vscode-textCodeBlock-background);
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size, 12px);
+  white-space: pre;
+}
+
+/* Important declarations reverse layer order. Keep VS Code's Reduce Motion
+   override in the same layer as the icon font's important animation duration. */
+body.vscode-reduce-motion *,
+body.vscode-reduce-motion *::before,
+body.vscode-reduce-motion *::after {
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+}
+}
+
+@layer dext-components {
+/* GitHub Markdown supplies typography, spacing and content colors. These
+   rules only adapt its document surface to a compact VS Code Webview. */
+.markdown-body {
+  margin: 0 0 12px;
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body {
+  font: 14px/1.5 var(--vscode-font-family);
+}
+
+/* Upstream paints prose #f0f6fc, brighter than the theme's own text. Soften
+   prose slightly so long answers do not glare on a pure-black theme; headings
+   and bold runs keep the full foreground for hierarchy. */
+.markdown-body {
+  color: color-mix(in srgb, var(--vscode-foreground) 90%, transparent);
+  line-height: 1.7;
+}
+
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .markdown-body {
+  color: var(--vscode-foreground);
+}
+
+.markdown-body :is(strong, b, h1, h2, h3, h4, h5, h6) {
+  color: var(--vscode-foreground);
+}
+}
+
+@layer dext-pages {
 /* The History tab lives in the editor area, so it takes the editor ground. */
 body.history-panel { background: var(--vscode-editor-background); }
 
@@ -143,7 +204,6 @@ body:has(> .dext-topbar) {
   gap: 6px;
   padding: 0 0 6px;
 }
-.plan-toolbar[hidden], .plan-toolbar [hidden] { display: none; }
 .plan-target-group {
   min-width: 0;
   display: flex;
@@ -218,17 +278,11 @@ button.primary.plan-build.conflict {
 button.primary.plan-build.conflict:hover:not(:disabled) {
   background: var(--vscode-button-secondaryHoverBackground, color-mix(in srgb, var(--vscode-foreground) 22%, transparent));
 }
-.plan-build[hidden] { display: none; }
 
 .conversation-tabs::-webkit-scrollbar {
   display: none;
 }
 
-.conversation-tabs[hidden] {
-  display: none;
-}
-
-.agent-todos[hidden] { display: none; }
 .agent-todos .disclosure-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-todo-list { list-style: none; margin: 0; padding: 0; }
 .agent-todo-item {
@@ -266,7 +320,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   padding-top: 8px;
   border-top: 1px solid var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 14%, transparent));
 }
-.agent-acceptance[hidden] { display: none; }
 .agent-acceptance-header {
   display: flex;
   align-items: center;
@@ -449,8 +502,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   max-width: 128px;
 }
 
-/* Monaco also bundles a later .codicon[class*='codicon-'] display rule.
-   Keep tab visibility more specific than that shared icon baseline. */
 .conversation-tab .conversation-tab-activity.codicon {
   display: none;
   flex: 0 0 auto;
@@ -464,13 +515,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   line-height: 0;
   animation: dext-loading-spin 700ms linear infinite;
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
-}
-
-/* The loading codicon is a font glyph whose optical centre shifts while it
-   rotates. Draw a geometric ring instead so the activity indicator stays
-   centred on its own box at every angle. */
-.conversation-tab .conversation-tab-activity.codicon::before {
-  content: "";
 }
 
 .conversation-tab.running .conversation-tab-activity {
@@ -559,7 +603,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   height: min(23vh, calc(10lh + 12px));
   font-family: var(--vscode-editor-font-family, monospace);
 }
-.mcp-assistant-dialog .interaction-field[hidden], .mcp-assistant-tools[hidden] { display: none; }
 
 .mcp-assistant-dialog .interaction-actions {
   position: sticky;
@@ -640,7 +683,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
      reaches the edge without shifting the text or composer. */
   body:has(> .dext-topbar) {
     --dext-sidebar-inset: 20px;
-    padding-right: 0;
   }
 
   .dext-topbar,
@@ -667,18 +709,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   #dext-main > .result-section {
     --dext-result-scrollbar-right: 24px;
   }
-}
-
-button {
-  font: inherit;
-}
-
-button {
-  color: inherit;
-}
-
-.hidden {
-  display: none !important;
 }
 
 .icon-button.compact {
@@ -1033,10 +1063,6 @@ main {
   text-decoration: underline;
 }
 
-.output-turn-action[hidden] {
-  display: none;
-}
-
 /* History uses the same turn renderer as the live conversation, but its turns
    live inside nested details rather than the conversation flex column. Keep
    every layer shrinkable and give the rendered body the available width;
@@ -1207,53 +1233,6 @@ main {
   min-height: var(--input-editor-min-height);
   max-height: var(--input-editor-max-height);
   flex: 0 1 auto;
-}
-
-/* Monaco positions the Find tooltips relative to the editor. Let the compact
-   tooltip extend above the input and keep its anchor clickable. */
-.code-editor:has(.find-widget.visible) {
-  position: relative;
-}
-
-.input-section:not(.composer-collapsed):has(.find-widget.visible):has(.code-editor > .context-view .workbench-hover.compact) {
-  &, & :is(.input-body, .input-panel, .code-editor) { overflow: visible; }
-}
-
-.code-editor:has(.find-widget.visible) > .context-view:has(.workbench-hover.compact) {
-  width: max-content !important;
-  pointer-events: none;
-}
-
-/* Monaco paints its own placeholder from a VS Code token; keep it clearly
-   weaker than the text the reader typed. */
-.monaco-editor .editorPlaceholder {
-  color: color-mix(in srgb, var(--vscode-foreground) 55%, transparent) !important;
-}
-
-/* Monaco owns editing widgets; only Dext reference chips need custom colors. */
-.code-editor.file-drop-active { box-shadow: inset 0 0 0 2px var(--vscode-focusBorder); }
-.monaco-editor .view-line .dext-ref-source { display: none !important; }
-/* Chat wrapping can clip the native IME textarea to a 1px stripe that Chrome
-   paints across the line; references also expose raw tokens, and a form answer is
-   prose that always wraps. Keep native focus and let the editor paint instead. */
-.dext-projected-composition .monaco-editor .inputarea.ime-input,
-.interaction-reference-field .monaco-editor .inputarea.ime-input { opacity: 0; }
-.dext-projected-composition .monaco-editor .cursors-layer > .cursor,
-.interaction-reference-field .monaco-editor .cursors-layer > .cursor { visibility: visible !important; }
-.monaco-editor .view-line .dext-ref-chip {
-  color: var(--vscode-textLink-foreground, #173e67);
-  background: var(--vscode-textCodeBlock-background, #e3effb);
-  border: 1px solid var(--vscode-widget-border, #6686aa);
-  border-radius: 4px;
-  cursor: pointer;
-}
-body.vscode-dark .monaco-editor .view-line .dext-ref-chip {
-  color: var(--vscode-textLink-foreground, #c2e1ff);
-  background: var(--vscode-textCodeBlock-background, #26415f);
-}
-body.vscode-high-contrast .monaco-editor .view-line .dext-ref-chip,
-body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
-  border-color: var(--vscode-contrastBorder, var(--vscode-focusBorder));
 }
 
 .input-shell.conversation-mode .code-editor {
@@ -1456,7 +1435,6 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   font: var(--vscode-editor-font-size, 12px)/1.4 var(--vscode-editor-font-family);
 }
 
-.input-error[hidden] { display: none; }
 .input-error-message {
   flex: 1;
   min-width: 0;
@@ -1472,7 +1450,6 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
   margin-top: 6px;
   color: var(--vscode-descriptionForeground);
 }
-.turn-footer[hidden] { display: none; }
 .turn-footer-actions {
   float: left;
   display: flex;
@@ -1656,7 +1633,6 @@ body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
 }
 .queued-row .interaction-reference-field { flex: 1; min-width: 0; height: 72px; }
 .queued-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
-.queued-turn[hidden] { display: none; }
 .queued-turn-label {
   flex: 1;
   min-width: 0;
@@ -2034,8 +2010,6 @@ body.image-page {
   color: var(--vscode-errorForeground);
 }
 
-.image-annotator-error[hidden] { display: none; }
-
 /* A failed load takes the notes pane's place: two blocks in one grid cell drew the
    message on top of the rows. */
 .image-annotator-error:not([hidden]) ~ .image-annotator-list { display: none; }
@@ -2324,7 +2298,6 @@ body.image-page {
   display: none;
 }
 
-
 .action-actions {
   flex: 0 0 auto;
   margin-left: auto;
@@ -2605,7 +2578,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
   overflow-wrap: anywhere;
 }
 
-.fork-options .interaction-option[hidden] { display: none; }
 .fork-options .interaction-option small {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -2619,10 +2591,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 .composer-menu:last-child .composer-popover {
   left: auto;
   right: 0;
-}
-
-.composer-popover[hidden] {
-  display: none;
 }
 
 .composer-model-popover {
@@ -2692,25 +2660,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
    is picked. */
 .composer-menu-option.composer-menu-option-warning {
   color: var(--dext-full-access-accent);
-}
-
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option.composer-menu-option-warning {
-  color: var(--vscode-foreground);
-}
-
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option.composer-menu-option-warning[aria-checked="true"] {
-  color: var(--vscode-foreground);
-  background: transparent;
-  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
-  outline-offset: -1px;
-}
-
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option.composer-menu-option-warning:hover,
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option.composer-menu-option-warning:focus-visible {
-  color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
-  background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
-  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
-  outline-offset: -1px;
 }
 
 /* Mode colors are visible while choosing, not only after a mode becomes active. */
@@ -2937,16 +2886,6 @@ button.primary.executing > * {
   }
 }
 
-/* VS Code's own Reduce Motion setting; the media query above only follows the
-   operating system. */
-body.vscode-reduce-motion *,
-body.vscode-reduce-motion *::before,
-body.vscode-reduce-motion *::after {
-  animation-duration: .01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: .01ms !important;
-}
-
 button.primary.circular-action.executing::after {
   background: linear-gradient(105deg, transparent 20%, color-mix(in srgb, currentColor 22%, transparent) 40%, color-mix(in srgb, currentColor 50%, transparent) 50%, color-mix(in srgb, currentColor 22%, transparent) 60%, transparent 80%);
   animation-duration: 2.4s;
@@ -2960,16 +2899,6 @@ button.primary.plan-build.executing > .codicon {
   justify-content: center;
   width: 16px;
   height: 16px;
-}
-
-button.primary.circular-action.executing > .codicon::before,
-button.primary.plan-build.executing > .codicon::before {
-  content: "";
-  display: block;
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
-  background: currentColor;
 }
 
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .input-section #mode-control,
@@ -3438,19 +3367,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   }
 }
 
-.turn-running.codicon::before {
-  content: "";
-}
-
-/* The codicon font sets display on every icon, so this needs its specificity. */
-.output-turn > summary > .turn-running[hidden] {
-  display: none;
-}
-
-.turn-running:not([hidden]) + .disclosure-chevron {
-  display: none;
-}
-
 /* Keep metadata on the same first-line baseline in both disclosure states. */
 .output-turn > summary > .output-turn-time,
 .history-record > summary > .history-record-time {
@@ -3769,7 +3685,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   margin-top: 0;
 }
 
-
 /* The section owns the title-to-content gap, not the first result or message. */
 .turn-section-body > :first-child,
 .turn-section-body > .execution-result:first-child > :first-child,
@@ -3859,15 +3774,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section-action
 .turn-section-actions > .copy-button {
   margin-left: 0;
 }
-/* The hidden attribute is the streaming state; the icon's display rule must not
-   override it. */
-.turn-section-actions > .output-copy[hidden],
-.turn-section-actions > .copy-button[hidden],
-.execution-disclosure > summary > .output-copy[hidden],
-.execution-disclosure > summary > .copy-button[hidden] {
-  display: none;
-}
-
 .execution-disclosure > summary:hover {
   background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
 }
@@ -3917,36 +3823,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section-action
 
 .turn-mode[data-mode="code"] {
   color: var(--dext-code-accent);
-}
-
-/* GitHub Markdown supplies typography, spacing and content colors. These
-   rules only adapt its document surface to a compact VS Code Webview. */
-.markdown-body {
-  margin: 0 0 12px;
-  padding: 0;
-  min-width: 0;
-  background: transparent;
-  overflow-wrap: anywhere;
-}
-
-.markdown-body {
-  font: 14px/1.5 var(--vscode-font-family);
-}
-
-/* Upstream paints prose #f0f6fc, brighter than the theme's own text. Soften
-   prose slightly so long answers do not glare on a pure-black theme; headings
-   and bold runs keep the full foreground for hierarchy. */
-.markdown-body {
-  color: color-mix(in srgb, var(--vscode-foreground) 90%, transparent);
-  line-height: 1.7;
-}
-
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .markdown-body {
-  color: var(--vscode-foreground);
-}
-
-.markdown-body :is(strong, b, h1, h2, h3, h4, h5, h6) {
-  color: var(--vscode-foreground);
 }
 
 body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.output-turn, .history-record) {
@@ -4122,8 +3998,6 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-messag
   .process-filter button[aria-pressed="true"] { text-decoration: underline; }
 }
 /* Filtering leaves native details mounted, including expanded groups and commands. */
-.process-toolbar > .output-copy[hidden],
-.turn-footer-actions > .output-copy[hidden] { display: none; }
 body[data-process-text-only] [data-turn-section="process"] {
   & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command) { display: none; }
   &:has(.process-filter):not(:has(.agent-trace-message:not([hidden]), .agent-trace-compaction)) {
@@ -4153,10 +4027,6 @@ body[data-process-text-only] [data-turn-section="process"] {
   border-radius: 4px;
   opacity: 0;
   transition: opacity var(--dext-ui-duration) ease-out;
-}
-
-.turn-output > :is(.copy-button, .output-copy)[hidden] {
-  display: none;
 }
 
 .turn-output:hover > :is(.copy-button, .output-copy),
@@ -4208,17 +4078,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output > :is(.
   overflow-wrap: anywhere;
 }
 
-pre {
-  max-height: none;
-  margin: 0 0 8px;
-  padding: 8px;
-  overflow: visible;
-  background: var(--vscode-textCodeBlock-background);
-  font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size, 12px);
-  white-space: pre;
-}
-
 .terminal-output,
 .terminal-output code {
   background: transparent !important;
@@ -4246,8 +4105,6 @@ pre {
      horizontal margin would overflow the transcript by twice its width. */
   margin: 8px 0;
 }
-
-.agent-trace-message[hidden] { display: none; }
 
 /* GitHub Markdown's empty leading clearfix otherwise supplies a grid
    baseline above the first line of text. Its trailing clearfix still clears floats. */
@@ -4720,10 +4577,8 @@ button.method-row:hover {
 .method-token-literal { color: var(--vscode-debugTokenExpression-string, var(--vscode-charts-orange)); }
 .method-token-punctuation { color: var(--vscode-descriptionForeground); }
 
-
 .json-output { min-width: 0; max-width: 100%; }
 .json-output-text { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
-.agent-inputs[hidden] { display: none; }
 /* Reports and code blocks must not set the grid's intrinsic column width. */
 .agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
 .agent-inputs:has(> .agent-input-card) { margin: 10px 0; }
@@ -4858,30 +4713,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .input-section[data-
   --composer-accent-fill: var(--vscode-button-background);
   --composer-accent-foreground: var(--vscode-button-foreground);
 }
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .input-section[data-mode="resource"] #mode-control,
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) button.primary.resource-save,
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option[data-resource-type][aria-checked="true"] {
-  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
-  outline-offset: -1px;
-}
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) #resource-target > .codicon {
-  color: var(--vscode-foreground);
-}
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option[data-resource-type] {
-  color: var(--vscode-foreground);
-}
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option[data-resource-type][aria-checked="true"] {
-  color: var(--vscode-foreground);
-  background: transparent;
-}
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option[data-resource-type]:hover,
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-option[data-resource-type]:focus-visible {
-  color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
-  background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
-  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
-  outline-offset: -1px;
-}
-
 /* Skills control: pack rows and their skills share the composer menu surface. */
 .composer-controls.skills-compact .composer-skills .composer-control-value,
 .composer-controls.skills-compact .composer-skills .composer-control > .codicon:last-child {
@@ -4921,9 +4752,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 }
 .composer-skills-popover > :not(.composer-pack-disclosure, .composer-skill-pack) {
   grid-column: 1 / -1;
-}
-.composer-skills-popover > [hidden] {
-  display: none;
 }
 .composer-pack-disclosure {
   grid-template-columns: 1fr;
@@ -4968,12 +4796,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
   background: var(--vscode-button-background, var(--vscode-focusBorder, transparent));
   color: var(--vscode-button-foreground, currentColor);
 }
-.composer-skill-option[aria-checked="mixed"] > .codicon::before {
-  content: "";
-  width: 8px;
-  height: 2px;
-  background: currentColor;
-}
 
 /* Describe | Import: one explicit choice above the shared Skill input. */
 .resource-source-toggle {
@@ -4981,9 +4803,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
   align-self: flex-start;
   margin-bottom: 6px;
   gap: 2px;
-}
-.resource-source-toggle[hidden] {
-  display: none;
 }
 .resource-source-toggle button {
   min-width: 68px;
@@ -5049,4 +4868,117 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .composer-menu-optio
 .input-notification .input-notification-open {
   color: var(--vscode-textLink-foreground);
   text-decoration: underline;
+}
+}
+
+@layer dext-states {
+.hidden {
+  display: none !important;
+}
+
+.turn-running:not([hidden]) + .disclosure-chevron {
+  display: none;
+}
+
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+  & .input-section[data-mode="resource"] #mode-control,
+  & button.primary.resource-save {
+    outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
+    outline-offset: -1px;
+  }
+  & #resource-target > .codicon { color: var(--vscode-foreground); }
+  & .composer-menu-option:is(.composer-menu-option-warning, [data-resource-type]) {
+    color: var(--vscode-foreground);
+    &:is([aria-checked="true"], :hover, :focus-visible) {
+      outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
+      outline-offset: -1px;
+    }
+    &[aria-checked="true"] { background: transparent; }
+    &:is(:hover, :focus-visible) {
+      color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
+      background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    }
+  }
+}
+}
+
+/* Host adapters. The host can inject unlayered body padding, and Monaco
+   sets widget and icon theme rules outside our layers at runtime. */
+@media (width < 1200px) {
+  body:has(> .dext-topbar) { padding-right: 0; }
+}
+
+/* Monaco positions the Find tooltips relative to the editor. Let the compact
+   tooltip extend above the input and keep its anchor clickable. */
+.code-editor:has(.find-widget.visible) {
+  position: relative;
+}
+
+.input-section:not(.composer-collapsed):has(.find-widget.visible):has(.code-editor > .context-view .workbench-hover.compact) {
+  &, & :is(.input-body, .input-panel, .code-editor) { overflow: visible; }
+}
+
+.code-editor:has(.find-widget.visible) > .context-view:has(.workbench-hover.compact) {
+  width: max-content !important;
+  pointer-events: none;
+}
+
+/* Monaco paints its own placeholder from a VS Code token; keep it clearly
+   weaker than the text the reader typed. */
+.monaco-editor .editorPlaceholder {
+  color: color-mix(in srgb, var(--vscode-foreground) 55%, transparent) !important;
+}
+
+/* Monaco owns editing widgets; only Dext reference chips need custom colors. */
+.code-editor.file-drop-active { box-shadow: inset 0 0 0 2px var(--vscode-focusBorder); }
+.monaco-editor .view-line .dext-ref-source { display: none !important; }
+/* Chat wrapping can clip the native IME textarea to a 1px stripe that Chrome
+   paints across the line; references also expose raw tokens, and a form answer is
+   prose that always wraps. Keep native focus and let the editor paint instead. */
+.dext-projected-composition .monaco-editor .inputarea.ime-input,
+.interaction-reference-field .monaco-editor .inputarea.ime-input { opacity: 0; }
+.dext-projected-composition .monaco-editor .cursors-layer > .cursor,
+.interaction-reference-field .monaco-editor .cursors-layer > .cursor { visibility: visible !important; }
+.monaco-editor .view-line .dext-ref-chip {
+  color: var(--vscode-textLink-foreground, #173e67);
+  background: var(--vscode-textCodeBlock-background, #e3effb);
+  border: 1px solid var(--vscode-widget-border, #6686aa);
+  border-radius: 4px;
+  cursor: pointer;
+}
+body.vscode-dark .monaco-editor .view-line .dext-ref-chip {
+  color: var(--vscode-textLink-foreground, #c2e1ff);
+  background: var(--vscode-textCodeBlock-background, #26415f);
+}
+body.vscode-high-contrast .monaco-editor .view-line .dext-ref-chip,
+body.vscode-high-contrast-light .monaco-editor .view-line .dext-ref-chip {
+  border-color: var(--vscode-contrastBorder, var(--vscode-focusBorder));
+}
+
+/* The loading codicon is a font glyph whose optical centre shifts while it
+   rotates. Draw a geometric ring instead so the activity indicator stays
+   centred on its own box at every angle. */
+.conversation-tab .conversation-tab-activity.codicon::before {
+  content: "";
+}
+
+button.primary.circular-action.executing > .codicon::before,
+button.primary.plan-build.executing > .codicon::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: currentColor;
+}
+
+.turn-running.codicon::before {
+  content: "";
+}
+
+.composer-skill-option[aria-checked="mixed"] > .codicon::before {
+  content: "";
+  width: 8px;
+  height: 2px;
+  background: currentColor;
 }

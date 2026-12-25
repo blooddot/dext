@@ -11,7 +11,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     {const meta=document.createElement('meta');meta.name='dext-editor-worker';meta.content='/assets/editor.worker.js';document.head.append(meta);}
     window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>({}),setState:()=>{}});
     window.host=m=>window.dispatchEvent(new MessageEvent('message',{data:m}));`);
-  const css = `${await readFile('dist/webview/main.css', 'utf8')}\n${await readFile('media/appearance.css', 'utf8')}`;
+  const font = (await readFile('dist/codicons/codicon.ttf')).toString('base64');
+  const icons = (await readFile('dist/codicons/codicon.css', 'utf8')).replace(/url\([^)]*\)/g, `url(data:font/ttf;base64,${font})`);
+  const css = `${icons}\n${await readFile('dist/webview/main.css', 'utf8')}\n${await readFile('media/appearance.css', 'utf8')}`;
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
   await evaluate(`window.selection={profileId:'codex',mode:'agent',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
@@ -85,6 +87,17 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     "a running-state change on another tab keeps the focused tab mounted");
   assert.deepEqual(await tabIds(), initialIds, 'tab IDs survive rerendering');
   assert.deepEqual(await states(), [{ running:true,spinner:true,action:false,disabled:true },idle], 'only the executing conversation shows an activity indicator');
+  assert.deepEqual(await evaluate(`(() => {
+    const ring = document.querySelector('.conversation-tab.running .conversation-tab-activity');
+    return [ring.checkVisibility(), getComputedStyle(ring).animationName, getComputedStyle(ring, '::before').content];
+  })()`), [true, 'dext-loading-spin', '""'], 'the tab draws a single ring even after Monaco registers its icon font');
+  assert.equal(await evaluate(`(() => {
+    const ring = document.querySelector('.conversation-tab.running .conversation-tab-activity');
+    document.body.classList.add('vscode-reduce-motion');
+    const duration = parseFloat(getComputedStyle(ring).animationDuration);
+    document.body.classList.remove('vscode-reduce-motion');
+    return duration < 0.001;
+  })()`), true, 'Reduce Motion takes priority over the icon font animation duration');
   await evaluate(`document.querySelector('.conversation-tab-close').click()`);
   assert.equal(await evaluate(`sent.filter(m=>m.type==='closeConversation').length`), 0);
   await evaluate('tabs(false)');await settle();

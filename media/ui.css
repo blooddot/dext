@@ -1,4 +1,15 @@
 /* Shared component styles. Host palettes provide the VS Code variables. */
+@layer dext-base, dext-components, dext-pages, dext-states;
+
+@layer dext-states {
+  /* Honor hidden even with inline layout styles. Preserve browser find-in-page. */
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  .interaction-feedback:empty, .interaction-error:empty, .interaction-field-error:empty { display: none; }
+  /* Script views are inert. Only the enclosing turn offers a copy action. */
+  [data-script-view] .output-copyable > button:disabled { display: none; }
+}
+
+@layer dext-base {
 body {
   --dext-ui-fg: var(--vscode-foreground, CanvasText);
   --dext-ui-muted: var(--vscode-descriptionForeground, var(--dext-ui-fg));
@@ -51,17 +62,15 @@ body[data-dext-theme]:not([data-dext-ready]) {
   --dext-ui-chevron: 0ms;
 }
 
-[data-ui="stack"],
-[data-ui="flex"],
-[data-ui="inline"] {
+:where([data-ui="stack"], [data-ui="flex"], [data-ui="inline"]) {
   display: flex;
   min-width: 0;
   align-items: flex-start;
 }
-[data-ui="stack"] { flex-direction: column; align-items: stretch; }
-[data-ui="inline"] { flex-wrap: wrap; }
+:where([data-ui="stack"]) { flex-direction: column; align-items: stretch; }
+:where([data-ui="inline"]) { flex-wrap: wrap; }
 [data-ui="inline"][data-wrap="false"] { flex-wrap: nowrap; overflow-x: auto; }
-:is([data-ui="stack"], [data-ui="inline"], [data-ui="flex"], [data-ui="toolbar"]) > * { min-width: 0; }
+:where([data-ui="stack"], [data-ui="inline"], [data-ui="flex"], [data-ui="toolbar"]) > * { min-width: 0; }
 [data-gap="sm"] { gap: 4px; }
 [data-gap="md"] { gap: 8px; }
 [data-gap="lg"] { gap: 12px; }
@@ -69,7 +78,9 @@ body[data-dext-theme]:not([data-dext-ready]) {
 :where([data-ui="section"]) { min-width: 0; overflow-wrap: anywhere; }
 :where([data-ui="section"]) > :where(h2, h3, h4, h5, h6) { margin: 0 0 4px; }
 :where([data-ui="section-description"], [data-ui="empty"]) { color: var(--dext-ui-muted); }
+}
 
+@layer dext-components {
 .agent-todo-status { flex: 0 0 auto; font-size: 12px; color: var(--dext-ui-muted); font-variant-numeric: tabular-nums; }
 [data-ui-tone="normal"] { color: var(--dext-ui-fg); }
 [data-ui-tone="muted"] { color: var(--dext-ui-muted); }
@@ -126,8 +137,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) [data-ui-tone] { col
   overflow-x: auto;
   line-height: 1.6;
 }
-/* Script views are inert. Only the enclosing turn offers a copy action. */
-[data-script-view] .output-copyable > button:disabled { display: none; }
 
 :where([data-script-view]) [data-ui="badge"], .interaction-review-count, .resource-count {
   display: inline-block;
@@ -147,7 +156,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) [data-ui-tone] { col
 [data-script-view] [data-status="in_progress"] { --dext-ui-status: var(--dext-ui-info); }
 [data-script-view] [data-status="pending"] { --dext-ui-status: var(--dext-ui-warning); }
 :where([data-script-view]) [data-ui="badge"][data-status]:not([data-ui-tone]) { color: var(--dext-ui-status); }
-[data-ui="alert"], [data-ui="spinner"], [data-script-view] [data-ui="empty"], .resource-empty {
+[data-ui="alert"], [data-ui="spinner"], :where([data-script-view]) [data-ui="empty"]:not([hidden]), .resource-empty {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -155,14 +164,14 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) [data-ui-tone] { col
   font-size: 13px;
   line-height: 1.6;
 }
-[data-ui="alert"], [data-script-view] [data-ui="empty"], .resource-empty {
+[data-ui="alert"], :where([data-script-view]) [data-ui="empty"], .resource-empty {
   padding: 9px 12px;
   background: color-mix(in srgb, currentColor 7%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   border-radius: var(--dext-ui-radius);
 }
 :is([data-ui="alert"], [data-ui="spinner"]) > .codicon { flex: none; margin-top: 2px; }
-[data-script-view] [data-ui="empty"], .resource-empty {
+:where([data-script-view]) [data-ui="empty"], .resource-empty {
   color: var(--dext-ui-muted);
   padding-block: 16px;
   justify-content: center;
@@ -189,9 +198,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(:where([data-scr
   list-style: none;
   & > .codicon:first-child { margin-left: -1.4rem; }
 }
-[data-ui="trace-title"] { font-weight: 600; }
-[data-ui="trace-description"] { font-size: 12px; }
-[data-ui="trace-title"] + [data-ui="trace-description"] { margin-left: 8px; }
+:where([data-ui="trace-title"]) { font-weight: 600; }
+:where([data-ui="trace-description"]) { font-size: 12px; }
+:where([data-ui="trace-title"] + [data-ui="trace-description"]) { margin-left: 8px; }
 
 .disclosure-chevron {
   flex: 0 0 12px;
@@ -354,7 +363,6 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
     text-align: left;
     white-space: normal;
     overflow-wrap: anywhere;
-    &[hidden] { display: none; }
     &:is([aria-selected=true], [aria-checked=true])::after {
       content: "";
       position: absolute;
@@ -369,6 +377,10 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
   }
 }
 
+.composer-menu-option[aria-checked=true] > .codicon-check { color: var(--dext-ui-info); }
+}
+
+@layer dext-states {
 /* A check marks the saved choice. Keyboard focus can move independently. */
 :is(.interaction-option, .ui-dialog-option):has(input:enabled):hover,
 .interaction-select-popup button:enabled:hover,
@@ -392,7 +404,6 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 .composer-menu-option[aria-checked=true]:enabled:hover {
   background: var(--dext-ui-selection-hover);
 }
-.composer-menu-option[aria-checked=true] > .codicon-check { color: var(--dext-ui-info); }
 
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-button, .interaction-option:has(:checked), .interaction-select-popup) {
   border-color: var(--dext-ui-edge);
@@ -402,7 +413,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
   .interaction-select-popup :is([aria-selected=true], [aria-checked=true]) { border: 2px solid Highlight; }
   .interaction-option:has(input:checked) { border-color: Highlight; }
 }
+}
 
+@layer dext-components {
 /* Shared interaction forms and dialogs. Scoped selectors leave MCP controls intact. */
 .interaction-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .interaction-form > p, .interaction-head > h3, .interaction-field p { margin: 0; overflow-wrap: anywhere; }
@@ -418,15 +431,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
 .interaction-options { display: flex; flex-direction: column; gap: 4px; }
 .interaction-review-count { margin-left: 8px; color: var(--dext-ui-info); vertical-align: middle; }
 .interaction-review { min-width: 0; max-height: 45vh; overflow: auto; }
-.interaction-review .interaction-option[hidden] { display: none; }
 .interaction-review .interaction-field:only-child legend { position: absolute; clip-path: inset(50%); }
 .interaction-review .interaction-option span { font-weight: 600; }
 .interaction-review .interaction-option small { font-weight: 400; }
 .interaction-review .interaction-option-detail { white-space: pre-line; }
 .interaction-review .interaction-option small:not(.interaction-option-detail) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.interaction-fullscreen .interaction-review .interaction-option small:not(.interaction-option-detail) { display: block; }
-.interaction-fullscreen .interaction-form:has(.interaction-review) .interaction-head { flex: none; min-height: auto; }
-.interaction-fullscreen .interaction-review { flex: 1 1 auto; max-height: none; }
 .interaction-option span { min-width: 0; line-height: 1.45; }
 .interaction-option small { margin-top: 3px; }
 .interaction-form input.file-drop-active, .interaction-form textarea.file-drop-active, .interaction-reference-field.file-drop-active { box-shadow: inset 0 0 0 2px var(--vscode-focusBorder); }
@@ -441,7 +450,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
 }
 .interaction-error { padding: 7px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 6px; background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--dext-ui-error); font-size: 12px; }
 .interaction-feedback { color: var(--dext-ui-muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 25vh; overflow: auto; }
-.interaction-feedback:empty, .interaction-error:empty, .interaction-field-error:empty { display: none; }
 .interaction-field > .interaction-field-error { color: var(--dext-ui-error); margin: 6px 0 0; }
 .interaction-field-error:not(:empty)::before, .interaction-error:not(:empty)::before {
   content: "\ea87" / "";
@@ -455,6 +463,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
 .interaction-dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .interaction-close { position: absolute; top: 10px; right: 10px; z-index: 1; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); font-size: 16px; line-height: 1; cursor: pointer; }
 .interaction-close:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-foreground); }
+}
+
+@layer dext-states {
 /* Fullscreen spans the full height so the composer below and the bar above stay
    covered, keeps the 16px gutter the dialog already leaves at its own size on the
    sides, and centers it on the same 1200px column the app shell uses, so a
@@ -470,6 +481,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
 .interaction-fullscreen .interaction-description.markdown-body { max-height: none; }
 .interaction-fullscreen .interaction-field,
 .interaction-fullscreen .interaction-actions { flex: 0 0 auto; }
+.interaction-fullscreen .interaction-review .interaction-option small:not(.interaction-option-detail) { display: block; }
+.interaction-fullscreen .interaction-form:has(.interaction-review) .interaction-head { flex: none; min-height: auto; }
+.interaction-fullscreen .interaction-review { flex: 1 1 auto; max-height: none; }
+}
+
+@layer dext-components {
 .interaction-close.interaction-fullscreen-toggle { right: 40px; }
 .interaction-select { display: flex; gap: 6px; }
 .interaction-select > button:first-child { position: relative; min-width: 0; flex: 1; padding-right: 26px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -535,7 +552,6 @@ dext-ui-tabs {
     }
   }
   & > [role=tabpanel] { padding-block: 12px 4px; min-width: 0; }
-  & > [role=tabpanel][hidden] { display: none; }
 }
 [data-ui="table"] {
   overflow: auto; max-width: 100%; min-width: 0;
@@ -619,7 +635,6 @@ dext-ui-data > .data-tools {
     &:focus-visible { outline: 1px solid var(--vscode-focusBorder, Highlight); }
   }
 }
-dext-ui-data > [hidden], dext-ui-data > nav > [hidden] { display: none; }
 dext-ui-data, dext-ui-pages, dext-ui-overlay { display: block; min-width: 0; }
 [data-ui-page]:not([hidden]), dext-ui-overlay > :popover-open { display: flex; flex-direction: column; gap: 10px; }
 :is(dext-ui-pages, dext-ui-data) > nav:not([hidden]) {
@@ -731,4 +746,5 @@ dext-ui-media[data-preview] > img { cursor: zoom-in; }
   & > div { overflow: auto; max-height: 80vh; }
   & img { display: block; max-width: 92vw; max-height: 80vh; margin: auto; object-fit: contain; }
   & img.full-size { max-width: none; max-height: none; }
+}
 }
