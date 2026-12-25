@@ -4,10 +4,9 @@ import { dedupeSkillIds, MAX_SELECTED_SKILLS } from "../domain/agentSelection.js
 
 export type PackCheckState = "checked" | "mixed" | "unchecked";
 
-/** One pack (or the ungrouped skills) as the composer tree renders it. */
+/** One installed pack as the composer tree renders it. */
 export interface SkillSelectionGroup {
-  /** `undefined` for skills that no pack declared. */
-  packId?: string;
+  packId: string;
   name: string;
   skills: SkillSummary[];
   commands: SkillCommandSummary[];
@@ -21,27 +20,21 @@ export function groupSkills(
   const groups = new Map<string, SkillSelectionGroup>();
   // A hidden Skill only keeps its row while it is already selected, so the
   // user can still clear it instead of it vanishing from the menu.
-  for (const skill of [...skills].filter((item) => !item.hidden || selected.includes(item.id)).sort((left, right) => left.id.localeCompare(right.id))) {
-    const key = skill.packId ?? "";
-    const group = groups.get(key) ?? {
-      ...(skill.packId ? { packId: skill.packId } : {}),
-      name: skill.packName ?? skill.packId ?? "Skills",
+  for (const skill of [...skills].sort((left, right) => left.id.localeCompare(right.id))) {
+    if (!skill.packId || (skill.hidden && !selected.includes(skill.id))) continue;
+    const group = groups.get(skill.packId) ?? {
+      packId: skill.packId,
+      name: skill.packName ?? skill.packId,
       skills: [],
       commands: []
     };
     group.skills.push(skill);
-    groups.set(key, group);
+    groups.set(skill.packId, group);
   }
   for (const command of commands) {
-    const group = groups.get(command.packId ?? "")
-      ?? [...groups.values()].find((item) => item.skills.some((skill) => skill.id === command.skillId));
-    if (group) group.commands.push(command);
+    if (command.packId) groups.get(command.packId)?.commands.push(command);
   }
-  return [...groups.values()].sort((left, right) => {
-    if (left.packId && !right.packId) return -1;
-    if (!left.packId && right.packId) return 1;
-    return left.name.localeCompare(right.name);
-  });
+  return [...groups.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export function packCheckState(memberIds: readonly string[], selected: readonly string[]): PackCheckState {
@@ -70,7 +63,7 @@ export function commandsForSelection(
 }
 
 /** A lone item is named; a selection that stays inside one pack reads as its
- * count plus the pack name (`2 ponytail`). Ids the catalog no longer knows fall
+ * count plus the pack name (`2 demo`). Ids the catalog no longer knows fall
  * back to the count. */
 export function selectionLabel(selected: readonly string[], items: readonly (SkillSummary | RuleSummary)[] = [], kind: "skill" | "rule" = "skill"): string {
   const count = `${selected.length} ${kind}${selected.length === 1 ? "" : "s"}`;

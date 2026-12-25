@@ -1091,7 +1091,7 @@ export class DextApplication {
       agentProfiles: this.agentProfiles(),
       agentSelection: selection,
       rules: this.rules,
-      skills: this.skills.list(skillAgent).map((skill) => ({
+      skills: this.skills.list(skillAgent).filter((skill) => skill.packId).map((skill) => ({
         id: skill.id,
         title: skill.title,
         description: skill.description,
@@ -1102,7 +1102,7 @@ export class DextApplication {
         ...(skill.packName ? { packName: skill.packName } : {}),
         ...(hiddenSkills.has(skill.id) ? { hidden: true } : {})
       })),
-      skillCommands: this.skills.commands(skillAgent),
+      skillCommands: this.skills.commands(skillAgent).filter((command) => command.packId),
       piPlugins: installedPiPlugins().map(({ id, label }) => ({ id, label })),
       skillsEnabled: this.workspaceTrusted,
       ...(this.workspaceTrusted ? {} : { skillsDisabledReason: "Skills require a trusted local workspace." }),

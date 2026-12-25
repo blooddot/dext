@@ -325,11 +325,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await this.refresh();
   }
 
-  /** Installed ids, read defensively because lightweight host tests build a
-   * partial application object. */
+  /** Only packed Skills can be selected or restored for a conversation. */
   private installedSkillIds(): Set<string> {
-    const catalog = (this.application as { skills?: { list(): Array<{ id: string }> } }).skills;
-    return new Set((catalog?.list() ?? []).map((skill) => skill.id));
+    return new Set(this.application.skills?.list().filter((skill) => skill.packId).map((skill) => skill.id));
   }
 
   private installedRuleIds(): Set<string> {
@@ -1817,10 +1815,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             <div class="composer-menu">
               ${composerMenu("mode", "Mode", "comment-discussion")}
             </div>
-            <div id="skills-menu-shell" class="composer-menu composer-skills">
+            <div id="skills-menu-shell" class="composer-menu composer-skills" hidden>
               ${composerMenu("skills", "Skills", "library", "No skills", "composer-popover composer-skills-popover")}
             </div>
-            <div id="rules-menu-shell" class="composer-menu composer-skills">
+            <div id="rules-menu-shell" class="composer-menu composer-skills" hidden>
               ${composerMenu("rules", "Rules", "law", "No rules", "composer-popover composer-skills-popover")}
             </div>
             <div id="permission-menu-shell" class="composer-menu">

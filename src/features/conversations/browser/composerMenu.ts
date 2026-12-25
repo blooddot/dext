@@ -49,7 +49,7 @@ interface PackItem {
 }
 
 interface PackGroup {
-  packId?: string;
+  packId: string;
   name: string;
   items: PackItem[];
 }
@@ -67,43 +67,41 @@ export function appendPackRows(
     const rows = group.items.map((item) => {
       const checked = selected.includes(item.id);
       return composerMenuChoice(item.title, checked, "menuitemcheckbox", {
-        class: "composer-menu-option composer-skill-option", "data-level": group.packId ? "1" : "0",
+        class: "composer-menu-option composer-skill-option", "data-level": "1",
         "data-value": `${kind}:${item.id}`, title: item.hint || item.title,
         disabled: !checked && (item.available === false || selected.length >= limit)
       }, () => submit(togglePack(selected, [item.id], !checked, limit)), { checkFirst: true, hint: item.hint });
     });
-    if (group.packId) {
-      const key = `${kind}:${group.packId}`;
-      const ids = group.items.filter((item) => item.available !== false).map((item) => item.id);
-      const check = packCheckState(ids, selected);
-      const icon = TraceIcon(domUiAdapter(document), "chevron-down");
-      const disclosure = composerMenuItem({
-        class: "composer-menu-option composer-pack-disclosure", "data-value": `toggle:${group.packId}`
-      }, [icon], () => {
-        if (collapsedPacks.has(key)) collapsedPacks.delete(key);
-        else collapsedPacks.add(key);
-        updateDisclosure();
-      });
-      function updateDisclosure(): void {
-        const collapsed = collapsedPacks.has(key);
-        disclosure.setAttribute("aria-expanded", String(!collapsed));
-        disclosure.title = `${collapsed ? "Expand" : "Collapse"} ${group.name}`;
-        disclosure.setAttribute("aria-label", disclosure.title);
-        icon.className = `codicon codicon-chevron-${collapsed ? "right" : "down"}`;
-        for (const row of rows) row.hidden = collapsed;
-      }
+    const key = `${kind}:${group.packId}`;
+    const ids = group.items.filter((item) => item.available !== false).map((item) => item.id);
+    const check = packCheckState(ids, selected);
+    const icon = TraceIcon(domUiAdapter(document), "chevron-down");
+    const disclosure = composerMenuItem({
+      class: "composer-menu-option composer-pack-disclosure", "data-value": `toggle:${group.packId}`
+    }, [icon], () => {
+      if (collapsedPacks.has(key)) collapsedPacks.delete(key);
+      else collapsedPacks.add(key);
       updateDisclosure();
-      const count = group.items.length;
-      const exceedsLimit = check !== "checked" && new Set([...selected, ...ids]).size > limit;
-      const checked = check === "mixed" ? "mixed" : check === "checked";
-      menu.append(disclosure, composerMenuChoice(group.name, checked, "menuitemcheckbox", {
-        class: "composer-menu-option composer-skill-option composer-skill-pack",
-        "data-level": "0", "data-value": `pack:${group.packId}`, disabled: !ids.length || exceedsLimit,
-        title: exceedsLimit ? `Select up to ${limit} ${kind}s per conversation`
-          : `${check === "checked" ? "Clear" : "Select"} all available ${kind}s in ${group.name}`
-      }, () => submit(togglePack(selected, ids, check !== "checked", limit)),
-      { checkFirst: true, hint: `${count} ${kind}${count === 1 ? "" : "s"}` }));
+    });
+    function updateDisclosure(): void {
+      const collapsed = collapsedPacks.has(key);
+      disclosure.setAttribute("aria-expanded", String(!collapsed));
+      disclosure.title = `${collapsed ? "Expand" : "Collapse"} ${group.name}`;
+      disclosure.setAttribute("aria-label", disclosure.title);
+      icon.className = `codicon codicon-chevron-${collapsed ? "right" : "down"}`;
+      for (const row of rows) row.hidden = collapsed;
     }
+    updateDisclosure();
+    const count = group.items.length;
+    const exceedsLimit = check !== "checked" && new Set([...selected, ...ids]).size > limit;
+    const checked = check === "mixed" ? "mixed" : check === "checked";
+    menu.append(disclosure, composerMenuChoice(group.name, checked, "menuitemcheckbox", {
+      class: "composer-menu-option composer-skill-option composer-skill-pack",
+      "data-level": "0", "data-value": `pack:${group.packId}`, disabled: !ids.length || exceedsLimit,
+      title: exceedsLimit ? `Select up to ${limit} ${kind}s per conversation`
+        : `${check === "checked" ? "Clear" : "Select"} all available ${kind}s in ${group.name}`
+    }, () => submit(togglePack(selected, ids, check !== "checked", limit)),
+    { checkFirst: true, hint: `${count} ${kind}${count === 1 ? "" : "s"}` }));
     menu.append(...rows);
   }
 }

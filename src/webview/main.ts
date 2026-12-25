@@ -70,7 +70,7 @@ import { planActions, renderPlanToolbar as renderPlanToolbarView } from "../feat
 import { QueuedTurns, type QueuedTurn } from "../features/conversations/browser/queuedTurn.js";
 import { installResultScrollProbe } from "../features/conversations/browser/scrollProbe.js";
 import {
-  groupSkills, selectionLabel
+  groupSkills, selectionLabel, type SkillSelectionGroup
 } from "../features/conversations/browser/skillSelection.js";
 import { planExecutionLabel } from "../features/conversations/presentation/agentTodoPresentation.js";
 import { renderProcessPanel, renderProcessProgress } from "../features/conversations/presentation/processComponents.js";
@@ -1146,20 +1146,9 @@ function displayOptionValue(value: string): string {
     .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-function renderSkillsMenu(state: SidebarState, selected: readonly string[], enabled: boolean): void {
+function renderSkillsMenu(groups: SkillSelectionGroup[], selected: readonly string[]): void {
   const menu = elements.skillsMenu;
   menu.replaceChildren();
-  const groups = groupSkills(state.skills ?? [], state.skillCommands ?? [], selected);
-  if (!enabled) {
-    menu.append(composerMenuEmpty(state.skillsDisabledReason ?? "Skills are disabled in this workspace."));
-    return;
-  }
-  if (!groups.length) {
-    menu.append(composerMenuEmpty((state.skills ?? []).length
-      ? "Every installed Skill is hidden from this menu. Toggle visibility in the Dext Resources page."
-      : "No skills are installed. Add a SKILL.md package under .dext/skills or import a GitHub repository."));
-    return;
-  }
   appendPackRows(menu, "skill", groups.map((group) => ({
     ...group,
     items: group.skills.map((skill) => ({
@@ -1171,15 +1160,11 @@ function renderSkillsMenu(state: SidebarState, selected: readonly string[], enab
   })), selected, (skills) => submitAgentSelection({ skills }, true));
 }
 
-function renderRulesMenu(state: SidebarState, selected: readonly string[]): void {
+function renderRulesMenu(rules: NonNullable<SidebarState["rules"]>, selected: readonly string[]): void {
   const menu = elements.rulesMenu;
   menu.replaceChildren();
-  if (!state.rules?.length) {
-    menu.append(composerMenuEmpty("No rules available. List rules in .dext/rule-packs/<pack>/pack.json and reload Dext."));
-    return;
-  }
-  const groups = new Map<string, typeof state.rules>();
-  for (const rule of state.rules) {
+  const groups = new Map<string, typeof rules>();
+  for (const rule of rules) {
     const group = groups.get(rule.packId) ?? [];
     group.push(rule);
     groups.set(rule.packId, group);
@@ -1194,15 +1179,18 @@ function renderRulesMenu(state: SidebarState, selected: readonly string[]): void
 function renderSelectionControls(state: SidebarState): void {
   const visible = !activeResource() && inputMode !== "code";
   const enabled = state.skillsEnabled !== false;
+  const skillGroups = visible ? groupSkills(state.skills ?? [], state.skillCommands ?? [], state.agentSelection.skills) : [];
+  const rules = state.rules ?? [];
   for (const kind of ["skills", "rules"] as const) {
     const isSkill = kind === "skills";
     const menu = isSkill ? elements.skillsMenu : elements.rulesMenu;
     const control = isSkill ? elements.skillsControl : elements.rulesControl;
     const value = isSkill ? elements.skillsControlValue : elements.rulesControlValue;
     const shell = isSkill ? elements.skillsMenuShell : elements.rulesMenuShell;
-    shell.hidden = !visible;
-    if (!visible) {
+    shell.hidden = !visible || !(isSkill ? skillGroups : rules).length;
+    if (shell.hidden) {
       if (!menu.hidden) closeComposerMenus();
+      menu.replaceChildren();
       continue;
     }
     const selected = state.agentSelection[kind] ?? [];
@@ -1216,8 +1204,8 @@ function renderSelectionControls(state: SidebarState): void {
     control.setAttribute("aria-label", `${isSkill ? "Skills" : "Rules"}: ${value.textContent}`);
     const focused = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement)
       ? document.activeElement.dataset.value : undefined;
-    if (isSkill) renderSkillsMenu(state, selected, enabled);
-    else renderRulesMenu(state, selected);
+    if (isSkill) renderSkillsMenu(skillGroups, selected);
+    else renderRulesMenu(rules, selected);
     if (focused) menu.querySelector<HTMLButtonElement>(`button[data-value="${CSS.escape(focused)}"]`)?.focus();
   }
 }
