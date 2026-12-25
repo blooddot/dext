@@ -1,8 +1,0 @@
-{
-  "name": "Docs",
-  "rules": [
-    "rules/docs/style.md",
-    "rules/docs/audit.md",
-    "rules/docs/update.md"
-  ]
-}

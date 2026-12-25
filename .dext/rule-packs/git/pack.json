@@ -1,6 +1,0 @@
-{
-  "name": "Git",
-  "rules": [
-    "rules/git/commit.md"
-  ]
-}
