@@ -1433,6 +1433,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.conversation.events.resetSession(sessionId);
     const replayEvents = [...execution.events];
     const started = this.post({
+      ...(execution.displays && { displays: [...execution.displays] }),
       type: "executing",
       sessionId,
       value: true,

@@ -5,7 +5,8 @@ import { writeOutputClipboard } from "../features/conversations/browser/outputCl
 import { Alert } from "../shared/ui/components/feedback/feedbackComponents.js";
 import { Toolbar } from "../shared/ui/components/layout/layoutComponents.js";
 import { renderUiButton } from "../shared/ui/components/pageControls.js";
-import { syncButton } from "../platform/browser/ui/interactionComponents.js";
+import { renderUiView } from "../shared/ui/rendering/uiViewPresentation.js";
+import { DisplayComponents, syncButton } from "../platform/browser/ui/interactionComponents.js";
 import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
@@ -31,7 +32,7 @@ import type {
   InputExecutionResponse,
   PlanAcceptanceItem,
   PlanExecutionOutcome,
-  RuntimeResponse
+  RuntimeResponse, WorkflowStepResponse
 } from "../shared/contracts/types.js";
 import type { UiFormAnswers } from "../shared/ui/contracts/uiForm.js";
 import { MAX_PASTED_VIDEO_BYTES } from "../shared/lib/attachmentStore.js";
@@ -1785,16 +1786,67 @@ function renderExecution(response: RuntimeResponse): HTMLElement[] {
   }, response.result, response.patchApplication);
 }
 
+// A display owns one output position. Component updates keep neighboring DOM, focus
+// and local browsing state. Replacing the whole tree starts with fresh bindings.
+interface MountedDisplay {
+  row: HTMLElement;
+  components: DisplayComponents;
+  snapshot: string;
+}
+const pendingDisplays = new WeakMap<HTMLElement, MountedDisplay[]>();
+
+function appendDisplay(step: WorkflowStepResponse, index: number, componentId?: string): void {
+  const target = transcript.active?.ensureBody().output;
+  const result = step.response?.result;
+  if (!target || result?.kind !== "view") return;
+  const displays = pendingDisplays.get(target) ?? [];
+  if (index > displays.length) return;
+  const current = displays[index];
+  const snapshot = JSON.stringify(result);
+  if (current && componentId && current.components.patch(componentId, result.nodes)) {
+    current.snapshot = snapshot;
+    return;
+  }
+  if (current?.snapshot === snapshot) return;
+  const adapter = domUiAdapter(document);
+  const components = new DisplayComponents();
+  const row = renderTurnSteps(adapter, [step], () => {
+    const tree = renderUiView(adapter, result, (node, element) => components.observe(node, element));
+    return tree ? [tree] : [];
+  }, output => output)[0];
+  if (!row) return;
+  displays[index] = { row, components, snapshot };
+  pendingDisplays.set(target, displays);
+  if (current) current.row.replaceWith(row);
+  else target.append(row);
+  elements.resultSection.classList.remove("hidden");
+}
+
 function renderResult(response: InputExecutionResponse, error?: string): void {
   const target = transcript.active?.ensureBody().output ?? elements.result;
   const entries = turnSteps(response);
   trace.renderFileChanges(entries);
-  const rows = renderTurnSteps(domUiAdapter(document), entries, renderExecution, output => {
+  const displays = pendingDisplays.get(target);
+  pendingDisplays.delete(target);
+  const render = (steps: WorkflowStepResponse[]) => renderTurnSteps(domUiAdapter(document), steps, renderExecution, output => {
     renderMarkdownDiagrams(output);
     colorizeCodeBlocks(output);
     return output;
   });
-  target.replaceChildren(...rows);
+  if (displays && !entries.some(step => step.branch !== undefined)) {
+    let display = 0;
+    let index = 0;
+    for (const step of entries) {
+      const mounted = !step.quiet && step.method === "ui.render" && step.response?.result.kind === "view"
+        ? displays[display++] : undefined;
+      const reuse = mounted && mounted.snapshot === JSON.stringify(step.response?.result);
+      for (const row of reuse ? [mounted.row] : render([step])) {
+        const current = target.children[index++];
+        if (row !== current) target.insertBefore(row, current ?? null);
+      }
+    }
+    while (target.childElementCount > index) target.lastElementChild!.remove();
+  } else target.replaceChildren(...render(entries));
   transcript.active?.ensureBody().setOutputCopy?.(turnOutputCopyText(entries, error));
   elements.resultSection.classList.remove("hidden");
 }
@@ -2921,6 +2973,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   if (message.type === "mcpToolsDiscovered") mcp.toolsDiscovered(message.requestId, message.tools, message.warning);
   if (message.type === "mcpGenerated") mcp.generated(message.requestId, message.server);
   if (message.type === "mcpCreated" && message.requestId) mcp.created(message.requestId);
+  if (message.type === "display" && message.sessionId === browser.activeId && message.turnId === activeTurnId) {
+    appendDisplay(message.step, message.index, message.componentId);
+  }
   if (message.type === "execution") {
     // A background turn changes the session while its DOM may be cached.
     // Drop that snapshot so returning to the tab renders the new turn once.
@@ -3003,6 +3058,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
         resetAgentTrace();
         startAgentProgress();
       }
+      message.displays?.forEach((step, index) => appendDisplay(step, index));
       // A new or resumed live turn becomes the turn the stepping controls move
       // around; transcript.create already collapsed the exchange before it.
       turnAnchorId = message.turnId;

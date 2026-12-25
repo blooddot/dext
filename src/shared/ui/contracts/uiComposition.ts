@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
-import { uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
+import { dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
 
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
 const label = z.string().regex(/\S/).max(UI_LIMITS.label);
@@ -59,7 +59,7 @@ export type UiControl = z.infer<typeof uiControls[number]>;
 export type UiEditor = Extract<UiControl, { type: "Editor" }>;
 export type UiBody = Content<UiControl>;
 export type UiSlot = Content<{ type: "Field"; name: string }>;
-const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(z.union([child, uiActionMenu])));
+const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(z.union([child, dataList, uiActionMenu])));
 const child = z.discriminatedUnion("type", [
   ...groupSchemas(children), tabsSchema(tabSchema(children)), ...uiContent, ...uiControls, uiButton
 ]);
@@ -122,6 +122,10 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
     }
     if (watchEvents && (node.type === "Tabs" || node.type === "Pagination") && node.value !== undefined && !node.id) {
       throw new Error("Controlled navigation requires a component id.");
+    }
+    if (node.type === "List" && "children" in node && (node.searchable || node.pagination) &&
+        !node.children.every(child => layoutChild.safeParse(child, { jitless: true }).success)) {
+      throw new Error("Searchable or paginated List children must be display components.");
     }
     if (node.type === "Tabs") {
       return { ...node, children: node.children.map(panel => ({ ...panel, children: panel.children.map(slot) })) };

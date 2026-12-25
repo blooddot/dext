@@ -1,4 +1,5 @@
 import { InteractionComponents, syncButton } from "./interactionComponents.js";
+import { registerDataViews } from "./dataComponents.js";
 import { registerUiNavigation, revealUiField } from "./navigation.js";
 import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
@@ -226,6 +227,7 @@ export class InteractionForm {
     };
     const fieldsets = definition.fields.map(field => this.mount(field, uiFieldAnswer(draft, field.id)));
     registerUiNavigation();
+    registerDataViews();
     list.append(...renderUiFields(adapter, definition, fieldsets, (node, element) => this.components.bind(node, element)));
     if (review) {
       if (total > REVIEW_FILTER_THRESHOLD) {

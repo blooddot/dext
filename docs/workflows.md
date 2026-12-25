@@ -521,7 +521,58 @@ Old `.dx` checkpoints from earlier versions are not read and cannot be resumed; 
 
 Interactive UI calls wait for the user's answer and produce one workflow step. `presentation: "inline"` places the interaction above Process in its conversation and `"dialog"` uses a dialog. `ui.form` defaults to `"inline"`. The other interactive calls default to `"dialog"`. Waiting pauses only the calling workflow. Stopping the task interrupts the wait and skips subsequent steps.
 
-`await ui.render({ nodes })` records a read-only `UiNode[]` in the current turn's Output and resolves to `void`. Nodes display in array order and replay in History. The tree supports up to 32 levels, 1,000 nodes and 256 KiB of UTF-8 JSON.
+`await ui.render({ nodes })` records a read-only `UiNode[]` in the current turn's Output and returns a `UiRenderView`. Nodes display in array order and replay in History. The tree supports up to 32 levels, 1,000 nodes and 256 KiB of UTF-8 JSON.
+
+**Searchable reports**
+
+`ui.render(node)` shows a report while Code runs. You can ignore the returned view. For strings use `ui.List({ dataSource: ["Build", "Test"], searchable: true })`. Existing display children also support search and pagination. For records, choose a unique string or numeric key and a shared template.
+
+```ts
+import { ui } from "dext";
+
+const rows = [
+  { id: 1, title: "Build", passed: true, content: "**Passed**" },
+  { id: 2, title: "Tests", passed: false, content: "Timeout in retry" }
+];
+const report = ui.List({
+  id: "report",
+  rowKey: "id",
+  dataSource: rows,
+  searchable: true,
+  searchFields: ["title", "content"],
+  filters: [{
+    field: "passed", label: "Status", options: [
+      { label: "Passed", value: true }, { label: "Failed", value: false }
+    ]
+  }],
+  sortOptions: [{ field: "title", label: "Title" }],
+  pagination: { pageSize: 5 },
+  itemTemplate: ui.Disclosure({
+    title: ui.field("title"),
+    children: [ui.Markdown({ source: ui.field("content") })]
+  })
+});
+await ui.render(report);
+```
+
+To update results while the script runs, replace the final line above with the following code.
+
+```ts
+const view = await ui.render(report);
+await view.updateComponent("report", {
+  dataSource: [...rows, { id: 3, title: "Lint", passed: true, content: "OK" }]
+});
+```
+
+`view.id` identifies the instance during this run. Pass a unique component ID to `updateComponent`. Replace the entire report with `await view.updateContent(node)` or `await view.updateContent({ nodes })`. Only IDs in the new content can be updated. Invalid updates throw and leave the previous content intact. History keeps the final snapshot with local search and paging.
+
+For a single submission or cancellation, `await ui.show(form)` returns a `UiShowResult<T>`. To update components, validate fields or respond to events during editing, get a `UiOpenView<T>` with `const view = await ui.open(form, handlers)`. When the user submits or cancels, `await view.closed` returns a `UiOpenResult<T>`. Calling `view.close()` resolves `closed` to `undefined`.
+
+TypeScript infers `T` from `form`. Use `UiOpenHandlers<typeof form>` to declare handlers separately. The callbacks use `UiOpenControls<T>` to update the view.
+
+`ui.field(name)` reads one scalar property of the current record inside a List template. Use Text, Markdown, Badge, Disclosure, Code, CodeBlock, KeyValue, Alert and common layouts. Controls, events, component IDs and expressions are excluded. Templates allow 12 levels and 64 nodes, with up to 10,000 expanded nodes and 1,048,576 text characters. Use up to 500 records, 33 fields per record and 4,096 values in total. Include only data safe to store in History.
+
+`Table` shares `searchable`, `searchFields`, `filters` and `pagination`. Set `sortable: true` on sortable columns. Field filters require keyed records. Legacy `rows` supports search over displayed columns. Search trims whitespace and ignores case. The default scope includes all List record fields or visible Table columns. Filters combine with AND. Set `multiple: true` for alternatives within a filter. Editing the query resets pagination. Updates retain valid pages and expanded items. Searching never submits the form. After closing or reopening History, browse the final data locally. History runs no callbacks and starts with a fresh query.
 
 ```ts
 ui.select(options: { label: string; options: string[]; multiple?: boolean; placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiSelectResult>

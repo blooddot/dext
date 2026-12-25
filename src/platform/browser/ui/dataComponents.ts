@@ -1,94 +1,283 @@
 import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
-import { tableKeys, tableRows, type UiTable } from "../../../shared/ui/contracts/uiView.js";
-import { Button, Checkbox } from "../../../shared/ui/components/input/nativeControls.js";
+import { listItem, uiViewResultSchema, type UiDataView } from "../../../shared/ui/contracts/uiView.js";
+import { dataRows, initialBrowseState, visibleRows, type BrowseState, type DataRow, type RowKey } from "../../../shared/ui/rendering/dataRows.js";
+import { renderUiNode } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { Table } from "../../../shared/ui/components/content/contentComponents.js";
+import { Button, Checkbox, Label } from "../../../shared/ui/components/input/nativeControls.js";
+import { NativeOption, NativeSelect } from "../../../shared/ui/components/input/formComponents.js";
+import { renderTextControl } from "../../../shared/ui/components/pageControls.js";
 import { Navigation } from "../../../shared/ui/components/navigation/navigationComponents.js";
 import { domUiAdapter } from "./domUiAdapter.js";
 
-type RowKey = string | number;
 type Notify = (event: NonNullable<UiComponentResponse["event"]>, value?: UiComponentResponse["value"], direction?: "asc" | "desc") => void;
+const mounted = new WeakMap<HTMLElement, DataViewController>();
+const restored = new WeakMap<HTMLElement, BrowseState>();
 
-/** Only the visible page needs row elements. Sorting never changes row identity. */
-export function bindTable(root: HTMLElement, node: UiTable, notify: Notify, signal: AbortSignal): void {
-  const adapter = domUiAdapter(root.ownerDocument);
-  const rows = tableRows(node);
-  const keys = tableKeys(node);
-  const order = rows.map((_, index) => index);
-  const selected = new Set<RowKey>();
-  const body = root.querySelector("tbody")!;
-  const header = root.querySelector("thead tr")!;
-  const size = node.pagination?.pageSize ?? 500;
-  const pages = Math.ceil(rows.length / size);
-  let page = 1;
-  const previous = Button(adapter, { "aria-label": "Previous page" }, ["‹"]) as HTMLButtonElement;
-  const next = Button(adapter, { "aria-label": "Next page" }, ["›"]) as HTMLButtonElement;
-  const status = adapter.element("span", { "aria-live": "polite" }, []);
-  function refresh(): void {
-    previous.disabled = page <= 1;
-    next.disabled = page >= pages;
-    status.textContent = page + " / " + pages;
-    const start = (page - 1) * size;
-    body.replaceChildren(...order.slice(start, start + size).map(index => {
-      const cells = rows[index]!.map(cell => adapter.element("td", {}, [String(cell)]));
-      const key = keys[index]!;
-      if (node.selectable) {
-        const checkbox = Checkbox(adapter, { checked: selected.has(key), "aria-label": "Select " + key });
-        cells.unshift(adapter.element("td", {}, [checkbox]));
+/** History HTML and output DOM hydrate locally. Only a live form can supply an event channel. */
+export function registerDataViews(): void {
+  if (customElements.get("dext-ui-data")) return;
+  customElements.define("dext-ui-data", class extends HTMLElement {
+    connectedCallback(): void {
+      if (mounted.has(this) || !this.dataset.model) return;
+      let model: unknown;
+      try { model = JSON.parse(this.dataset.model); } catch { return; }
+      const parsed = uiViewResultSchema.safeParse({ kind: "view", nodes: [model] }, { jitless: true });
+      const node = parsed.data?.nodes[0];
+      if (node?.type === "Table" || (node?.type === "List" && "dataSource" in node)) {
+        mounted.set(this, new DataViewController(this, node));
       }
-      return adapter.element("tr", { "data-row": String(index), ...(node.id && { tabindex: "0" }) }, cells);
-    }));
-  }
-  body.addEventListener("change", event => {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement)) return;
-    const key = keys[Number(input.closest("tr")!.dataset.row)]!;
-    if (input.checked) selected.add(key);
-    else selected.delete(key);
-    notify("selectionChange", [...selected]);
-  }, { signal });
-  const click = (event: Event): void => {
-    if (!(event.target instanceof HTMLElement) || event.target instanceof HTMLInputElement) return;
-    const row = event.target.closest("tr");
-    if (row) notify("rowClick", keys[Number(row.dataset.row)]);
-  };
-  if (node.id) {
-    body.addEventListener("click", click, { signal });
-    body.addEventListener("keydown", event => {
-      if (event.key === "Enter" && event.target instanceof HTMLTableRowElement) {
-        event.preventDefault();
-        click(event);
-      }
-    }, { signal });
-  }
-  const headers = header.querySelectorAll("th");
-  node.columns.forEach((column, index) => {
-    if (typeof column === "string" || !column.sortable) return;
-    const th = headers[index]!;
-    const sort = Button(adapter, {}, [column.title]);
-    th.replaceChildren(sort);
-    sort.addEventListener("click", () => {
-      const asc = th.getAttribute("aria-sort") !== "ascending";
-      headers.forEach(header => header.removeAttribute("aria-sort"));
-      th.setAttribute("aria-sort", asc ? "ascending" : "descending");
-      order.sort((a, b) => {
-        const left = rows[a]![index]!;
-        const right = rows[b]![index]!;
-        const diff = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right));
-        return (asc ? diff : -diff) || a - b;
-      });
-      page = 1;
-      refresh();
-      notify("sort", column.key, asc ? "asc" : "desc");
-    }, { signal });
+    }
   });
-  if (node.selectable) header.prepend(adapter.element("th", { scope: "col", "aria-label": "Selection" }, []));
-  if (pages > 1) {
-    root.append(Navigation(adapter, node.label, {}, [previous, status, next]));
-    for (const button of [previous, next]) button.addEventListener("click", () => {
-      page += button === previous ? -1 : 1;
-      refresh();
-      if (button.disabled) (button === previous ? next : previous).focus();
-      notify("pageChange", page);
-    }, { signal });
+}
+
+export function bindData(root: HTMLElement, node: UiDataView, notify: Notify, signal: AbortSignal): void {
+  mounted.set(root, new DataViewController(root, node, (...args) => {
+    if (!signal.aborted) notify(...args);
+  }));
+}
+
+export function updateData(root: HTMLElement, node: UiDataView | undefined, reset: boolean): boolean {
+  const controller = mounted.get(root);
+  if (!controller) return false;
+  controller.update(node, reset);
+  return true;
+}
+
+/** Form layout is immutable over a request. Carry only local browsing state into its answer. */
+export function captureBrowsing(root: HTMLElement): (target: HTMLElement) => void {
+  const states = [...root.querySelectorAll<HTMLElement>("dext-ui-data")].map(element => mounted.get(element)?.snapshot());
+  return target => target.querySelectorAll<HTMLElement>("dext-ui-data").forEach((element, index) => {
+    const state = states[index];
+    if (state) restored.set(element, state);
+  });
+}
+
+class DataViewController {
+  private readonly adapter;
+  private readonly selected = new Set<RowKey>();
+  private readonly children: HTMLElement[];
+  private readonly headers = new Map<string, HTMLElement>();
+  private readonly results = new Map<RowKey, { element: HTMLElement; data: DataRow }>();
+  private state: BrowseState;
+  private rows: DataRow[] = [];
+  private body!: HTMLElement;
+  private status!: HTMLElement;
+  private empty!: HTMLElement;
+  private previous!: HTMLButtonElement;
+  private next!: HTMLButtonElement;
+  private nav!: HTMLElement;
+
+  constructor(private readonly root: HTMLElement, private node: UiDataView, private readonly notify?: Notify) {
+    this.adapter = domUiAdapter(root.ownerDocument);
+    this.children = [...root.querySelectorAll<HTMLElement>(":scope > [data-ui=list] > li")];
+    this.state = restored.get(root) ?? initialBrowseState();
+    restored.delete(root);
+    delete root.dataset.model;
+    // A children-based list already has safe display markup. Index it once, including folded details.
+    if (node.type === "List" && this.children.length) {
+      this.node = { ...node, dataSource: this.children.map(child => child.textContent) };
+    }
+    this.update(this.node, false, true);
   }
-  refresh();
+
+  snapshot(): BrowseState {
+    if (this.node.type === "List") {
+      for (const [key, { element }] of this.results) {
+        this.state.expanded.set(key, [...element.querySelectorAll("details")].map(details => details.open));
+      }
+    }
+    return this.state;
+  }
+
+  update(node = this.node, reset = false, initial = false): void {
+    if (!initial && !reset && node === this.node) return;
+    const changed = node !== this.node && (node.type !== this.node.type || (node.type === "Table" &&
+      JSON.stringify({ ...node, dataSource: undefined, rows: undefined }) !==
+      JSON.stringify({ ...this.node, dataSource: undefined, rows: undefined })));
+    this.node = node;
+    if (reset || changed) {
+      this.state = initialBrowseState();
+      this.selected.clear();
+    }
+    if (initial || changed || reset) this.build();
+    this.rows = dataRows(node);
+    const keys = new Set(this.rows.map(row => row.key));
+    for (const key of this.selected) if (!keys.has(key)) this.selected.delete(key);
+    this.refresh();
+    for (const key of this.state.expanded.keys()) if (!keys.has(key)) this.state.expanded.delete(key);
+  }
+
+  private build(): void {
+    const { adapter, node, root, state } = this;
+    const { element } = adapter;
+    this.results.clear();
+    this.headers.clear();
+    const tools = element("div", { class: "data-tools" }, []);
+    if (node.searchable || node.searchFields) {
+      const input = renderTextControl(adapter, { type: "SearchInput", label: "Search", placeholder: "Search…",
+        defaultValue: state.query }, { autocomplete: "off" }) as HTMLInputElement;
+      input.oninput = event => {
+        if (!(event instanceof InputEvent && event.isComposing)) this.search(input.value);
+      };
+      input.addEventListener("compositionend", () => this.search(input.value));
+      input.onkeydown = event => {
+        if (event.isComposing) return;
+        if (event.key === "Enter") event.preventDefault();
+        if (event.key === "Escape") {
+          event.preventDefault();
+          input.value = "";
+          this.search("");
+        }
+      };
+      tools.append(input);
+    }
+    const option = (title: string, selected: boolean) => NativeOption(adapter, title, selected);
+    for (const filter of node.filters ?? []) {
+      const values = state.filters.get(filter.field);
+      const select = NativeSelect(adapter, { "aria-label": filter.label, multiple: !!filter.multiple }, [
+        option("All", !values?.size), ...filter.options.map(item => option(item.label, !!values?.has(item.value)))
+      ]) as HTMLSelectElement;
+      select.onchange = () => {
+        const all = select.options[0]!;
+        if (all.selected && state.filters.get(filter.field)?.size) select.selectedIndex = 0;
+        else if (select.selectedOptions.length > 1) all.selected = false;
+        const selected = [...select.selectedOptions].flatMap(choice => choice.index ? [filter.options[choice.index - 1]!.value] : []);
+        if (!selected.length) all.selected = true;
+        state.filters.set(filter.field, new Set(selected));
+        state.page = 1;
+        this.refresh();
+      };
+      tools.append(Label(adapter, {}, [filter.label, select]));
+    }
+    if (node.type === "List" && node.sortOptions?.length) {
+      const sorts = node.sortOptions.flatMap(({ label, field }) =>
+        (["asc", "desc"] as const).map(direction => ({ field, direction, title: label + (direction === "asc" ? " ↑" : " ↓") })));
+      const select = NativeSelect(adapter, { "aria-label": "Sort" }, [option("Original order", !state.sort),
+        ...sorts.map(item => option(item.title, state.sort?.field === item.field && item.direction === state.sort.direction))
+      ]) as HTMLSelectElement;
+      select.onchange = () => {
+        const sort = sorts[select.selectedIndex - 1];
+        if (sort) state.sort = sort;
+        else delete state.sort;
+        state.page = 1;
+        this.refresh();
+      };
+      tools.append(select);
+    }
+    const content = node.type === "Table" ? Table(adapter, node, { live: true }) :
+      element(node.ordered ? "ol" : "ul", { "data-ui": "list" }, []);
+    this.body = content.querySelector("tbody") ?? content;
+    if (node.type === "Table") {
+      const header = content.querySelector("thead tr")!;
+      const headers = header.querySelectorAll("th");
+      node.columns.forEach((column, index) => {
+        if (typeof column === "string" || !column.sortable) return;
+        const th = headers[index]!;
+        this.headers.set(column.key, th);
+        const sort = Button(adapter, {}, [column.title]);
+        sort.onclick = () => {
+          const direction = state.sort?.field === column.key && state.sort.direction === "asc" ? "desc" : "asc";
+          state.sort = { field: column.key, direction };
+          state.page = 1;
+          this.refresh();
+          this.notify?.("sort", column.key, direction);
+        };
+        th.replaceChildren(sort);
+      });
+      if (this.notify && node.selectable) header.prepend(element("th", { scope: "col", "aria-label": "Selection" }, []));
+    }
+    this.empty = element("div", { "data-ui": "empty", role: "status" }, []);
+    this.previous = Button(adapter, { "aria-label": "Previous page" }, ["‹"]) as HTMLButtonElement;
+    this.next = Button(adapter, { "aria-label": "Next page" }, ["›"]) as HTMLButtonElement;
+    this.status = element("span", { "aria-live": "polite" }, []);
+    this.nav = Navigation(adapter, node.label ?? "Results", {}, node.pagination ? [this.previous, this.status, this.next] : [this.status]);
+    for (const button of [this.previous, this.next]) button.onclick = () => {
+      state.page += button === this.previous ? -1 : 1;
+      this.refresh();
+      if (button.disabled) (button === this.previous ? this.next : this.previous).focus();
+      if (node.type === "Table") this.notify?.("pageChange", state.page);
+    };
+    root.replaceChildren(...(tools.childElementCount ? [tools] : []), content, this.empty, ...(node.pagination || tools.childElementCount ? [this.nav] : []));
+  }
+
+  private search(value: string): void {
+    if (value === this.state.query) return;
+    this.state.query = value;
+    this.state.page = 1;
+    this.refresh();
+  }
+
+  private refresh(): void {
+    const { node, rows, body, state } = this;
+    const { items, page, pages, count, start } = visibleRows(rows, state, node.pagination?.pageSize ?? Math.max(1, rows.length));
+    state.page = page;
+    this.previous.disabled = page <= 1;
+    this.next.disabled = page >= pages;
+    this.previous.hidden = this.next.hidden = pages <= 1;
+    this.nav.hidden = !node.filters?.length && !node.searchable && !node.searchFields && !node.pagination;
+    this.status.textContent = count + " of " + rows.length + (pages ? " · " + page + " / " + pages : "");
+    this.empty.hidden = !!count;
+    this.empty.textContent = rows.length ? "No matching results" : "No results";
+    body.hidden = !count;
+    if (body instanceof HTMLOListElement) body.start = start + 1;
+    for (const [field, th] of this.headers) {
+      if (state.sort?.field === field) th.setAttribute("aria-sort", state.sort.direction === "asc" ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+    }
+    this.snapshot();
+    const visible = new Set(items.map(row => row.key));
+    for (const [key, entry] of this.results) {
+      if (!visible.has(key)) {
+        entry.element.remove();
+        this.results.delete(key);
+      }
+    }
+    items.forEach((row, index) => {
+      const existing = this.results.get(row.key);
+      if (!existing || (row !== existing.data && (JSON.stringify(row.record) !== JSON.stringify(existing.data.record) ||
+          JSON.stringify(row.cells) !== JSON.stringify(existing.data.cells)))) {
+        const element = this.render(row);
+        existing?.element.replaceWith(element);
+        this.results.set(row.key, { element, data: row });
+      } else existing.data = row;
+      const element = this.results.get(row.key)!.element;
+      const current = body.children[index];
+      if (current !== element) body.insertBefore(element, current ?? null);
+    });
+  }
+
+  private render(row: DataRow): HTMLElement {
+    const { adapter, node, notify, selected } = this;
+    const { key } = row;
+    if (node.type === "List") {
+      const item = this.children[Number(key)] ?? adapter.element("li", {}, [
+        renderUiNode(adapter, listItem(node, row.record))
+      ]);
+      const open = this.state.expanded.get(key);
+      if (open) item.querySelectorAll("details").forEach((details, i) => { details.open = open[i] ?? details.open; });
+      return item;
+    }
+    const cells = row.cells.map(value => adapter.element("td", {}, [String(value)]));
+    if (notify && node.selectable) {
+      const checkbox = Checkbox(adapter, { checked: selected.has(key), "aria-label": "Select " + key }) as HTMLInputElement;
+      checkbox.onchange = () => {
+        if (checkbox.checked) selected.add(key);
+        else selected.delete(key);
+        notify("selectionChange", [...selected]);
+      };
+      cells.unshift(adapter.element("td", {}, [checkbox]));
+    }
+    const tr = adapter.element("tr", { "data-row": String(key) }, cells);
+    if (notify && node.id) {
+      tr.tabIndex = 0;
+      tr.onclick = event => { if (!(event.target instanceof HTMLInputElement)) notify("rowClick", key); };
+      tr.onkeydown = event => {
+        if (event.key === "Enter" && event.target === tr) {
+          event.preventDefault();
+          notify("rowClick", key);
+        }
+      };
+    }
+    return tr;
+  }
 }

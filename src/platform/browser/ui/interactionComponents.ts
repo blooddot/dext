@@ -1,4 +1,4 @@
-import { bindTable } from "./dataComponents.js";
+import { bindData, updateData } from "./dataComponents.js";
 import type { UiButton, UiSlot } from "../../../shared/ui/contracts/uiComposition.js";
 import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import type { UiNode } from "../../../shared/ui/contracts/uiView.js";
@@ -43,6 +43,56 @@ interface Binding {
   open?: boolean;
 }
 
+/** Preserve local state when either kind of view patches a component. */
+function syncDisplay(binding: Binding, previous: Binding["node"], reset: boolean, explicitOpen: boolean): boolean {
+  const { element, node } = binding;
+  if (node.type === "Table" || (node.type === "List" && "dataSource" in node)) {
+    return updateData(element, node, reset);
+  } else if (node.type === "List" && reset) {
+    updateData(element, undefined, true);
+  } else if (node.type === "Tabs" || node.type === "Pagination") {
+    if (node.value === undefined && !reset) return true;
+    const value = node.value ?? node.defaultValue;
+    const index = node.type === "Pagination" ? (node.value ?? node.defaultValue ?? 1) - 1 :
+      node.selected ?? Math.max(0, node.children.findIndex((tab, i) => (tab.value ?? String(i)) === value));
+    element.dispatchEvent(new CustomEvent("ui-set", { detail: index }));
+  } else if (node.type === "Disclosure" && previous.type === "Disclosure" && element instanceof HTMLDetailsElement) {
+    if (reset || explicitOpen || node.open !== previous.open) element.open = !!node.open;
+    const summary = element.querySelector("summary")!;
+    if (previous.title !== node.title) summary.firstElementChild!.textContent = node.title;
+    if (previous.meta !== node.meta) summary.lastElementChild!.textContent = node.meta ?? "";
+  } else if (node.type === "Tree" && element instanceof HTMLDetailsElement && previous.type === "Tree") {
+    if (reset || explicitOpen || node.open !== previous.open) binding.open = element.open = !!node.open;
+    if (reset) element.querySelector("summary")?.removeAttribute("aria-current");
+  } else return false;
+  return true;
+}
+
+/** Output has no form event channel. The host has already validated the updated snapshot. */
+export class DisplayComponents {
+  private readonly bindings = new Map<string, Binding>();
+
+  observe(node: Binding["node"], element: HTMLElement): void {
+    if ("id" in node && node.id) this.bindings.set(node.id, { node, element });
+  }
+
+  patch(id: string, nodes: UiNode[]): boolean {
+    const binding = this.bindings.get(id);
+    if (!binding) return false;
+    for (const node of layoutNodes(nodes)) {
+      if (!("id" in node) || node.id !== id || node.type !== binding.node.type) continue;
+      const previous = binding.node;
+      binding.node = node;
+      if (syncDisplay(binding, previous, false, node.type === "Tree")) return true;
+      const element = renderUiNode(domUiAdapter(binding.element.ownerDocument), node);
+      binding.element.replaceWith(element);
+      binding.element = element;
+      return true;
+    }
+    return false;
+  }
+}
+
 /** Bind only live components. History uses the same renderer without listeners. */
 export class InteractionComponents {
   readonly submits = new Map<string, HTMLButtonElement>();
@@ -60,7 +110,7 @@ export class InteractionComponents {
     const binding: Binding = { node, element };
     if ("id" in node && node.id) this.bindings.set(node.id, binding);
     else if (node.type === "Tabs" || node.type === "Pagination" || node.type === "Disclosure" || node.type === "Tree" ||
-      node.type === "Toast" || node.type === "Table" || node.type === "FileTree" || node.type === "Drawer" || node.type === "Popover") {
+      node.type === "Toast" || node.type === "List" || node.type === "Table" || node.type === "FileTree" || node.type === "Drawer" || node.type === "Popover") {
       this.anonymous.add(binding);
     }
     if (!("children" in node) && node.type !== "Button" && (("id" in node && node.id) || this.anonymous.has(binding))) {
@@ -71,7 +121,7 @@ export class InteractionComponents {
       if ("id" in node && node.id) this.emit({ kind: "ui", type: "form", status: "event", id: node.id, event,
         ...(value !== undefined && { value }), ...(direction && { direction }) });
     };
-    if (node.type === "Table") bindTable(element, node, notify, signal);
+    if (node.type === "Table" || (node.type === "List" && "dataSource" in node)) bindData(element, node, notify, signal);
     if (node.type === "Menu" || (node.type === "FileTree" && node.selectable)) {
       element.addEventListener("click", event => {
         const target = event.target instanceof Element ? event.target.closest("button") : null;
@@ -137,7 +187,7 @@ export class InteractionComponents {
     this.layoutRevision = state.layoutRevision;
     const reset = (state.resetRevision ?? 0) > this.resetRevision;
     this.resetRevision = state.resetRevision ?? 0;
-    // Snapshot the set because resetting a table replaces its binding.
+    // Snapshot the set because some resets replace their binding.
     if (reset) for (const binding of [...this.anonymous]) this.syncBinding(binding, binding.node, true, false);
     for (const node of layoutNodes(state.form.layout ?? [])) {
       if (!("id" in node) || !node.id || node.type === "Tab") continue;
@@ -153,29 +203,16 @@ export class InteractionComponents {
   private syncBinding(binding: Binding, node: Binding["node"], reset: boolean, explicitOpen: boolean): void {
     const { element, node: previous } = binding;
     binding.node = node;
-    if (node.type === "Tabs" || node.type === "Pagination") {
-      if (node.value === undefined && !reset) return;
-      const value = node.value ?? node.defaultValue;
-      const index = node.type === "Pagination" ? (node.value ?? node.defaultValue ?? 1) - 1 :
-        node.selected ?? Math.max(0, node.children.findIndex((tab, i) => (tab.value ?? String(i)) === value));
-      element.dispatchEvent(new CustomEvent("ui-set", { detail: index }));
-    } else if (node.type === "Button" && element instanceof HTMLButtonElement) {
+    if (syncDisplay(binding, previous, reset, explicitOpen)) return;
+    if (node.type === "Button" && element instanceof HTMLButtonElement) {
       if (node.intent !== "submit") syncButton(element, node);
-    } else if (node.type === "Disclosure" && previous.type === "Disclosure" && element instanceof HTMLDetailsElement) {
-      if (reset || explicitOpen || node.open !== previous.open) element.open = !!node.open;
-      const summary = element.querySelector("summary")!;
-      if (previous.title !== node.title) summary.firstElementChild!.textContent = node.title;
-      if (previous.meta !== node.meta) summary.lastElementChild!.textContent = node.meta ?? "";
-    } else if (node.type === "Tree" && element instanceof HTMLDetailsElement && previous.type === "Tree") {
-      if (reset || explicitOpen || node.open !== previous.open) binding.open = element.open = !!node.open;
-      if (reset) element.querySelector("summary")?.removeAttribute("aria-current");
     } else if (reset && (node.type === "Drawer" || node.type === "Popover")) {
       element.querySelector<HTMLElement>(":scope > :popover-open")?.hidePopover();
     } else if (!("children" in node) && (JSON.stringify(node) !== JSON.stringify(previous) ||
-        (reset && (node.type === "Table" || node.type === "FileTree" || node.type === "Toast")))) {
+        (reset && (node.type === "FileTree" || node.type === "Toast")))) {
       binding.release?.abort();
       this.anonymous.delete(binding);
-      const replacement = renderUiNode(domUiAdapter(element.ownerDocument), node, undefined, (next, el) => this.bind(next, el));
+      const replacement = renderUiNode(domUiAdapter(element.ownerDocument), node, { bind: (next, el) => this.bind(next, el) });
       element.replaceWith(replacement);
     }
   }

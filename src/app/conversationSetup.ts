@@ -173,6 +173,11 @@ export function createConversationServices(dependencies: ConversationSetupDepend
         });
         dependencies.runningChanged();
       },
+      display: (sessionId, turnId, index, step, componentId) => {
+        if (sessionId === dependencies.activeSessionId() && !dependencies.disposed()) {
+          void dependencies.post({ type: "display", sessionId, turnId, index, step, ...(componentId && { componentId }) });
+        }
+      },
       executed: async (sessionId, turnId, response) => {
         await dependencies.post({
           type: "execution",

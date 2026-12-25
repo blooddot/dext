@@ -1,6 +1,7 @@
+import type { UiViewResult } from "../shared/ui/contracts/uiView.js";
+import { createDisplayView, type UiRenderView } from "../shared/ui/rendering/displayView.js";
 import type { UiInteraction } from "../shared/contracts/types.js";
-import type { UiChangeEvent, UiComponentEvent, UiLiveHandle } from "../shared/ui/contracts/uiLive.js";
-import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
+import type { UiChangeEvent, UiComponentEvent, UiOpenResult, UiOpenView } from "../shared/ui/contracts/uiLive.js";
 import { openUi } from "../shared/ui/api/interactionUi.js";
 import { uiRequestSchema, type DextHostMessage, type UiRequest } from "./dextProtocol.js";
 
@@ -17,7 +18,7 @@ function messageOf(error: unknown): string {
 /** Owned by one run. Waiting for a script callback must never occupy a dispatch
  * slot, since the callback can itself await an ordinary Dext API call. */
 export class DextLiveViews {
-  private readonly views = new Map<number, UiLiveHandle>();
+  private readonly views = new Map<number, UiOpenView | UiRenderView>();
   private readonly actions = new Map<number, PendingAction>();
   private nextAction = 1;
 
@@ -27,6 +28,11 @@ export class DextLiveViews {
     private readonly signal: AbortSignal | undefined,
     private readonly send: (message: DextHostMessage) => void
   ) {}
+
+  registerDisplay(viewId: number, initial: UiViewResult, publish: (snapshot: UiViewResult, componentId?: string) => void): void {
+    if (!Number.isSafeInteger(viewId) || viewId <= 0 || this.views.has(viewId)) return;
+    this.views.set(viewId, createDisplayView(`view-${this.runId}-${viewId}`, initial, publish));
+  }
 
   request(message: UiRequest): void {
     if (message.runId !== this.runId || !Number.isSafeInteger(message.id)) return;
@@ -49,7 +55,7 @@ export class DextLiveViews {
     if (command.op === "open") {
       if (!this.ui) throw new Error("ui.open requires an interactive Dext host.");
       if (this.views.has(viewId)) throw new Error("Duplicate UI view.");
-      const notify = (event: UiShowResult | UiChangeEvent | UiComponentEvent | { type: "open" }) =>
+      const notify = (event: UiOpenResult | UiChangeEvent | UiComponentEvent | { type: "open" }) =>
         new Promise<void | "submit">((resolve, reject) => {
           const actionId = this.nextAction++;
           this.actions.set(viewId, { id: actionId, resolve, reject });
@@ -77,22 +83,28 @@ export class DextLiveViews {
       return;
     }
     const handle = this.views.get(viewId);
-    if (command.op === "close") return handle?.close();
+    if (command.op === "close" && !handle) return;
     if (!handle) throw new Error("UI view is closed.");
+    if (command.op === "component") return handle.updateComponent(command.id, command.patch);
+    if ("updateContent" in handle) {
+      if (command.op === "content") return handle.updateContent(command.content);
+      throw new Error("This operation requires an interactive view.");
+    }
+    if (command.op === "content") throw new Error("This operation requires a display view.");
+    if (command.op === "close") return handle.close();
     if (command.op === "values") return handle.getValues();
     if (command.op === "validate") return handle.validate();
     if (command.op === "validateField") return handle.validateField(command.name);
     if (command.op === "focus") return handle.focus(command.name);
     if (command.op === "resetFields") return handle.resetFields(command.names);
-    if (command.op === "component") handle.updateComponent(command.id, command.patch);
-    else if (command.op === "update") handle.update(command.action, command.props);
+    if (command.op === "update") handle.update(command.action, command.props);
     else if (command.op === "fields") handle.updateFields(command.fields);
     else if (command.op === "reset") handle.reset();
     else if (command.op === "errors") handle.setErrors(command.errors);
     else if (command.op === "status") handle.setStatus(command.text);
   }
 
-  private finish(viewId: number, result?: UiShowResult, error?: string): void {
+  private finish(viewId: number, result?: UiOpenResult, error?: string): void {
     this.views.delete(viewId);
     this.actions.get(viewId)?.resolve();
     this.actions.delete(viewId);
@@ -100,6 +112,7 @@ export class DextLiveViews {
   }
 
   dispose(): void {
-    for (const view of this.views.values()) view.close();
+    for (const view of this.views.values()) if ("close" in view) view.close();
+    this.views.clear();
   }
 }

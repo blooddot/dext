@@ -1,20 +1,29 @@
 import { composeUiForm, uiShowResult, type UiShowResult, type UiSurface } from "../contracts/uiComposition.js";
-import type { UiLiveHandle, UiLiveHandlers } from "../contracts/uiLive.js";
+import type { UiOpenView, UiOpenHandlers } from "../contracts/uiLive.js";
 import type { UiInteraction } from "../../contracts/types.js";
 import { validateUiFormResult, type UiFormDefinition, type UiOption } from "../contracts/uiForm.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
 import { ui } from "./uiComponents.js";
 
+/** A one-shot caller cannot close the view programmatically. A missing answer means interruption. */
+export async function waitForSubmission(view: UiOpenView): Promise<UiShowResult> {
+  const result = await view.closed;
+  if (!result) throw new ExecutionCancelledError();
+  return result;
+}
+
 /** Both kernel requests and built-in surfaces use this cancellable host boundary. */
 export async function showUi(host: UiInteraction, view: unknown, signal?: AbortSignal): Promise<UiShowResult> {
   if (signal?.aborted) throw new ExecutionCancelledError();
+  if (host.open) return waitForSubmission(openUi(host, view, {}, signal));
+  // Older hosts implement only the single-result form protocol.
   const form = composeUiForm(view);
   const result = await host.form(form, signal);
   if (signal?.aborted) throw new ExecutionCancelledError();
   return uiShowResult(form, validateUiFormResult(form, result));
 }
 
-export function openUi(host: UiInteraction, view: unknown, handlers: UiLiveHandlers, signal?: AbortSignal): UiLiveHandle {
+export function openUi(host: UiInteraction, view: unknown, handlers: UiOpenHandlers, signal?: AbortSignal): UiOpenView {
   if (!host.open) throw new Error("This host does not support live views.");
   if (signal?.aborted) throw new ExecutionCancelledError();
   return host.open(composeUiForm(view, !!handlers.onEvent), handlers, signal);
@@ -25,7 +34,7 @@ export function interactionUi(host: UiInteraction, signal?: AbortSignal) {
   return {
     ...ui,
     show: (view: UiSurface) => showUi(host, view, signal),
-    open: (view: UiSurface, handlers: UiLiveHandlers = {}) => openUi(host, view, handlers, signal)
+    open: (view: UiSurface, handlers: UiOpenHandlers = {}) => openUi(host, view, handlers, signal)
   };
 }
 

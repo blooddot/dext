@@ -1,3 +1,4 @@
+import { registerDataViews } from "./ui/dataComponents.js";
 import { registerUiNavigation } from "./ui/navigation.js";
 import { enablePreview, createImage, createVideo, loadImage, loadLocalVideo } from "./ui/media.js";
 import { registerUiCanvas } from "./ui/canvas.js";
@@ -11,6 +12,7 @@ export function registerMarkdownImages(api: { postMessage(message: MarkdownImage
   if (customElements.get("dext-local-image")) return;
   registerUiCanvas();
   registerUiNavigation();
+  registerDataViews();
   const key = (source: string, video: boolean) => (video ? "video:" : "image:") + source;
   const pending = new Map<string, Set<HTMLElement>>();
   const visible = new IntersectionObserver(entries => {

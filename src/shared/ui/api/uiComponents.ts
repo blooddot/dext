@@ -1,5 +1,5 @@
 import type { TabPanel, UiBody, UiButton, UiControl, UiSurface } from "../contracts/uiComposition.js";
-import type { UiNode } from "../contracts/uiView.js";
+import type { UiDataList, UiFieldReference, UiItemTemplate, UiNode } from "../contracts/uiView.js";
 
 type Component = UiBody | UiButton | TabPanel<UiControl> | Exclude<UiNode, { type: UiBody["type"] }>;
 type ComponentName = Component["type"] | UiSurface["type"];
@@ -13,7 +13,7 @@ export const UI_COMPONENTS = {
   NumberInput: "A numeric field with optional bounds and step.",
   SearchInput: "A search field with a clear action.",
   PasswordInput: "A secret field omitted from drafts, change events and history.",
-  List: "Each direct child forms one list item.",
+  List: "Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name).",
   Tree: "A collapsible branch. Nest Tree children to create a hierarchy.",
   KeyValue: "One labelled value.",
   Pagination: "Page through children locally, 1–500 per page (default 10).",
@@ -31,7 +31,7 @@ export const UI_COMPONENTS = {
   Tabs: "A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index.",
   Tab: "One titled panel inside Tabs.",
   Disclosure: "A collapsible group. Collapsed by default.",
-  Table: "A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection.",
+  Table: "A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection.",
   Progress: "Progress from zero to max (default 100). Omit value for indeterminate progress.",
   Tooltip: "A text label with additional help on focus or hover.",
   Menu: "A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed).",
@@ -76,6 +76,16 @@ type Builder<K extends ComponentName> = K extends "Separator" ? (props?: Props<K
   : <const P extends Props<K>>(props: P & Record<Exclude<keyof P, keyof Props<K>>, never>) => P & { type: K };
 
 /** Keep construction local. The rendering or interaction boundary validates the whole tree. */
-export const ui = Object.fromEntries(Object.keys(UI_COMPONENTS).map(type => [
+type TemplateBuilder<K> = (props: Omit<Extract<UiItemTemplate, { type: K }>, "type">) => Extract<UiItemTemplate, { type: K }>;
+type ComponentBuilder<K extends ComponentName> = K extends "Menu" ? Builder<K> & ActionMenuBuilder :
+  K extends "List" ? ((props: Omit<UiDataList, "type">) => UiDataList) &
+    ((props: Omit<Extract<UiBody, { type: "List"; children: unknown }>, "type">) => Extract<UiBody, { type: "List"; children: unknown }>) :
+  K extends UiItemTemplate["type"] ? Builder<K> & TemplateBuilder<K> : Builder<K>;
+const components = Object.fromEntries(Object.keys(UI_COMPONENTS).map(type => [
   type, (props: object) => ({ ...props, type })
-])) as { [K in ComponentName]: K extends "Menu" ? Builder<K> & ActionMenuBuilder : Builder<K> };
+])) as { [K in ComponentName]: ComponentBuilder<K> };
+
+export const ui = {
+  ...components,
+  field: (name: string): UiFieldReference => ({ $field: name })
+};

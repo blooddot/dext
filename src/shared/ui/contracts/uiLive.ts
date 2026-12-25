@@ -37,13 +37,17 @@ export type UiComponentEvent =
   | { type: "change"; component: Exclude<UiControl["type"], "PasswordInput">; id: string; name: string; value: UiChangeEvent["value"] };
 
 export type UiActionPatch = z.infer<typeof actionPatch>;
-export interface UiLiveControls {
+export interface UiView {
+  readonly id: string;
+  updateComponent(id: string, patch: Record<string, unknown>): void;
+}
+
+export interface UiOpenControls extends UiView {
   getValues(): Promise<UiShowResult["values"]>;
   validate(): Promise<boolean>;
   validateField(name: string): Promise<boolean>;
   focus(name: string): Promise<void>;
   resetFields(names?: string[]): void;
-  updateComponent(id: string, patch: Record<string, unknown>): void;
   update(action: string, props: UiActionPatch): void;
   updateField(name: string, patch: UiFieldPatch): void;
   updateFields(fields: Record<string, UiFieldPatch>): void;
@@ -54,17 +58,20 @@ export interface UiLiveControls {
   close(): void;
 }
 
-export interface UiLiveHandle extends UiLiveControls {
-  readonly closed: Promise<UiShowResult | undefined>;
+/** Hosted and local callbacks receive the same validated result as a one-shot form. */
+export type UiOpenResult = UiShowResult;
+
+export interface UiOpenView extends UiOpenControls {
+  readonly closed: Promise<UiOpenResult | undefined>;
 }
 
-export interface UiLiveHandlers {
-  onOpen?(view: UiLiveControls): void | Promise<void>;
-  onClose?(result: UiShowResult | undefined): void | Promise<void>;
-  onEvent?(event: UiComponentEvent, view: UiLiveControls): void | Promise<void>;
+export interface UiOpenHandlers {
+  onOpen?(view: UiOpenControls): void | Promise<void>;
+  onClose?(result: UiOpenResult | undefined): void | Promise<void>;
+  onEvent?(event: UiComponentEvent, view: UiOpenControls): void | Promise<void>;
   /** Return "submit" to commit just this event. Other actions keep the view open. */
-  onAction?(event: UiShowResult, view: UiLiveControls): void | "submit" | Promise<void | "submit">;
-  onChange?(event: UiChangeEvent, view: UiLiveControls): void | Promise<void>;
+  onAction?(event: UiOpenResult, view: UiOpenControls): void | "submit" | Promise<void | "submit">;
+  onChange?(event: UiChangeEvent, view: UiOpenControls): void | Promise<void>;
   onCancel?(): void | Promise<void>;
 }
 

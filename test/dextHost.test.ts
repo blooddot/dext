@@ -293,12 +293,40 @@ describe("Dext kernel host", () => {
       'import { ui } from "dext";',
       'const returned = await ui.render({ nodes: [{ type: "Text", text: "view" }] });',
       'try { await ui.render({ nodes: [{ type: "Text", text: new Date() }] }); } catch (error) { console.log(error.message); }',
-      'if (returned !== undefined) throw new Error("expected void");'
+      'if (!returned.id || "close" in returned) throw new Error("expected display controls");'
     ].join("\n"));
     expect(calls).toEqual(["ui.render"]);
     expect(result.executions[0]?.result).toEqual({ kind: "view", nodes: [{ type: "Text", text: "view" }] });
     expect(result.steps?.[0]?.quiet).toBeUndefined();
     expect(result.steps?.[1]?.stream?.text).toContain("plain JSON at nodes[0].text");
+  });
+
+  it("updates independent output views in place and records only the final snapshots", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const updates: number[] = [];
+    const response = await kernel.runSource(`
+      import { ui } from "dext";
+      const a = await ui.render(ui.Text({id:"name", text:"Draft A"}));
+      const b = await ui.render({nodes:[ui.Text({id:"name", text:"Draft B"})]});
+      await Promise.all([
+        a.updateContent(ui.Stack({children:[ui.Text({id:"summary", text:"Draft C"})]})),
+        b.updateComponent("name", {text:"Final B"})
+      ]);
+      await a.updateComponent("summary", {text:"Final A"});
+      try { await a.updateContent(ui.Input({name:"bad",label:"Bad"})); } catch { console.log("invalid tree"); }
+      try { await b.updateComponent("name", {text:123}); } catch { console.log("invalid patch"); }
+      globalThis.oldDisplay = a;
+    `, { execution: { onDisplay: (_step, index) => updates.push(index) } });
+    expect(updates).toEqual([0, 1, 0, 1, 0]);
+    expect(response.steps?.map(step => step.method)).toEqual(["ui.render", "ui.render", "stdout", "stdout"]);
+    expect(response.executions.map(item => item.result)).toEqual([
+      { kind: "view", nodes: [{ type: "Stack", children: [{ type: "Text", id: "summary", text: "Final A" }] }] },
+      { kind: "view", nodes: [{ type: "Text", id: "name", text: "Final B" }] }
+    ]);
+    expect(JSON.stringify(response)).not.toContain("Draft");
+    await expect(kernel.runSource('await globalThis.oldDisplay.updateContent({nodes:[]});')).rejects.toThrow("UI view is closed.");
   });
 
   it("persists only the final ui.open answer in Code history even without an output step", { timeout: 30000 }, async () => {
@@ -613,10 +641,20 @@ describe("Dext kernel host", () => {
       await h.seed([session]);
       const running = h.coordinator.execute(h.controller.active(), "code", [
         'import { ask, ui } from "dext";',
-        'await ui.render({ nodes: [{ type: "Text", text: "Display before Stop" }] });',
+        'const report = await ui.render(ui.List({ id: "report", rowKey: "id", searchable: true, dataSource: [],',
+        '  itemTemplate: ui.Text({ text: ui.field("title") }) }));',
+        'await report.updateComponent("report", { dataSource: [{ id: 1, title: "Display before Stop" }] });',
         'await ask({ input: "Wait for Stop" });'
       ].join("\n"));
       await Promise.race([waiting, running.then(() => { throw new Error("The turn finished before Stop."); })]);
+      const live = h.coordinator.active(session.id)!;
+      expect(h.messages.filter(message => message.type === "display")).toMatchObject([
+        { index: 0, step: { response: { result: { nodes: [{ dataSource: [] }] } } } },
+        { type: "display", sessionId: session.id, turnId: live.turnId, index: 0, componentId: "report", step: live.displays?.[0] }
+      ]);
+      expect(live.displays).toMatchObject([
+        { method: "ui.render", response: { result: { nodes: [{ itemTemplate: { text: { $field: "title" } } }] } } }
+      ]);
       expect(h.coordinator.abort(session.id)).toBe(true);
       await running;
       const saved = (await h.history.session(session.id))!;

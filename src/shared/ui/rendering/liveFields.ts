@@ -2,7 +2,7 @@ import { checkComponentSize } from "../components/liveComponents.js";
 import { scalarValue, isMultiField, uiChangeSchema, validateUiAnswers, type UiField, type UiFieldAnswer,
   type UiFieldUpdate, type UiFormDefinition } from "../contracts/uiForm.js";
 import { uiShowResult } from "../contracts/uiComposition.js";
-import { uiFieldPatches, type UiChangeEvent, type UiFieldPatch, type UiLiveControls } from "../contracts/uiLive.js";
+import { uiFieldPatches, type UiChangeEvent, type UiFieldPatch, type UiOpenControls } from "../contracts/uiLive.js";
 
 export function uiChangeEvent(form: UiFormDefinition, value: unknown): UiChangeEvent {
   const change = uiChangeSchema.parse(value, { jitless: true });
@@ -102,7 +102,7 @@ export function resetUiFields(form: UiFormDefinition, revision: number): UiField
     [field.id, { revision, reset: true, value: { revision, answer: fieldAnswer(field, undefined) } }])) };
 }
 
-export function fieldControls(updateFields: UiLiveControls["updateFields"]): Pick<UiLiveControls, "updateFields" | "updateField" | "setValues"> {
+export function fieldControls(updateFields: UiOpenControls["updateFields"]): Pick<UiOpenControls, "updateFields" | "updateField" | "setValues"> {
   return {
     updateFields,
     updateField: (name, patch) => updateFields({ [name]: patch }),

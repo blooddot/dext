@@ -25,7 +25,7 @@ const METHODS: readonly CallableDefinition[] = [
   {
     id: "ui.render",
     title: "Render UI",
-    description: "Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it.",
+    description: "Append display components to Output. Lists and tables support local browsing during execution and in History. Returns a UiRenderView. Call updateComponent(id, patch) or updateContent(content) during this run to update the original output.",
     kind: "command",
     version: "1.0.0",
     input: [{ name: "nodes", type: "list", required: true, items: { name: "node", type: "object", shapeType: "ui.Node" },

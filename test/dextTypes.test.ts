@@ -149,7 +149,7 @@ describe("generated Dext TypeScript surface", () => {
     expect(types).toContain("imageError?: string;");
   });
 
-  it("type-checks recursive read-only UI nodes and a void render result", async () => {
+  it("type-checks UI views, inferred results and legacy aliases in a workspace", async () => {
     const root = await tempWorkspace(), directory = join(root, ".dext");
     for (const file of dextFiles()) {
       const target = join(directory, ...file.path.split("/"));
@@ -157,12 +157,16 @@ describe("generated Dext TypeScript surface", () => {
       await writeFile(target, file.content);
     }
     const declaration = dextModuleDeclaration();
-    expect(declaration).toContain("render(options: { nodes: UiNode[] }): Promise<void>;");
+    expect(declaration).toContain("render(options: { nodes: UiNode[] }): Promise<UiRenderView>;");
+    expect(declaration).toContain("show<const T extends UiSurface>(view: T): Promise<UiShowResult<T>>;");
+    expect(declaration).toContain("show(view: UiSurface): Promise<UiShowResult>;");
     expect(declaration).toContain("export type UiNode = ");
     expect(declaration).toContain("children: UiTraceLineChild[];");
     expect(declaration).not.toContain("ViewResult");
     await writeFile(join(directory, "api", "view.ts"), [
       'import { ui, type UiGap, type UiNode, type UiSection } from "dext";',
+      'import type { UiRenderView, UiOpenView, UiOpenHandlers, UiOpenControls, UiOpenResult, UiOpenAction, UiShowResult } from "dext";',
+      'import type { UiDisplayView, UiInteractiveView, UiLiveHandle, UiLiveHandlers, UiLiveControls, UiLiveSubmission, UiLiveAction, UiSubmission } from "dext";',
       'await ui.confirm({message:"Continue?", confirmLabel:"Go", cancelLabel:"Back", onCancel:"return"});',
       'await ui.confirm({message:"Continue?", confirm_label:"Go", cancel_label:"Back", on_cancel:"abort"});',
       'await ui.alert({message:"OK", acknowledgeLabel:"Done"});',
@@ -176,12 +180,29 @@ describe("generated Dext TypeScript surface", () => {
       '  ui.PasswordInput({name:"token",label:"Token"}), ui.NumberInput({name:"count",label:"Count",min:0}),',
       '  ui.SearchInput({name:"filter",label:"Filter", required:false})]})]})]});',
       'const submitted = await ui.show(grouped);',
+      'type Grouped = typeof grouped;',
+      'const groupedAnswer: UiShowResult<Grouped> = submitted;',
+      'const oldAnswer: UiSubmission<Grouped> = groupedAnswer;',
+      'if (groupedAnswer.status === "cancelled") {',
+      '  const cancel: "cancel" = groupedAnswer.action;',
+      '  // @ts-expect-error Cancellation never includes draft values',
+      '  groupedAnswer.values.count;',
+      '}',
+      'declare const untyped: UiShowResult;',
+      'const values: Record<string, unknown> = untyped.values;',
       'if (submitted.status === "submitted") { const count: number = submitted.values.count; const token: string = submitted.values.token; }',
       'const editor = await ui.open(grouped, { onChange(event) {',
       '  // @ts-expect-error Secrets are omitted from change events',
       '  event.values.token;',
       '} });',
       'await editor.setValues({count:0, filter:null});',
+      'const typedEditor: UiOpenView<Grouped> = editor;',
+      'const oldEditor: UiLiveHandle<Grouped> = typedEditor;',
+      'const oldView: UiInteractiveView<Grouped> = oldEditor;',
+      'const done: Promise<UiOpenResult<Grouped> | undefined> = typedEditor.closed;',
+      'const oldDone: Promise<UiLiveSubmission<Grouped> | undefined> = done;',
+      'const handlers: UiOpenHandlers<Grouped> = { onOpen(controls: UiOpenControls<Grouped>) { const old: UiLiveControls<Grouped> = controls; } };',
+      'const oldHandlers: UiLiveHandlers<Grouped> = handlers;',
       '// @ts-expect-error Password fields cannot be updated from a script',
       'await editor.updateField("token", {value:"unsafe"});',
       '// @ts-expect-error Password fields cannot have a default',
@@ -225,6 +246,10 @@ describe("generated Dext TypeScript surface", () => {
       '  ui.Input({ name: "note", label: "Note", required: false }),',
       '  ui.CheckboxGroup({ name: "checks", label: "Checks", options: ["Build"] })] })],',
       '  footer: [ui.Button({ label: "Save", action: "save", variant: "primary" })] });',
+      'const action: UiOpenAction<typeof dialog> = "save";',
+      'const oldAction: UiLiveAction<typeof dialog> = action;',
+      '// @ts-expect-error Actions are inferred from the dialog buttons',
+      'const missingAction: UiOpenAction<typeof dialog> = "other";',
       'const live = await ui.open(dialog, { async onChange(event, controls) {',
       '  if (event.name === "checks") { const checks: string[] | undefined = event.value; }',
       '  await controls.updateField("scope", { options: ["Project"], value: "Project" });',
@@ -293,6 +318,17 @@ describe("generated Dext TypeScript surface", () => {
       '  await view.updateComponent("tree",{open:true});',
       '  await view.updateComponent("people",{dataSource:[]});',
       '}});',
+      'const items = ui.List({ id: "items", dataSource: [], rowKey: "id", searchable: true, pagination: {pageSize: 5},',
+      '  filters: [{field:"status",label:"Status",options:[{label:"OK",value:true}]}],',
+      '  itemTemplate: ui.Disclosure({title: ui.field("title"), children: [ui.Badge({text:"Status",tone:ui.field("tone")}),',
+      '    ui.Markdown({source: ui.field("body")})]}) });',
+      'await ui.render(items);',
+      'const feed = await ui.open(ui.Form({title:"Items",children:[items]}));',
+      'await feed.updateComponent("items",{dataSource:[{id:1,title:"One",status:true,tone:"info",body:"Hello"}]});',
+      '// @ts-expect-error data updates cannot replace the template',
+      'await feed.updateComponent("items",{itemTemplate:ui.Text({text:"bad"})});',
+      '// @ts-expect-error references are only valid inside templates',
+      'await ui.render(ui.Text({ text: ui.field("title") }));',
       'const interactive = await ui.open(ui.Form({ title: "Run", children: [',
       '  ui.Toolbar({label: "Tools", children: [ui.Button({ id: "run", label: "Run", action: "start" })]}),',
       '  ui.Progress({id: "progress", label: "Progress", value: 0}),',
@@ -331,8 +367,19 @@ describe("generated Dext TypeScript surface", () => {
       'await ui.render({ nodes: [{ type: "TraceLine", children: [{ type: "Stack", children: [] }] }] });',
       '// @ts-expect-error gap is a fixed enumeration',
       'await ui.render({ nodes: [{ type: "Inline", gap: "xl", children: [] }] });',
-      'const result: void = await ui.render({ nodes });',
-      '// @ts-expect-error a result is never returned to the script',
+      'const result = await ui.render({ nodes });',
+      'const renderView: UiRenderView = result;',
+      'const oldRender: UiDisplayView = renderView;',
+      'const displayId: string = result.id;',
+      'await result.updateContent(ui.Text({ id: "msg", text: "Loading" }));',
+      'await result.updateComponent("msg", { text: "Done" });',
+      'await result.updateContent({ nodes: [items] });',
+      'await result.updateComponent("items", { dataSource: [] });',
+      '// @ts-expect-error displays have no form actions',
+      'await result.close();',
+      '// @ts-expect-error interactive views keep their form structure',
+      'await feed.updateContent(items);',
+      '// @ts-expect-error the view does not expose serialized nodes',
       'result.nodes;',
       '// @ts-expect-error Trace accepts TraceLine only',
       'await ui.render({ nodes: [{ type: "Trace", children: [{ type: "Text", text: "bad" }] }] });',

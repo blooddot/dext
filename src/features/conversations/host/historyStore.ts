@@ -1,3 +1,4 @@
+import { layoutNodes } from "../../../shared/ui/components/liveComponents.js";
 import type { ResourceSession } from "../../resources/contracts/resourceSession.js";
 import { publicInteractionState } from "../presentation/uiInteractionPresentation.js";
 import { normalizeHistoryResponse, turnSearchText } from "../domain/historyResponse.js";
@@ -78,8 +79,12 @@ function storedProcess(process: readonly AgentStreamEvent[], limit: number, spil
       delete next.uiInteraction.resetRevision;
       delete next.uiInteraction.busy;
       if (next.uiInteraction.status === "waiting") next.uiInteraction.status = "closed";
+      // A report needs its final validated layout to remain browsable. The preview limit
+      // still applies to plain messages and legacy interactions without data views.
       const text = JSON.stringify(next.uiInteraction);
-      if (text.length > limit) {
+      const report = next.uiInteraction.form.layout && Array.from(layoutNodes(next.uiInteraction.form.layout)).some(node =>
+        node.type === "Table" || (node.type === "List" && ("dataSource" in node || node.searchable || node.pagination)));
+      if (text.length > limit && !report) {
         next.text = text;
         delete next.uiInteraction;
         next.phase = "message";

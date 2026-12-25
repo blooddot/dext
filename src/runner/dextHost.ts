@@ -113,6 +113,7 @@ export interface DextKernelHostOptions {
 }
 
 interface PendingRun {
+  displayCount: number;
   views: DextLiveViews;
   id: number;
   steps: WorkflowStepResponse[];
@@ -317,9 +318,25 @@ export class DextKernelHost {
       case "request":
         await this.onRequest(message.id, message.method, message.arguments);
         return;
-      case "step":
-        this.pending?.steps.push(toStep(message.step));
+      case "step": {
+        if (!this.pending) return;
+        const step = toStep(message.step);
+        this.pending.steps.push(step);
+        if (!step.quiet && step.state === "success" && step.method === "ui.render" && step.response?.result.kind === "view") {
+          const index = this.pending.displayCount++;
+          const publish = this.currentMetadata.onDisplay;
+          if (message.viewId !== undefined) {
+            this.pending.views.registerDisplay(message.viewId, step.response.result, (result, componentId) => {
+              // Replace both copies of the tree. History and interrupted turns keep one final step.
+              const invocation = this.invocation("ui.render", { nodes: result.nodes });
+              step.response = { ...step.response!, invocation, result };
+              publish?.({ ...step }, index, componentId);
+            });
+          }
+          publish?.({ ...step }, index);
+        }
         return;
+      }
       case "runDone": {
         const pending = this.pending;
         if (!pending || pending.id !== message.id) return;
@@ -451,7 +468,7 @@ export class DextKernelHost {
       const promise = new Promise<InputExecutionResponse>((resolve, reject) => {
         const views = new DextLiveViews(id, this.currentMetadata.ui, this.currentMetadata.signal ?? signal,
           message => this.sendToRun(child, id, message));
-        this.pending = { id, views, steps: [], resolve, reject };
+        this.pending = { id, views, displayCount: 0, steps: [], resolve, reject };
       });
       try {
         const message: DextHostMessage = {

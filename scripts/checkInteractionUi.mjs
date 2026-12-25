@@ -751,6 +751,53 @@ try {
   }
   console.log("PASS anonymous reset, explicit close, stale and retained row events, cancellation and unlock");
 
+  await evaluate(`{
+    const { ui, composeUiForm, openLiveRequest, AgentInputView } = InteractionUI;
+    window.localMessages=[];
+    window.localCards=new AgentInputView(()=>{},(state,response)=>localMessages.push(response));
+    localCards.setRunning(true);
+    document.body.prepend(localCards.element);
+    window.localRows=[{id:1,title:"Alpha",body:"一号"}, {id:2,title:"Beta",body:"二号"}];
+    const form=composeUiForm(ui.Form({title:"Running report",children:[
+      ui.Table({label:"Metadata",columns:["Label"],rows:[["Snapshot"]]}),
+      ui.List({id:"report",rowKey:"id",dataSource:localRows,searchable:true,pagination:{pageSize:1},
+        itemTemplate:ui.Disclosure({title:ui.field("title"),children:[ui.Markdown({source:ui.field("body")})]})}),
+      ui.Table({id:"grid",label:"Rows",rowKey:"id",columns:[{key:"title",title:"Name",sortable:true}],
+        dataSource:localRows,searchable:true,pagination:{pageSize:1},selectable:true})
+    ]}),true);
+    window.localRequest=openLiveRequest({form,status:"waiting"},{onEvent(){},onChange(){}},undefined,
+      update=>localCards.updateUi(structuredClone({...update,requestId:"report",sessionId:"s",turnId:"t"})),()=>{});
+    localRequest.start();
+    window.reportElement=selector=>localCards.element.querySelector('dext-ui-data '+selector);
+    window.reportSearch=reportElement('input[type=search]');
+  }`);
+  const clickReport = async selector => {
+    const point = await evaluate(`{const el=reportElement(${JSON.stringify(selector)});el.scrollIntoView({block:'center'});
+      const r=el.getBoundingClientRect();({x:r.left+r.width/2,y:r.top+r.height/2})}`);
+    for (const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  };
+  await clickReport('input[type=search]');
+  await send('Input.insertText',{text:'二号'});
+  await key('Enter',13);
+  await clickReport('summary');
+  await clickReport('input[type=search]');
+  await evaluate(`localRows[1]={...localRows[1],title:'Updated'};
+    localRequest.handle.updateComponent('report',{dataSource:[...localRows].reverse()});
+    localRequest.handle.updateComponent('grid',{dataSource:[...localRows].reverse()})`);
+  assert.deepEqual(await evaluate(`[document.activeElement===reportSearch,reportSearch.value,reportElement('details').open,
+    reportElement('summary').textContent,reportElement('tbody td:last-child').textContent,localMessages.length]`),
+    [true,'二号',true,'Updated','Updated',0]);
+  await evaluate(`localRequest.handle.close();localCards.element.querySelector('details').open=true;
+    localCards.element.querySelectorAll('details:not(dext-ui-data details)').forEach(d=>d.open=true)`);
+  assert.deepEqual(await evaluate(`[reportElement('input').value,reportElement('details').open,
+    reportElement('summary').textContent,!!reportElement('input[type=checkbox]')]`),['二号',true,'Updated',false]);
+  await clickReport('input[type=search]'); await key('Escape',27);
+  await clickReport('[aria-label="Next page"]');
+  await clickReport('th button');
+  assert.deepEqual(await evaluate(`[reportElement('summary').textContent,localMessages.length]`),['Alpha',0]);
+  await evaluate('localCards.dispose();localCards.element.remove()');
+  console.log('PASS live data updates preserve search focus and expansion, then close into local browsing without form events');
+
   // Local and hosted views share submission, cancellation and busy rules.
   await evaluate(`{
     const ui=InteractionUI.dialogUi;

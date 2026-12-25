@@ -6,7 +6,8 @@ import { RESOURCE_DIRECTORIES, resourceDirectorySegments, type ResourceKind, typ
 import { filterResourceEntries, resourceEntryId } from "../presentation/resourceDocuments.js";
 import { uiDisplaySchemas } from "../../../shared/ui/contracts/uiView.js";
 
-const UI_RENDER_TYPES = new Set(["UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiTableColumn", "UiTablePage",
+const UI_RENDER_TYPES = new Set(["UiView", "UiRenderView", "UiDataList", "UiItemTemplate", "UiFieldReference", "UiDataFilter", "UiFilterOption", "UiDataSort",
+  "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiTableColumn", "UiTablePage",
   ...uiDisplaySchemas.map(schema => `Ui${schema.shape.type.value}`)]);
 
 
@@ -217,9 +218,9 @@ function liveUiEntry(reference: ApiReferenceCatalog | undefined): ResourceEntry[
       signature: `ui.${open.signature}`, typeParameters: "<const T extends UiSurface>",
       parameters: [
         { name: "view", type: "T", required: true, description: "A ui.Form or ui.Dialog with named fields and actions." },
-        { name: "handlers", type: "UiLiveHandlers<T>", required: false, description: 'Use onEvent for component interactions, onChange for field drafts and onOpen/onClose for lifecycle callbacks. Return "submit" from onAction to finish. Without onAction, the first valid action submits. onCancel runs only on user cancellation.' }
+        { name: "handlers", type: "UiOpenHandlers<T>", required: false, description: 'Use onEvent for component interactions, onChange for field drafts and onOpen/onClose for lifecycle callbacks. Return "submit" from onAction to finish. Without onAction, the first valid action submits. onCancel runs only on user cancellation.' }
       ],
-      returnType: "Promise<UiLiveHandle<T>>"
+      returnType: "Promise<UiOpenView<T>>"
     },
     ...(open.example && { apiExample: open.example })
   }];
@@ -290,8 +291,8 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
           apiExample: [
             'import { ui } from "dext";',
             "",
-            "await ui.render({ nodes: [",
-            '  { type: "Text", text: "Config preview" },',
+            "const report = await ui.render({ nodes: [",
+            '  { type: "Text", id: "heading", text: "Config preview" },',
             '  { type: "CodeBlock", code: "{}" },',
             '  { type: "Stack", children: [',
             '    { type: "Section", title: "Summary", children: [',
@@ -311,7 +312,8 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
             '      { type: "TraceTitle", text: "Checked the configuration" }',
             '    ] }',
             '  ] }',
-            "] });"
+            "] });",
+            'await report.updateComponent("heading", { text: "Config checked" });'
           ].join("\n")
         },
         content: ""

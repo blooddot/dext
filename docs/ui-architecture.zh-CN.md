@@ -40,6 +40,12 @@
 
 ## 3. 实时交互时序
 
+脚本的 `UiRenderView` 和 `UiOpenView<T>` 共享 `UiView` 的实例 ID 和 `updateComponent`。运行期间，[DextLiveViews](../src/runner/dextLiveViews.ts) 按实例分发操作。结束时释放所有实例，历史记录只保存可序列化数据。
+
+- `ui.render` 创建一个输出位置。[展示实例](../src/shared/ui/rendering/displayView.ts) 在更新组件或替换整棵树后校验完整快照，再更新原步骤和运行中的输出。切换回运行中的对话时，宿主重发每个位置的最新快照。
+- `ui.open` 返回交互实例，支持事件、校验和主动关闭。`ui.show` 在支持实时交互的宿主中等待同一套交互实例的最终结果，旧宿主仍可通过单次表单协议提交。
+
+
 [![ui.open 从打开、响应和局部更新到提交的时序](./images/dext-ui-interaction.svg)](./images/dext-ui-interaction.svg)
 
 [组件更新](../src/shared/ui/components/liveComponents.ts)按 id 定位目标并复用创建时的校验规则。字段更新沿用字段协议，展示节点只复制目标和祖先。脚本传递属性差量，宿主仍向 Webview 发布带版本号的完整快照。[浏览器绑定](../src/platform/browser/ui/interactionComponents.ts)只替换内容变化的展示节点，按钮和导航在原节点上更新。未声明 id 的有状态组件在当前挂载期间保留本地绑定，整张表单重置时也能恢复初始状态。绑定随控件一起释放。历史回放不注册这些回调。MCP Assistant 使用同一套 updateComponent 控制主按钮。

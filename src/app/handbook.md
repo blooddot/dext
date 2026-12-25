@@ -137,10 +137,14 @@ console.log(answer.text);
 
 | 目标 | 写法 | 读取结果 |
 | --- | --- | --- |
-| 展示报告 | `await ui.render(node)` | 写入 Output，可在历史查看 |
+| 展示报告 | `const view = await ui.render(node)` | 写入 Output，列表和表格可在历史中继续搜索、筛选和翻页 |
 | 单次提交 | `await ui.show(ui.Form(...))` 内联，`ui.Dialog(...)` 弹窗 | 检查 `status`，再读 `action` 和按 name 索引的 `values` |
 | 持续预览或处理事件 | `const view = await ui.open(surface, handlers)` | 等待 `view.closed`，处理取消或主动关闭 |
 | 简单字段表单 | `await ui.form({ title, fields })` | 提交后按字段 id 读 `answers` |
+
+`await ui.render(node)` 返回 `UiRenderView`，`await ui.open(form, handlers)` 返回 `UiOpenView<T>`。两者都有 `view.id` 和 `updateComponent`。用 `await view.updateContent(node)` 替换整份输出，历史只保留最后一次有效内容。用 `await view.closed` 等待交互结束。只需等待一次提交或取消时，`await ui.show(form)` 直接返回 `UiShowResult<T>`。
+
+浏览本地数据可用 `ui.List({ searchable: true, pagination: { pageSize: 10 }, dataSource: ["Build", "Test"] })`。对象数组要提供唯一 `rowKey` 和 `itemTemplate`，例如 `ui.Markdown({ source: ui.field("content") })`。运行中用 `await view.updateComponent("report", { dataSource: rows })` 替换带有 `id: "report"` 的列表或表格数据。搜索条件留在界面内，不写入表单答案。历史记录只保留最终数据和模板。
 
 下面的交互只在提交后展示选择。组件构建器同步返回数据，页面通过 `children` 组合。需要处理动态事件时，把处理器交给 `ui.open`。
 

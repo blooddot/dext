@@ -384,6 +384,24 @@ it("drops transient errors and status when a waiting live form is archived", asy
   expect(saved.busy).toBeUndefined();
 });
 
+it("retains the last browsable report beyond the preview budget after reopening storage", async () => {
+  const backend = new MemoryHistoryBackend();
+  const store = memoryStore(backend);
+  const report = "验收".repeat(33000);
+  const form = uiCallForm("input", { label: "Notes" });
+  form.layout = [{ type: "List", searchable: true, dataSource: [report] }, { type: "Field", name: "answer" }];
+  const state = { sessionId: "s", turnId: "t", requestId: "r", form };
+
+  await store.addSuccess("Report", [
+    { phase: "input", text: "", uiInteraction: { ...state, status: "waiting" } },
+    { phase: "input", text: "", uiInteraction: { ...state, status: "closed" } }
+  ], { kind: "workflow", executions: [] }, "s", "code", "t");
+
+  const process = (await memoryStore(backend).session("s"))!.turns[0]!.process;
+  expect(process).toHaveLength(1);
+  expect(process[0]?.uiInteraction?.form.layout).toEqual(form.layout);
+});
+
 it("preserves raw unknown history while bounding new interaction summaries and omitting secrets", async () => {
   const legacy = { id: "old", createdAt: 1, input: 'ui.choose(label="Old", options=["a"])', process: [], output: '{"kind":"ui","type":"choice","selected":["a"]}' };
   const backend = new MemoryHistoryBackend({ legacy: [legacy] });

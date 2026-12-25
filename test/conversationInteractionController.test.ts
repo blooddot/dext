@@ -1,5 +1,5 @@
 import { interactionUi } from "../src/shared/ui/api/interactionUi.js";
-import type { UiLiveHandlers } from "../src/shared/ui/contracts/uiLive.js";
+import type { UiOpenHandlers } from "../src/shared/ui/contracts/uiLive.js";
 import { compactAgentEvents } from "../src/features/conversations/domain/agentEventLog.js";
 import { describe, expect, it, vi } from "vitest";
 import { UI_LIMITS, uiCallForm } from "../src/shared/ui/contracts/uiForm.js";
@@ -98,7 +98,7 @@ describe("InteractionController", () => {
   });
 });
 
-function liveForm(handlers: UiLiveHandlers, signal?: AbortSignal) {
+function liveForm(handlers: UiOpenHandlers, signal?: AbortSignal) {
   const h = createConversationHarness();
   const events: AgentStreamEvent[] = [];
   const host = h.interactions.uiInteraction("session", "turn", event => events.push(event));
@@ -117,6 +117,30 @@ function liveForm(handlers: UiLiveHandlers, signal?: AbortSignal) {
 }
 
 describe("live UI", () => {
+  it.each(["submitted", "cancelled"] as const)("ui.show waits for a single %s result on the live protocol", async status => {
+    const h = createConversationHarness();
+    try {
+      const events: AgentStreamEvent[] = [];
+      const host = h.interactions.uiInteraction("session", "turn", event => events.push(event));
+      const ui = interactionUi(host);
+      const answer = ui.show(ui.Form({ title: "Review", children: [ui.Input({ name: "note", label: "Note" })] }));
+      const { requestId, revision } = events[0]!.uiInteraction!;
+      expect(revision).toBe(0);
+
+      const submitted = status === "submitted";
+      const reply = { kind: "ui", type: "form", status, ...(submitted && { action: "submit" }),
+        answers: submitted ? { note: { type: "input", value: "OK" } } : {} };
+      expect(h.interactions.respondUi("session", "turn", requestId, reply, revision)).toBe(true);
+      await expect(answer).resolves.toMatchObject({
+        status, action: submitted ? "submit" : "cancel", values: submitted ? { note: "OK" } : {}
+      });
+      expect(h.interactions.respondUi("session", "turn", requestId, reply, revision)).toBe(false);
+      expect(events.at(-1)?.uiInteraction?.status).toBe(status);
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("accepts one action per revision and only commits the final answers", async () => {
     const { view, events, current, respond } = liveForm({
       onAction(event, handle) {

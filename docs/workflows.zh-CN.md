@@ -507,7 +507,58 @@ Code 运行会在 Node 内核中立即执行。每次 Dext API 调用都会派�
 
 交互式 UI 调用等待用户回答，每次调用记录一个工作流步骤。`presentation: "inline"` 在所属对话的 Process 上方展示卡片，`"dialog"` 使用弹窗。`ui.form` 默认使用 `"inline"`，其余交互调用默认使用 `"dialog"`。等待只暂停所属工作流，停止任务会中断等待并跳过后续步骤。
 
-`await ui.render({ nodes })` 将只读 `UiNode[]` 记录到当前回合的 Output，随后返回 `void`。节点按数组顺序展示，并可在 History 回放。树最多有 32 层、1,000 个节点，UTF-8 JSON 大小上限为 256 KiB。
+`await ui.render({ nodes })` 将只读 `UiNode[]` 记录到当前回合的 Output，随后返回 `UiRenderView`。节点按数组顺序展示，并可在 History 回放。树最多有 32 层、1,000 个节点，UTF-8 JSON 大小上限为 256 KiB。
+
+**可搜索的报告**
+
+`ui.render(node)` 在 Code 执行期间显示报告，忽略返回值即可直接输出。展示固定字符串可用 `ui.List({ dataSource: ["Build", "Test"], searchable: true })`。已有展示组件可以继续使用 `children` 并开启搜索或分页。结构化数据使用唯一的字符串或数字键，配合一个共享模板。
+
+```ts
+import { ui } from "dext";
+
+const rows = [
+  { id: 1, title: "Build", passed: true, content: "**Passed**" },
+  { id: 2, title: "Tests", passed: false, content: "Timeout in retry" }
+];
+const report = ui.List({
+  id: "report",
+  rowKey: "id",
+  dataSource: rows,
+  searchable: true,
+  searchFields: ["title", "content"],
+  filters: [{
+    field: "passed", label: "Status", options: [
+      { label: "Passed", value: true }, { label: "Failed", value: false }
+    ]
+  }],
+  sortOptions: [{ field: "title", label: "Title" }],
+  pagination: { pageSize: 5 },
+  itemTemplate: ui.Disclosure({
+    title: ui.field("title"),
+    children: [ui.Markdown({ source: ui.field("content") })]
+  })
+});
+await ui.render(report);
+```
+
+如果脚本要持续更新结果，把上例的最后一行替换为以下代码。输出会在原位置更新。
+
+```ts
+const view = await ui.render(report);
+await view.updateComponent("report", {
+  dataSource: [...rows, { id: 3, title: "Lint", passed: true, content: "OK" }]
+});
+```
+
+`view.id` 标识当前运行中的实例。`updateComponent` 用组件的唯一 `id` 定位更新目标。用 `await view.updateContent(node)` 或 `await view.updateContent({ nodes })` 可以替换整份报告。替换前的组件 ID 随旧内容一起失效。无效更新会抛错并保留上次有效内容。脚本结束后，历史记录保留最终快照，本地搜索和翻页仍可用。
+
+用户需要填写表单时，`await ui.show(form)` 等到提交或取消后返回 `UiShowResult<T>`。需要在填写过程中更新组件、校验或响应事件时，用 `const view = await ui.open(form, handlers)` 获取 `UiOpenView<T>`。用户提交或取消时，`await view.closed` 返回 `UiOpenResult<T>`。主动调用 `view.close()` 时，`closed` 的结果为 `undefined`。
+
+TypeScript 从 `form` 推断 `T`。若要单独定义事件处理器，可使用 `UiOpenHandlers<typeof form>`，回调通过 `UiOpenControls<T>` 更新界面。
+
+`ui.field(name)` 仅在列表模板内引用当前行的标量属性。支持 Text、Markdown、Badge、Disclosure、Code、CodeBlock、KeyValue、Alert 和常用布局。模板不接受控件、事件、组件 ID 或表达式。模板最多 12 层、64 个节点，展开总量最多 10,000 个节点和 1,048,576 个文本字符。每组数据最多 500 行、每行 33 个字段、总计 4,096 个值。传入的数据会进入历史记录，请只传适合保存的字段。
+
+`Table` 使用相同的 `searchable`、`searchFields`、`filters` 和 `pagination`，可排序列设置 `sortable: true`。字段筛选使用带 `rowKey` 的记录，旧式 `rows` 可搜索展示列。关键词忽略首尾空格和大小写，默认搜索列表记录的全部字段或表格展示列。多个筛选条件同时生效，单个条件可用 `multiple: true` 匹配所选值中的任一个。修改查询回到首页，更新数据保留有效页码和展开项。搜索不提交表单。关闭后或重开历史时，可在最终数据上继续浏览，历史不会执行脚本或恢复上一次输入的关键词。
 
 `Stack` 纵向排列，默认间距为 `md`。`Inline` 横向排列，默认间距为 `sm`，空间不足时自动换行。`Section` 提供标题和可选说明。三种容器都接受 `UiLayoutChild[]`，其中可以放完整的 `Trace`。在 Resources 的 Dext 页打开 `ui.render` 可查阅节点属性、默认值、合法子项和组合写法。
 

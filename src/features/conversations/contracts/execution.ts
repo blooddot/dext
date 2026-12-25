@@ -8,7 +8,7 @@ import type {
   AgentStreamEvent,
   AgentTodoItem,
   ExecutionMetadata,
-  InputExecutionResponse,
+  InputExecutionResponse, WorkflowStepResponse,
   PlanAcceptanceItem,
   PlanExecutionOutcome,
   TurnTiming,
@@ -35,6 +35,7 @@ export interface ExecutionSnapshot {
 }
 
 export interface ActiveExecution extends ExecutionSnapshot {
+  displays?: WorkflowStepResponse[];
   steer?: (text: string, imagePaths?: string[]) => Promise<void>;
   controller: AbortController;
   /** Buffered events, replayed when the user returns to this conversation. */
@@ -104,6 +105,7 @@ export interface ConversationSessionPort {
 
 /** Everything the coordinator publishes, without owning the IPC channel. */
 export interface TurnNotifier {
+  display?: (sessionId: string, turnId: string, index: number, step: WorkflowStepResponse, componentId?: string) => void;
   timing?: (sessionId: string, turnId: string, timing: TurnTiming) => void;
   steering?: (sessionId: string, turnId: string, available: boolean) => void;
   started: (snapshot: ExecutionSnapshot) => Promise<void>;

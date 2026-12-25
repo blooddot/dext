@@ -1,4 +1,4 @@
-import type { UiLiveHandle, UiLiveHandlers } from "../ui/contracts/uiLive.js";
+import type { UiOpenView, UiOpenHandlers } from "../ui/contracts/uiLive.js";
 import type { UiShowResult } from "../ui/contracts/uiComposition.js";
 import type { UiFormDefinition, UiFormResult, UiInteractionState } from "../ui/contracts/uiForm.js";
 import type { UiViewResult } from "../ui/contracts/uiView.js";
@@ -365,6 +365,7 @@ export interface ExecutionMetadata {
   signal?: AbortSignal;
   onAgentEvent?: (event: AgentStreamEvent) => void;
   /** Host-only lifecycle signals. They never enter the rendered transcript. */
+  onDisplay?: (step: WorkflowStepResponse, index: number, componentId?: string) => void;
   onTurnPhase?: (phase: TurnPhase) => void;
   onTurnWait?: (id: string, reason: TurnWaitReason, active: boolean) => void;
   startCodeCall?: (id: number) => CodeCallTiming;
@@ -397,7 +398,7 @@ export interface McpProcessEvent {
 
 /** Host-owned, cancellable interaction surface shared by all UI APIs. */
 export interface UiInteraction {
-  open?(definition: UiFormDefinition, handlers: UiLiveHandlers, signal?: AbortSignal): UiLiveHandle;
+  open?(definition: UiFormDefinition, handlers: UiOpenHandlers, signal?: AbortSignal): UiOpenView;
   form(definition: UiFormDefinition, signal?: AbortSignal): Promise<UiFormResult>;
 }
 

@@ -66,8 +66,17 @@ const examples = {
   Code: ui.Code({ text: "npm run build" }),
   CodeBlock: ui.CodeBlock({ code: "const targets = ['desktop', 'web'];\nconsole.log(targets);" }),
   KeyValue: ui.KeyValue({ label: "Branch", value: "main" }),
-  List: ui.List({ ordered: true, children: tasks() }),
-  Table: ui.Table({ id: "builds", label: "Build durations", rowKey: "id", selectable: true,
+  List: ui.List({
+    rowKey: "id", searchable: true, searchFields: ["title", "content"], pagination: { pageSize: 2 },
+    filters: [{ field: "passed", label: "Status", options: [{ label: "Passed", value: true }, { label: "Failed", value: false }] }],
+    dataSource: [
+      { id: 1, title: "Build", content: "**Passed** on all platforms.", passed: true },
+      { id: 2, title: "Tests", content: "One **timeout**.", passed: false },
+      { id: 3, title: "Lint", content: "No warnings.", passed: true }
+    ],
+    itemTemplate: ui.Disclosure({ title: ui.field("title"), children: [ui.Markdown({ source: ui.field("content") })] })
+  }),
+  Table: ui.Table({ id: "builds", label: "Build durations", searchable: true, rowKey: "id", selectable: true,
     columns: [{ key: "target", title: "Platform" }, { key: "seconds", title: "Seconds", sortable: true }],
     dataSource: [{ id: "win", target: "Windows", seconds: 48 }, { id: "mac", target: "macOS", seconds: 31 },
       { id: "linux", target: "Linux", seconds: 24 }] }),
@@ -121,7 +130,9 @@ function expression(node: unknown, indent = ""): string {
   const nested = indent + "  ";
   const fields = Object.entries(node).filter(([key]) => key !== "type").map(([key, value]) => {
     if (!/^[A-Za-z_]\w*$/.test(key)) throw new Error("Invalid component property");
-    const literal = (key === "children" || key === "footer") && Array.isArray(value)
+    const literal = key === "itemTemplate" ? expression(value, nested)
+      : value && typeof value === "object" && "$field" in value ? "ui.field(" + JSON.stringify(value.$field) + ")"
+      : (key === "children" || key === "footer") && Array.isArray(value)
       ? "[\n" + value.map(child => nested + "  " + expression(child, nested + "  ")).join(",\n") + "\n" + nested + "]"
       : JSON.stringify(value, null, 2).replaceAll("\n", "\n" + nested);
     return key + ": " + literal;
@@ -192,6 +203,8 @@ function readValue(node: Expression | SpreadElement | null, depth = 0): unknown 
   if (node?.type === "ObjectExpression") return readProperties(node, depth);
   if (node?.type === "CallExpression") {
     const type = uiMethod(node);
+    if (type === "field" && node.arguments.length === 1 && node.arguments[0]?.type === "Literal" &&
+        typeof node.arguments[0].value === "string") return ui.field(node.arguments[0].value);
     if (!isGalleryName(type)) throw new Error("Only ui component calls are supported in the preview.");
     if (type === "Separator" && !node.arguments.length) return { type };
     if (node.arguments.length !== 1 || node.arguments[0]?.type !== "ObjectExpression") throw new Error("Expected ui." + type + "({ … }).");

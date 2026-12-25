@@ -1,4 +1,4 @@
-import { ui as builders } from "../src/shared/ui/api/uiComponents.js";
+import { UI_COMPONENTS as builders } from "../src/shared/ui/api/uiComponents.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -286,7 +286,7 @@ describe("API reference catalog", () => {
     });
     const [entry] = await apis.list(["api"], "");
     expect(entry).toMatchObject({
-      name: "ui.render", group: "ui", api: { returnType: "void", parameters: [{ name: "nodes", type: "list[ui.Node]" }] }
+      name: "ui.render", group: "ui", api: { returnType: "UiRenderView", parameters: [{ name: "nodes", type: "list[ui.Node]" }] }
     });
     const detail = (await apis.definition(entry!.id))!;
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
@@ -334,11 +334,15 @@ describe("API reference catalog", () => {
     expect(parse.documentation).toBeTruthy();
     expect(module("js.Array").members[0]!.members!.some((member) => member.name === "map")).toBe(true);
     const ui = shipped!.dext?.find((member) => member.name === "ui");
+    expect(ui?.members?.find(member => member.name === "show")?.signature).toContain("Promise<UiShowResult<T>>");
+    expect(shipped!.dext?.map(type => type.name)).not.toContain("UiSubmission");
+    expect(shipped!.dext?.map(type => type.name)).not.toContain("UiLiveHandle");
     const components = ui?.members?.filter(member => /^[A-Z]/.test(member.name)) ?? [];
+    expect(ui?.members?.find(member => member.name === "field")?.signature).toContain("field(name: string): UiFieldReference");
     expect(components.map(member => member.name).sort()).toEqual(Object.keys(builders).sort());
     for (const member of components) expect(member.documentation, member.name).toBeTruthy();
     expect(ui?.members?.find((member) => member.name === "render")).toMatchObject({
-      signature: "render(node: UiNode): Promise<void>\nrender(options: { nodes: UiNode[]; }): Promise<void>"
+      signature: "render(node: UiNode): Promise<UiRenderView>\nrender(options: { nodes: UiNode[]; }): Promise<UiRenderView>"
     });
     const nodes = shipped!.dext?.find((member) => member.name === "UiNode");
     expect(nodes?.signature).toContain("UiTraceLine");
@@ -350,15 +354,15 @@ describe("API reference catalog", () => {
       reference: async () => shipped
     });
     const open = (await apis.definition("api:global:ui/open.ts"))!;
-    expect(open.entry.api?.signature).toContain("ui.open<const T extends UiSurface>");
+    expect(open.entry.api?.signature).toContain("ui.open<const T extends UiSurface>(view: T, handlers?: UiOpenHandlers<T>): Promise<UiOpenView<T>>");
     expect(open.entry.apiExample).toContain("await view.closed");
     expect(open.entry.apiExample).toContain("controls.setErrors");
     expect(open.entry.apiTypes?.find(type => type.name === "UiChangeEvent")?.example).toContain("await controls.updateFields");
     expect(open.entry.apiTypes?.find(type => type.name === "UiTable")?.example).toContain("await view.validateField");
     expect(open.entry.apiTypes?.find(type => type.name === "UiComponentEvent")?.example).toContain("await view.updateComponent");
-    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiFieldUpdates", "UiFieldPatch", "UiLiveSubmission"]));
-    expect(open.entry.apiTypes?.find(type => type.name === "UiLiveControls")?.signature).toContain("setErrors(errors: UiFieldErrors<T>)");
-    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiLiveControls", "UiLiveHandle", "UiLiveHandlers", "UiSubmission", "UiValues"]));
+    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiFieldUpdates", "UiFieldPatch", "UiOpenResult", "UiOpenAction"]));
+    expect(open.entry.apiTypes?.find(type => type.name === "UiOpenControls")?.signature).toContain("setErrors(errors: UiFieldErrors<T>)");
+    expect(open.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiView", "UiOpenView", "UiOpenHandlers", "UiOpenAction", "UiValues"]));
     const show = (await apis.definition("api:global:ui/show.ts"))!;
     expect(show.entry.apiExample).toContain("ui.show(ui.Dialog(");
     expect(show.entry.apiExample).toContain("ui.Video(");

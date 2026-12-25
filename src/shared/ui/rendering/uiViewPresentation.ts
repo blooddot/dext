@@ -1,6 +1,6 @@
 import type { UiSlot } from "../contracts/uiComposition.js";
 import type { UiFormDefinition } from "../contracts/uiForm.js";
-import { tableRows, tableTitles, uiViewResultSchema, type UiNode } from "../contracts/uiView.js";
+import { listItem, tableRows, tableTitles, uiViewResultSchema, type UiNode } from "../contracts/uiView.js";
 import { renderActionMenu, renderUiButton, renderToolbar } from "../components/pageControls.js";
 import { Overlay, Pagination, Tabs } from "../components/navigation/navigationComponents.js";
 import { Disclosure, DisclosureTrigger } from "../components/content/disclosure.js";
@@ -15,10 +15,19 @@ import { Diff } from "../components/content/diff.js";
 import { Trace, TraceIcon, renderTraceNode } from "../components/content/traceComponents.js";
 import type { MarkupAdapter } from "./renderAdapter.js";
 
-export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown): E | undefined {
+type Observe<E> = (node: UiSlot | UiNode, element: E) => void;
+
+interface RenderContext<E> {
+  fields?: Map<string, E>;
+  labels?: Map<string, string> | undefined;
+  bind?: Observe<E> | undefined;
+  observe?: Observe<E> | undefined;
+}
+
+export function renderUiView<E>(adapter: MarkupAdapter<E>, payload: unknown, observe?: Observe<E>): E | undefined {
   const view = uiViewResultSchema.safeParse(payload);
   if (!view.success) return undefined;
-  return renderTree(adapter, view.data.nodes);
+  return renderTree(adapter, view.data.nodes, { observe });
 }
 
 /** Live controls and inert answer summaries occupy the same slots in the same tree. */
@@ -28,22 +37,22 @@ export function renderUiFields<E>(adapter: MarkupAdapter<E>, form: UiFormDefinit
   const slots = new Map(form.fields.map((field, index) => [field.id, fields[index]!]));
   const labels = !bind && form.actions.some(action => action.inline)
     ? new Map(form.actions.map(action => [action.id, action.label])) : undefined;
-  return [renderTree(adapter, form.layout, slots, bind, labels)];
+  return [renderTree(adapter, form.layout, { fields: slots, bind, labels })];
 }
 
-function renderTree<E>(adapter: MarkupAdapter<E>, nodes: (UiNode | UiSlot)[], fields?: Map<string, E>,
-  bind?: (node: UiSlot | UiNode, element: E) => void, labels?: Map<string, string>): E {
-  return adapter.element("div", { "data-script-view": true, "data-ui-body": !!fields }, nodes.map(node => {
-    const element = renderUiNode(adapter, node, fields, bind, labels);
+function renderTree<E>(adapter: MarkupAdapter<E>, nodes: (UiNode | UiSlot)[], context: RenderContext<E>): E {
+  return adapter.element("div", { "data-script-view": true, "data-ui-body": !!context.fields }, nodes.map(node => {
+    const element = renderUiNode(adapter, node, context);
     return node.type === "TraceLine" ? Trace(adapter, [element]) : element;
   }));
 }
 
-export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot, fields?: Map<string, E>,
-  bind?: (node: UiSlot | UiNode, element: E) => void, labels?: Map<string, string>): E {
+export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot,
+  { fields, bind, labels, observe }: RenderContext<E> = {}): E {
   function render(node: UiNode | UiSlot, sectionLevel: 3 | 4 | 5 | 6): E {
     const element = create(node, sectionLevel);
     bind?.(node, element);
+    observe?.(node, element);
     return element;
   }
   function create(node: UiNode | UiSlot, sectionLevel: 3 | 4 | 5 | 6): E {
@@ -56,7 +65,14 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "Grid": return Grid(adapter, node.children.map(child => render(child, sectionLevel)), node);
       case "ScrollArea": return ScrollArea(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.maxHeight);
       case "Tree": return Tree(adapter, node.title, node.children.map(child => render(child, sectionLevel)), node.open);
-      case "List": return List(adapter, node.children.map(child => render(child, sectionLevel)), node.ordered);
+      case "List": {
+        if ("dataSource" in node) return adapter.element("dext-ui-data", { "data-model": JSON.stringify(node) }, []);
+        const list = List(adapter, node.children.map(child => render(child, sectionLevel)), node.ordered);
+        if (!node.searchable && !node.pagination) return list;
+        return adapter.element("dext-ui-data", { "data-model": JSON.stringify({
+          type: "List", ordered: node.ordered, searchable: node.searchable, pagination: node.pagination, dataSource: []
+        }) }, [list]);
+      }
       case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue);
       case "Popover":
       case "Drawer": return Overlay(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.type === "Drawer");
@@ -79,7 +95,14 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
         adapter.element("span", { class: "disclosure-meta" }, [node.meta ?? ""])
       ]),
         node.children.map(child => render(child, sectionLevel)), { "data-ui": "disclosure", open: !!node.open });
-      case "Table": return Table(adapter, node, { live: !!bind });
+      case "Table": {
+        const browse = node.searchable || node.searchFields || node.filters?.length || node.pagination ||
+          node.columns.some(column => typeof column !== "string" && column.sortable);
+        // Bind live rows directly. Only tables with local controls take a browsing slot in both trees.
+        if (bind) return adapter.element(browse ? "dext-ui-data" : "div", {}, []);
+        const table = Table(adapter, node);
+        return browse ? adapter.element("dext-ui-data", { "data-model": JSON.stringify(node) }, [table]) : table;
+      }
       case "Tooltip": return Tooltip(adapter, node.label, node.text);
       case "Progress": return Progress(adapter, node.label, node.value, node.max);
       case "Stack":
@@ -162,7 +185,8 @@ export function uiViewText(payload: unknown): string {
       case "Drawer":
       case "ScrollArea":
       case "Toolbar": return [node.label, ...node.children.map(text)].join("\n");
-      case "List":
+      case "List": return ("dataSource" in node ? node.dataSource.map(row => listItem(node, row)) : node.children)
+        .map(text).filter(Boolean).join("\n");
       case "Grid":
       case "Box":
       case "Flex":

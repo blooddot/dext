@@ -12,8 +12,7 @@
  */
 
 import { z } from "zod";
-import { actionPatch, uiFieldPatches, type UiChangeEvent, type UiComponentEvent } from "../shared/ui/contracts/uiLive.js";
-import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
+import { actionPatch, uiFieldPatches, type UiChangeEvent, type UiComponentEvent, type UiOpenResult } from "../shared/ui/contracts/uiLive.js";
 
 const sequence = z.int().positive();
 /** The shared openUi boundary validates the entire surface before publishing it. */
@@ -21,6 +20,7 @@ export const uiRequestSchema = z.strictObject({
   type: z.literal("uiRequest"), runId: sequence, id: sequence, viewId: sequence,
   command: z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("open"), view: z.unknown(), watchChanges: z.boolean(), watchEvents: z.boolean().optional(), watchOpen: z.boolean().optional() }),
+    z.strictObject({ op: z.literal("content"), content: z.unknown() }),
     z.strictObject({ op: z.literal("component"), id: z.string().min(1).max(128), patch: z.record(z.string(), z.unknown()) }),
     z.strictObject({ op: z.literal("update"), action: z.string(), props: actionPatch }),
     z.strictObject({ op: z.literal("status"), text: z.string() }),
@@ -89,15 +89,15 @@ export type DextKernelMessage =
   /** An API call that only the extension host can perform. */
   | { type: "request"; id: number; method: string; arguments: Record<string, DextJson> }
   /** A recorded step, sent as it happens so Output can follow along. */
-  | { type: "step"; step: DextWireStep }
+  | { type: "step"; step: DextWireStep; viewId?: number }
   | { type: "runDone"; id: number; ok: boolean; result?: DextJson; error?: string }
   /** The kernel is unusable (bad handshake, internal failure). */
   | { type: "fatal"; message: string };
 
 /** Parent → kernel. */
 export type DextHostMessage =
-  | { type: "uiAction"; runId: number; viewId: number; actionId: number; event: UiShowResult | UiChangeEvent | UiComponentEvent | { type: "open" } }
-  | { type: "uiClosed"; runId: number; viewId: number; result?: UiShowResult; error?: string }
+  | { type: "uiAction"; runId: number; viewId: number; actionId: number; event: UiOpenResult | UiChangeEvent | UiComponentEvent | { type: "open" } }
+  | { type: "uiClosed"; runId: number; viewId: number; result?: UiOpenResult; error?: string }
   | {
     type: "run";
     id: number;

@@ -276,8 +276,22 @@ function renderBuiltinType(definition: BuiltinTypeDefinition): string {
     const description = field.description ? ` // ${commentText(field.description)}` : "";
     return `  ${field.name}${field.optional ? "?" : ""}: ${dextTsType(field.type)};${description}`;
   });
+  const documentation = `/** ${commentText(definition.description)} */`;
+  // The unparameterized result describes the wire payload and the original show overload.
+  // A known surface narrows submitted values and keeps cancellation free of drafts.
+  if (name === "UiShowResult") {
+    return [
+      documentation,
+      "export type UiShowResult<T = never> = [T] extends [never] ? {",
+      ...members,
+      '} : Omit<UiShowResult, "values" | "status"> & (',
+      '  | { status: "submitted"; values: UiValues<T> }',
+      '  | { status: "cancelled"; action: "cancel"; values: {} }',
+      ");"
+    ].join("\n");
+  }
   return [
-    `/** ${commentText(definition.description)} */`,
+    documentation,
     `export interface ${name} {`,
     ...members,
     `}`
@@ -288,7 +302,7 @@ function renderBuiltinType(definition: BuiltinTypeDefinition): string {
 const MANUAL_TYPE_NAMES = ["PatchResult", "McpRawResult", "DirectoryReference", "DirRef", "ContextReference", "DextResult"] as const;
 
 function renderManualTypes(extraResultTypes: readonly string[]): string[] {
-  const builtinResults = BUILTIN_METHODS.map(methodReturnType).filter((name) => name !== "void");
+  const builtinResults = BUILTIN_METHODS.filter(method => method.output.kind !== "view").map(methodReturnType);
   const resultTypes = [...new Set([...builtinResults, ...extraResultTypes])];
   return [
     [
@@ -621,12 +635,12 @@ function renderUiGroup(): string {
     "export const ui: {",
     ...componentMembers(),
     "  /** ui.show — wait for a single action, with values inferred from named controls. */",
-    "  show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;",
+    "  show<const T extends UiSurface>(view: T): Promise<UiShowResult<T>>;",
     "  show(view: UiSurface): Promise<UiShowResult>;",
     "  /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */",
-    "  open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;",
-    "  /** Render one read-only component. */",
-    "  render(node: UiNode): Promise<void>;",
+    "  open<const T extends UiSurface>(view: T, handlers?: UiOpenHandlers<T>): Promise<UiOpenView<T>>;",
+    "  /** Append a display. Update the same output until this run ends. */",
+    "  render(node: UiNode): Promise<UiRenderView>;",
     ...members,
     "};"
   ].join("\n");

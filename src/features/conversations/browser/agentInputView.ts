@@ -6,6 +6,7 @@ import {
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { captureBrowsing } from "../../../platform/browser/ui/dataComponents.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import type { CreateReferenceField } from "../../../platform/browser/ui/interactionControls.js";
 import { InteractionDialog, interactionFullscreen } from "../../../platform/browser/ui/interactionDialog.js";
@@ -67,9 +68,10 @@ export class AgentInputView {
     // Replayed or delayed waiting events cannot revive a terminal request.
     if (previous && previous.status !== "waiting") return false;
     if (previous?.status === card.status) { previous.dialog?.open(); return false; }
+    const restore = previous && captureBrowsing(previous.element);
     previous?.dialog?.close(); previous?.control?.disable();
     previous?.element.remove();
-    this.cards.set(card.id, card); this.element.hidden = false; this.render(card);
+    this.cards.set(card.id, card); this.element.hidden = false; this.render(card, restore);
     return card.status === "waiting";
   }
   setRunning(running: boolean): void {
@@ -106,7 +108,7 @@ export class AgentInputView {
     return true;
   }
   resume(): void { if (this.running) for (const card of this.cards.values()) card.dialog?.open(); }
-  private render(card: Card): void {
+  private render(card: Card, restore = captureBrowsing(card.element)): void {
     card.dialog?.close(); card.control?.disable();
     delete card.dialog; delete card.control;
     card.element.replaceChildren(); card.element.className = interactionCardClass(card.form);
@@ -163,7 +165,9 @@ export class AgentInputView {
       return;
     }
     card.element.onkeydown = null;
-    card.element.append(renderInteractionAnswer(adapter, card, interactionMarkdown));
+    const answer = renderInteractionAnswer(adapter, card, interactionMarkdown);
+    restore(answer);
+    card.element.append(answer);
     // Keep the same disclosures open as more replies arrive. Parallel requests
     // can finish out of order, so insert each reply in its original position.
     this.history ??= renderInteractionHistory(adapter, []);

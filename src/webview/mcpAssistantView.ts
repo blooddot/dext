@@ -5,14 +5,14 @@ import { formatDuration } from "../shared/lib/duration.js";
 import { dialogUi as ui } from "../platform/browser/ui/dialogUi.js";
 import { localChoices, localTextarea, localTrace } from "../platform/browser/ui/localContent.js";
 import { UI_LIMITS } from "../shared/ui/contracts/uiForm.js";
-import type { UiShowResult } from "../shared/ui/contracts/uiComposition.js";
+import type { UiOpenResult } from "../shared/ui/contracts/uiLive.js";
 
 export interface McpAssistantHost {
   post: (message: WebviewRequest) => void;
   beforeOpen: () => void;
 }
 
-function openAssistant(scope: "project" | "global", onAction: (result: UiShowResult) => void, onCancel: () => void, canCancel: () => boolean,
+function openAssistant(scope: "project" | "global", onAction: (result: UiOpenResult) => void, onCancel: () => void, canCancel: () => boolean,
   onEdit: () => void, selectTools: (tools: string[]) => void) {
   const input = localTextarea(ui.Textarea({ name: "documentation", label: "Describe the MCP server", required: false,
     placeholder: "https://example.com/mcp/docs or describe the server" }), 80000, 5);
@@ -252,7 +252,7 @@ export class McpAssistantView {
     this.host.post({ type: "generateMcp", requestId, document: documentText });
   }
 
-  private save(values: UiShowResult["values"]): void {
+  private save(values: UiOpenResult["values"]): void {
     const scope = values.scope === "global" ? "global" : "project";
     const elements = this.view!;
     elements.dialog.setStatus("");

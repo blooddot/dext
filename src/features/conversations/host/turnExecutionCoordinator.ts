@@ -9,7 +9,7 @@ import type {
   AgentToolKind,
   AgentWakeReport,
   CodeCallTiming,
-  InputExecutionResponse,
+  InputExecutionResponse, WorkflowStepResponse,
   McpProcessEvent,
   PlanExecutionOutcome,
   TurnPhase,
@@ -490,7 +490,12 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           onTurnWait: (id: string, reason: TurnWaitReason, active: boolean) => {
             if (acceptingEvents) clock.input(id, active, reason);
           },
-          ...(mode === "code" ? { startCodeCall: (id: number): CodeCallTiming => {
+          ...(mode === "code" ? { onDisplay: (step: WorkflowStepResponse, index: number, componentId?: string) => {
+            if (!acceptingEvents || controller.signal.aborted) return;
+            const displays = running.displays ??= [];
+            displays[index] = step;
+            this.options.notifier.display?.(sessionId, turnId, index, step, componentId);
+          }, startCodeCall: (id: number): CodeCallTiming => {
             const scope = `code:${id}:`;
             let active = true;
             return {

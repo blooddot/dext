@@ -659,6 +659,69 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   });
   console.log('PASS Conversation file links and Diff buttons send distinct requests');
 
+  const data = [
+    { id: 'a', title: 'Alpha', detail: '**timeout** in handler', passed: false },
+    { id: 'b', title: 'Beta', detail: 'Passed', passed: true },
+    { id: 'c', title: 'Gamma', detail: 'Timeout on retry', passed: false }
+  ];
+  const browse = execution({kind:'view',nodes:[
+    { type:'List', id:'items', searchable:true, searchFields:['title','detail'], pagination:{pageSize:1},
+      filters:[{field:'passed',label:'Passed',options:[{label:'Yes',value:true},{label:'No',value:false}]}],
+      rowKey:'id', dataSource:data, itemTemplate:{type:'Disclosure',title:{$field:'title'},
+        children:[{type:'Markdown',source:{$field:'detail'}}]} },
+    { type:'Table', label:'Report', rowKey:'id', dataSource:data, searchable:true, selectable:true,
+      columns:[{key:'title',title:'Title',sortable:true}], pagination:{pageSize:1} }
+  ]});
+  const browseResponse = {kind:'workflow',executions:[browse],steps:[{method:'ui.render',state:'success',response:browse}]};
+  const loading = { ...browseResponse.steps[0], response: execution({kind:'view', nodes:[{type:'Text', text:'Loading'}]}) };
+  const partial = structuredClone(browseResponse.steps[0]);
+  partial.response.result.nodes[0].dataSource = data.slice(0,2);
+  const reportRoot = '[data-turn-id="browse"] dext-ui-data';
+  const search = reportRoot + ' input[type=search]';
+  const nextPage = reportRoot + ' [aria-label="Next page"]';
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'browse',mode:'code',startedAt:Date.now()});
+    host({type:'display',sessionId:'active',turnId:'browse',index:0,step:${JSON.stringify(loading)}}) `);
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id="browse"] [data-script-view]').innerText.trim()`),'Loading');
+  await evaluate(`host({type:'display',sessionId:'active',turnId:'browse',index:0,step:${JSON.stringify(partial)}})`);
+  await click(search);
+  await send('Input.insertText', {text:'timeout'});
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} nav span').textContent`),'1 of 2 · 1 / 1');
+  await evaluate(`window.browseInput=document.activeElement;
+    host({type:'display',sessionId:'active',turnId:'browse',index:0,componentId:'items',step:${JSON.stringify(browseResponse.steps[0])}})`);
+  assert.deepEqual(await evaluate(`[browseInput===document.activeElement,
+    document.querySelectorAll('[data-turn-id="browse"] [data-script-view]').length,
+    document.querySelector('${reportRoot} nav span').textContent]`), [true,1,'2 of 3 · 1 / 2']);
+  await evaluate(`
+    host({type:'execution',sessionId:'active',turnId:'browse',response:${JSON.stringify(browseResponse)}});
+    host({type:'executing',value:false,sessionId:'active',turnId:'browse'})`);
+  assert.deepEqual(await evaluate(`[browseInput===document.activeElement,browseInput.value,
+    document.querySelectorAll('${reportRoot}').length,document.querySelector('${reportRoot} tbody').innerText]`),
+    [true,'timeout',2,'Alpha']);
+  await click(nextPage);
+  await click(reportRoot + ' summary');
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} details[open] .markdown-body').innerText.trim()`),'Timeout on retry');
+  await click(reportRoot + ' select');
+  await key('ArrowDown',40); await key('Enter',13);
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} [role=status]').innerText`),'No matching results');
+  await click(search); await key('Escape',27);
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} summary').innerText.trim()`),'Beta');
+  console.log('PASS local search during execution, output identity, independent Table, paging, details and combined filter');
+
+  const browseSession = {id:'active',createdAt:1,updatedAt:14,turns:[{...record,id:'browse',response:browseResponse}]};
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:${JSON.stringify(browseSession)}})`);
+  await settle();
+  await click(search);
+  await send('Input.insertText',{text:'timeout'});
+  await evaluate(`for (const session of [{id:'other',createdAt:1,updatedAt:1,turns:[]},${JSON.stringify(browseSession)}]) {
+    host({type:'activeConversation',activeId:session.id,selection,planStatus:'new',hostInitiated:true});
+    host({type:'outputSession',session,hostInitiated:true});
+  }`);
+  await settle();
+  assert.equal(await evaluate(`document.querySelector('${search}').value`),'timeout');
+  await click(nextPage);
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} summary').innerText.trim()`),'Gamma');
+  console.log('PASS switching away and back preserves the cached report query and working pagination');
+
   const patch = '--- a/index.ts\n+++ b/index.ts\n@@ -12 +13 @@\n-const count = 0;\n+const count = 1;';
   const viewDiff = execution({ kind: 'view', nodes: [{ type: 'Diff', label: 'index.ts', mode: 'side-by-side', patch }] });
   const diffResponse = { kind: 'workflow', executions: [viewDiff], steps: [{ method: 'ui.render', state: 'success', response: viewDiff }] };
@@ -870,6 +933,19 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     type: 'historyCommand', command: 'dext.history.openTurnDiff', sessionId: 's1', turnId: 'saved-view', path: 'src/view.ts'
   });
   console.log('PASS History file links and Diff buttons send distinct requests');
+
+  const savedReport = { ...record, id:'browse', response:JSON.parse(JSON.stringify(browseResponse)) };
+  await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(savedReport, 's1'))};
+    document.querySelector('.history-record').open=true;messages.length=0`);
+  await click(search);
+  await send('Input.insertText',{text:'timeout'});
+  await click(nextPage);
+  await click(reportRoot + ' th button');
+  await click(reportRoot + ' th button');
+  assert.deepEqual(await evaluate(`[document.querySelector('${reportRoot} summary').innerText.trim(),
+    document.querySelector('${reportRoot} tbody').innerText,!!document.querySelector('${reportRoot} input[type=checkbox]'),
+    messages.filter(m=>/interaction|execution|agent|command|searchHistory/i.test(m.type))]`),['Gamma','Gamma',false,[]]);
+  console.log('PASS History local data views after JSON reload with no action messages');
 
   const history = { ...longSession, id:'lazy', turns:[record,...longSession.turns.slice(2)] };
   const outline = renderHistorySessionBody(history, true);

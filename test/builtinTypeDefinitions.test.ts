@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ui } from "../src/shared/ui/api/uiComponents.js";
 import { uiButton, uiControls, uiSurfaceSchema } from "../src/shared/ui/contracts/uiComposition.js";
-import { uiDisplaySchemas } from "../src/shared/ui/contracts/uiView.js";
+import { dataList, uiDisplaySchemas } from "../src/shared/ui/contracts/uiView.js";
 import { describe, expect, it } from "vitest";
 import { builtinTypeDefinition, RESERVED_UI_TYPE_DEFINITIONS } from "../src/features/dextApi/domain/builtinTypeDefinitions.js";
 
@@ -68,7 +68,9 @@ describe("built-in Dext type definitions", () => {
   it("exposes exactly the builders and public properties accepted by the shared component schemas", () => {
     const components = [...uiDisplaySchemas, ...uiControls, uiButton];
     const names = components.map(schema => schema.shape.type.value);
-    expect(Object.keys(ui).sort()).toEqual([...names, ...uiSurfaceSchema.shape.type.options].sort());
+    expect(Object.keys(ui).sort()).toEqual([...names, ...uiSurfaceSchema.shape.type.options, "field"].sort());
+    expect(ui.field("title")).toEqual({ $field: "title" });
+    expect(builtinTypeDefinition("ui.DataList")?.fields.map(prop => prop.name)).toEqual(Object.keys(dataList.shape));
     for (const schema of [...components, uiSurfaceSchema]) {
       const type = schema.shape.type instanceof z.ZodEnum ? "Surface" : schema.shape.type.value;
       const definition = builtinTypeDefinition(`ui.${type}`)!;

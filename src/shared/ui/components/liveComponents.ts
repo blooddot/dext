@@ -2,7 +2,7 @@ import { z } from "zod";
 import { uiActionMenu, uiButton, type UiSlot, type TabPanel } from "../contracts/uiComposition.js";
 import { uiComponentResponseSchema, UI_LIMITS, type UiFormDefinition } from "../contracts/uiForm.js";
 import { actionPatch, updateUiAction, type UiComponentEvent } from "../contracts/uiLive.js";
-import { tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiNode } from "../contracts/uiView.js";
+import { dataList, tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiNode } from "../contracts/uiView.js";
 
 export type LayoutNode = UiSlot | UiNode | TabPanel<{ type: "Field"; name: string }>;
 
@@ -100,10 +100,7 @@ export function checkComponentSize(form: UiFormDefinition, fieldUpdates: unknown
 
 /** Keep the original tree for reset. Revalidate merged props with the construction schema. */
 export function patchComponent(form: UiFormDefinition, id: string, patch: Record<string, unknown>): UiFormDefinition {
-  if (!id || !patch || typeof patch !== "object" || Array.isArray(patch) ||
-      !Object.keys(patch).length || ["id", "type", "children", "action", "intent", "requires"].some(key => Object.hasOwn(patch, key))) {
-    throw new Error("Invalid component update.");
-  }
+  validatePatch(id, patch);
   const action = form.actions.find(item => item.componentId === id);
   if (action) return updateUiAction(form, action.id, patch);
   if (form.cancelButton?.id === id) {
@@ -111,7 +108,30 @@ export function patchComponent(form: UiFormDefinition, id: string, patch: Record
     const cancelButton = { ...form.cancelButton, ...props, label: props.label ?? form.cancelButton.label };
     return { ...form, cancelButton, cancel_label: cancelButton.label };
   }
-  const path = copyPath(form.layout ?? [], id);
+  return { ...form, layout: patchLayout(form.layout ?? [], id, patch) };
+}
+
+function validatePatch(id: string, patch: Record<string, unknown>): void {
+  if (!id || !patch || typeof patch !== "object" || Array.isArray(patch) ||
+      !Object.keys(patch).length || ["id", "type", "children", "action", "intent", "requires", "__proto__"].some(key => Object.hasOwn(patch, key))) {
+    throw new Error("Invalid component update.");
+  }
+}
+
+/** A saved output may have duplicate ids. Only an unambiguous target can be updated. */
+export function patchDisplay(nodes: UiNode[], id: string, patch: Record<string, unknown>): UiNode[] {
+  validatePatch(id, patch);
+  let found = false;
+  for (const node of layoutNodes(nodes)) {
+    if (!("id" in node) || node.id !== id) continue;
+    if (found) throw new Error("Ambiguous UI component: " + id);
+    found = true;
+  }
+  return patchLayout(nodes, id, patch);
+}
+
+function patchLayout<T extends LayoutNode>(nodes: T[], id: string, patch: Record<string, unknown>): T[] {
+  const path = copyPath(nodes, id);
   if (!path) throw new Error("Unknown UI component: " + id);
   const { nodes: layout, target: node } = path;
   if (node.type === "Button") {
@@ -133,11 +153,14 @@ export function patchComponent(form: UiFormDefinition, id: string, patch: Record
     node.open = patch.open;
   } else if (node.type === "Menu") {
     Object.assign(node, uiActionMenu.parse({ ...node, ...patch }, { jitless: true }));
+  } else if (node.type === "List" && "dataSource" in node) {
+    if (Object.keys(patch).length !== 1 || !Array.isArray(patch.dataSource)) throw new Error("Expected List dataSource.");
+    Object.assign(node, dataList.parse({ ...node, ...patch }, { jitless: true }));
   } else if ("children" in node) {
     throw new Error("Cannot replace a component container.");
   } else {
     const schema = uiDisplaySchemas.find(item => item.shape.type.value === node.type)!;
     Object.assign(node, schema.parse({ ...node, ...patch }, { jitless: true }));
   }
-  return { ...form, layout };
+  return layout;
 }

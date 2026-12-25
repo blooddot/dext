@@ -1,25 +1,27 @@
 import { fieldControls, patchUiFields, resetSelectedFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
 import { checkComponentSize, componentEvent, patchComponent } from "../components/liveComponents.js";
 import { uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../contracts/uiLive.js";
-import { uiShowResult, type UiShowResult } from "../contracts/uiComposition.js";
+import { uiShowResult } from "../contracts/uiComposition.js";
 import { uiQueryResponseSchema, validateUiAnswers, validateUiFormResult, type UiQueryResponse, type UiFormResult, type UiInteractionState } from "../contracts/uiForm.js";
-import { updateUiAction, uiFieldErrors, uiStatusText, type UiLiveHandle, type UiLiveHandlers } from "../contracts/uiLive.js";
+import { updateUiAction, uiFieldErrors, uiStatusText, type UiOpenView, type UiOpenHandlers, type UiOpenResult } from "../contracts/uiLive.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
+
+let nextView = 0;
 
 type LiveState = Omit<UiInteractionState, "sessionId" | "turnId" | "requestId">;
 
 /** Revisions belong to one request. Only the host can commit answers or change
  * the action definitions. Intermediate answers never enter the event log. */
 export function openLiveRequest(
-  initial: LiveState, handlers: UiLiveHandlers, signal: AbortSignal | undefined,
+  initial: LiveState, handlers: UiOpenHandlers, signal: AbortSignal | undefined,
   publish: (state: LiveState) => void, release: () => void
 ) {
   if (signal?.aborted) throw new ExecutionCancelledError();
   let state: LiveState & { revision: number } = { ...initial, revision: 0, ...(handlers.onEvent && { watchEvents: true }), ...((handlers.onChange || handlers.onEvent) && { watchChanges: true }) };
   let active = true;
-  let resolve!: (value: UiShowResult | undefined) => void;
+  let resolve!: (value: UiOpenResult | undefined) => void;
   let reject!: (error: unknown) => void;
-  const closed = new Promise<UiShowResult | undefined>((done, fail) => { resolve = done; reject = fail; });
+  const closed = new Promise<UiOpenResult | undefined>((done, fail) => { resolve = done; reject = fail; });
 
   type Query = NonNullable<UiInteractionState["query"]>;
   let pending: { id: number; resolve: (value: UiQueryResponse) => void; reject: (reason: Error) => void } | undefined;
@@ -84,8 +86,8 @@ export function openLiveRequest(
     try { publish(state); }
     catch (error) { state = previous; throw error; }
   }
-  const handle: UiLiveHandle = {
-    closed,
+  const handle: UiOpenView = {
+    id: "interactive-" + ++nextView, closed,
     async getValues() {
       const { answers } = await query("values");
       if (!answers) throw new Error("Could not read the form draft.");

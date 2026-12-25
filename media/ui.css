@@ -607,20 +607,33 @@ dext-ui-tooltip {
   & dt { color: var(--dext-ui-muted); }
   & dd { margin: 0; font-variant-numeric: tabular-nums; }
 }
-dext-ui-pages, dext-ui-overlay { display: block; min-width: 0; }
+dext-ui-data > .data-tools {
+  display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-block-end: 8px;
+  & label { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  & input { flex: 1 1 140px; }
+  & :is(input, select) {
+    box-sizing: border-box; max-width: 100%; min-width: 0; padding: 4px 6px;
+    font: inherit; color: var(--vscode-input-foreground, var(--dext-ui-fg));
+    background: var(--vscode-input-background, Canvas);
+    border: 1px solid var(--vscode-input-border, var(--dext-ui-edge)); border-radius: var(--dext-ui-radius);
+    &:focus-visible { outline: 1px solid var(--vscode-focusBorder, Highlight); }
+  }
+}
+dext-ui-data > [hidden], dext-ui-data > nav > [hidden] { display: none; }
+dext-ui-data, dext-ui-pages, dext-ui-overlay { display: block; min-width: 0; }
 [data-ui-page]:not([hidden]), dext-ui-overlay > :popover-open { display: flex; flex-direction: column; gap: 10px; }
-dext-ui-pages > nav:not([hidden]) {
+:is(dext-ui-pages, dext-ui-data) > nav:not([hidden]) {
   display: flex; align-items: center; justify-content: center; gap: 12px;
   margin-top: 8px; color: var(--dext-ui-muted); font-variant-numeric: tabular-nums;
 }
-:is(dext-ui-pages > nav, dext-ui-overlay, dext-ui-toast,
+:is(dext-ui-data > nav, dext-ui-pages > nav, dext-ui-overlay, dext-ui-toast,
     [data-ui="table"] > nav, .ui-image-preview > header) > button {
   color: var(--dext-ui-fg); font: inherit; border: 1px solid var(--dext-ui-edge);
   border-radius: var(--dext-ui-radius); background: transparent; padding: 4px 10px; cursor: pointer;
   &:disabled { cursor: default; opacity: .45; }
   &:enabled:hover { background: var(--dext-ui-choice-highlight); }
 }
-:is(dext-ui-pages, [data-ui="table"]) > nav > button { font-size: 18px; line-height: 1; }
+:is(dext-ui-data, dext-ui-pages, [data-ui="table"]) > nav > button { font-size: 18px; line-height: 1; }
 dext-ui-overlay > [popover] {
   box-sizing: border-box; width: min(340px, 96vw); max-height: 88vh;
   border: 1px solid var(--dext-ui-edge); padding: 14px; color: var(--dext-ui-fg);

@@ -1,8 +1,7 @@
-import type { UiFormDefinition, UiFormResult } from "../../../shared/ui/contracts/uiForm.js";
 import { composeUiForm, type UiSurface } from "../../../shared/ui/contracts/uiComposition.js";
-import type { UiLiveHandlers } from "../../../shared/ui/contracts/uiLive.js";
+import type { UiOpenHandlers } from "../../../shared/ui/contracts/uiLive.js";
 import { openLiveRequest } from "../../../shared/ui/rendering/liveUiRequest.js";
-import { showUi } from "../../../shared/ui/api/interactionUi.js";
+import { waitForSubmission } from "../../../shared/ui/api/interactionUi.js";
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { InteractionDialog } from "./interactionDialog.js";
 import { InteractionForm } from "./interactionForm.js";
@@ -17,23 +16,9 @@ function mount(dialog: InteractionDialog): void {
   }
 }
 
-/** Local dialogs own their DOM and result. They never enter the conversation queue. */
-function form(definition: UiFormDefinition): Promise<UiFormResult> {
-  return new Promise(resolve => {
-    const content = new InteractionForm(definition, result => {
-      dialog.close();
-      dialog.element.remove();
-      resolve(result);
-    });
-    const dialog = new InteractionDialog(content);
-    dialog.element.addEventListener("close", () => content.cancel(), { once: true });
-    mount(dialog);
-  });
-}
-
 /** The browser adapter shares revisions, action dispatch and terminal results
  * with hosted views. Native dialog affordances stay local to the Webview. */
-function open(view: UiSurface & { type: "Dialog" }, handlers: UiLiveHandlers = {}, canCancel?: () => boolean,
+function open(view: UiSurface & { type: "Dialog" }, handlers: UiOpenHandlers = {}, canCancel?: () => boolean,
   local?: { className: string; regions: Record<string, { className?: string; content?: HTMLElement; mount?: (root: HTMLElement) => void }> }) {
   const form = composeUiForm(view, !!handlers.onEvent);
   let revision = 0;
@@ -80,5 +65,5 @@ function open(view: UiSurface & { type: "Dialog" }, handlers: UiLiveHandlers = {
 export const dialogUi = {
   open,
   ...ui,
-  show: (view: UiSurface & { type: "Dialog" }) => showUi({ form }, view)
+  show: (view: UiSurface & { type: "Dialog" }) => waitForSubmission(open(view))
 };

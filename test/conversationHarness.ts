@@ -148,6 +148,7 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
     plans,
     events,
     notifier: {
+      display: (sessionId, turnId, index, step, componentId) => messages.push({ type: "display", sessionId, turnId, index, step, ...(componentId && { componentId }) }),
       timing: (sessionId, turnId, timing) => messages.push({ type: "turnTiming", sessionId, turnId, timing }),
       started: async (snapshot) => {
         messages.push({

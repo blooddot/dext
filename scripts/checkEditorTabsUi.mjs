@@ -366,8 +366,11 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 56);
-  for (const name of ['UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
+  assert.equal(new Set(typeLinks).size, 64);
+  assert.match(await evaluate(`document.getElementById('ui-type-UiRenderView').textContent`), /updateContent/);
+  assert.match(await evaluate(`document.getElementById('ui-type-UiView').textContent`), /updateComponent/);
+  for (const name of ['UiView', 'UiRenderView', 'UiDataList', 'UiItemTemplate', 'UiFieldReference', 'UiDataFilter', 'UiFilterOption', 'UiDataSort',
+    'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
     'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiTooltip',
     'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');

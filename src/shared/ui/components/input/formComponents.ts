@@ -23,6 +23,10 @@ export function Textarea<E>({ element }: UiRenderAdapter<E>, attributes: Compone
   return element("textarea", attributes, value ? [value] : []);
 }
 
+export function NativeOption<E>({ element }: UiRenderAdapter<E>, title: string, selected: boolean): E {
+  return element("option", { selected }, [title]);
+}
+
 export function NativeSelect<E>({ element }: UiRenderAdapter<E>, attributes: ComponentAttributes, options: Children<E>): E {
   return element("select", attributes, options);
 }

@@ -30,7 +30,7 @@ process.on("message", (message) => {
   if (!message || typeof message !== "object") return;
   if (message.type === "uiAction" || message.type === "uiClosed") {
     const entry = views.get(message.viewId);
-    if (entry && entry.run.id === message.runId && entry.run.active) {
+    if (entry?.receive && entry.run.id === message.runId && entry.run.active) {
       // IPC events start outside the script's async context.
       runContext.run(entry.run, () => entry.receive(message));
     }
@@ -159,7 +159,7 @@ function recordedUiResponse(view, response) {
   return { ...response, result: { ...response.result, values } };
 }
 
-async function invoke(method, options) {
+async function invoke(method, options, displayId) {
   requireChannel();
   if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
   const args = options === undefined || options === null ? {} : options;
@@ -189,11 +189,48 @@ async function invoke(method, options) {
   }
   flushStreams();
   const response = method === "ui.show" ? recordedUiResponse(converted, reply.response) : reply.response;
-  process.send({ type: "step", step: { method, state: "success", response, ...quiet } });
+  process.send({ type: "step", ...(display && { viewId: displayId }), step: { method, state: "success", response, ...quiet } });
   return reply.response.result;
 }
 
 export const api = createDextApi(invoke);
+
+// A view belongs to its creating run. The public id is informational and cannot
+// be used to address another view or to reactivate a saved report.
+function createView(run, viewId) {
+  async function request(command) {
+    if (!run.active || runContext.getStore() !== run || !views.has(viewId)) {
+      if (command.op === "close" || command.op === "complete") return;
+      throw new Error("UI view is closed.");
+    }
+    const reply = await exchange({ type: "uiRequest", runId: run.id, id: ++sequence, viewId, command });
+    if (reply.error) throw new Error(reply.error);
+    return reply.response;
+  }
+  const controls = {
+    id: `view-${run.id}-${viewId}`,
+    updateComponent: async (id, patch) => request(toDextJson({ op: "component", id, patch },
+      "view.updateComponent()", "", { plain: true, interaction: true }))
+  };
+  return { controls, request };
+}
+
+function displayContent(content) {
+  return Object.getOwnPropertyDescriptor(content ?? {}, "type") ? { nodes: [content] } : content;
+}
+
+async function renderView(content) {
+  const run = runContext.getStore();
+  const viewId = ++sequence;
+  await invoke("ui.render", displayContent(content), viewId);
+  const { controls, request } = createView(run, viewId);
+  views.set(viewId, { run });
+  return {
+    ...controls,
+    updateContent: async content => request({ op: "content", content: toDextJson(displayContent(content),
+      "view.updateContent()", "", { plain: true }) })
+  };
+}
 
 /** Callbacks never leave this process. Only the surface, validated actions and
  * small control updates cross IPC. The caller chooses when to await closed. */
@@ -212,22 +249,13 @@ async function openView(view, handlers = {}) {
   const surface = toDextJson(view, "The arguments of ui.open()", "", { plain: true, interaction: true });
   const viewId = ++sequence;
   const closed = Promise.withResolvers();
-  async function request(command) {
-    if (!run.active || !views.has(viewId)) {
-      if (command.op === "close" || command.op === "complete") return;
-      throw new Error("UI view is closed.");
-    }
-    const reply = await exchange({ type: "uiRequest", runId: run.id, id: ++sequence, viewId, command });
-    if (reply.error) throw new Error(reply.error);
-    return reply.response;
-  }
+  const { controls: shared, request } = createView(run, viewId);
   async function updateFields(fields) {
     return request(toDextJson({ op: "fields", fields }, "view.updateFields()", "", { plain: true, interaction: true }));
   }
   const controls = {
+    ...shared,
     updateFields,
-    updateComponent: async (id, patch) => request(toDextJson({ op: "component", id, patch },
-      "view.updateComponent()", "", { plain: true, interaction: true })),
     updateField: async (name, patch) => {
       if (typeof name !== "string") throw new Error("Expected a field name.");
       return updateFields({ [name]: patch });
@@ -304,7 +332,7 @@ export const ui = {
   confirm: (options) => invoke("ui.confirm", options),
   alert: (options) => invoke("ui.alert", options),
   form: (options) => invoke("ui.form", options),
-  render: async (options) => { await invoke("ui.render", Object.getOwnPropertyDescriptor(options ?? {}, "type") ? { nodes: [options] } : options); }
+  render: renderView
 };
 
 const MCP_PROXY_MARKER = Symbol("dext.mcp");

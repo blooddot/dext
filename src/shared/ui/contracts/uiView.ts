@@ -42,28 +42,50 @@ const cell = z.union([z.string(), z.number(), z.boolean()]);
 const key = caption.refine(key => !["__proto__", "constructor", "prototype"].includes(key));
 export const tableColumn = z.strictObject({ key, title: caption, sortable: z.boolean().optional() });
 export const tablePage = z.strictObject({ pageSize: z.int().min(1).max(500) });
+export const filterOption = z.strictObject({ label: caption, value: cell });
+export const dataFilter = z.strictObject({
+  field: key, label: caption, multiple: z.boolean().optional(),
+  options: z.array(filterOption).min(1).max(200)
+}).refine(filter => new Set(filter.options.map(option => option.value)).size === filter.options.length, "Duplicate filter option.");
+export const dataSort = z.strictObject({ field: key, label: caption });
+const dataOptions = {
+  searchable: z.boolean().optional(), searchFields: z.array(key).min(1).max(33).optional(),
+  filters: z.array(dataFilter).max(32).optional(), pagination: tablePage.optional()
+};
+type DataRow = Record<string, z.infer<typeof cell>>;
+function validRecords(options: { searchFields?: string[] | undefined; filters?: { field: string }[] | undefined;
+  sortOptions?: { field: string }[] | undefined }, rows: DataRow[], rowKey: string, required: string[] = []): boolean {
+  const filters = (options.filters ?? []).map(item => item.field);
+  const sorts = (options.sortOptions ?? []).map(item => item.field);
+  if (new Set(filters).size !== filters.length || new Set(sorts).size !== sorts.length) return false;
+  const fields = new Set([...required, ...filters, ...(options.searchFields ?? []), ...sorts]);
+  const ids = new Set<string | number>();
+  let cells = 0;
+  return rows.every(row => {
+    const id = row[rowKey];
+    const size = Object.keys(row).length;
+    cells += size;
+    if (size > 33 || cells > 4096 || !Object.hasOwn(row, rowKey) ||
+        !(typeof id === "number" || (typeof id === "string" && id.trim() && id.length <= 2000)) || ids.has(id)) return false;
+    ids.add(id);
+    for (const field of fields) if (!Object.hasOwn(row, field)) return false;
+    return true;
+  });
+}
+
 const table = z.strictObject({
   type: z.literal("Table"), id: uiId, label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
   rows: z.array(z.array(cell).max(32)).max(500).optional(),
   rowKey: key.optional(), dataSource: z.array(z.record(key, cell)).max(500).optional(),
-  selectable: z.boolean().optional(), pagination: tablePage.optional()
-}).refine(({ columns, rows, rowKey, dataSource }) => {
-  if (rows) return !dataSource && !rowKey && columns.every(column => typeof column === "string") &&
-    rows.length * columns.length <= 4096 && rows.every(row => row.length === columns.length);
-  if (!dataSource || !rowKey || columns.some(column => typeof column === "string")) return false;
-  const keys = new Set(columns.map(column => typeof column === "string" ? column : column.key));
-  if (keys.size !== columns.length) return false;
-  const ids = new Set<string | number>();
-  let cells = 0;
-  return dataSource.every(row => {
-    const id = row[rowKey];
-    const count = Object.keys(row).length;
-    cells += count;
-    if (cells > 4096 || count > 33 || !Object.hasOwn(row, rowKey) ||
-        !(typeof id === "number" || (typeof id === "string" && id.trim() && id.length <= 2000)) || ids.has(id)) return false;
-    ids.add(id);
-    return [...keys].every(key => Object.hasOwn(row, key));
-  });
+  selectable: z.boolean().optional(), ...dataOptions
+}).refine(options => {
+  const { columns, rows, rowKey, dataSource } = options;
+  if (rows) return !dataSource && !rowKey && !options.filters?.length && !options.searchFields &&
+    columns.every(column => typeof column === "string") && rows.length * columns.length <= 4096 &&
+    rows.every(row => row.length === columns.length);
+  if (!dataSource || !rowKey || !columns.every(column => typeof column !== "string")) return false;
+  const keys = columns.map(column => column.key);
+  return new Set(keys).size === keys.length && validRecords(options, dataSource, rowKey, keys);
 }, "Table rows must match the columns and contain at most 4096 cells in total. Use unique column and row keys with dataSource.");
 export type UiTable = z.infer<typeof table>;
 
@@ -142,7 +164,8 @@ export function groupSchemas<T extends z.ZodType>(children: T) {
     z.strictObject({ type: z.literal("Box"), id: uiId, padding: gap, gap, border: z.boolean().optional(), children }),
     z.strictObject({ type: z.literal("Card"), id: uiId, title: caption, description: text.optional(), children }),
     z.strictObject({ type: z.literal("ScrollArea"), id: uiId, label: caption, maxHeight: z.int().min(32).max(4096).optional(), children }),
-    z.strictObject({ type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), children,
+      searchable: z.boolean().optional(), pagination: tablePage.optional() }),
     z.strictObject({ type: z.literal("Tree"), id: uiId, title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
     z.strictObject({ type: z.literal("Pagination"), id: uiId, label: caption, pageSize: z.int().min(1).max(500).optional(),
       value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
@@ -191,7 +214,7 @@ const lineProps = z.strictObject({ type: z.literal("TraceLine"), id: uiId, statu
 export type UiTraceLineChild = UiTrace | z.infer<typeof leaves[number]>;
 export type UiTraceLine = z.infer<typeof lineProps> & { children: UiTraceLineChild[] };
 export type UiTrace = z.infer<typeof traceProps> & { children: UiTraceLine[] };
-export type UiLayoutChild = UiGroup | UiTabs | z.infer<typeof uiContent[number]>;
+export type UiLayoutChild = UiDataList | UiGroup | UiTabs | z.infer<typeof uiContent[number]>;
 export type UiNode = UiLayoutChild | UiTraceLine | z.infer<typeof traceLeaves[number]>;
 
 const traceChildren: z.ZodType<UiTraceLine[]> = z.lazy(() => z.array(traceLine));
@@ -204,14 +227,99 @@ const lineChild = z.discriminatedUnion("type", [trace, ...leaves]);
 export const uiGroups = groupSchemas(layoutChildren);
 const containers = [...uiGroups, tabsSchema(tab)] as const;
 export const uiContent = [empty, trace, ...contentLeaves] as const;
-const layoutChild = z.discriminatedUnion("type", [...containers, ...uiContent]);
-const node = z.discriminatedUnion("type", [trace, traceLine, ...leaves, ...containers, empty]);
 
-export const UI_VIEW_NODE_TYPES = node.options.map((option) => option.shape.type.value);
+
+export const TEMPLATE_TYPES = ["Text", "Markdown", "Badge", "Code", "CodeBlock", "KeyValue", "Alert", "Separator",
+  "Disclosure", "Stack", "Inline", "Box", "Card", "Section", "Flex", "FlexItem", "Grid"] as const;
+export const TEMPLATE_FIELDS = ["title", "description", "meta", "text", "tone", "status", "source", "code", "label", "value"] as const;
+export interface UiFieldReference { $field: string }
+type TemplateNode<N> = N extends { type: typeof TEMPLATE_TYPES[number] } ? {
+  [P in keyof N as P extends "id" ? never : P]: P extends "children" ? UiItemTemplate[]
+    : P extends typeof TEMPLATE_FIELDS[number] ? N[P] | UiFieldReference : N[P]
+} : never;
+export type UiItemTemplate = TemplateNode<GroupOptions | z.infer<typeof contentLeaves[number]>>;
+// Validate the bounded template before traversing it with the recursive display schemas.
+export const templateSchema: z.ZodType<UiItemTemplate> = z.looseObject({ type: z.enum(TEMPLATE_TYPES) })
+  .refine((value): value is UiItemTemplate => validTemplate(value, []), "Invalid list template.");
+
+/** Resolve plain scalar bindings only. No expressions, event targets or media paths. */
+function resolveTemplate(template: UiItemTemplate, row: DataRow): UiLayoutChild {
+  const result: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(template)) {
+    if (name === "children" && "children" in template) result.children = template.children.map(child => resolveTemplate(child, row));
+    else if (plainRecord(value)) result[name] = row[String(value.$field)];
+    else result[name] = value;
+  }
+  return result as UiLayoutChild;
+}
+
+function validTemplate(template: unknown, rows: DataRow[]): boolean {
+  let count = 0;
+  let expandedCharacters = 0;
+  const visit = (value: unknown, depth: number): boolean => {
+    if (++count > 64 || depth > 12 || !plainRecord(value) || typeof value.type !== "string" ||
+      !TEMPLATE_TYPES.some(type => type === value.type) || Object.hasOwn(value, "id")) return false;
+    const schema = uiDisplaySchemas.find(item => item.shape.type.value === value.type)!;
+    const props: Record<string, unknown> = {};
+    for (const [name, prop] of Object.entries(value)) {
+      if (!Object.hasOwn(schema.shape, name)) return false;
+      if (name === "children") {
+        if (!Array.isArray(prop) || !prop.every(child => visit(child, depth + 1))) return false;
+        props.children = [];
+      } else if (plainRecord(prop)) {
+        const field = prop.$field;
+        if (!TEMPLATE_FIELDS.some(item => item === name) || Object.keys(prop).length !== 1 ||
+            typeof field !== "string" || !key.safeParse(field).success) return false;
+        const validator: z.ZodType = (schema.shape as Record<string, z.ZodType>)[name]!;
+        for (const row of rows) {
+          if (!Object.hasOwn(row, field) || !validator.safeParse(row[field], { jitless: true }).success) return false;
+          expandedCharacters += String(row[field]).length;
+        }
+        props[name] = name === "tone" ? "normal" : name === "status" ? "completed" : "x";
+      } else {
+        props[name] = prop;
+        if (typeof prop === "string") expandedCharacters += prop.length * rows.length;
+      }
+      if (expandedCharacters > UI_VIEW_MAX_BYTES * 4) return false;
+    }
+    return schema.safeParse(props, { jitless: true }).success;
+  };
+  return visit(template, 1) && count * rows.length <= 10000;
+}
+
+export const dataList = z.strictObject({
+  type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), label: caption.optional(),
+  ...dataOptions, sortOptions: z.array(dataSort).max(32).optional(),
+  rowKey: key.optional(), itemTemplate: templateSchema.optional(),
+  dataSource: z.array(z.union([z.string(), z.record(key, cell)])).max(500)
+}).refine((options): boolean => {
+  const { rowKey, itemTemplate, dataSource } = options;
+  if (!itemTemplate) return !rowKey && !options.filters?.length && !options.searchFields && !options.sortOptions?.length &&
+    dataSource.every(row => typeof row === "string");
+  if (!rowKey || !dataSource.every(row => typeof row !== "string")) return false;
+  return validRecords(options, dataSource, rowKey) && validTemplate(itemTemplate, dataSource);
+}, "List requires strings or records with unique row keys, matching fields and a valid display template.");
+export type UiDataList = z.infer<typeof dataList>;
+export type UiDataView = UiTable | UiDataList;
+
+export function listItem(node: UiDataList, row: string | DataRow): UiLayoutChild {
+  return typeof row === "string" ? { type: "Text", text: row } : resolveTemplate(node.itemTemplate!, row);
+}
+
+// Only List has two shapes. Dispatch on type first to retain exact error paths in all other nodes.
+const list = uiGroups.find((group): group is Extract<typeof group, { shape: { type: z.ZodLiteral<"List"> } }> =>
+  group.shape.type.value === "List")!;
+const listVariants = z.looseObject({ type: z.literal("List") }).pipe(z.union([list, dataList]));
+const layouts = [listVariants, ...containers.filter(group => group !== list)] as const;
+export const layoutChild = z.discriminatedUnion("type", [...layouts, ...uiContent]);
+const node = z.discriminatedUnion("type", [trace, traceLine, ...leaves, ...layouts, empty]);
+const displayNodes = [trace, traceLine, ...leaves, ...containers, empty] as const;
+export const UI_VIEW_NODE_TYPES = displayNodes.map((option) => option.shape.type.value);
 export const UI_VIEW_LINE_CHILD_TYPES = lineChild.options.map((option) => option.shape.type.value);
-export const UI_VIEW_LAYOUT_CHILD_TYPES = layoutChild.options.map((option) => option.shape.type.value);
-export const uiDisplaySchemas = [...node.options, tab] as const;
+export const UI_VIEW_LAYOUT_CHILD_TYPES = [...containers, ...uiContent].map((option) => option.shape.type.value);
+export const uiDisplaySchemas = [...displayNodes, tab] as const;
 export const uiDisplayReferences = { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab };
+const dataListFields = new Set(Object.keys(dataList.shape));
 const nodeFields = new Map<string, Set<string>>(uiDisplaySchemas.map((option) => [
   option.shape.type.value, new Set(Object.keys(option.shape))
 ]));
@@ -254,7 +362,7 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
       if (++count > UI_VIEW_MAX_NODES) return issue(nodePath, `UI tree exceeds ${UI_VIEW_MAX_NODES} nodes.`);
       if (!plainRecord(item)) return issue(nodePath, "Expected a plain JSON UI node.");
       const type: unknown = Object.getOwnPropertyDescriptor(item, "type")?.value;
-      const allowed = typeof type === "string" ? nodeFields.get(type) : undefined;
+      const allowed = type === "List" && Object.hasOwn(item, "dataSource") ? dataListFields : typeof type === "string" ? nodeFields.get(type) : undefined;
       for (const key of Reflect.ownKeys(item)) {
         if (typeof key !== "string") return issue(nodePath, "UI nodes accept only JSON keys.");
         if (allowed && !allowed.has(key)) return issue(nodePath, `Unrecognized key: ${JSON.stringify(key)}`);
@@ -275,13 +383,28 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
             characters += path.length;
             if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
           }
-        } else if (type === "Table" && ["columns", "rows", "dataSource", "pagination"].includes(key)) {
+        } else if ((type === "Table" || type === "List") &&
+            ["filters", "searchFields", "sortOptions", "itemTemplate"].includes(key)) {
+          const inspect = (entry: unknown, depth: number): boolean => {
+            if (depth > 28 || ++characters > UI_VIEW_MAX_BYTES) return false;
+            if (typeof entry === "string") return (characters += entry.length) <= UI_VIEW_MAX_BYTES;
+            if (typeof entry === "number" || typeof entry === "boolean") return true;
+            if (Array.isArray(entry)) return !!denseItems(entry, 200)?.every(child => inspect(child, depth + 1));
+            if (!plainRecord(entry)) return false;
+            return Reflect.ownKeys(entry).every(name => {
+              const prop = Object.getOwnPropertyDescriptor(entry, name)!;
+              return typeof name === "string" && (characters += name.length) <= UI_VIEW_MAX_BYTES &&
+                prop.enumerable && "value" in prop && inspect(prop.value, depth + 1);
+            });
+          };
+          if (!inspect(value, 0)) return issue(fieldPath, "Invalid data configuration.");
+        } else if ((type === "Table" || type === "List") && ["columns", "rows", "dataSource", "pagination"].includes(key)) {
           const rows = key === "pagination" ? [value] : denseItems(value, key === "columns" ? 32 : 500);
           if (!rows) return issue(fieldPath, "Invalid table rows.");
           for (const row of rows) {
             let cells: unknown[] | undefined;
             if (key === "rows") cells = denseItems(row, 32);
-            else if (key === "columns" && typeof row === "string") cells = [row];
+            else if ((key === "columns" || type === "List") && typeof row === "string") cells = [row];
             else if (plainRecord(row)) {
               cells = [];
               for (const name of Reflect.ownKeys(row)) {

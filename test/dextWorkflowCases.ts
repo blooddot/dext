@@ -293,9 +293,10 @@ export function workflowCases(runnerDirectory: string): void {
       const source = [
         'import { ask, ui } from "dext";',
         'const first = await ui.render(ui.Text({ text: "one" }));',
-        'console.log("between", first);',
+        'console.log("between", typeof first.id);',
         'const second = await ui.render({ nodes: [{ type: "Code", text: "two" }] });',
-        'if (second !== undefined) throw new Error("ui.render must resolve void");',
+        'if (second.id === first.id) throw new Error("duplicate view id");',
+        'await second.updateContent({ nodes: [ui.Code({ text: "updated" })] });',
         'await ask({ input: "after displays" });'
       ].join("\n");
       const failure = await kernel.runSource(source).then(() => undefined, (error: unknown) => error);
@@ -305,10 +306,10 @@ export function workflowCases(runnerDirectory: string): void {
       const steps = (failure as DextRunError).response?.steps ?? [];
       // The failed turn keeps what the user could already see, in stream order.
       expect(steps.map((step) => step.method)).toEqual(["ui.render", "stdout", "ui.render"]);
-      expect(steps[1]?.stream?.text).toBe("between undefined\n");
+      expect(steps[1]?.stream?.text).toBe("between string\n");
       expect(steps.filter((step) => step.method === "ui.render").map((step) => step.response?.result)).toEqual([
         { kind: "view", nodes: [{ type: "Text", text: "one" }] },
-        { kind: "view", nodes: [{ type: "Code", text: "two" }] }
+        { kind: "view", nodes: [{ type: "Code", text: "updated" }] }
       ]);
     });
 

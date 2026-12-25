@@ -11,7 +11,7 @@ import { modelOptionTypes } from "../../agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
-  tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
+  dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
   UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_MAX_DEPTH,
   UI_VIEW_MAX_NODES, UI_VIEW_MAX_BYTES
 } from "../../../shared/ui/contracts/uiView.js";
@@ -40,6 +40,7 @@ const uiNodeAlias = (types: readonly DisplayNodeName[]): string => types.map((ty
 const { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab } = uiDisplayReferences;
 const references = new Map<z.core.$ZodType, string>([
   [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
+  [dataFilter, "ui.DataFilter"], [dataSort, "ui.DataSort"], [filterOption, "ui.FilterOption"], [templateSchema, "ui.ItemTemplate"],
   [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
   [lineChildren, "list[ui.TraceLineChild]"], [drawing, "ui.CanvasShape"], [tab, "ui.Tab"], [uiRuleSchema, "ui.Rule"], [uiOptionSchema, "ui.Option"]
 ]);
@@ -61,6 +62,13 @@ function uiPropertyType(schema: z.core.$ZodType): string {
 }
 
 const fieldHelp: Record<string, string> = {
+  "DataList.itemTemplate": "One display template per record. Use ui.field(name) for a scalar property.",
+  "DataList.rowKey": "Unique string or numeric field required for object rows.",
+  "DataList.dataSource": "Strings or records. Replace the array with view.updateComponent(id, { dataSource }).",
+  "DataList.searchFields": "Search these fields locally, including collapsed content.",
+  "DataList.sortOptions": "Named fields available in the local sort menu.",
+  "Table.filters": "Match all active filters against keyed dataSource records.",
+  "Table.searchFields": "Search these dataSource fields or omit to search displayed columns.",
   "Editor.mode": 'Use "text" for prose or "code" for source files.',
   "Editor.language": 'Syntax highlighting in code mode. Defaults to "plaintext". Ignored in text mode.',
   "Editor.lineNumbers": "Shown by default in code mode and hidden in text mode.",
@@ -166,6 +174,10 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
   ] },
   { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: uiFields(uiActionMenu, "ActionMenu") },
   { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: uiFields(menuItem, "MenuItem") },
+  { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: uiFields(dataList, "DataList") },
+  { name: "ui.FilterOption", description: "A labelled scalar value.", fields: uiFields(filterOption, "FilterOption") },
+  { name: "ui.DataFilter", description: "Local filter. Multiple fields must all match.", fields: uiFields(dataFilter, "DataFilter") },
+  { name: "ui.DataSort", description: "A sortable field in a list.", fields: uiFields(dataSort, "DataSort") },
   { name: "ui.TableColumn", description: "Keyed data column.", fields: uiFields(tableColumn, "TableColumn") },
   { name: "ui.TablePage", description: "Rows per page, from 1 to 500.", fields: uiFields(tablePage, "TablePage") },
   { name: "ui.Rule", description: "A text length, option count or required rule with a custom error.", fields: uiFields(uiRuleSchema, "Rule") },
@@ -176,9 +188,9 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
     { name: "requires", type: "list[string]", optional: true, description: "Field IDs this action must have answered, even when the field itself is optional." }
   ] },
   { name: "ui.Node", description: `A read-only display node accepted by ui.render. A tree accepts up to ${UI_VIEW_MAX_DEPTH} levels, ${UI_VIEW_MAX_NODES} nodes and ${UI_VIEW_MAX_BYTES} UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1].`,
-    fields: [], alias: uiNodeAlias(UI_VIEW_NODE_TYPES) },
+    fields: [], alias: uiNodeAlias(UI_VIEW_NODE_TYPES) + " | ui.DataList" },
   { name: "ui.LayoutChild", description: "A display node allowed inside a layout container.",
-    fields: [], alias: uiNodeAlias(UI_VIEW_LAYOUT_CHILD_TYPES) },
+    fields: [], alias: uiNodeAlias(UI_VIEW_LAYOUT_CHILD_TYPES) + " | ui.DataList" },
   { name: "ui.Gap", description: "Spacing between layout children.", fields: [], alias: literals(UI_VIEW_GAPS) },
   { name: "ui.TraceLineChild", description: "A read-only node that can appear inside a trace line.",
     fields: [], alias: uiNodeAlias(UI_VIEW_LINE_CHILD_TYPES) },

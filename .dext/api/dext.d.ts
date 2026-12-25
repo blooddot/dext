@@ -334,6 +334,36 @@ declare module "dext" {
     confirmed: boolean;
   }
 
+  /** Local filter. Multiple fields must all match. */
+  export interface UiDataFilter {
+    field: string;
+    label: string;
+    multiple?: boolean;
+    options: UiFilterOption[];
+  }
+
+  /** ui.List with strings or keyed records. For records supply rowKey and itemTemplate. */
+  export interface UiDataList {
+    type: "List";
+    id?: string;
+    ordered?: boolean;
+    label?: string;
+    searchable?: boolean;
+    searchFields?: string[]; // Search these fields locally, including collapsed content.
+    filters?: UiDataFilter[];
+    pagination?: UiTablePage;
+    sortOptions?: UiDataSort[]; // Named fields available in the local sort menu.
+    rowKey?: string; // Unique string or numeric field required for object rows.
+    itemTemplate?: UiItemTemplate; // One display template per record. Use ui.field(name) for a scalar property.
+    dataSource: (string | Record<string, string | number | boolean>)[]; // Strings or records. Replace the array with view.updateComponent(id, { dataSource }).
+  }
+
+  /** A sortable field in a list. */
+  export interface UiDataSort {
+    field: string;
+    label: string;
+  }
+
   /** Read-only unified patch of up to 4096 lines. Use inline (default) for a single view or side-by-side for Before and After columns. */
   export interface UiDiff {
     type: "Diff";
@@ -425,6 +455,12 @@ declare module "dext" {
     label: string;
     selectable?: boolean;
     paths: string[];
+  }
+
+  /** A labelled scalar value. */
+  export interface UiFilterOption {
+    label: string;
+    value: string | number | boolean;
   }
 
   /** Flexbox container. Defaults to row, stretch, start, no wrap and md spacing. */
@@ -521,14 +557,16 @@ declare module "dext" {
   }
 
   /** A display node allowed inside a layout container. */
-  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiDataList;
 
-  /** Each direct child forms one list item. */
+  /** Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name). */
   export interface UiList {
     type: "List";
     id?: string;
     ordered?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+    searchable?: boolean;
+    pagination?: UiTablePage;
   }
 
   /** Centered loading state for a content area. Replace it with the result or an error when ready. */
@@ -591,7 +629,7 @@ declare module "dext" {
   }
 
   /** A read-only display node accepted by ui.render. A tree accepts up to 32 levels, 1000 nodes and 262144 UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1]. */
-  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty;
+  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiDataList;
 
   /** A numeric field with optional bounds and step. */
   export interface UiNumberInput {
@@ -755,13 +793,16 @@ declare module "dext" {
   }
 
   /** Result returned by ui.show. */
-  export interface UiShowResult {
+  export type UiShowResult<T = never> = [T] extends [never] ? {
     kind: "ui";
     type: "show";
     status: "submitted" | "cancelled";
     action: string;
     values: Record<string, string | string[] | number | boolean>;
-  }
+  } : Omit<UiShowResult, "values" | "status"> & (
+    | { status: "submitted"; values: UiValues<T> }
+    | { status: "cancelled"; action: "cancel"; values: {} }
+  );
 
   /** Loading placeholder with 1–12 lines (default 3). */
   export interface UiSkeleton {
@@ -836,7 +877,7 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection. */
+  /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection. */
   export interface UiTable {
     type: "Table";
     id?: string;
@@ -846,6 +887,9 @@ declare module "dext" {
     rowKey?: string;
     dataSource?: (Record<string, string | number | boolean>)[];
     selectable?: boolean;
+    searchable?: boolean;
+    searchFields?: string[]; // Search these dataSource fields or omit to search displayed columns.
+    filters?: UiDataFilter[]; // Match all active filters against keyed dataSource records.
     pagination?: UiTablePage;
   }
 
@@ -987,6 +1031,14 @@ declare module "dext" {
     label: string;
   }
 
+  export interface UiFieldReference { $field: string }
+
+  type UiTemplateNode<N> = N extends unknown ? {
+    [P in keyof N as P extends "id" ? never : P]: P extends "children" ? UiItemTemplate[]
+      : P extends "title" | "description" | "meta" | "text" | "tone" | "status" | "source" | "code" | "label" | "value" ? N[P] | UiFieldReference : N[P]
+  } : never;
+  export type UiItemTemplate = UiTemplateNode<UiText | UiMarkdown | UiBadge | UiCode | UiCodeBlock | UiKeyValue | UiAlert | UiSeparator | UiDisclosure | UiStack | UiInline | UiBox | UiCard | UiSection | UiFlex | UiFlexItem | UiGrid>;
+
   export type UiControl = UiSearchInput | UiPasswordInput | UiNumberInput | UiInput | UiEditor | UiTextarea | UiMenu | UiSwitch | UiSlider | UiSelect | UiMultiSelect | UiRadioGroup | UiCheckboxGroup;
 
   export type UiPanel = Omit<UiTab, "children"> & { children: UiBody[] };
@@ -1022,17 +1074,12 @@ declare module "dext" {
       | (false extends F["required"] ? undefined : true extends F["hidden"] | F["disabled"] ? undefined : never)
   };
 
-  export type UiSubmission<T> = Omit<UiShowResult, "values" | "status"> & (
-    | { status: "submitted"; values: UiValues<T> }
-    | { status: "cancelled"; action: "cancel"; values: {} }
-  );
-
   type UiMembers<T> = T extends unknown ? T
     | (T extends { children: (infer C)[] } ? UiBody extends C ? UiBody | UiNode
       : UiLayoutChild extends C ? UiNode : UiTraceLine extends C ? UiTraceLine | UiTraceLineChild : UiMembers<C> : never)
     | (T extends { footer?: (infer B extends UiButton)[] } ? B : never) : never;
 
-  export type UiLiveAction<T> = Exclude<Extract<UiMembers<T>, UiButton>["action"], "cancel">;
+  export type UiOpenAction<T> = Exclude<Extract<UiMembers<T>, UiButton>["action"], "cancel">;
 
   export type UiActionPatch = Partial<Pick<UiButton, "icon" | "label" | "disabled" | "loading">>
     & (Required<Pick<UiButton, "icon">> | Required<Pick<UiButton, "label">> | Required<Pick<UiButton, "disabled">> | Required<Pick<UiButton, "loading">>);
@@ -1056,8 +1103,8 @@ declare module "dext" {
     [K in keyof UiEditableValues<T>]-?: { name: K; value: UiEditableValues<T>[K] | undefined; values: Partial<UiEditableValues<T>> }
   }[keyof UiEditableValues<T>];
 
-  export type UiLiveSubmission<T> = Omit<UiShowResult, "values" | "action" | "status"> & (
-    | { status: "submitted"; action: UiLiveAction<T>; values: Partial<UiValues<T>> }
+  export type UiOpenResult<T> = Omit<UiShowResult, "values" | "action" | "status"> & (
+    | { status: "submitted"; action: UiOpenAction<T>; values: Partial<UiValues<T>> }
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
 
@@ -1065,6 +1112,7 @@ declare module "dext" {
     : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
     : N extends { type: "Tree" } ? { open: boolean }
     : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
+    : N extends UiDataList ? Pick<UiDataList, "dataSource">
     : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
     : N extends { type: "Tabs" } ? { value: string } : N extends { type: "Pagination" } ? { value: number }
     : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;
@@ -1091,7 +1139,19 @@ declare module "dext" {
 
   export type UiComponentEvent<T> = UiEventFor<UiMembers<T>>;
 
-  export interface UiLiveControls<T> {
+  export interface UiView<Updates = Record<string, UiComponentPatch<UiNode>>> {
+    /** Identifies this instance during the current run. */
+    readonly id: string;
+    /** Patch a component by its unique id without replacing siblings. */
+    updateComponent<I extends keyof Updates>(id: I, patch: Updates[NoInfer<I>]): Promise<void>;
+  }
+
+  export interface UiRenderView extends UiView {
+    /** Replace the entire output in its original position. The last valid content is saved. */
+    updateContent(content: UiNode | { nodes: UiNode[] }): Promise<void>;
+  }
+
+  export interface UiOpenControls<T> extends UiView<UiComponentUpdates<T>> {
     /** Read the current active draft. Passwords are never included. */
     getValues(): Promise<Partial<UiEditableValues<T>>>;
     /** Display validation messages and return whether all active fields are valid. */
@@ -1101,10 +1161,8 @@ declare module "dext" {
     focus(name: keyof UiValues<T>): Promise<void>;
     /** Restore selected fields to their initial definitions. Omit names for all fields. */
     resetFields(names?: (keyof UiValues<T>)[]): Promise<void>;
-    /** Update a named component in place. Field values never trigger change events. */
-    updateComponent<I extends keyof UiComponentUpdates<T>>(id: I, patch: UiComponentUpdates<T>[NoInfer<I>]): Promise<void>;
     /** Update a non-cancel button without resetting the fields. */
-    update(action: UiLiveAction<T>, props: UiActionPatch): Promise<void>;
+    update(action: UiOpenAction<T>, props: UiActionPatch): Promise<void>;
     /** Update one field. Set value to null to clear it. */
     updateField<K extends keyof UiFieldUpdates<T>>(name: K, patch: NonNullable<UiFieldUpdates<T>[K]>): Promise<void>;
     /** Apply all field changes atomically. Hidden and disabled fields are omitted from submissions. */
@@ -1121,25 +1179,49 @@ declare module "dext" {
     close(): Promise<void>;
   }
 
-  export interface UiLiveHandle<T> extends UiLiveControls<T> {
+  export interface UiOpenView<T> extends UiOpenControls<T> {
     /** Wait for submission, cancellation or programmatic close (undefined). */
-    readonly closed: Promise<UiLiveSubmission<T> | undefined>;
+    readonly closed: Promise<UiOpenResult<T> | undefined>;
   }
 
-  export interface UiLiveHandlers<T> {
+  export interface UiOpenHandlers<T> {
     /** Called once when the request starts. User actions wait for this callback. */
-    onOpen?(view: UiLiveControls<T>): void | Promise<void>;
+    onOpen?(view: UiOpenControls<T>): void | Promise<void>;
     /** Called after release, before closed settles. */
-    onClose?(result: UiLiveSubmission<T> | undefined): void | Promise<void>;
+    onClose?(result: UiOpenResult<T> | undefined): void | Promise<void>;
     /** Receive actions, field edits, navigation, table, tree and media events by component id. */
-    onEvent?(event: UiComponentEvent<T>, view: UiLiveControls<T>): void | Promise<void>;
+    onEvent?(event: UiComponentEvent<T>, view: UiOpenControls<T>): void | Promise<void>;
     /** Return "submit" to finish. Returning nothing keeps the view open. Without a handler, actions submit. */
-    onAction?(event: Extract<UiLiveSubmission<T>, { status: "submitted" }>, view: UiLiveControls<T>): void | "submit" | Promise<void | "submit">;
+    onAction?(event: Extract<UiOpenResult<T>, { status: "submitted" }>, view: UiOpenControls<T>): void | "submit" | Promise<void | "submit">;
     /** Receive edits even when required fields are incomplete. Programmatic changes do not trigger this handler. */
-    onChange?(event: UiChangeEvent<T>, view: UiLiveControls<T>): void | Promise<void>;
+    onChange?(event: UiChangeEvent<T>, view: UiOpenControls<T>): void | Promise<void>;
     /** Runs before closed resolves for user cancellation. */
     onCancel?(): void | Promise<void>;
   }
+
+  /** @deprecated Use UiRenderView. */
+  export type UiDisplayView = UiRenderView;
+
+  /** @deprecated Use UiOpenView. */
+  export type UiInteractiveView<T> = UiOpenView<T>;
+
+  /** @deprecated Use UiOpenView. */
+  export type UiLiveHandle<T> = UiOpenView<T>;
+
+  /** @deprecated Use UiOpenControls. */
+  export type UiLiveControls<T> = UiOpenControls<T>;
+
+  /** @deprecated Use UiOpenHandlers. */
+  export type UiLiveHandlers<T> = UiOpenHandlers<T>;
+
+  /** @deprecated Use UiOpenAction. */
+  export type UiLiveAction<T> = UiOpenAction<T>;
+
+  /** @deprecated Use UiOpenResult. */
+  export type UiLiveSubmission<T> = UiOpenResult<T>;
+
+  /** @deprecated Use UiShowResult. */
+  export type UiSubmission<T> = UiShowResult<T>;
 
   /** Ask — Hold a read-only conversation about a string input with optional inline Dext references. */
   export function ask(options: { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AskResult>;
@@ -1167,6 +1249,8 @@ declare module "dext" {
 
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {
+    /** Reference a scalar field of the current List record inside itemTemplate. */
+    field(name: string): UiFieldReference;
     /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
     Grid<const C extends UiBody[], const I extends string = never>(props: Omit<UiGrid, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiGrid, "children"> & { children: C; id?: NoInfer<I> };
     /** Group children with themed padding, optional border and vertical spacing. */
@@ -1181,7 +1265,7 @@ declare module "dext" {
     SearchInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSearchInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSearchInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** A secret field omitted from drafts, change events and history. */
     PasswordInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiPasswordInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiPasswordInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Each direct child forms one list item. */
+    /** Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name). */
     List<const C extends UiBody[], const I extends string = never>(props: Omit<UiList, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiList, "children"> & { children: C; id?: NoInfer<I> };
     /** A collapsible branch. Nest Tree children to create a hierarchy. */
     Tree<const C extends UiBody[], const I extends string = never>(props: Omit<UiTree, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTree, "children"> & { children: C; id?: NoInfer<I> };
@@ -1217,7 +1301,7 @@ declare module "dext" {
     Tab<const C extends UiBody[], const I extends string = never>(props: Omit<UiTab, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTab, "children"> & { children: C; id?: NoInfer<I> };
     /** A collapsible group. Collapsed by default. */
     Disclosure<const C extends UiBody[], const I extends string = never>(props: Omit<UiDisclosure, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDisclosure, "children"> & { children: C; id?: NoInfer<I> };
-    /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with sortable columns, pagination and selection. */
+    /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection. */
     Table<const I extends string = never>(props: Omit<UiTable, "type" | "id"> & { id?: I }): UiTable & { id?: NoInfer<I> };
     /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
     Progress<const I extends string = never>(props: Omit<UiProgress, "type" | "id"> & { id?: I }): UiProgress & { id?: NoInfer<I> };
@@ -1290,13 +1374,30 @@ declare module "dext" {
     Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
     /** An inline form for ui.show or ui.open. */
     Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
+    List<const I extends string = never>(props: Omit<UiDataList, "type" | "id"> & { id?: I }): UiDataList & { id?: NoInfer<I> };
+    Text(props: Omit<UiTemplateNode<UiText>, "type">): UiTemplateNode<UiText>;
+    Markdown(props: Omit<UiTemplateNode<UiMarkdown>, "type">): UiTemplateNode<UiMarkdown>;
+    Badge(props: Omit<UiTemplateNode<UiBadge>, "type">): UiTemplateNode<UiBadge>;
+    Code(props: Omit<UiTemplateNode<UiCode>, "type">): UiTemplateNode<UiCode>;
+    CodeBlock(props: Omit<UiTemplateNode<UiCodeBlock>, "type">): UiTemplateNode<UiCodeBlock>;
+    KeyValue(props: Omit<UiTemplateNode<UiKeyValue>, "type">): UiTemplateNode<UiKeyValue>;
+    Alert(props: Omit<UiTemplateNode<UiAlert>, "type">): UiTemplateNode<UiAlert>;
+    Disclosure(props: Omit<UiTemplateNode<UiDisclosure>, "type">): UiTemplateNode<UiDisclosure>;
+    Stack(props: Omit<UiTemplateNode<UiStack>, "type">): UiTemplateNode<UiStack>;
+    Inline(props: Omit<UiTemplateNode<UiInline>, "type">): UiTemplateNode<UiInline>;
+    Box(props: Omit<UiTemplateNode<UiBox>, "type">): UiTemplateNode<UiBox>;
+    Card(props: Omit<UiTemplateNode<UiCard>, "type">): UiTemplateNode<UiCard>;
+    Section(props: Omit<UiTemplateNode<UiSection>, "type">): UiTemplateNode<UiSection>;
+    Flex(props: Omit<UiTemplateNode<UiFlex>, "type">): UiTemplateNode<UiFlex>;
+    FlexItem(props: Omit<UiTemplateNode<UiFlexItem>, "type">): UiTemplateNode<UiFlexItem>;
+    Grid(props: Omit<UiTemplateNode<UiGrid>, "type">): UiTemplateNode<UiGrid>;
     /** ui.show — wait for a single action, with values inferred from named controls. */
-    show<const T extends UiSurface>(view: T): Promise<UiSubmission<T>>;
+    show<const T extends UiSurface>(view: T): Promise<UiShowResult<T>>;
     show(view: UiSurface): Promise<UiShowResult>;
     /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */
-    open<const T extends UiSurface>(view: T, handlers?: UiLiveHandlers<T>): Promise<UiLiveHandle<T>>;
-    /** Render one read-only component. */
-    render(node: UiNode): Promise<void>;
+    open<const T extends UiSurface>(view: T, handlers?: UiOpenHandlers<T>): Promise<UiOpenView<T>>;
+    /** Append a display. Update the same output until this run ends. */
+    render(node: UiNode): Promise<UiRenderView>;
     /** ui.select — Request select interaction and wait for the user's response. */
     select(options: { label: string; options: string[]; multiple?: boolean; placeholder?: string; presentation?: "inline" | "dialog" }): Promise<UiSelectResult>;
     /** ui.radio — Request radio interaction and wait for the user's response. */
@@ -1367,8 +1468,8 @@ declare module "dext" {
       on_cancel?: "return" | "abort";
       presentation?: "inline" | "dialog"
     }): Promise<UiFormResult>;
-    /** ui.render — Append an ordered, read-only tree of display components to this turn's Output. The call completes after Dext records it. */
-    render(options: { nodes: UiNode[] }): Promise<void>;
+    /** ui.render — Append display components to Output. Lists and tables support local browsing during execution and in History. Returns a UiRenderView. Call updateComponent(id, patch) or updateContent(content) during this run to update the original output. */
+    render(options: { nodes: UiNode[] }): Promise<UiRenderView>;
   };
 
   /**
