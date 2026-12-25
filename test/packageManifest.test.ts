@@ -310,10 +310,9 @@ describe("Dext package manifest", () => {
     expect(setting?.enum).toEqual([...OUTPUT_LANGUAGES]);
     // VS Code renders one description per option, and every option needs one.
     expect(setting?.enumDescriptions).toHaveLength(OUTPUT_LANGUAGES.length);
-    // Auto is the editor display language, not the OS locale, and the workspace
-    // value is the documented override.
-    expect(setting?.description).toContain("VS Code display language");
-    expect(setting?.description).toContain("not the operating system language");
+    expect(setting?.enumDescriptions?.[1]).toContain("operating system language");
+    expect(setting?.description).toContain("Auto follows the operating system language");
+    expect(setting?.description).toContain("workspace handbook");
     expect(setting?.description).toContain("workspace value overrides");
     expect(setting?.description).toContain("next turn");
   });

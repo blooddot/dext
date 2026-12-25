@@ -416,7 +416,18 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   await vscode.workspace.fs.stat(tsconfig);
   await vscode.workspace.fs.stat(marker);
   const manual = await read(handbook);
-  assert.match(manual, /# Dext 使用手册/);
+  assert.match(manual, /# Dext (使用手册|Handbook)/);
+  const dextConfig = vscode.workspace.getConfiguration("dext");
+  const original = dextConfig.inspect<string>("outputLanguage")?.workspaceValue;
+  const chinese = manual.includes("# Dext 使用手册");
+  try {
+    await dextConfig.update("outputLanguage", chinese ? "en" : "zh-CN", vscode.ConfigurationTarget.Workspace);
+    const heading = chinese ? "# Dext Handbook" : "# Dext 使用手册";
+    await eventually(async () => (await read(handbook)).includes(heading), "the handbook to follow the workspace language");
+  } finally {
+    await dextConfig.update("outputLanguage", original, vscode.ConfigurationTarget.Workspace);
+    await eventually(async () => (await read(handbook)) === manual, "the original handbook language");
+  }
   assert.ok(manual.includes("Dext: Focus Input") && manual.includes("ui.Dialog"));
 
   const text = await read(declaration);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Load the application during collection: its dependency graph is slower than a
 // hook's timeout while the whole suite runs in parallel.
 import { DextApplication } from "../src/app/application.js";
@@ -31,8 +31,7 @@ vi.mock("vscode", () => ({
   }
 }));
 
-/** `applyOutputLanguageSettings` touches only the runtime, so the instance is
- * built from the prototype and the runtime is stubbed. */
+/** No workspace is open, so only the runtime needs a stub. */
 function applicationWithStubs() {
   const application = Object.create(DextApplication.prototype) as DextApplication;
   const setOutputLanguage = vi.fn<(language: string | undefined) => void>();
@@ -46,10 +45,14 @@ describe("output language settings", () => {
   beforeEach(() => {
     store.user.clear();
     store.language = "en";
+    vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale: "zh-cn", userLocale: "en", resolvedLanguage: "en" }));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
-  it("leaves the agent in control by default on a Chinese display", () => {
-    store.language = "zh-cn";
+  it("leaves the agent in control by default on a Chinese system", () => {
     const { application, setOutputLanguage } = applicationWithStubs();
 
     application.applyOutputLanguageSettings();
@@ -57,7 +60,7 @@ describe("output language settings", () => {
     expect(setOutputLanguage).toHaveBeenCalledWith(undefined);
   });
 
-  it("honors an explicit language over the display language", () => {
+  it("honors an explicit language over the system language", () => {
     store.user.set("dext.outputLanguage", "zh-TW");
     const { application, setOutputLanguage } = applicationWithStubs();
 
@@ -76,18 +79,36 @@ describe("output language settings", () => {
     expect(setOutputLanguage).toHaveBeenCalledWith(undefined);
   });
 
-  it("maps auto from English and leaves unsupported display languages uninstructed", () => {
+  it.each([
+    ["zh-cn", "en", "zh-CN"],
+    ["en-US", "zh-cn", "en"],
+    ["fr", "zh-cn", undefined]
+  ] as const)("uses the system language %s for auto with a %s display", (osLocale, display, expected) => {
     const { application, setOutputLanguage } = applicationWithStubs();
     store.user.set("dext.outputLanguage", "auto");
+    store.language = display;
+    vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale, userLocale: display, resolvedLanguage: display }));
 
-    store.language = "en";
-    application.applyOutputLanguageSettings();
-    store.language = "fr";
     application.applyOutputLanguageSettings();
 
-    expect(setOutputLanguage).toHaveBeenNthCalledWith(1, "en");
-    expect(setOutputLanguage).toHaveBeenNthCalledWith(2, undefined);
+    expect(setOutputLanguage).toHaveBeenCalledWith(expected);
   });
+
+  it.each([undefined, "{", "null", '{"osLocale":42}', '{"osLocale":"  ","userLocale":"en"}'])(
+    "falls back to the runtime locale for missing or invalid OS data %j",
+    raw => {
+      const { application, setOutputLanguage } = applicationWithStubs();
+      store.user.set("dext.outputLanguage", "auto");
+      vi.stubEnv("VSCODE_NLS_CONFIG", raw);
+      const format = new Intl.DateTimeFormat("ko-KR");
+      const options = format.resolvedOptions();
+      vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue(options);
+
+      application.applyOutputLanguageSettings();
+
+      expect(setOutputLanguage).toHaveBeenCalledWith("ko");
+    }
+  );
 
   it("keeps applying consecutive changes without recreating the runtime", () => {
     const { application, setOutputLanguage } = applicationWithStubs();
@@ -98,7 +119,7 @@ describe("output language settings", () => {
     store.language = "zh-cn";
     application.applyOutputLanguageSettings();
     store.user.set("dext.outputLanguage", "auto");
-    store.language = "ja-jp";
+    vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale: "ja-jp" }));
     application.applyOutputLanguageSettings();
 
     store.user.set("dext.outputLanguage", "native");

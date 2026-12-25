@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   OUTPUT_LANGUAGES,
   normalizeOutputLanguage,
-  outputLanguageFromVscodeLocale,
+  outputLanguageFromLocale,
   outputLanguageInstruction,
   resolveOutputLanguage,
   type ResolvedOutputLanguage
@@ -24,42 +24,42 @@ describe("output language contract", () => {
     }
   });
 
-  it("maps Simplified Chinese display locales", () => {
-    for (const locale of ["zh-cn", "zh-CN", "zh", "zh-hans", "zh-Hans-CN", "zh-sg", "zh_CN"]) {
-      expect(outputLanguageFromVscodeLocale(locale)).toBe("zh-CN");
+  it("maps Simplified Chinese system locales", () => {
+    for (const locale of ["zh-cn", "zh-CN", "zh", "zh-hans", "zh-Hans-CN", "zh-sg", "zh-MY", "zh_CN"]) {
+      expect(outputLanguageFromLocale(locale)).toBe("zh-CN");
     }
   });
 
-  it("maps Traditional Chinese display locales without confusing them with Simplified", () => {
+  it("maps Traditional Chinese system locales without confusing them with Simplified", () => {
     for (const locale of ["zh-tw", "zh-TW", "zh-hk", "zh-mo", "zh-hant", "zh-Hant-TW", "zh_TW"]) {
-      expect(outputLanguageFromVscodeLocale(locale)).toBe("zh-TW");
+      expect(outputLanguageFromLocale(locale)).toBe("zh-TW");
     }
-    expect(outputLanguageFromVscodeLocale("zh-xx")).toBeUndefined();
+    expect(outputLanguageFromLocale("zh-xx")).toBeUndefined();
   });
 
   it("maps English, Japanese, and Korean regional locales", () => {
-    expect(outputLanguageFromVscodeLocale("en")).toBe("en");
-    expect(outputLanguageFromVscodeLocale("en-US")).toBe("en");
-    expect(outputLanguageFromVscodeLocale("en-GB")).toBe("en");
-    expect(outputLanguageFromVscodeLocale("ja")).toBe("ja");
-    expect(outputLanguageFromVscodeLocale("ja-JP")).toBe("ja");
-    expect(outputLanguageFromVscodeLocale("ko")).toBe("ko");
-    expect(outputLanguageFromVscodeLocale("ko-KR")).toBe("ko");
+    expect(outputLanguageFromLocale("en")).toBe("en");
+    expect(outputLanguageFromLocale("en-US")).toBe("en");
+    expect(outputLanguageFromLocale("en-GB")).toBe("en");
+    expect(outputLanguageFromLocale("ja")).toBe("ja");
+    expect(outputLanguageFromLocale("ja-JP")).toBe("ja");
+    expect(outputLanguageFromLocale("ko")).toBe("ko");
+    expect(outputLanguageFromLocale("ko-KR")).toBe("ko");
   });
 
-  it("leaves unsupported, empty, and missing display languages unresolved", () => {
+  it("leaves unsupported, empty, and missing system languages unresolved", () => {
     for (const locale of ["fr", "fr-FR", "de-DE", "es", "", "  ", undefined]) {
-      expect(outputLanguageFromVscodeLocale(locale)).toBeUndefined();
+      expect(outputLanguageFromLocale(locale)).toBeUndefined();
     }
   });
 
-  it("prefers an explicit configured language over the display language", () => {
+  it("prefers an explicit configured language over the system language", () => {
     expect(resolveOutputLanguage("en", "zh-cn")).toBe("en");
     expect(resolveOutputLanguage("zh-TW", "en-US")).toBe("zh-TW");
     expect(resolveOutputLanguage("ja", "ko-KR")).toBe("ja");
   });
 
-  it("resolves auto from the display locale", () => {
+  it("resolves auto from the system locale", () => {
     expect(resolveOutputLanguage("auto", "zh-cn")).toBe("zh-CN");
     expect(resolveOutputLanguage("auto", "en-US")).toBe("en");
     expect(resolveOutputLanguage("auto", "fr")).toBeUndefined();

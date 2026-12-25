@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
+import { workspaceHandbooks } from "../src/app/handbook.js";
 import { DextApplication } from "../src/app/application.js";
 import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
 import { UI_LIMITS, validateUiFormResult, type UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
@@ -57,14 +58,14 @@ beforeEach(async () => {
     registry, reload: vi.fn(), skills: new SkillCatalog()
   });
 });
-afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
 
 describe("resource documents", () => {
   it.each([
     ["ask", false], ["agent", false], ["plan", false], ["plan", true]
   ] as const)("omits automatic handbook hints in %s (executePlan: %s) and preserves explicit references", async (mode, executePlan) => {
     const send = vi.fn(async () => ({ method: { id: mode }, result: { kind: mode, text: "OK" } }));
-    Object.assign(application, { workspaceTrusted: true, handbookAvailable: true, runtime: { executeConversation: send } });
+    Object.assign(application, { workspaceTrusted: true, availableHandbook: workspaceHandbooks.en, runtime: { executeConversation: send } });
 
     await application.executeConversation(mode, "Inspect the project", { executePlan });
     await application.executeConversation(mode, "Read @.dext/HANDBOOK.md", { executePlan });
@@ -74,6 +75,7 @@ describe("resource documents", () => {
   });
 
   it("syncs the handbook without project APIs and sends only its path when drafting a Dext resource", async () => {
+    vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale: "zh-cn", resolvedLanguage: "en" }));
     Object.assign(vscode.workspace, { isTrusted: true, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
     const directory = join(root, ".dext");
@@ -91,7 +93,8 @@ describe("resource documents", () => {
       const content = await readFile(handbook, "utf8");
       expect(content).toContain("# Dext 使用手册");
       expect(content).not.toContain(root);
-      expect(send.mock.calls[0]?.[1]).toContain(".dext/HANDBOOK.md");
+      expect(app.outputLanguage()).toBeUndefined();
+      expect(send.mock.calls[0]?.[1]).toContain(".dext/HANDBOOK.md (Skills 与规则)");
       expect(send.mock.calls[0]?.[1]).not.toContain("# Dext 使用手册");
 
       await writeFile(handbook, content.replaceAll("\n", "\r\n"));
@@ -101,6 +104,12 @@ describe("resource documents", () => {
       await writeFile(handbook, content + "stale");
       await app.reload();
       expect(await readFile(handbook, "utf8")).toBe(content);
+
+      vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale: "en" }));
+      app.applyOutputLanguageSettings();
+      await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
+      expect(await readFile(handbook, "utf8")).toBe(workspaceHandbooks.en.content);
+      expect(send.mock.calls[1]?.[1]).toContain(".dext/HANDBOOK.md (Skills and rules)");
     } finally {
       await app.dispose();
     }

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
-import { workspaceHandbook } from "../src/app/handbook.js";
+import { workspaceHandbooks } from "../src/app/handbook.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/dextApi/domain/dextApiTypes.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
@@ -642,12 +642,26 @@ describe("generated Dext TypeScript surface", () => {
     expect(config.include).toEqual(["api/**/*.ts"]);
   });
 
-  it("writes the same handbook as the host and type-checks its Code examples together with its sample API", async () => {
+  it.each([
+    ["zh-TW", "en", "zh", "# Dext 使用手册"],
+    ["en", "zh-cn", "en", "# Dext Handbook"],
+    ["auto", "zh-cn", "zh", "# Dext 使用手册"],
+    ["native", "ja", "en", "# Dext Handbook"]
+  ] as const)("generates the %s handbook on %s and type-checks its Code examples", async (setting, osLocale, edition, heading) => {
     const root = await tempWorkspace();
-    await run(process.execPath, [script, "--workspace", root]);
+    await mkdir(join(root, ".vscode"), { recursive: true });
+    await writeFile(join(root, ".vscode/settings.json"), JSON.stringify({ "dext.outputLanguage": setting }));
+    await run(process.execPath, [script, "--workspace", root], {
+      env: { ...process.env, VSCODE_NLS_CONFIG: JSON.stringify({ osLocale }) }
+    });
     const directory = join(root, ".dext");
     const content = await readFile(join(directory, "HANDBOOK.md"), "utf8");
-    expect(content).toBe(workspaceHandbook.content);
+    expect(content).toBe(workspaceHandbooks[edition].content);
+    expect(content).toContain(heading);
+    if (edition === "en") expect(content).not.toMatch(/[\u4e00-\u9fff、]/);
+    for (const chapters of Object.values(workspaceHandbooks[edition].chapters)) {
+      for (const chapter of chapters.split(", ")) expect(content).toContain(`## ${chapter}\n`);
+    }
     expect(content).toContain("Dext: Focus Input");
     expect(content).toContain("`dext.agentPermission`");
     expect(content).toContain("`ui.Dialog`");
