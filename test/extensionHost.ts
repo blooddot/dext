@@ -29,6 +29,7 @@ const hostTypesPath = `api/${hostTypesDirectory}/hostTypesCommit.ts`;
 const hostTypesSpecifier = `dext/api/${hostTypesDirectory}/hostTypesCommit`;
 
 export async function run(): Promise<void> {
+  if (process.env.DEXT_PERFORMANCE_TEST === "1") return (await import("./hostPerformance.js")).runPerformance();
   const folder = vscode.workspace.workspaceFolders?.[0];
   assert.ok(folder, "Extension Host test opens a workspace folder.");
   // Own the API fixture instead of depending on the author's editable APIs.
