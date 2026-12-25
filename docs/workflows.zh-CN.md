@@ -116,7 +116,7 @@ Plan 轮次同时返回一段对话回复和一份 Markdown 计划文档，Dext 
 
 Ask 按需查阅最近保存的文档，默认只回答当前问题。Plan 保存完整文档，在对话里展示方案或修改摘要。阶段、任务和用户验收数量来自文档，修订时会显示任务数量的变化。变更文件采用每行一个路径的反引号项目列表时也会统计文件数量。
 
-内置模板的标题、表头、图注和验证说明跟随 `dext.outputLanguage`，支持简体中文、繁体中文、英语、日语和韩语。`native` 由模型根据请求选择，`auto` 跟随 VS Code 显示语言。修订时默认保留原文档的语言，可以明确要求翻译。代码、命令、路径和协议标记保持原样。
+内置模板的标题、表头、图注和验证说明跟随 `dext.outputLanguage`，支持简体中文、繁体中文、英语、日语和韩语。`native` 由模型根据请求选择，`auto` 跟随操作系统首选语言。修订时默认保留原文档的语言，可以明确要求翻译。代码、命令、路径和协议标记保持原样。
 
 简短计划包含方案概览、目标、设计方案、变更文件、任务和自动验证。现状与背景、关键决策、待确认事项、用户验收、风险与回退和范围说明按需添加。中文版使用 `## 任务` 和 `## 用户验收`，任务行可以写成 `1. [ ] 更新缓存。验证：npm test`。已有英文标题仍然可用。设置入口、工作区覆盖关系和隐藏思考语言的限制见 [Agent 配置](agents.zh-CN.md#交互语言)。
 
@@ -358,7 +358,7 @@ Dext 为工作区生成一套编辑器用的 `dext` 工程，这个工程由项�
 - `.dext/tsconfig.json`——严格的 `nodenext` 工程，把 `dext` 映射到 `./api/dext.d.ts`、把 `dext/api/<id>` 映射到 API 模块本身（`dext/api/team/analyze` 对应 `api/team/analyze.ts`，与内核 loader 的查找顺序一致，项目通过 `apiDirs` 增加的目录同样在内），并包含 `api/**/*.ts`。它设置 `erasableSyntaxOnly: true`，因此 Node 类型擦除无法处理的语法——`enum`、`namespace`、参数属性和装饰器——在编辑器中就是错误；内核会以 `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` 拒绝它。
 - `.dext/package.json`——把该目录标记为 ESM，使 TypeScript 服务按内核的加载方式对待 `.dext/api/*.ts`，包括顶层 `await`；同时声明这些文件编译时依赖的 `@types/node`。Dext 只在文件不存在时创建默认内容；之后由项目维护依赖、脚本及其他字段。请保留 `"type": "module"`，使工作流工程按 ESM 加载。
 
-类型声明和 tsconfig 会在重新加载时生成；`package.json` 只在缺失时初始化。`npm run check` 里的 `--workspace . --check` 检查生成文件是否与 registry 一致，以及 package 文件是否存在，不比较或改写项目依赖。完全不写 API 模块的工作区一个文件都不会生成。Dext 全局存储里的 API 是本机相关的，因此不会写进生成的工程，因为提交的文件无法指向它们；输入区会把这些模块单独注册为虚拟 extra lib，所以 Code 模式仍能补全并类型检查全局 API 的 `dext/api/<id>`。全局 MCP 清单同样不会进入声明（见 [MCP 配置](mcp.zh-CN.md)）。
+类型声明和 tsconfig 会在重新加载时生成，`package.json` 只在缺失时初始化。受信任的本地工作区即使没有项目 API，也会根据[输出语言](agents.zh-CN.md#交互语言)生成中文版或英文版 `.dext/HANDBOOK.md`。在 Dext 仓库运行 `npm run check:workspace-types` 可检查手册等生成文件是否最新，以及 package 文件是否存在，不比较或改写项目依赖。Dext 全局存储里的 API 是本机相关的，因此不会写进生成的工程，因为提交的文件无法指向它们；输入区会把这些模块单独注册为虚拟 extra lib，所以 Code 模式仍能补全并类型检查全局 API 的 `dext/api/<id>`。全局 MCP 清单同样不会进入声明（见 [MCP 配置](mcp.zh-CN.md)）。
 
 Node 内置模块就是普通 import——自定义 API 读写文件用的 `import fs from "node:fs/promises"`——要让编辑器认它需要两步。先在 `.dext` 里执行一次 `npm install`，装上清单声明的类型定义。工程还设置了 `types: []`，以免工作区里无关的 `@types/*` 把全局量泄漏进这些文件；这也让 `@types/node` 的 ambient 模块在文件主动引用之前不进入程序，所以在 `api/` 下写一处 `/// <reference types="node" />` 就够了——它带进来的类型属于整个 program——完全不 import Node 内置模块的工程则既不需要这一行，也不需要那次安装。Code 模式没有可写的引用行，因此它直接读取同一批声明文件：优先 `.dext/node_modules/@types/node`，工程没有时读工作区自己的 `node_modules/@types/node`，再交给 composer 的 TypeScript 服务——那次安装正是 Code 轮次里 `import fs from "node:fs/promises"` 能通过类型检查并补全的原因，没装时这条 import 就是 `Cannot find module`，同时会让 Run 不可用。工作流自己的依赖直接声明在 `.dext/package.json`，在 `.dext` 中安装，并随工作流提交清单和锁文件。
 

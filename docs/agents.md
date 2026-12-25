@@ -40,8 +40,10 @@ The `dext.agentCli` setting controls which built-in Agent profiles are shown in 
 Search VS Code Settings for `dext.outputLanguage` to choose the language of replies, progress updates, visible reasoning summaries, and plan bodies. Workspace settings override user settings. Changes apply on the next turn.
 
 - `native` (default) leaves the response language to the agent. Dext adds no language instructions and leaves the agent's configuration unchanged. Instructions already in the conversation history can still influence replies.
-- `auto` follows the VS Code display language (`vscode.env.language`). The agent chooses the language if Dext does not support that locale.
+- `auto` follows the preferred language of the operating system. The agent chooses the language if Dext does not support that locale.
 - `zh-CN`, `zh-TW`, `en`, `ja`, and `ko` select Simplified Chinese, Traditional Chinese, English, Japanese, and Korean respectively.
+
+The generated `.dext/HANDBOOK.md` uses Simplified Chinese for `zh-CN` and `zh-TW`, and English for all other languages. With `native` or `auto`, the handbook follows the operating system language. Switching editions refreshes the generated file immediately. The command-line generator reads `dext.outputLanguage` from `.vscode/settings.json` and uses the system locale when the setting is absent.
 
 When Dext resolves a specific language, ordinary conversations use native agent instructions when available. Dext leaves global settings unchanged. Codex uses `developerInstructions` for new threads with no custom developer instructions. It prefers `additionalContext` for legacy threads, language changes, and existing custom instructions. Claude Code and Pi use `--append-system-prompt`. DeepSeek Harness verifies the assembled persona suffix. If native delivery is unavailable, Dext prefixes the message with one short language preference.
 
