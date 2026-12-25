@@ -202,7 +202,7 @@ if (reply.status === "submitted") {
 | `.dext/api/` | 可导入的 TypeScript 工作流模块 |
 | `.dext/templates/` | 模板文件的常用位置，用 `template` 的 source 指向具体路径 |
 | `.dext/skills/<id>/SKILL.md` | 可复用的任务说明与配套文件 |
-| `.dext/skill-packs/` | 导入包的来源、版本与命令 |
+| `.dext/skill-packs/` | 会话菜单清单、导入包的来源、版本与命令 |
 | `.dext/rules/` 和 `.dext/rule-packs/` | 规则正文与会话菜单清单 |
 | `.dext/mcp/` | MCP 服务器和可用工具清单 |
 
@@ -232,6 +232,17 @@ console.log(report.text);
 ```
 
 ## Skills 与规则
+
+输入区的 **Skills** 和 **Rules** 分别显示项目和全局包清单中列出的已安装资源。某一类没有可显示的条目时，对应按钮会隐藏。独立 Skill 仍可通过 Code 和 API 调用。
+
+例如，已有 `.dext/skills/review/SKILL.md` 时，可创建 `.dext/skill-packs/team/pack.json` 并重新加载资源，让它出现在 **Skills** 菜单中。
+
+```json
+{
+  "name": "Team",
+  "skills": [{ "id": "review" }]
+}
+```
 
 **Skill 说明如何完成一类任务。** 在输入区 **Skills** 勾选后，当前会话的后端可按任务使用。已选 Skill 提供的命令可在聊天输入开头键入 `/` 查找。需要在代码里指定运行某项时，用 `await skill({ skill: "review", input: "检查当前改动" })`，其中 `review` 换成已安装的 ID。默认只读，允许写入时才传 `apply: true`。
 
