@@ -23,4 +23,11 @@ jobs:
         with:
           node-version-file: mise.toml
       - run: npm ci
-      - run: npm run package
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run package
+        env:
+          DEXT_TEST_DOWNLOAD: '1'
+      - if: runner.os != 'Linux'
+        run: npm run package
+        env:
+          DEXT_TEST_DOWNLOAD: '1'

@@ -12,8 +12,8 @@
 | 测试 | `npm test` | 使用 Vitest 4.1.10 运行 `vitest.config.mjs` 中的项目测试。单文件示例为 `npm test -- test/agentTimeout.test.ts`，监听模式用 `npm run test:watch`。 |
 | 源码检查 | `npm run check:source` | 检查模块边界和运行时循环依赖，再运行 lint 和类型检查。 |
 | 构建检查 | `npm run check:build` | 重新构建并校验发布声明、API 参考、Webview 资源及 VSIX 文件清单。 |
-| 综合检查 | `npm run check` | 依次运行 `check:source`、`npm test`、`check:build`。 |
-| 打包 | `npm run package` | `vscode:prepublish` 先完成源码和构建检查，再运行 `test:package`。通过后在 `release/` 下生成 VSIX。 |
+| 综合检查 | `npm run check` | 依次运行 `check:source`、`npm test`、`check:build`、`check:perf`。 |
+| 打包 | `npm run package` | `vscode:prepublish` 先完成源码和构建检查，再运行 `test:package` 和 `check:perf`。通过后在 `release/` 下生成 VSIX。 |
 
 ## 验证改动
 

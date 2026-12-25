@@ -43,5 +43,5 @@ if (process.argv[2] === "--source") {
 } else {
   // Some tests read dist/. Wait for the new package artifacts before running them.
   const checks = await runChecks(runCheck("check:source", "--", "--concurrency", "3"), runCheck("check:build"));
-  process.exitCode = checks || await runCheck("test:package");
+  process.exitCode = checks || await runCheck("test:package") || await runCheck("check:perf");
 }

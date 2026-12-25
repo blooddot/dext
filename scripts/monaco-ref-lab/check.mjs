@@ -12,7 +12,7 @@ export function runWebviewChecks(extra) {
 
 export async function runLabChecks(extra = async () => {}, baseline = true, webview = false) {
 
-const candidates = [process.env.DEXT_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium', '/usr/bin/google-chrome'].filter(Boolean);
+const candidates = [process.env.DEXT_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome'].filter(Boolean);
 let executable;
 for (const candidate of candidates) { try { await access(candidate); executable = candidate; break; } catch {} }
 if (!executable) throw new Error('Set DEXT_BROWSER to a Chromium/Edge executable.');
