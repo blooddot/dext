@@ -718,49 +718,49 @@ describe("resource documents", () => {
     const execute = vi.fn();
     Object.assign(application, { runtime: { executeConversation: execute } });
     const manifest = {
-      name: "ponytail",
+      name: "demo",
       version: 1 as const,
-      source: "https://github.com/acme/ponytail",
+      source: "https://github.com/acme/demo",
       importedAt: "2026-10-26T00:00:00.000Z",
       skills: [
-        { id: "ponytail", name: "Ponytail", description: "Lean code", directory: "skills/ponytail", commands: [], warnings: [] },
-        { id: "ponytail-audit", name: "Audit", description: "Audit code", directory: "skills/ponytail-audit", commands: [], warnings: [] }
+        { id: "demo", name: "Demo", description: "Example skill", directory: "skills/demo", commands: [], warnings: [] },
+        { id: "demo-audit", name: "Audit", description: "Audit code", directory: "skills/demo-audit", commands: [], warnings: [] }
       ],
       commands: [],
-      analysis: { mode: "deterministic" as const, selected: ["skills/ponytail", "skills/ponytail-audit"], excluded: [], skipped: [] }
+      analysis: { mode: "deterministic" as const, selected: ["skills/demo", "skills/demo-audit"], excluded: [], skipped: [] }
     };
     const imported = {
-      primarySkillId: "ponytail",
-      report: "# ponytail skill pack\n\nDiscovery: deterministic",
+      primarySkillId: "demo",
+      report: "# demo skill pack\n\nDiscovery: deterministic",
       manifest,
       draft: {
-        name: "ponytail",
-        content: "---\nname: ponytail\ndescription: Lean code\n---\n# Ponytail\n",
+        name: "demo",
+        content: "---\nname: demo\ndescription: Example skill\n---\n# Demo\n",
         files: [
-          { path: "skills/ponytail-audit/SKILL.md", content: "---\nname: Audit\n---\n# Audit\n" },
-          { path: "skill-packs/ponytail/pack.json", content: JSON.stringify(manifest) },
-          { path: "skill-packs/ponytail/SOURCE.md", content: "# ponytail skill pack" }
+          { path: "skills/demo-audit/SKILL.md", content: "---\nname: Audit\n---\n# Audit\n" },
+          { path: "skill-packs/demo/pack.json", content: JSON.stringify(manifest) },
+          { path: "skill-packs/demo/SOURCE.md", content: "# demo skill pack" }
         ]
       }
     };
     const importSkillPack = vi.fn(async () => imported);
     Object.assign(application, { importSkillPack });
     const resource: ResourceSession = { type: "skill", scope: "global" };
-    const result = await application.draftResource(resource, "https://github.com/acme/ponytail", { resourceSource: "import" });
-    expect(importSkillPack).toHaveBeenCalledWith("https://github.com/acme/ponytail", expect.objectContaining({
+    const result = await application.draftResource(resource, "https://github.com/acme/demo", { resourceSource: "import" });
+    expect(importSkillPack).toHaveBeenCalledWith("https://github.com/acme/demo", expect.objectContaining({
       analyzer: expect.any(Function)
     }));
     expect(execute).not.toHaveBeenCalled();
     expect(resource.origin).toBe("import");
     expect(result.draft).toEqual(imported.draft);
     const text = result.response.executions[0]!.result.kind === "ask" ? result.response.executions[0]!.result.text : "";
-    expect(text.indexOf("Discovery: deterministic")).toBeLessThan(text.indexOf("- skills/ponytail/SKILL.md"));
-    expect(text).toContain("- skills/ponytail-audit/SKILL.md");
-    expect(text).toContain("- skill-packs/ponytail/pack.json");
+    expect(text.indexOf("Discovery: deterministic")).toBeLessThan(text.indexOf("- skills/demo/SKILL.md"));
+    expect(text).toContain("- skills/demo-audit/SKILL.md");
+    expect(text).toContain("- skill-packs/demo/pack.json");
 
     // Retrying an import turn replaces its own unsaved draft.
     resource.draft = result.draft;
-    await expect(application.draftResource(resource, "https://github.com/acme/ponytail", { resourceSource: "import" }))
+    await expect(application.draftResource(resource, "https://github.com/acme/demo", { resourceSource: "import" }))
       .resolves.toMatchObject({ draft: imported.draft });
   });
 
@@ -961,76 +961,76 @@ describe("resource documents", () => {
     await expect(application.draftResource({ type: "skill", scope: "global" }, "describe a skill", { resourceSource: "import" }))
       .rejects.toThrow("Import needs a single public GitHub");
     expect(importSkillPack).not.toHaveBeenCalled();
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/ponytail"))
+    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo"))
       .rejects.toThrow("Switch to Import");
     expect(execute).not.toHaveBeenCalled();
   });
 
   it("preflights existing pack and skill targets again before writing", async () => {
     const imported = {
-      primarySkillId: "ponytail",
+      primarySkillId: "demo",
       report: "report",
       manifest: {} as never,
       draft: {
-        name: "ponytail",
-        content: "---\nname: ponytail\n---\n# Ponytail\n",
+        name: "demo",
+        content: "---\nname: demo\n---\n# Demo\n",
         files: [
-          { path: "skills/ponytail-audit/SKILL.md", content: "# Audit\n" },
-          { path: "skill-packs/ponytail/pack.json", content: "{}" }
+          { path: "skills/demo-audit/SKILL.md", content: "# Audit\n" },
+          { path: "skill-packs/demo/pack.json", content: "{}" }
         ]
       }
     };
     Object.assign(application, { importSkillPack: vi.fn(async () => imported) });
-    await mkdir(join(root, "skill-packs", "ponytail"), { recursive: true });
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/ponytail", { resourceSource: "import" }))
+    await mkdir(join(root, "skill-packs", "demo"), { recursive: true });
+    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo", { resourceSource: "import" }))
       .rejects.toThrow("already installed");
 
     await rm(join(root, "skill-packs"), { recursive: true, force: true });
-    await mkdir(join(root, "skills", "ponytail-audit"), { recursive: true });
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/ponytail", { resourceSource: "import" }))
-      .rejects.toThrow("Skill 'ponytail-audit' already exists");
+    await mkdir(join(root, "skills", "demo-audit"), { recursive: true });
+    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo", { resourceSource: "import" }))
+      .rejects.toThrow("Skill 'demo-audit' already exists");
 
     // A target created between draft and Create is re-checked and nothing is staged.
     await rm(join(root, "skills"), { recursive: true, force: true });
     Object.assign(application, { importSkillPack: vi.fn(async () => imported) });
     const resource: ResourceSession = { type: "skill", scope: "global", origin: "import" };
-    await mkdir(join(root, "skill-packs", "ponytail"), { recursive: true });
+    await mkdir(join(root, "skill-packs", "demo"), { recursive: true });
     await expect(application.saveResource({ ...resource, draft: imported.draft })).rejects.toThrow("already installed");
     await expect(readdir(join(root, "skills"))).rejects.toThrow();
   });
 
   it("writes every pack file and reloads a grouped skill catalog", async () => {
     const manifest = {
-      name: "ponytail",
+      name: "demo",
       version: 1 as const,
-      source: "https://github.com/acme/ponytail",
+      source: "https://github.com/acme/demo",
       importedAt: "2026-10-26T00:00:00.000Z",
       skills: [
-        { id: "ponytail", name: "Ponytail", description: "Lean code", directory: "skills/ponytail", commands: [], warnings: [] },
-        { id: "ponytail-audit", name: "Audit", description: "Audit code", directory: "skills/ponytail-audit", commands: [], warnings: [] }
+        { id: "demo", name: "Demo", description: "Example skill", directory: "skills/demo", commands: [], warnings: [] },
+        { id: "demo-audit", name: "Audit", description: "Audit code", directory: "skills/demo-audit", commands: [], warnings: [] }
       ],
       commands: [],
-      analysis: { mode: "deterministic" as const, selected: ["skills/ponytail", "skills/ponytail-audit"], excluded: [], skipped: [] }
+      analysis: { mode: "deterministic" as const, selected: ["skills/demo", "skills/demo-audit"], excluded: [], skipped: [] }
     };
     const draft = {
-      name: "ponytail",
-      content: "---\nname: ponytail\ndescription: Lean code\n---\n# Ponytail\n",
+      name: "demo",
+      content: "---\nname: demo\ndescription: Example skill\n---\n# Demo\n",
       files: [
-        { path: "skills/ponytail-audit/SKILL.md", content: "---\nname: Audit\ndescription: Audit code\n---\n# Audit\n" },
-        { path: "skill-packs/ponytail/pack.json", content: `${JSON.stringify(manifest, null, 2)}\n` },
-        { path: "skill-packs/ponytail/SOURCE.md", content: "# pack\n" }
+        { path: "skills/demo-audit/SKILL.md", content: "---\nname: Audit\ndescription: Audit code\n---\n# Audit\n" },
+        { path: "skill-packs/demo/pack.json", content: `${JSON.stringify(manifest, null, 2)}\n` },
+        { path: "skill-packs/demo/SOURCE.md", content: "# pack\n" }
       ]
     };
     const saved = await application.saveResource({ type: "skill", scope: "global", origin: "import", draft });
-    expect(saved.path).toBe("ponytail/SKILL.md");
-    expect(await readFile(join(root, "skills/ponytail/SKILL.md"), "utf8")).toContain("name: ponytail");
-    expect(await readFile(join(root, "skills/ponytail-audit/SKILL.md"), "utf8")).toContain("name: Audit");
-    expect(await readFile(join(root, "skill-packs/ponytail/pack.json"), "utf8")).toContain('"ponytail-audit"');
+    expect(saved.path).toBe("demo/SKILL.md");
+    expect(await readFile(join(root, "skills/demo/SKILL.md"), "utf8")).toContain("name: demo");
+    expect(await readFile(join(root, "skills/demo-audit/SKILL.md"), "utf8")).toContain("name: Audit");
+    expect(await readFile(join(root, "skill-packs/demo/pack.json"), "utf8")).toContain('"demo-audit"');
 
     await application.skills.reload(root, [], join(root, "skills"));
     expect(application.skills.list()).toMatchObject([
-      { id: "ponytail", packId: "ponytail", packName: "ponytail" },
-      { id: "ponytail-audit", packId: "ponytail", packName: "ponytail" }
+      { id: "demo", packId: "demo", packName: "demo" },
+      { id: "demo-audit", packId: "demo", packName: "demo" }
     ]);
   });
 
@@ -1300,10 +1300,10 @@ describe("resource documents", () => {
 
 describe("skillEntryId", () => {
   it("recognizes only a canonical <id>/SKILL.md entry", () => {
-    expect(skillEntryId({ kind: "skill", path: "ponytail/SKILL.md" })).toBe("ponytail");
-    expect(skillEntryId({ kind: "skill", path: "vendor/lib/ponytail/SKILL.md" })).toBe("ponytail");
-    expect(skillEntryId({ kind: "skill", path: "ponytail/commands/review.md" })).toBeUndefined();
+    expect(skillEntryId({ kind: "skill", path: "demo/SKILL.md" })).toBe("demo");
+    expect(skillEntryId({ kind: "skill", path: "vendor/lib/demo/SKILL.md" })).toBe("demo");
+    expect(skillEntryId({ kind: "skill", path: "demo/commands/review.md" })).toBeUndefined();
     expect(skillEntryId({ kind: "skill", path: "bad id/SKILL.md" })).toBeUndefined();
-    expect(skillEntryId({ kind: "rule", path: "ponytail/SKILL.md" })).toBeUndefined();
+    expect(skillEntryId({ kind: "rule", path: "demo/SKILL.md" })).toBeUndefined();
   });
 });
