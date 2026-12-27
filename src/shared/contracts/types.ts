@@ -58,7 +58,7 @@ export interface DirRef {
 export type ContextReference =
   | { kind: "selection" }
   | { kind: "activeFile" }
-  | { kind: "file"; path: string }
+  | { kind: "file"; path: string; range?: Range }
   | { kind: "symbol"; name: string };
 
 export interface DirectoryReference {
@@ -93,6 +93,8 @@ export interface InvocationAst {
 export type FieldType = "string" | "number" | "boolean" | "object" | "list" | "enum" | "context" | "dir" | "result";
 
 export interface FieldDefinition {
+  /** Accept references and bind them to readable model input at dispatch. */
+  acceptsRefs?: boolean;
   name: string;
   type: FieldType;
   /** Named structural type for an object or list element, e.g. `ui.Field`. */

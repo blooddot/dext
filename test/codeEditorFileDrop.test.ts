@@ -14,7 +14,7 @@ function dropHarness(source: string, selection = 0) {
   const focus = vi.fn(), toggle=vi.fn();
   const position=(offset:number)=>({lineNumber:1,column:offset+1});
   const getTargetAtClientPoint=vi.fn(()=>({position:position(selection)}));
-  const model={getValue:()=>current,setValue:(value:string)=>{current=value;},setEOL:vi.fn(),dispose:vi.fn(),getPositionAt:position,getOffsetAt:(p:{column:number})=>p.column-1};
+  const model={getLanguageId:()=>"plaintext",getValue:()=>current,setValue:(value:string)=>{current=value;},setEOL:vi.fn(),dispose:vi.fn(),getPositionAt:position,getOffsetAt:(p:{column:number})=>p.column-1};
   const view={getTargetAtClientPoint,dispose:vi.fn(),trigger:vi.fn(),pushUndoStop:vi.fn(),setPosition:vi.fn(),revealPositionInCenterIfOutsideViewport:vi.fn(),getPosition:()=>position(selection),
     getSelection:()=>({getStartPosition:()=>position(selection),getEndPosition:()=>position(selection)}),
     executeEdits:(_source:string,edits:Array<{range:{startColumn:number;endColumn:number};text:string}>)=>{

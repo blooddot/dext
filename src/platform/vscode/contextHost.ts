@@ -3,9 +3,11 @@ import { extname } from "node:path";
 import { insideRealRoot, insideRoot, localPathKey } from "../node/localPath.js";
 import type { MarkdownImageResponse } from "../../features/conversations/contracts/protocol.js";
 import { outputLinkReference } from "../../features/workspace/domain/outputLink.js";
+import type { FileRef, AttachmentRef, MediaRef } from "../../shared/contracts/fileReference.js";
+import { attachmentPath } from "../../shared/lib/fileReference.js";
 import type { ContextHost, TextSnapshot } from "../../shared/contracts/context.js";
 import { parseFileReference } from "../../features/workspace/domain/fileReference.js";
-import type { DirRef, Range } from "../../shared/contracts/types.js";
+import type { ContextReference, DirRef, Range } from "../../shared/contracts/types.js";
 import type { DextStorage } from "./dextStorage.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
@@ -277,6 +279,45 @@ export async function openDextFileReference(filePath: string, storage: DextStora
 }
 
 export class VsCodeContextHost implements ContextHost {
+  constructor(private readonly storage?: () => DextStorage) {}
+
+  referenceUri(path: string): string | undefined {
+    return workspaceFileUri(path)?.uri.toString();
+  }
+
+  async locate(ref: Exclude<ContextReference, FileRef>): Promise<FileRef | undefined> {
+    const editor = vscode.window.activeTextEditor;
+    const location = ref.kind === "symbol" ? (await this.findSymbol(ref.name))?.location : undefined;
+    const uri = ref.kind === "symbol" ? location?.uri : editor?.document.uri;
+    if (!uri || uri.scheme !== "file" || !vscode.workspace.getWorkspaceFolder(uri)) return undefined;
+    const range = ref.kind === "selection" ? editor?.selection : location?.range;
+    return { kind: "file", path: uri.toString(), ...(range ? { range: toRange(range) } : {}) };
+  }
+
+  async resource(ref: FileRef | AttachmentRef): Promise<TextSnapshot | MediaRef | undefined> {
+    const owned = attachmentPath(ref.path);
+    const storage = this.storage?.();
+    const target = owned ? storage?.uriForReference("attachments", ref.path) : workspaceFileUri(ref.path)?.uri;
+    if (!target || target.authority || !["file", "vscode-userdata"].includes(target.scheme)) return undefined;
+    const global = owned && ref.path.startsWith(".dext-global/");
+    const root = global ? storage?.directory("attachments", "global") : vscode.workspace.getWorkspaceFolder(target)?.uri;
+    if (!root || !insideRoot(root.fsPath, target.fsPath) || !await insideRealRoot(root.fsPath, target.fsPath)) return undefined;
+    const extension = extname(target.fsPath).toLowerCase();
+    const mediaType = IMAGE_EXTENSIONS.has(extension) ? "image"
+      : VIDEO_EXTENSIONS.has(extension) || [".m4v", ".mov"].includes(extension) ? "video" : undefined;
+    if (mediaType) {
+      if (ref.range) throw new Error("Media does not support text ranges.");
+      const stat = await vscode.workspace.fs.stat(target);
+      if (!(stat.type & vscode.FileType.File)) throw new Error("Expected a media file.");
+      return { kind: "media", mediaType, path: ref.path, uri: target.toString() };
+    }
+    const r = ref.range;
+    const range = r && new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+    const validated = await validatedDocumentRange(owned ? openTabUri(target) : target, range, !global);
+    return { uri: target.toString(), version: validated.document.version,
+      content: validated.document.getText(range), ...(r ? { range: r } : {}) };
+  }
+
   async selection(): Promise<TextSnapshot | undefined> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
@@ -306,12 +347,16 @@ export class VsCodeContextHost implements ContextHost {
     };
   }
 
-  async symbol(name: string): Promise<TextSnapshot | undefined> {
+  private async findSymbol(name: string): Promise<vscode.SymbolInformation | undefined> {
     const symbols = await vscode.commands.executeCommand<vscode.SymbolInformation[]>(
       "vscode.executeWorkspaceSymbolProvider",
       name
     );
-    const match = symbols?.find((symbol) => symbol.name === name) ?? symbols?.[0];
+    return symbols?.find((symbol) => symbol.name === name) ?? symbols?.[0];
+  }
+
+  async symbol(name: string): Promise<TextSnapshot | undefined> {
+    const match = await this.findSymbol(name);
     if (!match) {
       return undefined;
     }

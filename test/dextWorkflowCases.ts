@@ -7,7 +7,7 @@ import type { UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DextRunError, ExecutionCancelledError } from "../src/shared/protocol/executionErrors.js";
 import type { InvocationAst, RuntimeResponse, UiInteraction } from "../src/shared/contracts/types.js";
-import { DextKernelHost } from "../src/runner/dextHost.js";
+import { DextKernelHost, type DextKernelHostOptions } from "../src/runner/dextHost.js";
 import { uiViewResultSchema } from "../src/shared/ui/contracts/uiView.js";
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -60,16 +60,36 @@ export function workflowCases(runnerDirectory: string): void {
       for (const host of hosts.splice(0)) host.dispose();
       for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     });
-    async function setup(source: string, execute: (invocation: InvocationAst) => Promise<RuntimeResponse> = async (call) => response(call), maxConcurrency = 4) {
+    async function setup(source: string, execute: (invocation: InvocationAst) => Promise<RuntimeResponse> = async (call) => response(call), maxConcurrency = 4, resolveRefs?: DextKernelHostOptions["resolveRefs"]) {
       const root = await mkdtemp(join(tmpdir(), "dext-workflow-"));
       roots.push(root);
       const api = join(root, ".dext", "api");
       await mkdir(api, { recursive: true });
       await writeFile(join(api, "fix.ts"), source);
-      const kernel = new DextKernelHost({ workspaceRoot: root, runnerDirectory, execute, maxConcurrency });
+      const kernel = new DextKernelHost({ workspaceRoot: root, runnerDirectory, execute, maxConcurrency, ...(resolveRefs ? { resolveRefs } : {}) });
       hosts.push(kernel);
       return { root, api, kernel };
     }
+
+    it("runs typed imported references through the kernel without recording their contents", { timeout: 30000 }, async () => {
+      const resolveRefs = vi.fn(async () => [{ kind: "codeRef" as const, content: "private", contentHash: "h", uri: "src/A.ts", documentVersion: 1 }]);
+      const { kernel } = await setup([
+        'import { ref, type Ref } from "dext";',
+        'export async function fix(input: string | Ref) {',
+        '  const [item] = await ref.resolve(input);',
+        '  if (item?.kind !== "codeRef" || item.content !== "private") throw new Error("Incorrect read");',
+        '}'
+      ].join("\n"), undefined, 4, resolveRefs);
+      const run = await kernel.runSource([
+        'import { ref } from "dext";',
+        'import { fix as run } from "dext/api/fix";',
+        'ref.parse("@unrelated.ts");',
+        'await ref.resolve("https://example.com/@src/A.ts");',
+        'await run(ref.file("src/A.ts"));'
+      ].join("\n"));
+      expect(resolveRefs.mock.calls).toEqual([[[{ kind: "file", path: "src/A.ts" }]]]);
+      expect(run.steps).toEqual([]);
+    });
 
     it("binds every top-level catalog method to the same kernel RPC name", { timeout: 30000 }, async () => {
       const { kernel } = await setup("");

@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { FRAMES_TOOL } from "../../features/conversations/contracts/videoFrames.js";
-import { ATTACHMENT_FILE, ATTACHMENT_REFERENCE, maskReviewSnapshots } from "../../features/workspace/domain/fileReference.js";
+import { ATTACHMENT_FILE, ATTACHMENT_REFERENCE, maskReferenceSnapshots, maskReferenceUrls } from "../../shared/lib/fileReference.js";
 import { attachmentByteLimit, MAX_ATTACHMENT_BYTES } from "../../shared/lib/attachmentStore.js";
 
 export const STORAGE_LOCATIONS = ["global", "workspace"] as const;
@@ -82,7 +82,7 @@ export class DextStorage {
   /** The original user text remains a compact token in history, while an agent
    * receives the on-disk path it needs to inspect an image or terminal log. */
   attachmentPrompt(input: string, images?: string[]): string {
-    const references = maskReviewSnapshots(input);
+    const references = maskReferenceUrls(maskReferenceSnapshots(input));
     const ownedPaths = [...references.matchAll(ATTACHMENT_REFERENCE)]
       .map((match) => this.uriForReference("attachments", match[1] ?? "")?.fsPath)
       .filter((path): path is string => Boolean(path));

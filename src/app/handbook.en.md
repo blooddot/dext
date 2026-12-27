@@ -97,6 +97,15 @@ Code supports top-level `await`, ES modules, Node built-ins, and dependencies it
 - **Commands and tools**  `terminal` uses the local shell. Check `status`, `exit_code`, `stdout`, and `stderr`. Neither `terminal` nor `apply` prompts automatically. When a person must decide, call `ui.confirm` first and check `confirmed`. Use `mcp` for external services.
 - **Input**  For simple questions, use `ui.input`, `ui.select`, `ui.radio`, `ui.checkbox`, `ui.confirm`, or `ui.alert`. For multiple fields, use `ui.form`. See [Interactive UI](#interactive-ui) to compose a page.
 
+### Read references with ref
+
+Import `ref` from `dext` in Code. Use `FileRef` for one file, `Ref` for one structured reference, or `readonly Ref[]` for several. Declare a union such as `string | Ref` when a parameter accepts multiple forms. Paste, drag and drop, and Add to Dext use the parameter type to insert a string or constructor call. Existing strings keep readable chips.
+
+- `ref.file`, `ref.dir` and `ref.attachment` construct path references. `ref.selection()`, `ref.activeFile()` and `ref.symbol(name)` bind to the current editor or workspace symbol when consumed. Construction performs no file reads.
+- `ref.parse(text)` returns each chip's `ref`, `expression` and zero-based half-open `start` and `end` offsets in order. Narrow unknown values with `ref.isRef(value)`.
+- `await ref.resolve(input)` returns `ResolvedRef[]` in order with duplicates. Failed reads report the reference index.
+- Pass references directly to the model with `await ask({ input: ref.selection() })`. The `input` of `ask`, `agent`, `plan` and `template` accepts `string | Ref | readonly Ref[]`. Only the call's own references contribute context. Explicit reads do not publish steps or send results to the model.
+
 ### Built-in method reference
 
 This table lists required fields in each method's options object, drawn from the built-in registry. `ui.show` accepts a form or dialog directly. `ui.render` also accepts a display node. See below for component builders, ongoing interaction with `ui.open`, and project-defined `mcp` tools.

@@ -1,3 +1,4 @@
+import type { Ref } from "../contracts/fileReference.js";
 import type { AgentCallOptions } from "../contracts/agentModels.js";
 import type { CallableDefinition, DextResult, DirectoryReference, DirRef, FieldDefinition, InvocationValue, RuntimeResponse } from "../contracts/types.js";
 
@@ -23,7 +24,7 @@ export const DEXT_METHODS = defineMethods([
     kind: "command",
     version: "1.0.0",
     input: [
-      { name: "input", type: "string", required: true, description: "Question or analysis request. Use @workspace/path tokens for attached code references." },
+      { name: "input", type: "string", acceptsRefs: true, required: true, description: "Question or analysis request. Accepts text with @path chips, a Ref or a readonly Ref array." },
       { name: "skills", type: "string", multiple: true, internal: true, description: "Optional Dext skill identifiers loaded only for this Ask call." },
       { name: "rules", type: "string", multiple: true, internal: true, description: "Optional .dext/rules-relative files loaded only for this Ask call." },
       { name: "workspace", type: "dir", description: "Optional workspace directory; defaults to the current project root." },
@@ -40,7 +41,7 @@ export const DEXT_METHODS = defineMethods([
     kind: "command",
     version: "1.0.0",
     input: [
-      { name: "input", type: "string", required: true, description: "Goal to plan for. Use @workspace/path tokens for attached code references." },
+      { name: "input", type: "string", acceptsRefs: true, required: true, description: "Goal to plan for. Accepts text with @path chips, a Ref or a readonly Ref array." },
       { name: "save", type: "boolean", default: true, description: "Save the plan as a file and return its planPath. Set false to return the plan text only, with no file and no planPath." },
       { name: "location", type: "enum", values: ["global", "workspace"], description: "Where to save this plan: Dext's global storage or the project plan directory. Defaults to dext.storage.location and applies to this call only." },
       { name: "skills", type: "string", multiple: true, internal: true, description: "Optional Dext skill identifiers loaded only for this Plan call." },
@@ -68,11 +69,11 @@ export const DEXT_METHODS = defineMethods([
   {
     id: "agent",
     title: "Agent",
-    description: "Run a continuous task from a string input with optional inline Dext references. By default, the selected Agent may modify a trusted workspace.",
+    description: "Run a continuous task from text or Dext references. By default, the selected Agent may modify a trusted workspace.",
     kind: "command",
     version: "1.0.0",
     input: [
-      { name: "input", type: "string", required: true, description: "Task request. Use @workspace/path tokens for attached code references." },
+      { name: "input", type: "string", acceptsRefs: true, required: true, description: "Task request. Accepts text with @path chips, a Ref or a readonly Ref array." },
       { name: "apply", type: "boolean", default: true, description: "Allow trusted workspace changes. Set false to require a preview-only patch." },
       { name: "patch", type: "boolean", default: true, description: "Include a patch in the result. Set false to report conclusions as text without producing a patch." },
       { name: "skills", type: "string", multiple: true, internal: true, description: "Optional Dext skill identifiers loaded only for this Agent call." },
@@ -94,7 +95,7 @@ export const DEXT_METHODS = defineMethods([
     kind: "command",
     version: "1.0.0",
     input: [
-      { name: "input", type: "string", required: true, description: "What the rendered text should say. Use @workspace/path tokens for attached code references." },
+      { name: "input", type: "string", acceptsRefs: true, required: true, description: "What the rendered text should say. Accepts text with @path chips, a Ref or a readonly Ref array." },
       { name: "source", type: "string", required: true, description: "Workspace-relative path of the template: YAML front matter declaring dext-template fields and the required format, then a body using {{field}} placeholders." },
       { name: "values", type: "object", default: {}, description: "Field values Dext supplies itself. Those fields are excluded from the model contract and always win over the model's output." },
       { name: "skills", type: "string", multiple: true, internal: true, description: "Optional Dext skill identifiers loaded only for this template call." },
@@ -160,6 +161,7 @@ export const CONVERSATION_METHODS: ReadonlySet<string> = new Set(
 );
 
 type FieldValue<F extends FieldDefinition> =
+  F extends { acceptsRefs: true } ? string | Ref | readonly Ref[] :
   F extends { multiple: true } ? string | string[] :
   F extends { type: "boolean" } ? boolean :
   F extends { type: "number" } ? number :

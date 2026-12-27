@@ -4,6 +4,7 @@ import { atReferenceOccurrences, contextReferenceOccurrences, contextReferenceLa
 export interface ProjectedReference {
   viewFrom: number;
   viewTo: number;
+  comma?: number;
   sourceFrom: number;
   sourceTo: number;
   reference: ContextReferenceOccurrence;
@@ -13,11 +14,13 @@ export interface ProjectedReference {
  * and undo atomic. The dictionary lives as long as the model's undo history.
  * Only serialized text leaves the editor. No private markers are persisted. */
 export class ReferenceProjection {
+  /** Real TypeScript calls stay in the model, so all language-service offsets remain valid. */
+  structured: ProjectedReference[] = [];
   private readonly values = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
   private next = 0xe100;
 
-  reset(): void { this.values.clear(); this.tokens.clear(); this.next = 0xe100; }
+  reset(): void { this.structured = []; this.values.clear(); this.tokens.clear(); this.next = 0xe100; }
 
   private literal(text: string, source: string): string {
     return Array.from(text, character => {
@@ -64,9 +67,15 @@ export class ReferenceProjection {
     if (!this.values.size) return view;
     return view.replace(/[\ue100-\uf8ff]/g, (token: string, offset: number) => {
       const expression = this.values.get(token) ?? token;
-      if (!expression.startsWith("@")) return expression;
       const before = view[offset - 1];
       const after = view[offset + 1];
+      if (expression.startsWith("```")) {
+        // Keep a fenced chip on its own lines even when typed into prose.
+        const prefix = before && before !== "\n" && !this.values.get(before)?.endsWith("\n") ? "\n" : "";
+        const suffix = after && after !== "\n" && !expression.endsWith("\n") ? "\n" : "";
+        return prefix + expression + suffix;
+      }
+      if (!expression.startsWith("@")) return expression;
       const prefix = before && /\S/.test(before) && !atReferenceOccurrences(before + expression).length;
       const suffix = after && /\S/.test(after) && (this.values.get(after)?.startsWith("@")
         || atReferenceOccurrences(expression + after)[0]?.expression !== expression);
@@ -90,7 +99,7 @@ export class ReferenceProjection {
   }
 
   references(view: string): ProjectedReference[] {
-    const result: ProjectedReference[] = [];
+    const result: ProjectedReference[] = [...this.structured];
     if (!this.values.size) return result;
     let source = 0;
     for (let i = 0; i < view.length; i++) {
@@ -102,7 +111,7 @@ export class ReferenceProjection {
       }
       source += expression?.length ?? 1;
     }
-    return result;
+    return result.sort((a, b) => a.viewFrom - b.viewFrom);
   }
 }
 
@@ -110,19 +119,20 @@ export function referenceDecorations(projection: ReferenceProjection, model: Mon
   return projection.references(model.getValue()).map((ref, index) => {
     const from = model.getPositionAt(ref.viewFrom), to = model.getPositionAt(ref.viewTo);
     const full = contextReferenceLabel(ref.reference);
-    // A bounded label fits a narrow sidebar. The hover always exposes the full path.
+    // The hover exposes the full path or snapshot behind the bounded label.
     const characters = Array.from(full), width = (character: string) => character.codePointAt(0)! > 255 ? 2 : 1;
     const take = (values: string[], maximum: number) => { let total = 0; return values.filter(character => (total += width(character)) <= maximum); };
     // Keep the range and diff side together when abbreviating a long file name.
     const suffix = ref.reference.label && / \d+(?:-\d+)? \((?:before|after)\)$/.exec(full)?.[0];
-    const limit = Math.min(columns, suffix ? 30 : 20);
+    const output = ref.reference.kind === "output";
+    const limit = Math.min(columns, suffix || output ? 30 : 20);
     const half = Math.max(1, Math.floor((limit - 2) / 2));
-    const tail = Math.min(limit - 3, Math.max(half, suffix?.length ?? 0));
+    const tail = output ? 0 : Math.min(limit - 3, Math.max(half, suffix?.length ?? 0));
     const label = characters.reduce((sum, character) => sum + width(character), 0) > limit
       ? take(characters, limit - 2 - tail).join("") + "…" + take([...characters].reverse(), tail).reverse().join("") : full;
     return { range: { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column },
       options: { description: "dext-reference", inlineClassName: "dext-ref-source", inlineClassNameAffectsLetterSpacing: true,
-        stickiness: 1, hoverMessage: { value: ref.reference.label ? ref.reference.expression : ref.reference.payload },
+        stickiness: 1, hoverMessage: { value: ref.reference.snapshot?.content ?? (ref.reference.label ? ref.reference.expression : ref.reference.payload) },
         before: { content: ` ${label} × `.replaceAll(" ", "\u00a0"), inlineClassName: `dext-ref-chip ref-open-${index}`, cursorStops: 3 },
         // Monaco can omit the caret when an inline decoration ends at EOL and
         // only has injected content before its (hidden) source character.

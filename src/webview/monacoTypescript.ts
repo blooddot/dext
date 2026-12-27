@@ -22,6 +22,7 @@
  * worker and is loaded through a blob URL: the webview CSP has no other way to
  * start a worker, which is also why the editor worker is blobbed.
  */
+import type { ReferenceMethod, ReferencePlan, StructuredChip } from "./referencePlan.js";
 import type * as typescriptRegister from "monaco-editor/languages/features/typescript/register.js";
 import { monaco } from "./monacoEnvironment.js";
 import { dextBuiltinNames, dextTypesNotice } from "../features/dextApi/domain/dextTypesStatus.js";
@@ -353,4 +354,14 @@ export function installDextTypescript(options: DextTypescriptOptions = {}): { di
     libraries.clear();
     routing.dispose();
   } };
+}
+
+interface ReferenceQueries {
+  referencePlan(file: string, from: number, to: number, methods: ReferenceMethod[]): Promise<ReferencePlan>;
+  referenceChips(file: string): Promise<StructuredChip[]>;
+}
+
+export async function referenceWorker(uri: monaco.Uri): Promise<ReferenceQueries> {
+  const worker = await (await contribution()).getTypeScriptWorker();
+  return await worker(uri) as typescriptRegister.TypeScriptWorker & ReferenceQueries;
 }

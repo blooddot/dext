@@ -1,6 +1,7 @@
 import { f, type AxSignature } from "@ax-llm/ax";
 import { z, type ZodType } from "zod";
 import { formatDiagnostics } from "../../../shared/protocol/resultBoundary.js";
+import { isRef } from "../../../shared/lib/fileReference.js";
 import { uiShowSchema } from "../../../shared/ui/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema, uiViewResultSchema } from "../../../shared/ui/contracts/uiView.js";
 import {
@@ -92,6 +93,10 @@ function scalarSchemaForType(field: FieldDefinition, type: FieldDefinition["type
 }
 
 function scalarSchema(field: FieldDefinition): ZodType {
+  if (field.acceptsRefs) {
+    const reference = z.record(z.string(), z.unknown()).refine(isRef, "Invalid reference.");
+    return z.union([z.string(), reference, z.array(reference)]);
+  }
   const types = [field.type, ...(field.accepts ?? [])];
   const schemas = types.map((type) => scalarSchemaForType(field, type));
   const schema = schemas.length === 1 ? schemas[0]! : z.union(schemas as [ZodType, ZodType, ...ZodType[]]);

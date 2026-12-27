@@ -83,7 +83,7 @@ const contexts = await Promise.all([
       // The composer is a TypeScript editor, so Monaco's TypeScript worker is
       // bundled next to the editor worker and loaded from a blob URL by
       // `src/webview/monacoTypescript.ts`.
-      "ts.worker": "node_modules/monaco-editor/esm/vs/languages/features/typescript/ts.worker.js"
+      "ts.worker": "src/webview/referenceWorker.ts"
     },
     bundle: true,
     outdir: "dist/webview",

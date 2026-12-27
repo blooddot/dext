@@ -10,6 +10,7 @@
  * maps the bare `dext` specifier to this file for the kernel and user code alike.
  */
 
+import { refBuilders } from "../shared/lib/fileReference.ts";
 import { createDextApi } from "../shared/lib/dextApi.ts";
 import { ui as components } from "../shared/ui/api/uiComponents.ts";
 import { toDextJson } from "./dextSerialization.mjs";
@@ -194,6 +195,22 @@ async function invoke(method, options, displayId) {
 }
 
 export const api = createDextApi(invoke);
+
+/** Reads are private to the caller and never published as workflow steps. */
+export const ref = {
+  ...refBuilders,
+  async resolve(input) {
+    requireChannel();
+    if (!isRunActive()) throw new Error("The Dext run that started this call has already ended.");
+    const refs = typeof input === "string" ? refBuilders.parse(input).map(item => item.ref)
+      : Array.isArray(input) ? input : [input];
+    if (!refs.length) return [];
+    const reply = await exchange({ type: "request", id: ++sequence, method: "ref.resolve",
+      arguments: toDextJson({ refs }, "ref.resolve arguments") });
+    if (reply.error) throw new Error(reply.error);
+    return reply.response;
+  }
+};
 
 // A view belongs to its creating run. The public id is informational and cannot
 // be used to address another view or to reactivate a saved report.

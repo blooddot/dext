@@ -9,6 +9,15 @@ declare module "dext" {
    * cannot be sent; a `Date` becomes an ISO string.
    */
 
+  export interface FileRef { kind: "file"; path: string; range?: Range }
+  export interface AttachmentRef { kind: "attachment"; path: string; range?: Range }
+  export interface ReviewRef { kind: "review"; path: string; range: Range; side: "before" | "after"; content: string; turn?: string; comment?: string }
+  export interface OutputRef { kind: "output"; content: string }
+  export type Ref = ContextReference | DirectoryReference | AttachmentRef | ReviewRef | OutputRef;
+  export interface RefOccurrence { start: number; end: number; expression: string; ref: Ref }
+  export interface MediaRef { kind: "media"; mediaType: "image" | "video"; uri: string; path: string }
+  export type ResolvedRef = CodeRef | DirRef | MediaRef | ReviewRef | OutputRef;
+
   /** One applicable patch. No API returns one directly: this is the shape of
    * `AgentResult.patch`. */
   export interface PatchResult {
@@ -53,7 +62,7 @@ declare module "dext" {
   export type ContextReference =
     | { kind: "selection" }
     | { kind: "activeFile" }
-    | { kind: "file"; path: string }
+    | FileRef
     | { kind: "symbol"; name: string };
 
   /** Every value a Dext API can return. */
@@ -1224,19 +1233,19 @@ declare module "dext" {
   export type UiSubmission<T> = UiShowResult<T>;
 
   /** Ask — Hold a read-only conversation about a string input with optional inline Dext references. */
-  export function ask(options: { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AskResult>;
+  export function ask(options: { input: string | Ref | readonly Ref[]; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string | Ref | readonly Ref[]; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string | Ref | readonly Ref[]; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string | Ref | readonly Ref[]; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string | Ref | readonly Ref[]; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AskResult>;
 
   /** Plan — Generate an implementation plan and optionally save it in Dext Plan storage. */
-  export function plan(options: { input: string; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<PlanResult>;
+  export function plan(options: { input: string | Ref | readonly Ref[]; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string | Ref | readonly Ref[]; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string | Ref | readonly Ref[]; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string | Ref | readonly Ref[]; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string | Ref | readonly Ref[]; save?: boolean; location?: "global" | "workspace"; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<PlanResult>;
 
   /** Execute Plan — Queue one saved Plan for execution after the current Code turn succeeds. The result acknowledges the queue request. Follow the Plan turn for progress and completion. */
   export function executePlan(options: { planPath: string; planHash: string }): Promise<PlanResult>;
 
-  /** Agent — Run a continuous task from a string input with optional inline Dext references. By default, the selected Agent may modify a trusted workspace. */
-  export function agent(options: { input: string; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AgentResult>;
+  /** Agent — Run a continuous task from text or Dext references. By default, the selected Agent may modify a trusted workspace. */
+  export function agent(options: { input: string | Ref | readonly Ref[]; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string | Ref | readonly Ref[]; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string | Ref | readonly Ref[]; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string | Ref | readonly Ref[]; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string | Ref | readonly Ref[]; apply?: boolean; patch?: boolean; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<AgentResult>;
 
   /** Render Template — Render text from a Dext template. The template declares the fields and the model only supplies their values, so the structure, section order and list markers always come from the template; the rendered output is validated as markdown, text, json, toml or yaml. Use it whenever an API emits a document — notes, reports, changelog entries, scaffolds — instead of concatenating text around an ask result. It returns text only and writes nothing: import Node's fs and write it yourself. */
-  export function template(options: { input: string; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<TemplateResult>;
+  export function template(options: { input: string | Ref | readonly Ref[]; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { input: string | Ref | readonly Ref[]; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { input: string | Ref | readonly Ref[]; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { input: string | Ref | readonly Ref[]; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { input: string | Ref | readonly Ref[]; source: string; values?: Record<string, unknown>; skills?: string | string[]; rules?: string | string[]; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<TemplateResult>;
 
   /** Apply Patch — Apply the patch carried by an AgentResult. A valid AgentResult without a patch is allowed and returns unchanged; malformed patch payloads still throw. */
   export function apply(options: { result: DextResult }): Promise<ApplyResult>;
@@ -1470,6 +1479,26 @@ declare module "dext" {
     }): Promise<UiFormResult>;
     /** ui.render — Append display components to Output. Lists and tables support local browsing during execution and in History. Returns a UiRenderView. Call updateComponent(id, patch) or updateContent(content) during this run to update the original output. */
     render(options: { nodes: UiNode[] }): Promise<UiRenderView>;
+  };
+
+  /** Construct references locally. Only resolve reads from the editor or storage. */
+  export const ref: {
+    /** Workspace path or file URI, optionally ending in #L1,1-L3,1. */
+    file(path: string): FileRef;
+    dir(path: string): DirectoryReference;
+    attachment(path: string): AttachmentRef;
+    selection(): { kind: "selection" };
+    activeFile(): { kind: "activeFile" };
+    symbol(name: string): { kind: "symbol"; name: string };
+    snapshot(source: string): ReviewRef | OutputRef;
+    isRef(value: unknown): value is Ref;
+    /** Find readable chips in text, in source order, without I/O. */
+    parse(text: string): RefOccurrence[];
+    /** Preserve order and duplicates. A failed read rejects with its index. */
+    resolve(input: DirectoryReference): Promise<DirRef[]>;
+    resolve(input: FileRef | AttachmentRef): Promise<(CodeRef | MediaRef)[]>;
+    resolve(input: Exclude<ContextReference, FileRef>): Promise<CodeRef[]>;
+    resolve(input: string | Ref | readonly Ref[]): Promise<ResolvedRef[]>;
   };
 
   /**

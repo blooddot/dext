@@ -29,6 +29,7 @@ import type {
   RuntimeResponse,
   WorkflowStepResponse
 } from "../shared/contracts/types.js";
+import type { ResolvedRef } from "../shared/contracts/fileReference.js";
 import type { DextHostMessage, DextKernelMessage, DextWireStep } from "./dextProtocol.js";
 import { DextLiveViews } from "./dextLiveViews.js";
 import { DEXT_KERNEL_PROTOCOL } from "./dextProtocol.js";
@@ -86,20 +87,20 @@ export interface DextKernelRunMetadata {
   signal?: AbortSignal;
   /** Directories `dext/api/<id>` resolves against, most specific first. */
   apiRoots?: readonly string[];
-  /** Resolved `@path` references, attached to every API call the run makes. */
+  /** Optional supplemental context supplied by an embedding caller. */
   context?: readonly CodeRef[];
 }
 
 export interface DextKernelHostOptions {
   /** Workspace root: `dext/api/*` and `.dext/api/*` resolve below it. */
   workspaceRoot: string;
-  /** Executes one API call in the extension host. `context` is the run's resolved
-   * `@path` references, attached to every call the run makes. */
+  /** Executes one API call with any explicitly supplied context. */
   execute: (
     invocation: InvocationAst,
     metadata: Readonly<ExecutionMetadata>,
     context: readonly CodeRef[]
   ) => Promise<RuntimeResponse>;
+  resolveRefs?: (refs: unknown) => Promise<ResolvedRef[]>;
   /** Directory holding `dextKernel.mjs` and `dextLoader.mjs`. */
   runnerDirectory?: string;
   /** Node (or Electron-as-Node) executable. Defaults to the current process. */
@@ -178,7 +179,7 @@ export class DextKernelHost {
   private disposed = false;
   /** Metadata applied to every API call the current run makes. */
   private currentMetadata: Readonly<ExecutionMetadata> = {};
-  /** `@path` references resolved for the run in flight. */
+  /** Explicit supplemental context for the run in flight. */
   private currentContext: readonly CodeRef[] = [];
 
   constructor(options: DextKernelHostOptions) {
@@ -368,8 +369,12 @@ export class DextKernelHost {
     let reply: DextHostMessage;
     let call: CodeCallTiming | undefined;
     try {
-      const response = await this.dispatch(() => {
+      const response = await this.dispatch<RuntimeResponse | ResolvedRef[]>(() => {
         if (!isCurrent()) throw new ExecutionCancelledError();
+        if (method === "ref.resolve") {
+          if (!this.options.resolveRefs) throw new Error("Reference reads are unavailable.");
+          return this.options.resolveRefs(args.refs);
+        }
         call = metadata.startCodeCall?.(id);
         return this.options.execute(this.invocation(method, args), call ? { ...metadata, ...call.metadata } : metadata, context);
       });

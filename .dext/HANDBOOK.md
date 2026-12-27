@@ -98,6 +98,15 @@ Code 支持顶层 `await`、ESM、Node 内置模块和可解析的依赖。使�
 - **命令与工具**　`terminal` 使用本机 Shell，检查 `status`、`exit_code`、`stdout`、`stderr`。`terminal` 和 `apply` 没有自动确认弹窗。需要人决定时先调用 `ui.confirm` 并检查 `confirmed`。外部服务使用 `mcp`。
 - **交互**　简单问题使用 `ui.input`、`ui.select`、`ui.radio`、`ui.checkbox`、`ui.confirm` 或 `ui.alert`。多个字段可用 `ui.form`，组合页面见[交互与展示](#交互与展示)。
 
+### 使用 ref 读取引用
+
+在 Code 中从 `dext` 导入 `ref`。自定义 API 可以用 `FileRef` 限定单个文件，用 `Ref` 接收单个结构化引用，用 `readonly Ref[]` 接收多个引用。参数支持多种输入时直接声明联合类型，例如 `string | Ref`。粘贴、拖放和 Add to Dext 会根据参数类型插入字符串或构造调用。已有字符串中的 Chip 保留原有形式。
+
+- `ref.file`、`ref.dir`、`ref.attachment` 构造路径引用。`ref.selection()`、`ref.activeFile()`、`ref.symbol(name)` 在使用时定位当前编辑器或工作区符号。构造引用不会读取文件。
+- `ref.parse(text)` 按顺序返回每个 Chip 的 `ref`、`expression`、`start` 和 `end`。字符串偏移从 0 开始，结束位置不包含在内。`ref.isRef(value)` 可用于类型收窄。
+- `await ref.resolve(input)` 按顺序返回 `ResolvedRef[]`，保留重复项。读取失败时错误会指出引用索引。
+- 仅需传给模型时可写 `await ask({ input: ref.selection() })`。`ask`、`agent`、`plan`、`template` 都接受 `string | Ref | readonly Ref[]`。只处理本次调用传入的引用。`resolve` 的结果不会自动发送给模型或追加到步骤历史。
+
 ### 内置方法速查
 
 下表从内置注册表生成，列出对象参数中的必填字段。`ui.show` 直接接收表单或弹窗，`ui.render` 也可直接接收展示节点。组件构建器、持续交互 `ui.open` 和项目定义的 `mcp` 工具另见下文。

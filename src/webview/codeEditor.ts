@@ -112,6 +112,7 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
       onTypesApplied: (counts) => {
         monaco.editor.setModelMarkers(this.model, "dext-types", []);
         this.options.reportComposerTypes?.(counts);
+        this.refreshStructuredReferences();
       },
       onTypesMissing: () => { this.reportMissingTypes(); }
     }));
@@ -165,6 +166,8 @@ export class DextCodeEditor extends ReferenceEditor<CodeEditorOptions> {
     if (enabled === this.languageEnabled && this.model.getLanguageId() === settings.language) return;
     this.dropRevision++; this.dismissAssistance(); this.languageEnabled = enabled;
     monaco.editor.setModelLanguage(this.model, settings.language);
+    this.refreshStructuredReferences();
+    this.renderReferences();
     // Chat modes are plain text and use the compact Cursor-like surface;
     // Code keeps the full editor gutter and language affordances.
     this.view.updateOptions({

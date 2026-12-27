@@ -187,6 +187,7 @@ function dextTsScalar(type: FieldDefinition["type"], field: FieldDefinition): st
 
 /** Render the accepted TypeScript type of one API argument. */
 export function dextTsFieldType(field: FieldDefinition): string {
+  if (field.acceptsRefs) return "string | Ref | readonly Ref[]";
   const types = [field.type, ...(field.accepts ?? [])].map((type) => dextTsScalar(type, field));
   const scalar = [...new Set(types)].join(" | ");
   if (!field.multiple) return scalar;
@@ -298,8 +299,40 @@ function renderBuiltinType(definition: BuiltinTypeDefinition): string {
   ].join("\n");
 }
 
-/** Names the manual blocks declare, so an MCP result type cannot collide with one. */
-const MANUAL_TYPE_NAMES = ["PatchResult", "McpRawResult", "DirectoryReference", "DirRef", "ContextReference", "DextResult"] as const;
+/** Public JSON shapes shared with the kernel and editor. */
+const REF_TYPES = `export interface FileRef { kind: "file"; path: string; range?: Range }
+export interface AttachmentRef { kind: "attachment"; path: string; range?: Range }
+export interface ReviewRef { kind: "review"; path: string; range: Range; side: "before" | "after"; content: string; turn?: string; comment?: string }
+export interface OutputRef { kind: "output"; content: string }
+export type Ref = ContextReference | DirectoryReference | AttachmentRef | ReviewRef | OutputRef;
+export interface RefOccurrence { start: number; end: number; expression: string; ref: Ref }
+export interface MediaRef { kind: "media"; mediaType: "image" | "video"; uri: string; path: string }
+export type ResolvedRef = CodeRef | DirRef | MediaRef | ReviewRef | OutputRef;`;
+
+const REF_API = `/** Construct references locally. Only resolve reads from the editor or storage. */
+export const ref: {
+  /** Workspace path or file URI, optionally ending in #L1,1-L3,1. */
+  file(path: string): FileRef;
+  dir(path: string): DirectoryReference;
+  attachment(path: string): AttachmentRef;
+  selection(): { kind: "selection" };
+  activeFile(): { kind: "activeFile" };
+  symbol(name: string): { kind: "symbol"; name: string };
+  snapshot(source: string): ReviewRef | OutputRef;
+  isRef(value: unknown): value is Ref;
+  /** Find readable chips in text, in source order, without I/O. */
+  parse(text: string): RefOccurrence[];
+  /** Preserve order and duplicates. A failed read rejects with its index. */
+  resolve(input: DirectoryReference): Promise<DirRef[]>;
+  resolve(input: FileRef | AttachmentRef): Promise<(CodeRef | MediaRef)[]>;
+  resolve(input: Exclude<ContextReference, FileRef>): Promise<CodeRef[]>;
+  resolve(input: string | Ref | readonly Ref[]): Promise<ResolvedRef[]>;
+};`;
+
+/** Reserve manual names before generating MCP result types. */
+const MANUAL_TYPE_NAMES = [
+  ...Array.from(REF_TYPES.matchAll(/export (?:interface|type) (\w+)/g), match => match[1]!),
+  "PatchResult", "McpRawResult", "DirectoryReference", "DirRef", "ContextReference", "DextResult"] as const;
 
 function renderManualTypes(extraResultTypes: readonly string[]): string[] {
   const builtinResults = BUILTIN_METHODS.filter(method => method.output.kind !== "view").map(methodReturnType);
@@ -354,7 +387,7 @@ function renderManualTypes(extraResultTypes: readonly string[]): string[] {
       "export type ContextReference =",
       '  | { kind: "selection" }',
       '  | { kind: "activeFile" }',
-      '  | { kind: "file"; path: string }',
+      '  | FileRef',
       '  | { kind: "symbol"; name: string };'
     ].join("\n"),
     [
@@ -611,6 +644,7 @@ function renderTypesDocument(generated: GeneratedTypes): string {
   const definitions = collectCatalogTypes(shapeRoots())
     .sort((left, right) => dextTypeName(left.name).localeCompare(dextTypeName(right.name)));
   const blocks = [
+    REF_TYPES,
     ...renderManualTypes(generated.types.map((type) => type.name)),
     ...definitions.map(renderBuiltinType),
     ...COMPONENT_TYPES.values(),
@@ -666,6 +700,7 @@ export function dextModuleDeclaration(methods: readonly CallableDefinition[] = [
     }
     body.push(renderFunction(method));
   }
+  body.push(REF_API);
   body.push(renderMcp(declared, generated.resultByMethod));
   const lines = [
     `declare module "${DEXT_MODULE_NAME}" {`,

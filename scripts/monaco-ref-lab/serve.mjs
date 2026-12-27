@@ -54,7 +54,7 @@ export async function startLab(port = 0) {
     'editor.worker': 'node_modules/monaco-editor/esm/vs/editor/editor.worker.js',
     // The composer is TypeScript now, so the lab needs Monaco's TypeScript worker
     // as well; without it the editor silently loses every language feature.
-    'ts.worker': 'node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js'
+    'ts.worker': 'src/webview/referenceWorker.ts'
   }, outdir,
     bundle: true, format: 'iife', platform: 'browser', target: 'es2022', loader: { '.ttf': 'file' }, logLevel: 'warning', write: false });
   await Promise.all(outputFiles.map(file => writeFile(file.path, file.contents)));
@@ -67,7 +67,7 @@ export async function startLab(port = 0) {
       const asset = /^\/assets\/([A-Za-z0-9_.-]+)$/.exec(path)?.[1];
       if (path === '/dext.d.ts') {
         response.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        response.end(await readFile(join(directory, '../../.dext/api/dext.d.ts')));
+        response.end(await readFile(join(directory, '../../dist/dext.d.ts')));
         return;
       }
       const page = path === '/' ? html : path === '/webview' ? webview : undefined;

@@ -76,6 +76,33 @@ interface ExecFailure {
 }
 
 describe("generated Dext TypeScript surface", () => {
+  it("checks custom ref signatures and narrows resolved values without accepting raw strings as files", async () => {
+    const root = await tempWorkspace(), directory = join(root, ".dext");
+    for (const file of dextFiles()) {
+      const target = join(directory, ...file.path.split("/"));
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, file.content);
+    }
+    await writeFile(join(directory, "api", "refs.ts"), [
+      'import {ref, ask, plan, agent, template, type Ref, type FileRef, type ResolvedRef} from "dext";',
+      'type RefInput = string | Ref | readonly Ref[];',
+      'export const analyze = async (target: RefInput): Promise<ResolvedRef[]> => ref.resolve(target);',
+      'export const one = (target: FileRef) => target.range?.end.line;',
+      'export const many = (targets: readonly Ref[]) => analyze(targets);',
+      'one(ref.file("file.ts")); await many([ref.file("file.ts"), ref.selection()] as const);',
+      'for (const entry of await analyze("@src/Test.ts")) if(entry.kind === "codeRef") entry.content.trim();',
+      'await ask({input:ref.selection()}); await agent({input:ref.activeFile()});',
+      'await plan({input:[ref.dir("src")]}); await template({input:ref.symbol("Foo"), source:"a.md"});',
+      '// @ts-expect-error a file-only API cannot receive a string',
+      'one("@src/Test.ts");',
+      '// @ts-expect-error directories do not expose file fields',
+      'one(ref.dir("src"));',
+      '// @ts-expect-error arrays require structured references',
+      'many(["@src/Test.ts"]);'
+    ].join("\n"));
+    expect(typecheckWorkspace(root)).toEqual([]);
+  }, 60000);
+
   it("type-checks Pi overrides and rejects provider-specific options for the wrong CLI", async () => {
     const root = await tempWorkspace(), directory = join(root, ".dext");
     for (const file of dextFiles()) { const target = join(directory, ...file.path.split("/")); await mkdir(dirname(target), { recursive: true }); await writeFile(target, file.content); }
@@ -108,6 +135,7 @@ describe("generated Dext TypeScript surface", () => {
       expect(declaration, `missing ${method.id}`).toContain(method.id);
       expect(declaration, `missing result type of ${method.id}`).toContain(`Promise<${methodReturnType(method)}>`);
     }
+    expect(declaration).not.toMatch(/export (type|interface) RefInput\b/);
     expect(declaration).toContain("export const ui:");
     expect(declaration).toContain("export const mcp:");
     expect(declaration).toContain("mcp.<server>.<tool>");

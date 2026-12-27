@@ -276,6 +276,31 @@ const result = await agent({ input: "实现所需的修改" });
 
 输入区使用 Monaco 的 TypeScript 编辑器，高亮、缩进、括号匹配和原生编辑行为都来自 TypeScript 语法。Code 模式就是普通 TypeScript，不多做别的事：Dext 会把生成的 `dext` 声明、工作区自己的 `.dext/api` 模块以及 Dext 全局存储中的 API 作为 extra lib 注入，并沿用生成工程给 VS Code 的那套 `dext/api/*` 映射（全局模块使用一个追加在项目候选之后的虚拟目录）；此后补全、自动导入、参数提示、悬浮文档、转到定义和诊断都由编辑器自身的 TypeScript 服务提供。因此 `import { commit } from "dext/api/git/commit"` 在输入区能解析、能类型检查，模块说明符和具名导出也像其他模块一样补全。还没导入的导出会连同绑定它的 import 一起补全——输入 `ask` 会给出 `ask` 和 `import { ask } from "dext";`，输入 `commi` 会给出工作区 API 自己的 `commit` 和 `import { commit } from "dext/api/git/commit";`；在 `import { … } from "…"` 里面则只给该模块的导出、不带额外编辑。这些名字都是从声明和 API 源码里读出来的，绝不按名字形状猜：`git` 是目录而不是导出，所以输入它没有任何提示，旧 `.dx` 那种限定调用也不会被翻译。运行里仍然用了这些名字却没有导入时，报错会直接给出该写的导入：`git is not defined` 后面跟着 `use: import { commit } from "dext/api/git/commit";`。
 
+### 使用 ref 读取引用
+
+在 Code 中从 `dext` 导入 `ref`。自定义 API 可以用 `FileRef` 限定单个文件，用 `Ref` 接收单个结构化引用，用 `readonly Ref[]` 接收多个引用。参数支持多种输入时直接声明联合类型，例如 `string | Ref`。粘贴、拖放和 Add to Dext 会根据参数类型插入字符串或构造调用。已有字符串中的 Chip 保留原有形式。
+
+```ts
+import { ref, type Ref } from "dext";
+
+export async function analyze(target: string | Ref | readonly Ref[]) {
+  const sources = await ref.resolve(target);
+  return sources.map(source =>
+    source.kind === "codeRef" ? source.content : source
+  );
+}
+
+await analyze("@src/Test.ts#L10,1-L30,1");
+await analyze([ref.file("src/Test.ts"), ref.dir("src")]);
+```
+
+- `ref.file`、`ref.dir`、`ref.attachment` 构造路径引用。`ref.selection()`、`ref.activeFile()`、`ref.symbol(name)` 在使用时定位当前编辑器或工作区符号。构造引用不会读取文件。
+- `ref.parse(text)` 按顺序返回每个 Chip 的 `ref`、`expression`、`start` 和 `end`。字符串偏移从 0 开始，结束位置不包含在内。`ref.isRef(value)` 可用于类型收窄。
+- `await ref.resolve(input)` 始终返回数组，保留重复项和输入顺序。空输入、普通文本、裸路径、普通 URL 和未识别的标记不产生引用。构造时会拒绝错误范围，读取失败时整个调用抛出带索引的错误。需要部分结果时可逐项调用。
+- 读取要求可信的本地工作区。文件优先使用 VS Code 当前文档，包含未保存的编辑。文本中的行列从 1 开始，结构化范围从 0 开始，列按 UTF-16 计，结束位置不含在内。外部路径可以显示和打开，不能通过 `ref.resolve` 任意读取。Dext 的全局附件按存储引用定位。
+- `ResolvedRef` 按 `kind` 区分结果。`codeRef` 含文本，`dirRef` 不展开目录，`media` 提供图片或视频的 `mediaType`、`uri` 和 `path`。`ref.snapshot(source)` 接收单个 Dext 快照，`review` 保留 `side`、范围和原文，`output` 保留所选回答。
+- 仅需传给模型时可写 `await ask({ input: ref.selection() })`。`ask`、`agent`、`plan`、`template` 都接受 `string | Ref | readonly Ref[]`。只处理本次调用传入的引用。`resolve` 的结果不会自动发送给模型或追加到步骤历史。
+
 ## 自定义 API 与 Skills
 
 自定义 API 位于 `.dext/api/**/*.ts`。目录片段构成命名空间，每个文件都是普通的 ES 模块：

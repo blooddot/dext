@@ -1,12 +1,14 @@
 import { Editor, editorOptions, monaco } from "./monacoEnvironment.js";
 import type { UiEditor } from "../shared/ui/contracts/uiComposition.js";
 import { applyMonacoTheme } from "./monacoTheme.js";
-import { ReferenceProjection, referenceDecorations } from "./monacoReferences.js";
+import { ReferenceProjection, referenceDecorations, type ProjectedReference } from "./monacoReferences.js";
 import type { ClipboardClient } from "./clipboardClient.js";
+import { referenceWorker } from "./monacoTypescript.js";
+import { referenceArgument, referenceInsertion, chipOccurrence, type ReferencePlan } from "./referencePlan.js";
 import { codeReferencePasteText } from "./codeReferencePaste.js";
 import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, findImageItem, findVideoItem, isFileDrag } from "../platform/browser/fileDrop.js";
 import { fileReferenceRemovalEdit } from "./fileReferenceDecorations.js";
-import { inputReferenceProjections, normalizeInputReferenceSource, type ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
+import { referenceSnapshots, formatOutputSnapshot, inputReferenceProjections, normalizeInputReferenceSource, type ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
 import type { SourceReplacement } from "./inputInsertion.js";
 import type { EditorTokenTheme } from "../shared/contracts/theme.js";
 
@@ -89,6 +91,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
       if (event.hasChanged(monaco.editor.EditorOption.fontInfo)) this.renderReferences();
     }));
     this.bindModel();
+    this.bindStructuredReferences();
     this.bindClipboard();
     this.bindPointer();
     this.disposables.push({ dispose: bindFileDropTarget(options.dropTarget ?? options.parent, {
@@ -118,6 +121,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.disposables.push(this.model.onDidChangeContent(event => {
       if (this.transforming) return;
       this.dropRevision++;
+      this.refreshStructuredReferences();
       this.renderReferences();
       this.sourceChanged();
       // Close a manually typed reference only at a separator. Do not rewrite
@@ -126,6 +130,95 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
         queueMicrotask(() => { if (!this.destroyed) this.projectTypedReferences(); });
       }
     }));
+  }
+
+  private bindStructuredReferences(): void {
+    this.disposables.push(this.view.onDidChangeCursorSelection(event => {
+      const refs = this.projection.structured;
+      if (!refs.length || this.view.inComposition) return;
+      let changed = false;
+      const selections = [event.selection, ...event.secondarySelections].map((selection, index) => {
+        const anchor = this.model.getOffsetAt(selection.getSelectionStart());
+        const cursor = this.model.getOffsetAt(selection.getPosition());
+        const previous = event.oldSelections?.[index];
+        const forward = cursor === anchor ? !previous || this.model.getOffsetAt(previous.getPosition()) <= cursor : cursor > anchor;
+        const snap = (offset: number, right: boolean) => {
+          const ref = refs.find(item => item.viewFrom < offset && offset < item.viewTo);
+          if (!ref) return offset;
+          changed = true;
+          return right ? ref.viewTo : ref.viewFrom;
+        };
+        return monaco.Selection.fromPositions(
+          this.model.getPositionAt(snap(anchor, cursor === anchor ? forward : !forward)),
+          this.model.getPositionAt(snap(cursor, forward)));
+      });
+      if (changed) this.view.setSelections(selections);
+    }));
+    this.disposables.push(this.view.onKeyDown(event => {
+      const back = event.keyCode === monaco.KeyCode.Backspace;
+      if ((!back && event.keyCode !== monaco.KeyCode.Delete) || !this.projection.structured.length) return;
+      if (!this.removeStructuredSelection(back)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }));
+  }
+
+  private removeStructuredSelection(back?: boolean): boolean {
+    const refs: ProjectedReference[] = [];
+    for (const selection of this.view.getSelections() ?? []) {
+      const from = this.model.getOffsetAt(selection.getStartPosition());
+      const to = this.model.getOffsetAt(selection.getEndPosition());
+      const ref = this.projection.structured.find(item => selection.isEmpty()
+        ? back !== undefined && (back ? item.viewTo : item.viewFrom) === from
+        : item.viewFrom === from && item.viewTo === to);
+      if (!ref) return false;
+      refs.push(ref);
+    }
+    if (!refs.length) return false;
+    this.removeStructured(refs);
+    return true;
+  }
+
+  private removeStructured(refs: ProjectedReference[]): void {
+    const view = this.model.getValue();
+    const spans = refs.flatMap(({ viewFrom: from, viewTo: to, comma }) => {
+      if (comma === undefined) return [{ from, to }];
+      // Keep intervening comments and newlines. Only remove horizontal padding.
+      const end = comma + 1 + (/^[ \t]*/.exec(view.slice(comma + 1))?.[0].length ?? 0);
+      return [{ from, to }, { from: comma, to: end }];
+    }).sort((a, b) => a.from - b.from);
+    const ranges: monaco.Range[] = [];
+    for (const { from, to } of spans) {
+      const range = monaco.Range.fromPositions(this.model.getPositionAt(from), this.model.getPositionAt(to));
+      const last = ranges.at(-1);
+      if (last && monaco.Range.areIntersectingOrTouching(last, range)) ranges[ranges.length - 1] = last.plusRange(range);
+      else ranges.push(range);
+    }
+    this.view.pushUndoStop();
+    this.view.executeEdits("dext.removeReference", ranges.map(range => ({ range, text: "" })));
+    this.view.pushUndoStop();
+  }
+
+  protected refreshStructuredReferences(): void {
+    this.projection.structured = [];
+    const view = this.model.getValue();
+    if (this.model.getLanguageId() !== "typescript" || !/\.(?:file|dir|selection|activeFile|symbol|snapshot|attachment)\s*\(/.test(view)) return;
+    const version = this.model.getVersionId();
+    const uri = this.model.uri;
+    void referenceWorker(uri).then(worker => worker.referenceChips(uri.toString())).then(chips => {
+      if (this.destroyed || this.model.getVersionId() !== version || this.model.getLanguageId() !== "typescript") return;
+      this.projection.structured = chips.flatMap(chip => {
+        const sourceFrom = this.projection.toSource(view, chip.start);
+        const sourceTo = this.projection.toSource(view, chip.end);
+        const expression = this.projection.decode(view.slice(chip.start, chip.end));
+        const reference = chipOccurrence(chip, expression);
+        if (!reference || expression.length !== chip.end - chip.start) return [];
+        return [{ viewFrom: chip.start, viewTo: chip.end, sourceFrom, sourceTo,
+          ...(chip.comma === undefined ? {} : { comma: chip.comma }),
+          reference: { ...reference, start: sourceFrom, end: sourceTo } }];
+      });
+      this.renderReferences();
+    }).catch(() => { /* Keep ordinary editable TypeScript if the worker is unavailable. */ });
   }
 
   private bindClipboard(): void {
@@ -139,7 +232,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
       if (text) { event.clipboardData?.setData("text/plain", text); void this.options.clipboard.write(text); }
       return true;
     };
-    const cut = (event: ClipboardEvent) => { if (copy(event)) this.view.trigger("keyboard", "cut", {}); };
+    const cut = (event: ClipboardEvent) => { if (copy(event) && !this.removeStructuredSelection()) this.view.trigger("keyboard", "cut", {}); };
     this.element.addEventListener("copy", copy, capture);
     this.element.addEventListener("cut", cut, capture);
     this.disposables.push(this.view.onDidBlurEditorText(() => { this.pasteRevision++; }));
@@ -245,7 +338,23 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
 
   protected abstract referenceEdit(from: number, to: number, expressions: readonly string[]): SourceReplacement;
 
+  insertOutputSelection(text: string): void {
+    if (this.model.getLanguageId() === "typescript" && this.editSource.trim()) {
+      this.insertFileReferences([formatOutputSnapshot(text)]);
+      return;
+    }
+    // A Markdown fence would break TypeScript in Code mode.
+    this.replaceSelections(this.model.getLanguageId() === "plaintext" ? formatOutputSnapshot(text) : text);
+    this.focus();
+  }
+
   insertReview(text: string): void {
+    if (this.model.getLanguageId() === "typescript") {
+      const snapshots = referenceSnapshots(text);
+      this.insertFileReferences(snapshots.length ? snapshots.map((entry, index) =>
+        text.slice(entry.start, snapshots[index + 1]?.start)) : [text]);
+      return;
+    }
     const { from, to } = this.selection();
     const source = this.editSource;
     const prefix = from && source[from - 1] !== "\n" ? "\n" : "";
@@ -253,15 +362,51 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.edit(from, to, prefix + text + suffix, prefix.length + text.length);
   }
 
+  /** One undo unit for both the import and the expression. A late worker answer
+   * must not edit a different draft, caret position or language. */
+  private async insertTyped(expressions: readonly string[], from: number, to: number, focus: boolean, paste?: number): Promise<void> {
+    const revision = this.dropRevision;
+    const selection = JSON.stringify(this.view.getSelections());
+    const uri = this.model.uri;
+    const range = this.sourceRange(from, to);
+    const start = this.model.getOffsetAt(range.getStartPosition());
+    const end = this.model.getOffsetAt(range.getEndPosition());
+    let plan: ReferencePlan = {};
+    try {
+      const worker = await referenceWorker(uri);
+      plan = await worker.referencePlan(uri.toString(), start, end, expressions.map(item => referenceArgument(item)?.method ?? "file"));
+    } catch {
+      // Without language services only insert a literal, never invent a binding.
+    }
+    if (this.destroyed || revision !== this.dropRevision || JSON.stringify(this.view.getSelections()) !== selection
+      || (paste !== undefined && (paste !== this.pasteRevision || !this.view.hasTextFocus()))) return;
+    if (plan.payload && expressions.length === 1) {
+      expressions = [expressions[0]!.replace(/^@/, "").replace(/\/$/, "")];
+    }
+    const text = referenceInsertion(plan, expressions);
+    const edits = [{ range, text: this.projection.encode(text) }];
+    if (plan.header) edits.unshift({ range: new monaco.Range(1, 1, 1, 1), text: plan.header });
+    this.view.pushUndoStop();
+    this.view.executeEdits("dext.reference", edits);
+    this.view.setPosition(this.model.getPositionAt(start + edits.reduce((total, edit) => total + edit.text.length, 0)));
+    this.view.pushUndoStop();
+    if (focus) this.focus();
+  }
+
   insertFileReferences(expressions: readonly string[], position?: number, focus = true): void {
     if (this.destroyed || !expressions.length) return;
     const { from, to } = position === undefined ? this.selection() : { from: position, to: position };
+    if (this.model.getLanguageId() === "typescript" && (this.editSource.trim() || expressions[0]?.startsWith("```"))) {
+      void this.insertTyped(expressions, from, to, focus).catch((error: unknown) => this.options.onError(error));
+      return;
+    }
     const edit = this.referenceEdit(from, to, expressions);
     this.edit(edit.from, edit.to, edit.text, edit.cursorOffset, focus);
   }
 
   removeFileReference(payload: string): void {
     const chip = this.projection.references(this.model.getValue()).find(ref => ref.reference.payload === payload);
+    if (chip?.comma !== undefined) return this.removeStructured([chip]);
     const source = this.editSource;
     const ref = chip
       ? { reference: chip.reference, interpolationStart: chip.sourceFrom, interpolationEnd: chip.sourceTo }
@@ -270,7 +415,7 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     const edit = fileReferenceRemovalEdit(source, ref);
     this.edit(edit.from, edit.to, edit.insert);
   }
-  private renderReferences(): void {
+  protected renderReferences(): void {
     const font = this.view.getOption(monaco.editor.EditorOption.fontInfo) as { typicalHalfwidthCharacterWidth: number };
     const columns = Math.max(4, Math.floor(this.view.getLayoutInfo().contentWidth / font.typicalHalfwidthCharacterWidth) - 6);
     this.decorations.set(referenceDecorations(this.projection, this.model, columns));
@@ -284,12 +429,14 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     this.transforming = true;
     try { this.view.executeEdits("dext.references", edits); }
     finally { this.transforming = false; }
+    this.refreshStructuredReferences();
     this.renderReferences();
   }
   private referencePointer(event: MouseEvent, index: number, close: boolean): void {
     const ref = this.projection.references(this.model.getValue())[index]; if (!ref) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (close) {
+      if (ref.comma !== undefined) return this.removeStructured([ref]);
       const edit = fileReferenceRemovalEdit(this.editSource, { reference: ref.reference, interpolationStart: ref.sourceFrom, interpolationEnd: ref.sourceTo });
       this.edit(edit.from, edit.to, edit.insert);
     } else this.options.onOpenReference?.(ref.reference);
@@ -319,6 +466,15 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
     let text = eventText;
     try {
       const result = await this.options.clipboard.read(raw ? "text" : "code");
+      if (!raw && result && this.model.getLanguageId() === "typescript" && source.trim() && this.view.getSelections()?.length === 1) {
+        const refs = result.fileReferences?.length ? result.fileReferences : result.codeReference ? [result.codeReference] : [];
+        if (refs.length) {
+          if (this.destroyed || revision !== this.dropRevision || paste !== this.pasteRevision || JSON.stringify(this.view.getSelections()) !== selections) return;
+          await this.insertTyped(refs.map(ref => ref.expression), selection.from, selection.to, false, paste)
+            .catch((error: unknown) => this.options.onError(error));
+          return;
+        }
+      }
       text = !raw && result && (result.codeReference || result.fileReferences?.length)
         ? codeReferencePasteText(source, selection.from, selection.to, result)
         : eventText || result?.text || await browserClipboardText();

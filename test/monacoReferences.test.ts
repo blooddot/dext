@@ -1,8 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { ReferenceProjection } from "../src/webview/monacoReferences.js";
-import { formatReviewSnapshot, inputReferenceDisplayText } from "../src/features/workspace/domain/fileReference.js";
+import { formatOutputSnapshot, formatReviewSnapshot, inputReferenceDisplayText, normalizeInputReferenceSource } from "../src/features/workspace/domain/fileReference.js";
 
 describe("Monaco reference source mapping", () => {
+  it("keeps the selected output verbatim as one chip between prose and after sending", () => {
+    const projection = new ReferenceProjection();
+    const text = '  示例\n```py\nask(input=f"{ref.file(\'a.ts\')}")\n```\n@src/inner.ts';
+    const snapshot = formatOutputSnapshot(text.replaceAll("\n", "\r\n"));
+    const token = projection.encode(snapshot);
+
+    expect(token).toHaveLength(1);
+    expect(projection.serialize("解释" + token + "这里")).toBe("解释\n" + snapshot + "这里");
+    expect(projection.decode("解释" + token)).toBe("解释" + snapshot);
+    const sent = projection.serialize(token + token).trim();
+    expect(normalizeInputReferenceSource(sent)).toBe(sent);
+    expect(projection.references(projection.encode(sent)).map(ref => ref.reference)).toMatchObject([
+      { kind: "output", payload: text, label: expect.stringContaining("Output · 示例") },
+      { kind: "output", payload: text }
+    ]);
+    expect(inputReferenceDisplayText(sent)).not.toContain("inner.ts");
+  });
+
+  it.each(["```dext-output\npartial", "```dext-output\n \n```"])("leaves an incomplete or blank output snapshot visible in %j", source => {
+    expect(new ReferenceProjection().encode(source)).toBe(source);
+  });
+
   it("separates adjacent chips and keeps Chinese filenames distinct from following text", () => {
     const projection = new ReferenceProjection();
     const first = "@src/a.ts#L1,1-L2,2";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as vscode from "vscode";
 import { DextApplication } from "../src/app/application.js";
-import { openDextFileReference, openWorkspaceFileReference, resolveMarkdownImage } from "../src/platform/vscode/contextHost.js";
+import { openDextFileReference, openWorkspaceFileReference, resolveMarkdownImage, VsCodeContextHost } from "../src/platform/vscode/contextHost.js";
 import { DextStorage } from "../src/platform/vscode/dextStorage.js";
 import { markdownImageRequestSchema } from "../src/features/conversations/contracts/protocol.js";
 import { dextMarkdown } from "../src/shared/lib/markdown.js";
@@ -39,6 +39,59 @@ export async function run(): Promise<void> {
     await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(directory, "hostTypesCommit.ts"), new TextEncoder().encode('export async function hostTypesCommit(): Promise<string> { return "host-types"; }\n'));
     await runHostChecks();
   } finally { await vscode.workspace.fs.delete(directory, { recursive: true }); }
+}
+
+async function nativeReferenceTest(app: DextApplication, root: vscode.Uri): Promise<void> {
+  const file = vscode.Uri.joinPath(root, "ref source.txt");
+  const log = "terminal-0123456789abcdef01234567.log";
+  const image = "0123456789abcdef01234567.png";
+  const video = "0123456789abcdef01234567.mp4";
+  const storage = app.storage.directory("attachments", "global");
+  const api = vscode.Uri.joinPath(root, ".dext", "api", hostTypesDirectory, "refs.ts");
+  await vscode.workspace.fs.createDirectory(storage);
+  await vscode.workspace.fs.writeFile(file, new TextEncoder().encode("first\nold line\nlast"));
+  await vscode.workspace.fs.writeFile(api, new TextEncoder().encode(
+    'import {ref, type Ref} from "dext"; export const read = (input: string | readonly Ref[]) => ref.resolve(input);'));
+  const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
+  const range = new vscode.Range(1, 0, 1, 3);
+  try {
+    await editor.edit(edit => edit.replace(range, "new"));
+    editor.selection = new vscode.Selection(range.start, range.end);
+    for (const name of [log, image, video]) {
+      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(storage, name),
+        name === log ? new TextEncoder().encode("terminal output") : new Uint8Array([255, 0, 254]));
+    }
+    const run = await app.executeInput([
+      'import { ref } from "dext";',
+      'import { read } from "dext/api/' + hostTypesDirectory + '/refs";',
+      'const items = await read([ref.file("ref source.txt#L2,1-L2,4"),{kind:"file",path:"ref source.txt#L2,5-L2,9"},ref.selection(),ref.activeFile(),ref.dir(".dext")]);',
+      'const media = await read("' + [log, image, video].map(name => "@.dext-global/attachments/" + name).join(" ") + '");',
+      'console.log(JSON.stringify([...items,...media].map(r=>[r.kind,r.content??r.mediaType??r.path])));'
+    ].join("\n"));
+    assert.equal(run.steps?.length, 1, "resolve does not add a history step");
+    assert.deepEqual(JSON.parse(run.steps[0]!.stream!.text), [
+      ["codeRef", "new"], ["codeRef", "line"], ["codeRef", "new"], ["codeRef", "first\nnew line\nlast"], ["dirRef", ".dext"],
+      ["codeRef", "terminal output"], ["media", "image"], ["media", "video"]
+    ]);
+    const registry = new MethodRegistry();
+    registry.registerMany(BUILTIN_METHODS, "builtin");
+    const resolver = new ContextResolver(new VsCodeContextHost());
+    const plan = await resolver.resolve({
+      method: "plan", kind: "invocation", source: "code",
+      arguments: [{ name: "input", value: { kind: "file", path: "ref source.txt#L2,1-L2,4" } }]
+    }, registry.get("plan")!);
+    assert.equal(plan.arguments.input, "@" + file.toString() + "#L2,1-L2,4");
+    assert.deepEqual(plan.context.map(item => item.content), ["new"]);
+    for (const path of ["ref source.txt#L9,1-L10,1", "missing-ref.txt", vscode.Uri.joinPath(storage, log).toString()]) {
+      await assert.rejects(app.executeInput('import {ref} from "dext"; await ref.resolve(ref.file(' + JSON.stringify(path) + '));'), /ref\.resolve\[0\]/);
+    }
+  } finally {
+    await editor.document.save();
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    for (const target of [file, api, ...[log, image, video].map(name => vscode.Uri.joinPath(storage, name))]) {
+      await vscode.workspace.fs.delete(target, { useTrash: false });
+    }
+  }
 }
 
 async function runHostChecks(): Promise<void> {
@@ -265,6 +318,15 @@ async function runHostChecks(): Promise<void> {
   await vscode.commands.executeCommand("dext.addFileToChat", file);
   await vscode.commands.executeCommand("dext.addFileToChat", folder.uri);
 
+  const refStorage = await mkdtemp(join(tmpdir(), "dext-ref-storage-"));
+  const refApp = new DextApplication(undefined, undefined, vscode.Uri.file(refStorage));
+  try {
+    await refApp.reload();
+    await nativeReferenceTest(refApp, folder.uri);
+  } finally {
+    await refApp.dispose();
+    await rm(refStorage, { recursive: true, force: true, maxRetries: 10 });
+  }
   const app = new DextApplication();
   await app.reload();
   // Code mode is TypeScript, and `@path` tokens are the references it attaches.

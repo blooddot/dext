@@ -22,7 +22,6 @@ import { describeApiFlowIssue, type ApiFlow, type ApiFlowIssue } from "../featur
 import { ContextResolver } from "../features/dextApi/host/contextResolver.js";
 import { DEXT_API_DIRECTORY, DEXT_DECLARATION_DIRECTORY, DEXT_DECLARATION_FILE, DEXT_TYPES_PATH, dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../features/dextApi/domain/dextApiTypes.js";
 import { COMPOSER_GLOBAL_API_PATHS, composerGlobalApiModules, type ComposerApiSource } from "../features/dextApi/domain/composerApiModules.js";
-import { inputReferenceDisplayParts } from "../features/workspace/domain/fileReference.js";
 import { isIgnored, parseIgnoreRules, type IgnoreRule } from "../features/workspace/domain/ignoreRules.js";
 import { MethodRegistry } from "../features/dextApi/domain/registry.js";
 import { agentResultCandidates, parseAgentResult } from "../shared/protocol/resultBoundary.js";
@@ -220,7 +219,7 @@ export class DextApplication {
   onApiReload: (() => void) | undefined;
   private readonly composerNodeCache = new Map<string, Map<string, ComposerNodeType>>();
   readonly registry = new MethodRegistry();
-  private readonly contextResolver = new ContextResolver(new VsCodeContextHost());
+  private readonly contextResolver = new ContextResolver(new VsCodeContextHost(() => this.storage), input => this.storage.attachmentPrompt(input));
   readonly runtime = new DextRuntime(
     this.registry,
     this.contextResolver,
@@ -874,6 +873,10 @@ export class DextApplication {
       runnerDirectory: __dirname,
       maxConcurrency: this.dispatchConcurrency,
       runsDirectory: this.runsDirectory(),
+      resolveRefs: refs => {
+        if (!this.workspaceTrusted) throw new Error("Reading references requires a trusted local workspace.");
+        return this.contextResolver.resolveRefs(refs);
+      },
       execute: (invocation, metadata, context) => this.executeCodeCall(invocation, metadata, context)
     });
     this.kernels.push(kernel);
@@ -2097,43 +2100,17 @@ export class DextApplication {
     const kernel = this.kernelHost();
     try {
       metadata.onTurnPhase?.("context");
-      const context = await this.codeContext(source);
       metadata.onTurnPhase?.("initialization");
       return await kernel.runSource(source, {
         execution: { ...metadata, ...(run.resourceSource ? { resourceSource: run.resourceSource } : {}) },
         ...(metadata.signal ? { signal: metadata.signal } : {}),
-        apiRoots: this.apiRoots(),
-        context
+        apiRoots: this.apiRoots()
       });
     } finally {
       this.reservedKernels.delete(kernel);
       // The run is over, so the processes it kept alive are now only spare memory.
       this.pruneKernels();
     }
-  }
-
-  /**
-   * The `@path` tokens in a Code run's source. The old compiler turned them into
-   * typed references; the kernel cannot, so the host resolves them once per run
-   * and attaches them to every API call the run makes. A token that cannot be
-   * resolved stays readable text instead of failing the run.
-   */
-  private async codeContext(source: string): Promise<CodeRef[]> {
-    const references: CodeRef[] = [];
-    const seen = new Set<string>();
-    for (const part of inputReferenceDisplayParts(source)) {
-      if (part.kind !== "ref" || part.reference.kind !== "file") continue;
-      const path = part.reference.payload;
-      if (seen.has(path)) continue;
-      seen.add(path);
-      try {
-        references.push(await this.contextResolver.resolveReference({ kind: "file", path }));
-      } catch {
-        // An unresolvable token is reported by the turn when the model needs it;
-        // there is nothing to attach.
-      }
-    }
-    return references;
   }
 
   async executeConversation(

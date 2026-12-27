@@ -1,4 +1,4 @@
-import type { Range } from "./types.js";
+import type { Range, ContextReference, DirectoryReference, CodeRef, DirRef } from "./types.js";
 
 export interface DextFileReference {
   expression: string;
@@ -18,12 +18,12 @@ export interface FileReferenceOccurrence {
 }
 
 export interface ContextReferenceOccurrence extends FileReferenceOccurrence {
-  kind: "file" | "dir" | "symbol" | "selection" | "activeFile";
+  kind: "file" | "dir" | "symbol" | "selection" | "activeFile" | "output";
   label?: string;
+  snapshot?: ReviewRef | OutputRef;
 }
 
-/** A reference token is a readable file path. Workspace files use a relative
- * path; explicitly attached external files use a file URI. */
+/** Project a readable path or a fenced snapshot as one editor token. */
 export interface InputReferenceProjection {
   reference: ContextReferenceOccurrence;
   interpolationStart: number;
@@ -33,3 +33,30 @@ export interface InputReferenceProjection {
 export type InputReferenceDisplayPart =
   | { kind: "text"; value: string }
   | { kind: "ref"; reference: ContextReferenceOccurrence };
+
+export type FileRef = Extract<ContextReference, { kind: "file" }>;
+export interface AttachmentRef { kind: "attachment"; path: string; range?: Range }
+export interface ReviewRef {
+  kind: "review";
+  path: string;
+  range: Range;
+  side: "before" | "after";
+  content: string;
+  turn?: string;
+  comment?: string;
+}
+export interface OutputRef { kind: "output"; content: string }
+export type Ref = ContextReference | DirectoryReference | AttachmentRef | ReviewRef | OutputRef;
+export interface RefOccurrence {
+  expression: string;
+  start: number;
+  end: number;
+  ref: Ref;
+}
+export interface MediaRef {
+  kind: "media";
+  mediaType: "image" | "video";
+  uri: string;
+  path: string;
+}
+export type ResolvedRef = CodeRef | DirRef | MediaRef | ReviewRef | OutputRef;

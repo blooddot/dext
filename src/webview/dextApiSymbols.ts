@@ -157,6 +157,6 @@ export function dextImportEdit(symbol: DextSymbol): {
 } {
   return {
     range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
-    text: `import { ${symbol.name} } from "${symbol.specifier}";\n`
+    text: `import${symbol.kind === "interface" ? " type" : ""} { ${symbol.name} } from "${symbol.specifier}";\n`
   };
 }

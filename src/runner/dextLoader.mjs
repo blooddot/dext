@@ -178,7 +178,7 @@ export async function load(url, context, next) {
     const source = [
       "import { api } from " + runtime + ";",
       "export const { " + names + " } = api;",
-      "export { ui, mcp, withRun, isRunActive, workflowEntry, settleCalls } from " + runtime + ";"
+      "export { ui, mcp, ref, withRun, isRunActive, workflowEntry, settleCalls } from " + runtime + ";"
     ].join("\n");
     return { format: "module", source, shortCircuit: true };
   }

@@ -18,6 +18,7 @@ function scalarType(type: FieldDefinition["type"], field: FieldDefinition): stri
 
 /** Render the accepted Dext value type for an API field. */
 export function formatFieldType(field: FieldDefinition): string {
+  if (field.acceptsRefs) return "string | Ref | readonly Ref[]";
   const types = [field.type, ...(field.accepts ?? [])]
     .map((type) => scalarType(type, field));
   const scalar = [...new Set(types)].join(" | ");

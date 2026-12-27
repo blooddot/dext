@@ -8,7 +8,7 @@ vi.mock("vscode", () => ({
   FileType: { File: 1, Directory: 2 },
   FileSystemError: class extends Error { code = ""; },
   Uri: {
-    parse: (value: string) => ({ scheme: value.split(":")[0] }),
+    parse: (value: string) => ({ scheme: value.split(":")[0], fsPath: new URL(value).pathname }),
     joinPath: (base: { fsPath: string }, ...parts: string[]) => {
       const fsPath = [base.fsPath, ...parts].join("/");
       return { fsPath, path: fsPath, toString: () => `file://${fsPath}` };
@@ -36,9 +36,22 @@ beforeEach(() => {
 const transcript = `conversation-${"a".repeat(24)}.md`;
 
 describe("Dext storage attachments", () => {
-  it("does not attach paths quoted in a diff snapshot but still resolves references in the comment", () => {
+  it("ignores embedded attachment and file tokens in URLs while resolving standalone tokens", () => {
+    const log = "terminal-0123456789abcdef01234567.log";
+    const image = "b".repeat(24) + ".png";
+    const links = "https://example.org/@.dext-global/attachments/" + log
+      + " HTTP://example.org/?q=@.dext/attachments/" + image + " https://example.org/@file:///hidden.ts";
+    const images: string[] = [];
+    expect(storage.attachmentPrompt(links, images)).toBe(links);
+    expect(images).toEqual([]);
+    expect([...referencedAttachmentNames(links)]).toEqual([]);
+    const mixed = links + " @.dext-global/attachments/" + transcript + " @file:///visible.ts";
+    expect(storage.attachmentPrompt(mixed)).toBe(mixed + "\n\nDext attachment files (read-only):\n- /store/attachments/" + transcript + "\n- /visible.ts");
+  });
+
+  it.each(["dext-review before src/a.ts#L1,1-L1,5", "dext-output"])("ignores paths in a %s snapshot but resolves references in the comment", header => {
     const code = "@.dext-global/attachments/" + "a".repeat(24) + ".png @file:///outside.ts";
-    const review = "```dext-review before src/a.ts#L1,1-L1,5\n" + code + "\n```\nExplain this";
+    const review = "```" + header + "\n" + code + "\n```\nExplain this";
     const images: string[] = [];
     expect(storage.attachmentPrompt(review, images)).toBe(review);
     expect(images).toEqual([]);

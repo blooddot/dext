@@ -18,7 +18,14 @@ const assistance = { hold: false, calls: [] as string[], pending: [] as Array<()
 // reachable at all — Monaco's own worker never reports one.
 void fetch('/dext.d.ts').then(response => response.text())
   .then(declaration => window.postMessage({ type: 'dextTypes', declaration, apiPaths: ['./api/*.ts'],
-    modules: [{ path: 'api/git/commit.ts', specifier: 'dext/api/git/commit',
+    modules: [{ path: 'api/analyze.ts', specifier: 'dext/api/analyze',
+      content: 'import type { Ref as Target, FileRef } from "dext";\ntype RefInput = string | Target | readonly Target[];\n'
+        + 'export declare function analyze(target: RefInput): void;\n'
+        + 'export declare function file(input: FileRef): void;\n'
+        + 'export declare function many(list: readonly Target[]): void;\n'
+        + 'export declare function test(which: "a", input: Target): void;\n'
+        + 'export declare function test(which: "b", input: string): void;\n' },
+      { path: 'api/git/commit.ts', specifier: 'dext/api/git/commit',
       content: 'export async function commit(message: string): Promise<string> {\n  return message;\n}\n' }] }, '*'))
   .catch(() => undefined);
 // The composer's language features come from Monaco's TypeScript worker now, so the

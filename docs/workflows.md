@@ -286,6 +286,31 @@ The token stays readable text in the submitted input, and Dext never inlines fil
 
 The composer is Monaco's TypeScript editor, so highlighting, indentation, bracket matching and native editing behavior come from the TypeScript grammar. Code mode is plain TypeScript and nothing more: Dext adds the generated `dext` declaration, the workspace's own `.dext/api` modules, and the APIs in Dext's global storage as extra libraries, resolved by the same `dext/api/*` mapping the generated project gives VS Code (global modules use one appended virtual directory, after the project's candidates), and then completion, auto-import, signature help, hover, Go to Definition and diagnostics are the editor's own. `import { commit } from "dext/api/git/commit"` therefore resolves and type-checks in the composer, and its import specifier and named exports complete like any other module's. An export that is not imported yet is completed together with the import that binds it — typing `ask` offers `ask` with `import { ask } from "dext";`, and typing `commi` offers the workspace API's own `commit` with its `import { commit } from "dext/api/git/commit";`; inside `import { … } from "…"` the module's exports are offered without any edit. The names are read out of the declaration and the API sources, never guessed from a name's shape: `git` is a directory, not an export, so typing it offers nothing and `.dx`-style qualified calls are not translated. A run that still used one of those names without importing it fails with the import to write: `git is not defined` is followed by `use: import { commit } from "dext/api/git/commit";`.
 
+### Read references with ref
+
+Import `ref` from `dext` in Code. Use `FileRef` for one file, `Ref` for one structured reference, or `readonly Ref[]` for several. Declare a union such as `string | Ref` when a parameter accepts multiple forms. Paste, drag and drop, and Add to Dext use the parameter type to insert a string or constructor call. Existing strings keep readable chips.
+
+```ts
+import { ref, type Ref } from "dext";
+
+export async function analyze(target: string | Ref | readonly Ref[]) {
+  const sources = await ref.resolve(target);
+  return sources.map(source =>
+    source.kind === "codeRef" ? source.content : source
+  );
+}
+
+await analyze("@src/Test.ts#L10,1-L30,1");
+await analyze([ref.file("src/Test.ts"), ref.dir("src")]);
+```
+
+- `ref.file`, `ref.dir` and `ref.attachment` construct path references. `ref.selection()`, `ref.activeFile()` and `ref.symbol(name)` bind to the current editor or workspace symbol when consumed. Construction performs no file reads.
+- `ref.parse(text)` returns each chip's `ref`, `expression` and zero-based half-open `start` and `end` offsets in order. Narrow unknown values with `ref.isRef(value)`.
+- `await ref.resolve(input)` always returns an array in input order, including duplicates. Empty input, ordinary text, bare paths, URLs and unrecognized tokens contribute no references. Invalid explicit ranges throw. A failed read rejects the batch with its index. Resolve individually to handle partial failures.
+- Reads require a trusted local workspace. The VS Code document includes unsaved edits. Text coordinates are one-based and structured ranges are zero-based, with UTF-16 columns and an exclusive end. External paths can be displayed and opened. Reads are limited to workspace files and Dext-owned attachments, including global storage.
+- Narrow `ResolvedRef` by `kind`. A `codeRef` contains text, a `dirRef` omits directory contents and `media` carries image or video metadata, URI and path. `ref.snapshot(source)` accepts a single Dext snapshot. A `review` preserves the side, range and original text. An `output` carries the selected response.
+- Pass references directly to the model with `await ask({ input: ref.selection() })`. The `input` of `ask`, `agent`, `plan` and `template` accepts `string | Ref | readonly Ref[]`. Only the call's own references contribute context. Explicit reads do not publish steps or send results to the model.
+
 ## Custom APIs and Skills
 
 Custom APIs live in `.dext/api/**/*.ts`. Directory segments become namespaces and each file is an ordinary ES module:
