@@ -1,6 +1,7 @@
 import type { DextHistoryRecord } from "../contracts/history.js";
 import { type TurnChange } from "../domain/turnDiff.js";
 import {
+  contextReferenceIcon,
   contextReferenceLabel,
   inputReferenceDisplayParts,
   inputReferenceDisplayText,
@@ -438,7 +439,7 @@ export class TranscriptView {
       document: this.host.document,
       ...descriptor,
       modifierClass: "turn-prompt-reference",
-      icon: reference.kind === "dir" ? "folder" : reference.kind === "symbol" ? "symbol-method" : "file",
+      icon: contextReferenceIcon(reference),
       ...(reference.kind === "file" ? { onOpen: () => this.host.openFileReference(reference.payload, turnId, sessionId) } : {})
     });
   }

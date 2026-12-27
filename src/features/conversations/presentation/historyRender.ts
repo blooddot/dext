@@ -24,11 +24,11 @@ import { processCopyText, presentAgentMessage } from "./agentMessagePresentation
 import { prepareHistoryTrace, type HistoryTraceEvent } from "../domain/agentTraceReplay.js";
 import { truncateMiddle, TRUNCATION_MARKER } from "../domain/truncation.js";
 import {
+  contextReferenceIcon,
   contextReferenceLabel,
   inputReferenceDisplayParts,
   inputReferenceDisplayText,
-  normalizeInputReferenceSource,
-  type ContextReferenceOccurrence
+  normalizeInputReferenceSource
 } from "../../workspace/domain/fileReference.js";
 import {
   renderProcessMessage, renderProcessPanel, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
@@ -125,12 +125,6 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
   ], session.id);
 }
 
-function referenceIcon(reference: ContextReferenceOccurrence): string {
-  if (reference.kind === "dir") return "folder";
-  if (reference.kind === "symbol") return "symbol-method";
-  return "file";
-}
-
 /** The prompt keeps readable @path tokens as chips; everything around them is
  * escaped text. The raw source is preserved for copy and history replay. */
 function renderedInputSource(source: string): (HtmlFragment | string)[] {
@@ -139,7 +133,7 @@ function renderedInputSource(source: string): (HtmlFragment | string)[] {
     const reference = part.reference;
     const label = contextReferenceLabel(reference);
     return FileReferenceChip(htmlUiAdapter, fileReferenceChipDescriptor(label, reference.payload), {
-      modifierClass: "turn-prompt-reference", icon: referenceIcon(reference),
+      modifierClass: "turn-prompt-reference", icon: contextReferenceIcon(reference),
       ...(reference.kind === "file" && { reference: reference.payload })
     }).chip;
   });

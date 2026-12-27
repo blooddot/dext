@@ -898,6 +898,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("dext.triggerSuggest", () => sidebar.triggerSuggest()),
     vscode.commands.registerCommand("dext.triggerParameterHints", () => sidebar.triggerParameterHints()),
+    vscode.commands.registerCommand("dext.addOutputToChat", (context?: { dextOutputSelection?: unknown }) =>
+      reportCommandError(async () => {
+        const text = context?.dextOutputSelection;
+        if (typeof text !== "string" || !text.trim()) return;
+        await focusSidebar();
+        sidebar.insertOutputSelection(text);
+      })
+    ),
     vscode.commands.registerCommand("dext.addSelectionToChat", (target?: SelectionTarget) =>
       reportCommandError(async () => {
         await sidebar.addSelectionToChat(target);

@@ -715,6 +715,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "insertReview", text });
   }
 
+  insertOutputSelection(text: string): void {
+    this.postWhenReady({ type: "insertOutputSelection", text });
+  }
+
   async editTurnInput(sessionId: string, turnId: string): Promise<void> {
     await this.conversation.controller.hydrate();
     const execution = this.conversation.coordinator.active(sessionId);

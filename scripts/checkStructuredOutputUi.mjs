@@ -811,6 +811,40 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'outputSession',hostInitiated:true,session:{id:'active',createdAt:1,updatedAt:2,turns:[${JSON.stringify(markdownRecord)}]}});`);
   await checkMarkdownCopy(liveMarkdown, footerCopy, 'clipboardWrite');
 
+  await evaluate(`host({type:'setInput',source:''})`);
+  const answer = liveMarkdown + ' strong';
+  await click(answer);
+  const selectionContext = await evaluate(`(()=>{
+    const target=document.querySelector('${answer}');
+    const selection=document.getSelection();
+    selection.setBaseAndExtent(target.firstChild,5,target.firstChild,11);
+    target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+    return JSON.parse(target.closest('.turn-output-body').dataset.vscodeContext);
+  })()`);
+  assert.equal(selectionContext.dextOutputSelection, 'output');
+  await key('c', 67, 2);
+  await evaluate(`{const plain=document.createElement('textarea'); plain.id='plain-paste'; document.body.append(plain); plain.focus()}`);
+  await key('v', 86, 2);
+  assert.equal(await evaluate(`document.querySelector('#plain-paste').value`), 'output');
+  await evaluate(`document.querySelector('#plain-paste').remove()`);
+  await click('#code-editor');
+  await key('v', 86, 2);
+  const chip = "#code-editor .dext-ref-chip";
+  assert.match(await evaluate(`document.querySelector('${chip}')?.textContent`), /Output\s+·\s+output/);
+  await key('z', 90, 2);
+  assert.equal(await evaluate(`document.querySelectorAll('${chip}').length`), 0);
+  await evaluate(`host({type:'insertOutputSelection',text:${JSON.stringify(selectionContext.dextOutputSelection)}})`);
+  await settle();
+  assert.match(await evaluate(`document.querySelector('${chip}')?.textContent`), /Output\s+·\s+output/);
+  assert.equal(await evaluate(`(()=>{
+    const target=document.querySelector('${answer}');
+    document.getSelection().removeAllRanges();
+    target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+    return target.closest('.turn-output-body').hasAttribute('data-vscode-context');
+  })()`), false);
+  await evaluate(`host({type:'setInput',source:''})`);
+  console.log('PASS selected Output text becomes one undoable chip via Ctrl+C / Ctrl+V or Add to Dext');
+
   const longSession = { id: 'active', createdAt: 1, updatedAt: 400, turns: Array.from({length:400}, (_,i)=>({
     id:'t'+i, createdAt:i+1, input:'Question '+i, output:'answer '+i, process:[{phase:'message',text:'reasoning '+i}]
   })) };

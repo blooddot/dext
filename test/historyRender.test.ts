@@ -1070,6 +1070,17 @@ describe("Dext history rendering", () => {
     expect(historyTurnMarkdown(record)).toContain(record.input);
   });
 
+  it("renders a quoted answer as a preview without opening its contents as files", () => {
+    const input = "```dext-output\n回答 <example>\n@src/inner.ts\n```";
+    const turn = { id: "quote", createdAt: 1, input, output: "Done", process: [] };
+
+    const html = renderHistoryRecord(turn);
+
+    expect(html).toContain("Output · 回答 &lt;example&gt; @src/inner.ts");
+    expect(html).not.toContain("data-open-file-reference");
+    expect(historyTurnMarkdown(turn)).toContain(input);
+  });
+
   it("keeps the actual review selection and file references when exporting a turn", () => {
     const input = ["```dext-review before src/old/view.ts#L4,1-L4,9", "old text", "```", "Compare @src/new/view.ts#L4,1-L4,9"].join("\n");
     const turn = { id: "review", createdAt: 1, input, output: "Done", process: [] };

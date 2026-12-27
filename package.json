@@ -133,6 +133,10 @@
         "title": "Copy This Turn's Input"
       },
       {
+        "command": "dext.addOutputToChat",
+        "title": "Add to Dext"
+      },
+      {
         "command": "dext.history.addTurnToDext",
         "title": "Add This Turn to Dext Input"
       },
@@ -451,6 +455,10 @@
           "when": "false"
         },
         {
+          "command": "dext.addOutputToChat",
+          "when": "false"
+        },
+        {
           "command": "dext.history.addTurnToDext",
           "when": "false"
         },
@@ -698,6 +706,11 @@
         }
       ],
       "webview/context": [
+        {
+          "command": "dext.addOutputToChat",
+          "when": "(webviewId == 'dext.sidebar' || webviewId == 'dext.history') && dextOutputSelection",
+          "group": "1_turn@0"
+        },
         {
           "command": "dext.history.editTurnInput",
           "when": "webviewId == 'dext.sidebar' && webviewSection == 'conversationTurn'",

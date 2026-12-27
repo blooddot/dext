@@ -198,6 +198,8 @@ describe("Dext package manifest", () => {
     const value = await manifest();
     const menu = value.contributes?.menus?.["webview/context"] ?? [];
     const palette = value.contributes?.menus?.commandPalette ?? [];
+    expect(menu.find(item => item.command === "dext.addOutputToChat")?.when)
+      .toBe("(webviewId == 'dext.sidebar' || webviewId == 'dext.history') && dextOutputSelection");
     expect(menu.filter((item) => item.when?.includes("webviewSection == 'turn'")).map((item) => item.command))
       .toEqual(["dext.history.forkFromTurn", "dext.history.copyTurnInput", "dext.history.copyTurn", "dext.history.addTurnToDext", "dext.history.deleteTurn"]);
     for (const command of [

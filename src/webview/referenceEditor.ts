@@ -9,6 +9,7 @@ import { codeReferencePasteText } from "./codeReferencePaste.js";
 import { bindFileDropTarget, droppedFilePaths, fileSelectionDropEffect, findImageItem, findVideoItem, isFileDrag } from "../platform/browser/fileDrop.js";
 import { fileReferenceRemovalEdit } from "./fileReferenceDecorations.js";
 import { referenceSnapshots, formatOutputSnapshot, inputReferenceProjections, normalizeInputReferenceSource, type ContextReferenceOccurrence } from "../features/workspace/domain/fileReference.js";
+import { OUTPUT_SELECTION_TYPE } from "../features/conversations/browser/outputSelection.js";
 import type { SourceReplacement } from "./inputInsertion.js";
 import type { EditorTokenTheme } from "../shared/contracts/theme.js";
 
@@ -240,12 +241,17 @@ export abstract class ReferenceEditor<Options extends ReferenceEditorOptions = R
       if (event.defaultPrevented || !this.view.hasTextFocus()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      const text = pasteEventText(event);
+      if (text?.trim() && event.clipboardData?.getData(OUTPUT_SELECTION_TYPE) === "1") {
+        this.insertOutputSelection(text);
+        return;
+      }
       const item = findVideoItem(event.clipboardData) ?? findImageItem(event.clipboardData);
       if (item && this.options.attach) {
         const file = item.getAsFile();
         if (!file) { this.options.onError(new Error("Could not read the attachment from the clipboard.")); return; }
         void this.pasteAttachment(file);
-      } else void this.paste(pasteEventText(event));
+      } else void this.paste(text);
     }, capture);
     // Claim the shortcut before Monaco or the browser also dispatches a rich paste.
     this.element.addEventListener("keydown", event => {

@@ -2,6 +2,7 @@ import "../platform/browser/webviewValidation.js";
 import "../../media/styles.css";
 import { TranscriptView, type OutputTurnElements } from "../features/conversations/browser/transcriptView.js";
 import { writeOutputClipboard } from "../features/conversations/browser/outputClipboard.js";
+import { bindOutputSelection } from "../features/conversations/browser/outputSelection.js";
 import { Alert } from "../shared/ui/components/feedback/feedbackComponents.js";
 import { Toolbar } from "../shared/ui/components/layout/layoutComponents.js";
 import { renderUiButton } from "../shared/ui/components/pageControls.js";
@@ -77,7 +78,7 @@ import { renderProcessPanel, renderProcessProgress } from "../features/conversat
 import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js";
 import { outputExternalLink, outputLinkReference } from "../features/workspace/domain/outputLink.js";
 import {
-  contextReferenceLabel, inputReferenceDisplayParts, type ContextReferenceOccurrence, type InputReferenceDisplayPart
+  contextReferenceIcon, contextReferenceLabel, inputReferenceDisplayParts, type ContextReferenceOccurrence, type InputReferenceDisplayPart
 } from "../features/workspace/domain/fileReference.js";
 import { createFileReferenceChip, fileReferenceChipDescriptor } from "../platform/browser/fileReferenceChip.js";
 import { renderMarkdownDiagrams, rerenderMarkdownDiagrams } from "../platform/browser/markdownDiagrams.js";
@@ -113,6 +114,7 @@ const apiWindow = window as typeof window & { __dextApi?: VsCodeApi };
 const vscode = apiWindow.__dextApi ?? (apiWindow.__dextApi = acquireVsCodeApi());
 registerEditor(createMonacoField);
 registerMarkdownImages(vscode);
+bindOutputSelection(document);
 
 const elements = {
   conversationTabs: element<HTMLElement>("conversation-tabs"),
@@ -916,7 +918,7 @@ function queuedTurnPreview(part: InputReferenceDisplayPart): HTMLElement | strin
   return createFileReferenceChip({
     document,
     ...fileReferenceChipDescriptor(contextReferenceLabel(reference), reference.payload),
-    icon: reference.kind === "dir" ? "folder" : reference.kind === "symbol" ? "symbol-method" : "file",
+    icon: contextReferenceIcon(reference),
     ...(reference.kind === "file" ? { onOpen: () => openInputReference(reference) } : {})
   });
 }
@@ -2816,6 +2818,9 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   }
   if (message.type === "insertReview") {
     referenceFocus.target(composer()).insertReview(message.text);
+  }
+  if (message.type === "insertOutputSelection") {
+    referenceFocus.target(composer()).insertOutputSelection(message.text);
   }
   if (message.type === "insertUiExample") {
     const hasUi = /^\s*import\s*\{([^}]*,)?\s*ui\s*(,[^}]*)?\}\s*from\s*["']dext["']/m.test(composerSource());

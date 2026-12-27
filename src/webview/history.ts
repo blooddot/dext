@@ -1,11 +1,14 @@
 import "../platform/browser/webviewValidation.js";
 import "./historyFork.js";
 import "./diagrams.js";
+import { bindOutputSelection } from "../features/conversations/browser/outputSelection.js";
 import { loadUiKit } from "../platform/browser/ui/loadUiKit.js";
 import type { HistorySearchHit } from "../features/conversations/contracts/history.js";
 import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import { ui } from "../shared/ui/api/uiComponents.js";
 import { renderUiButton } from "../shared/ui/components/pageControls.js";
+
+bindOutputSelection(document);
 
 /** Snippets include user and agent text. Only the matched range gets markup. */
 function historyMatches(hits: readonly HistorySearchHit[], needle: string, select: (turnId: string) => void): HTMLElement {
