@@ -41,7 +41,16 @@ export const canvasSchema = z.strictObject({
 const cell = z.union([z.string(), z.number(), z.boolean()]);
 const key = caption.refine(key => !["__proto__", "constructor", "prototype"].includes(key));
 export const tableColumn = z.strictObject({ key, title: caption, sortable: z.boolean().optional() });
-export const tablePage = z.strictObject({ pageSize: z.int().min(1).max(500) });
+export const tablePage = z.strictObject({
+  pageSize: z.int().min(1).max(500), total: z.int().nonnegative().optional(), value: z.int().positive().optional()
+});
+function validDataPage(node: { id?: string | undefined; pagination?: z.infer<typeof tablePage> | undefined;
+  dataSource?: unknown[] | undefined }): boolean {
+  const page = node.pagination;
+  if (!page || page.total === undefined) return page?.value === undefined;
+  if (!node.id || !node.dataSource || !page.value) return false;
+  return validPageSize(page.total, page.value, page.pageSize, node.dataSource.length);
+}
 
 function validPageSize(total: number, current: number, size: number, count: number): boolean {
   const start = (current - 1) * size;
@@ -53,6 +62,14 @@ export const dataFilter = z.strictObject({
   options: z.array(filterOption).min(1).max(200)
 }).refine(filter => new Set(filter.options.map(option => option.value)).size === filter.options.length, "Duplicate filter option.");
 export const dataSort = z.strictObject({ field: key, label: caption });
+export const dataQuery = z.strictObject({
+  page: z.int().positive(), pageSize: z.int().positive().max(500),
+  search: z.string().max(2000),
+  filters: z.array(z.strictObject({ field: key, values: z.array(cell).min(1).max(200) })).max(32),
+  sort: z.strictObject({ field: key, direction: z.enum(["asc", "desc"]) }).optional()
+});
+export type UiDataQuery = z.infer<typeof dataQuery>;
+
 const dataOptions = {
   searchable: z.boolean().optional(), searchFields: z.array(key).min(1).max(33).optional(),
   filters: z.array(dataFilter).max(32).optional(), pagination: tablePage.optional()
@@ -78,13 +95,14 @@ function validRecords(options: { searchFields?: string[] | undefined; filters?: 
   });
 }
 
-const table = z.strictObject({
+export const table = z.strictObject({
   type: z.literal("Table"), id: uiId, label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
   rows: z.array(z.array(cell).max(32)).max(500).optional(),
   rowKey: key.optional(), dataSource: z.array(z.record(key, cell)).max(500).optional(),
   selectable: z.boolean().optional(), ...dataOptions
 }).refine(options => {
   const { columns, rows, rowKey, dataSource } = options;
+  if (!validDataPage(options)) return false;
   if (rows) return !dataSource && !rowKey && !options.filters?.length && !options.searchFields &&
     columns.every(column => typeof column === "string") && rows.length * columns.length <= 4096 &&
     rows.every(row => row.length === columns.length);
@@ -170,7 +188,9 @@ export function groupSchemas<T extends z.ZodType>(children: T, live = false) {
     z.strictObject({ type: z.literal("Card"), id: uiId, title: caption, description: text.optional(), children }),
     z.strictObject({ type: z.literal("ScrollArea"), id: uiId, label: caption, maxHeight: z.int().min(32).max(4096).optional(), children }),
     z.strictObject({ type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), children,
-      searchable: z.boolean().optional(), pagination: tablePage.optional() }),
+      searchable: z.boolean().optional(), pagination: tablePage.optional() })
+      .refine(list => list.pagination?.total === undefined && list.pagination?.value === undefined,
+        "On-demand List paging requires dataSource."),
     z.strictObject({ type: z.literal("Tree"), id: uiId, title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
     z.strictObject({ type: z.literal("Pagination"), id: uiId, label: caption, pageSize: z.int().min(1).max(500).optional(),
       total: z.int().nonnegative().optional(), value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
@@ -303,6 +323,7 @@ export const dataList = z.strictObject({
   rowKey: key.optional(), itemTemplate: templateSchema.optional(),
   dataSource: z.array(z.union([z.string(), z.record(key, cell)])).max(500)
 }).refine((options): boolean => {
+  if (!validDataPage(options)) return false;
   const { rowKey, itemTemplate, dataSource } = options;
   if (!itemTemplate) return !rowKey && !options.filters?.length && !options.searchFields && !options.sortOptions?.length &&
     dataSource.every(row => typeof row === "string");

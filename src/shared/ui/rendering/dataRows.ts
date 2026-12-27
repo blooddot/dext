@@ -37,7 +37,12 @@ export function dataRows(node: UiDataView): DataRow[] {
   });
 }
 
-export function visibleRows(rows: DataRow[], state: BrowseState, size: number) {
+export function visibleRows(rows: DataRow[], state: BrowseState, size: number, pagination?: UiDataView["pagination"]) {
+  if (pagination?.total !== undefined) {
+    const page = pagination.value ?? 1;
+    return { page, pages: Math.ceil(pagination.total / size), count: pagination.total,
+      start: (page - 1) * size, items: rows };
+  }
   const term = state.query.trim().toLowerCase();
   const matches = rows.filter(row => {
     if (term && !row.search.some(value => value.includes(term))) return false;

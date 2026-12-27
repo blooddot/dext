@@ -294,7 +294,11 @@ export class InteractionForm {
     for (const [id, { event, version }] of this.componentEvents) {
       this.componentEvents.delete(id);
       // An old row or menu item may no longer exist, even if the new data reuses its key.
-      if (version !== this.componentVersion(event.id)) continue;
+      if (version !== this.componentVersion(event.id)) {
+        // Keep the last search or filter edit while a previous request publishes its page.
+        // Page-specific actions retain the original revision check.
+        if (event.event !== "queryChange" || version < this.resetRevision) continue;
+      }
       this.onEvent?.(event);
       if (this.editsDuringAction) return;
     }

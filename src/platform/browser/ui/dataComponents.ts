@@ -1,5 +1,5 @@
 import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
-import { listItem, uiViewResultSchema, type UiDataView } from "../../../shared/ui/contracts/uiView.js";
+import { listItem, uiViewResultSchema, type UiDataView, type UiTable } from "../../../shared/ui/contracts/uiView.js";
 import { dataRows, initialBrowseState, visibleRows, type BrowseState, type DataRow, type RowKey } from "../../../shared/ui/rendering/dataRows.js";
 import { renderUiNode } from "../../../shared/ui/rendering/uiViewPresentation.js";
 import { Table } from "../../../shared/ui/components/content/contentComponents.js";
@@ -52,6 +52,14 @@ export function captureBrowsing(root: HTMLElement): (target: HTMLElement) => voi
   });
 }
 
+function tableSettingsChanged(node: UiTable, previous: UiTable): boolean {
+  function settings(table: UiTable) {
+    const pagination = table.pagination?.total === undefined ? table.pagination : { pageSize: table.pagination.pageSize };
+    return { ...table, dataSource: undefined, rows: undefined, pagination };
+  }
+  return JSON.stringify(settings(node)) !== JSON.stringify(settings(previous));
+}
+
 class DataViewController {
   private readonly adapter;
   private readonly selected = new Set<RowKey>();
@@ -91,9 +99,9 @@ class DataViewController {
 
   update(node = this.node, reset = false, initial = false): void {
     if (!initial && !reset && node === this.node) return;
-    const changed = node !== this.node && (node.type !== this.node.type || (node.type === "Table" &&
-      JSON.stringify({ ...node, dataSource: undefined, rows: undefined }) !==
-      JSON.stringify({ ...this.node, dataSource: undefined, rows: undefined })));
+    const previous = this.node;
+    const changed = node.type !== previous.type || (node.type === "Table" && previous.type === "Table" &&
+      tableSettingsChanged(node, previous));
     this.node = node;
     if (reset || changed) {
       this.state = initialBrowseState();
@@ -116,6 +124,7 @@ class DataViewController {
     if (node.searchable || node.searchFields) {
       const input = renderTextControl(adapter, { type: "SearchInput", label: "Search", placeholder: "Search…",
         defaultValue: state.query }, { autocomplete: "off" }) as HTMLInputElement;
+      if (node.pagination?.total !== undefined) input.maxLength = 2000;
       input.oninput = event => {
         if (!(event instanceof InputEvent && event.isComposing)) this.search(input.value);
       };
@@ -144,8 +153,7 @@ class DataViewController {
         const selected = [...select.selectedOptions].flatMap(choice => choice.index ? [filter.options[choice.index - 1]!.value] : []);
         if (!selected.length) all.selected = true;
         state.filters.set(filter.field, new Set(selected));
-        state.page = 1;
-        this.refresh();
+        this.requestPage(1);
       };
       tools.append(Label(adapter, {}, [filter.label, select]));
     }
@@ -159,8 +167,7 @@ class DataViewController {
         const sort = sorts[select.selectedIndex - 1];
         if (sort) state.sort = sort;
         else delete state.sort;
-        state.page = 1;
-        this.refresh();
+        this.requestPage(1);
       };
       tools.append(select);
     }
@@ -178,9 +185,8 @@ class DataViewController {
         sort.onclick = () => {
           const direction = state.sort?.field === column.key && state.sort.direction === "asc" ? "desc" : "asc";
           state.sort = { field: column.key, direction };
-          state.page = 1;
-          this.refresh();
-          this.notify?.("sort", column.key, direction);
+          this.requestPage(1);
+          if (node.pagination?.total === undefined) this.notify?.("sort", column.key, direction);
         };
         th.replaceChildren(sort);
       });
@@ -192,30 +198,45 @@ class DataViewController {
     this.status = element("span", { "aria-live": "polite" }, []);
     this.nav = Navigation(adapter, node.label ?? "Results", {}, node.pagination ? [this.previous, this.status, this.next] : [this.status]);
     for (const button of [this.previous, this.next]) button.onclick = () => {
-      state.page += button === this.previous ? -1 : 1;
-      this.refresh();
+
+      this.requestPage(state.page + (button === this.previous ? -1 : 1));
       if (button.disabled) (button === this.previous ? this.next : this.previous).focus();
-      if (node.type === "Table") this.notify?.("pageChange", state.page);
+      if (node.type === "Table" && node.pagination?.total === undefined) this.notify?.("pageChange", state.page);
     };
     root.replaceChildren(...(tools.childElementCount ? [tools] : []), content, this.empty, ...(node.pagination || tools.childElementCount ? [this.nav] : []));
+  }
+
+  private requestPage(page: number): void {
+    const pagination = this.node.pagination;
+    if (pagination?.total !== undefined && this.notify) {
+      const { query, filters, sort } = this.state;
+      this.notify("queryChange", {
+        page, pageSize: pagination.pageSize, search: query,
+        filters: [...filters].flatMap(([field, values]) => values.size ? [{ field, values: [...values] }] : []),
+        ...(sort && { sort })
+      });
+      return;
+    }
+    this.state.page = page;
+    this.refresh();
   }
 
   private search(value: string): void {
     if (value === this.state.query) return;
     this.state.query = value;
-    this.state.page = 1;
-    this.refresh();
+    this.requestPage(1);
   }
 
   private refresh(): void {
     const { node, rows, body, state } = this;
-    const { items, page, pages, count, start } = visibleRows(rows, state, node.pagination?.pageSize ?? Math.max(1, rows.length));
+    const remote = node.pagination?.total !== undefined;
+    const { items, page, pages, count, start } = visibleRows(rows, state, node.pagination?.pageSize ?? Math.max(1, rows.length), node.pagination);
     state.page = page;
     this.previous.disabled = page <= 1;
     this.next.disabled = page >= pages;
     this.previous.hidden = this.next.hidden = pages <= 1;
     this.nav.hidden = !node.filters?.length && !node.searchable && !node.searchFields && !node.pagination;
-    this.status.textContent = count + " of " + rows.length + (pages ? " · " + page + " / " + pages : "");
+    this.status.textContent = (remote ? String(count) : count + " of " + rows.length) + (pages ? " · " + page + " / " + pages : "");
     this.empty.hidden = !!count;
     this.empty.textContent = rows.length ? "No matching results" : "No results";
     body.hidden = !count;

@@ -358,10 +358,10 @@ declare module "dext" {
     ordered?: boolean;
     label?: string;
     searchable?: boolean;
-    searchFields?: string[]; // Search these fields locally, including collapsed content.
+    searchFields?: string[]; // Search these named fields, including collapsed content.
     filters?: UiDataFilter[];
     pagination?: UiTablePage;
-    sortOptions?: UiDataSort[]; // Named fields available in the local sort menu.
+    sortOptions?: UiDataSort[]; // Fields offered in the sort menu.
     rowKey?: string; // Unique string or numeric field required for object rows.
     itemTemplate?: UiItemTemplate; // One display template per record. Use ui.field(name) for a scalar property.
     dataSource: (string | Record<string, string | number | boolean>)[]; // Strings or records. Replace the array with view.updateComponent(id, { dataSource }).
@@ -568,7 +568,7 @@ declare module "dext" {
   /** A display node allowed inside a layout container. */
   export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiDataList;
 
-  /** Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name). */
+  /** Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
   export interface UiList {
     type: "List";
     id?: string;
@@ -913,6 +913,8 @@ declare module "dext" {
   /** Rows per page, from 1 to 500. */
   export interface UiTablePage {
     pageSize: number;
+    total?: number; // Matching record count. In ui.open, provide id and onEvent to receive queryChange. Send the current page with updateComponent.
+    value?: number; // Current page (from 1). Required with total. Set value and dataSource together.
   }
 
   /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
@@ -1118,11 +1120,19 @@ declare module "dext" {
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
 
+  export interface UiDataQuery {
+    page: number;
+    pageSize: number;
+    search: string;
+    filters: { field: string; values: (string | number | boolean)[] }[];
+    sort?: { field: string; direction: "asc" | "desc" };
+  }
+
   type UiComponentPatch<N> = N extends UiButton ? UiActionPatch
     : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
     : N extends { type: "Tree" } ? { open: boolean }
     : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
-    : N extends UiDataList ? Pick<UiDataList, "dataSource">
+    : N extends UiDataList ? Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination">>
     : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
     : N extends { type: "Tabs" } ? { value: string }
     : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
@@ -1139,8 +1149,10 @@ declare module "dext" {
       ? { type: "change"; component: N["type"]; id: [NonNullable<N["id"]>] extends [never] ? N["name"] : I; name: N["name"]; value: UiValue<N> | undefined }
     : N extends { type: "Tabs" | "Pagination" } ? { type: "change"; component: N["type"]; id: I; value: N["type"] extends "Tabs" ? string : number }
     : N extends UiActionMenu ? { type: "action"; component: "Menu"; id: I; action: string }
+    : N extends UiDataList ? { component: "List"; id: I; type: "queryChange"; value: UiDataQuery }
     : N extends UiTable ? { component: "Table"; id: I } & (
-        { type: "rowClick"; value: string | number } | { type: "selectionChange"; value: (string | number)[] }
+        { type: "queryChange"; value: UiDataQuery }
+        | { type: "rowClick"; value: string | number } | { type: "selectionChange"; value: (string | number)[] }
         | { type: "sort"; value: string; direction: "asc" | "desc" } | { type: "pageChange"; value: number })
     : N extends { type: "Tree" | "FileTree" } ? { type: "select"; component: N["type"]; id: I; value: string }
       | (N extends { type: "Tree" } ? { type: "expand"; component: "Tree"; id: I; value: boolean } : never)
@@ -1276,7 +1288,7 @@ declare module "dext" {
     SearchInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSearchInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSearchInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** A secret field omitted from drafts, change events and history. */
     PasswordInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiPasswordInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiPasswordInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name). */
+    /** Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
     List<const C extends UiBody[], const I extends string = never>(props: Omit<UiList, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiList, "children"> & { children: C; id?: NoInfer<I> };
     /** A collapsible branch. Nest Tree children to create a hierarchy. */
     Tree<const C extends UiBody[], const I extends string = never>(props: Omit<UiTree, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTree, "children"> & { children: C; id?: NoInfer<I> };

@@ -1,5 +1,6 @@
 import type { UiButton, UiControl, UiEditor, UiSlot } from "./uiComposition.js";
 import { z } from "zod";
+import { dataQuery } from "./uiView.js";
 import type { UiResult } from "../../contracts/types.js";
 
 export const REVIEW_FILTER_THRESHOLD = 10;
@@ -167,9 +168,9 @@ export const uiQueryResponseSchema = z.strictObject({
 export type UiQueryResponse = z.infer<typeof uiQueryResponseSchema>;
 export const uiComponentResponseSchema = z.strictObject({
   kind: z.literal("ui"), type: z.literal("form"), status: z.literal("event"), id: identifier,
-  event: z.enum(["rowClick", "selectionChange", "sort", "pageChange", "select", "expand", "action", "preview", "play", "pause", "ended"]).optional(),
+  event: z.enum(["rowClick", "selectionChange", "queryChange", "sort", "pageChange", "select", "expand", "action", "preview", "play", "pause", "ended"]).optional(),
   direction: z.enum(["asc", "desc"]).optional(),
-  value: z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.union([z.string().max(2000), z.number()])).max(500)]).optional()
+  value: z.union([z.string().max(2000), z.number(), z.boolean(), dataQuery, z.array(z.union([z.string().max(2000), z.number()])).max(500)]).optional()
 });
 export type UiComponentResponse = z.infer<typeof uiComponentResponseSchema>;
 export const uiChangeSchema = z.strictObject({

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { uiActionMenu, uiButton, uiTreeLimits, type UiSlot, type TabPanel } from "../contracts/uiComposition.js";
 import { uiComponentResponseSchema, UI_LIMITS, type UiFormDefinition } from "../contracts/uiForm.js";
 import { actionPatch, updateUiAction, type UiComponentEvent } from "../contracts/uiLive.js";
-import { dataList, layoutChild, tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiNode } from "../contracts/uiView.js";
+import { dataList, layoutChild, table, tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiDataQuery, type UiDataView, type UiNode } from "../contracts/uiView.js";
 
 export type LayoutNode = UiSlot | UiNode | TabPanel<{ type: "Field"; name: string }>;
 
@@ -41,14 +41,41 @@ const disclosure = groups.find(schema => schema.shape.type.value === "Disclosure
 const pages = groups.find(schema => schema.shape.type.value === "Pagination")!;
 const pageContent = z.array(layoutChild);
 
+function validDataQuery(node: UiDataView, query: UiDataQuery): boolean {
+  const page = node.pagination;
+  if (page?.total === undefined || page.pageSize !== query.pageSize ||
+      query.page > Math.max(1, Math.ceil(page.total / page.pageSize))) return false;
+  if (query.search && !(node.searchable || node.searchFields)) return false;
+  if (query.sort) {
+    const field = query.sort.field;
+    const sortable = node.type === "Table"
+      ? node.columns.some(column => typeof column !== "string" && column.sortable && column.key === field)
+      : node.sortOptions?.some(option => option.field === field);
+    if (!sortable) return false;
+  }
+  const active = new Set<string>();
+  for (const { field, values } of query.filters) {
+    const filter = node.filters?.find(option => option.field === field);
+    if (!filter || active.has(field) || (!filter.multiple && values.length > 1) ||
+        new Set(values).size !== values.length || !values.every(value => filter.options.some(option => option.value === value))) return false;
+    active.add(field);
+  }
+  return true;
+}
+
 export function componentEvent(form: UiFormDefinition, input: unknown): UiComponentEvent {
   const { id, value, event, direction } = uiComponentResponseSchema.parse(input, { jitless: true });
   for (const node of layoutNodes(form.layout ?? [])) {
     if (event || direction) {
       if (!("id" in node) || node.id !== id || !event || (direction && event !== "sort")) continue;
+      if ((node.type === "Table" || node.type === "List") && "dataSource" in node &&
+          event === "queryChange" && value && typeof value === "object" && !Array.isArray(value) &&
+          validDataQuery(node, value)) {
+        return { type: event, component: node.type, id, value };
+      }
       if (node.type === "Table") {
         const component = node.type;
-        if (event === "sort" && direction && typeof value === "string" &&
+        if (event === "sort" && node.pagination?.total === undefined && direction && typeof value === "string" &&
             node.columns.some(column => typeof column !== "string" && column.sortable && column.key === value)) {
           return { type: event, component, id, value, direction };
         }
@@ -58,7 +85,7 @@ export function componentEvent(form: UiFormDefinition, input: unknown): UiCompon
         if (event === "selectionChange" && node.selectable && Array.isArray(value) &&
             new Set(value).size === value.length && value.every(key => keys.has(key)))
           return { type: event, component, id, value };
-        if (event === "pageChange" && node.pagination && typeof value === "number" && Number.isInteger(value) &&
+        if (event === "pageChange" && node.pagination && node.pagination.total === undefined && typeof value === "number" && Number.isInteger(value) &&
             value >= 1 && value <= Math.ceil(keys.size / node.pagination.pageSize)) return { type: event, component, id, value };
       }
       if (event === "select" && typeof value === "string" &&
@@ -174,6 +201,17 @@ function patchLayout<T extends LayoutNode>(nodes: T[], id: string, patch: Record
     node.open = patch.open;
   } else if (node.type === "Menu") {
     Object.assign(node, uiActionMenu.parse({ ...node, ...patch }, { jitless: true }));
+  } else if ((node.type === "Table" || node.type === "List") && "dataSource" in node && node.pagination?.total !== undefined) {
+    const allowed = ["dataSource", "pagination"];
+    if (Object.keys(patch).some(key => !allowed.includes(key))) throw new Error("Invalid data page update.");
+    if (Object.hasOwn(patch, "pagination") && !Array.isArray(patch.dataSource)) {
+      throw new Error("Update pagination and dataSource together.");
+    }
+    const next = { ...node, ...patch };
+    const schema = node.type === "List" ? dataList : table;
+    const parsed = schema.parse(next, { jitless: true });
+    if (parsed.pagination?.total === undefined) throw new Error("Expected on-demand pagination.");
+    Object.assign(node, parsed);
   } else if (node.type === "List" && "dataSource" in node) {
     if (Object.keys(patch).length !== 1 || !Array.isArray(patch.dataSource)) throw new Error("Expected List dataSource.");
     Object.assign(node, dataList.parse({ ...node, ...patch }, { jitless: true }));

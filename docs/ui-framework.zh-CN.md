@@ -332,13 +332,21 @@ if (result?.status === "submitted") {
 在 `ui.open` 中为组件设置唯一的 `id` 并注册 `onEvent`。表格和树的选择通过事件提供，不加入表单的 `values`。历史回放和 `ui.render` 的表格按数据源原始顺序展示全部行。
 
 - `Table` 的传统写法使用字符串列名和等宽的 `rows`，行键为从 0 开始的原始索引。结构化写法使用 `columns: [{ key, title, sortable? }]` 和 `dataSource`。每行必须具备所有列键，以及 `rowKey` 指定的唯一字符串或数字键。额外字段也计入容量限制。点击行触发 `rowClick`，值为行键。排序触发 `sort`，返回列键及 `direction`，取值为 `asc` 或 `desc`。排序会返回第一页。
-- `selectable: true` 开启表格复选，`selectionChange` 返回跨页已选行键数组。`pagination: { pageSize: 20 }` 启用本地分页，`pageChange` 返回从 1 开始的页码。通过 `updateComponent` 更换数据后，表格重新初始化排序、页码与选择。
+- `selectable: true` 开启表格复选，`selectionChange` 返回跨页已选行键数组。`pagination: { pageSize: 20 }` 启用本地分页，`pageChange` 返回从 1 开始的页码。本地模式下，通过 `updateComponent` 更换数据后，表格重新初始化排序、页码与选择。
 - `Tree` 展开或折叠触发 `expand`，值为布尔值。脚本可通过 `updateComponent` 设置 `open`。开启 `selectable` 后，点击标题触发 `select`，值为标题。`FileTree` 用同名事件返回声明中的文件路径。
 - `Menu` 操作项包含 `label` 和唯一的 `action`，可传 `group`、`submenu`、`disabled`、`icon` 和纯文本 `description`。`checked` 接受 `true`、`false` 或 `"mixed"`。省略时不显示选中标记。选中状态由脚本控制，点击不会自动切换。点击可用项触发 `action` 事件，从 `event.action` 取操作名。支持在运行中替换整个 `items` 数组。
 - `Image` 设置 `preview: true` 后可点击图片或按回车预览，打开时触发 `preview`。预览窗口可切换原始尺寸和适应窗口，按 Esc 关闭。`Video` 支持 `play`、`pause` 和 `ended` 事件。媒体继续使用宿主解析的本地路径。
 - `Editor` 的 `lineNumbers` 和 `wordWrap` 接受布尔值，`tabSize` 为 1 到 16 的整数，`height` 为 80 到 1200 的整数，单位为像素。
 
+#### List 和 Table 按需查询
+
+数据量较大时，`ui.open` 可以让脚本根据查询条件取数，只把当前页交给组件。对使用 `dataSource` 的 `List`、`Table` 设置 `id` 和 `pagination: { pageSize, value, total }`，在 `onEvent` 中处理 `queryChange`。初始页由脚本提供。省略 `total` 时沿用本地分页。
+
+- `value` 是从 1 开始的页码，`total` 是本次查询匹配的总条目数。脚本根据查询结果更新总数。空结果使用第 1 页、`total: 0` 和空数组。
+- `event.value` 提供 `page`、`pageSize`、`search`、`filters` 和可选的 `sort`。搜索、筛选或排序会请求第 1 页。脚本在整个数据集上处理条件，返回一页数据。按需模式只展示传来的记录。
+- 脚本通过一次 `updateComponent` 更新 `dataSource` 和 `pagination`。脚本可保留旧内容，等到取数成功再提交新页。
 - `Pagination` 也可以在筛选后更新总数，调用 `updateComponent(id, { total, value, children })`。页码和当前内容一起更新。
+
 
 ### 动态字段与联动
 

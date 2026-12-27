@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { UiDataQuery } from "./uiView.js";
 import { UI_LIMITS, uiOptionsSchema, type UiFormDefinition } from "./uiForm.js";
 import { uiButtonIcon, type UiControl, type UiShowResult } from "./uiComposition.js";
 
@@ -22,6 +23,7 @@ export interface UiChangeEvent {
 }
 
 export type UiComponentEvent =
+  | { type: "queryChange"; component: "Table" | "List"; id: string; value: UiDataQuery }
   | { type: "rowClick"; component: "Table"; id: string; value: string | number }
   | { type: "selectionChange"; component: "Table"; id: string; value: (string | number)[] }
   | { type: "sort"; component: "Table"; id: string; value: string; direction: "asc" | "desc" }

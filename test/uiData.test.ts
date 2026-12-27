@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { ui } from "../src/shared/ui/api/uiComponents.js";
-import { patchComponent } from "../src/shared/ui/components/liveComponents.js";
+import { componentEvent, patchComponent } from "../src/shared/ui/components/liveComponents.js";
 import { composeUiForm, uiShowSchema } from "../src/shared/ui/contracts/uiComposition.js";
 import { uiRenderArgumentsSchema } from "../src/shared/ui/contracts/uiView.js";
 import { createDisplayView } from "../src/shared/ui/rendering/displayView.js";
@@ -103,4 +103,47 @@ it("refuses ambiguous output updates while supporting older trees with duplicate
   view.updateContent({ nodes: [list] });
   view.updateComponent("report", { dataSource: [] });
   expect(publish).toHaveBeenLastCalledWith({ kind: "view", nodes: [{ ...list, dataSource: [] }] }, "report");
+});
+
+const pageOptions = { pageSize: 2, value: 1, total: 6 };
+const query = { page: 2, pageSize: 2, search: "", filters: [] };
+const queryResponse = { kind: "ui", type: "form", status: "event", event: "queryChange" };
+
+it.each([list, table])("requests pages and replaces only the supplied $type records", node => {
+  const id = "results";
+  const paged = { ...node, id, pagination: pageOptions, dataSource: dataSource.slice(0, 2) };
+  const form = composeUiForm(ui.Form({ title: "Review", children: [paged] }), true);
+  const input = { ...queryResponse, id, value: query };
+  const updated = { ...pageOptions, value: 2, total: 3 };
+
+  expect(componentEvent(form, input)).toMatchObject({ component: node.type, type: "queryChange", value: query });
+  const page = patchComponent(form, id, { pagination: updated, dataSource: dataSource.slice(2) });
+  expect(page.layout).toMatchObject([{ pagination: updated, dataSource: [dataSource[2]] }]);
+  expect(form.layout).toMatchObject([{ pagination: pageOptions }]);
+  expect(() => patchComponent(form, id, { pagination: updated })).toThrow("pagination and dataSource");
+  expect(() => patchComponent(form, id, { pagination: updated, dataSource })).toThrow();
+});
+
+it.each([
+  { page: 0 }, { page: 4 }, { pageSize: 1 }, { sort: { field: "notSortable", direction: "asc" } },
+  { filters: [{ field: "wrong", values: [true] }] },
+  { filters: [{ field: "pass", values: ["unknown"] }] }
+])("rejects a query outside the declared dataset %j", invalid => {
+  const form = composeUiForm(ui.Form({ title: "Review", children: [
+    { ...table, id: "grid", pagination: pageOptions, dataSource: dataSource.slice(0, 2) }
+  ] }), true);
+  const input = { ...queryResponse, id: "grid", value: { ...query, ...invalid } };
+  expect(() => componentEvent(form, input)).toThrow();
+});
+
+it("uses the supplied page even when local filters and ordering would hide its rows", () => {
+  const rows = dataRows(table);
+  const state = initialBrowseState();
+  state.query = "never matches";
+  state.page = 100;
+
+  const result = visibleRows(rows, state, 3, { pageSize: 3, value: 2, total: 6 });
+
+  expect(result).toMatchObject({ page: 2, pages: 2, count: 6, start: 3 });
+  expect(result.items).toBe(rows);
 });

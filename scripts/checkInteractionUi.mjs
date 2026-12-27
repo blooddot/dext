@@ -785,6 +785,39 @@ try {
   await evaluate("review.close()");
   console.log("PASS on-demand pagination, forward and back requests and reset");
 
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    window.remoteEvents = [];
+    window.pageData = [{id: 1, name: "One"}, {id: 2, name: "Two"}];
+    const pagination = {pageSize: 1, total: 2, value: 1};
+    window.remoteView = ui.open(ui.Dialog({title: "Remote data", children: [
+      ui.Table({id:"remoteTable", label:"Results", rowKey:"id", columns:[{key:"name",title:"Name",sortable:true}],
+        pagination, dataSource: [pageData[0]], selectable:true, searchable:true}),
+      ui.List({id:"remoteList", pagination, dataSource:["First"]})
+    ]}), {onEvent(event, view) {
+      remoteEvents.push([event.type, event.value]);
+      if (event.type === "queryChange") {
+        const {page, search} = event.value;
+        const changes = {pagination: {...pagination, value:page}};
+        view.updateComponent(event.id, {...changes, dataSource: event.id === "remoteList" ?
+          ["List " + page] : [pageData[page - 1]]});
+      }
+    }});
+    window.remote = selector => remoteView.element.querySelector(selector);
+    window.remoteNext = () => remote('[aria-label="Next page"]').click();
+  }`);
+  await evaluate("remoteNext()");
+  assert.equal(await evaluate("remote('tbody').textContent.includes('Two')"), true);
+  await evaluate("remote('thead button').click()");
+  assert.equal(await evaluate("remoteEvents.at(-1)[0]"), "queryChange");
+  await evaluate("remote('input[type=search]').value='remote';remote('input[type=search]').dispatchEvent(new Event('input',{bubbles:true}))");
+  assert.equal(await evaluate("remoteEvents.at(-1)[1].search"), "remote");
+  assert.equal(await evaluate("remote('tbody').textContent.includes('One')"), true);
+  await evaluate("remoteView.element.querySelectorAll('[aria-label=\"Next page\"]')[1].click()");
+  assert.equal(await evaluate("remoteView.element.textContent.includes('List 2')"), true);
+  await evaluate("remoteView.close()");
+  console.log("PASS on-demand List and Table, navigation and query controls");
+
   for (const identified of [false, true]) {
     const { initial, edited, restored, explicit, afterTitle } = await evaluate(`(${checkReset.toString()})(${identified})`);
     assert.deepEqual(initial, ["First", false, false, false, "Z", true]);

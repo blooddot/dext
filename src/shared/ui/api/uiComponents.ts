@@ -13,7 +13,7 @@ export const UI_COMPONENTS = {
   NumberInput: "A numeric field with optional bounds and step.",
   SearchInput: "A search field with a clear action.",
   PasswordInput: "A secret field omitted from drafts, change events and history.",
-  List: "Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name).",
+  List: "Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing.",
   Tree: "A collapsible branch. Nest Tree children to create a hierarchy.",
   KeyValue: "One labelled value.",
   Pagination: "Page through children locally (pageSize 1–500, default 10). For on-demand pages in ui.open, set total, id and value, supply only the current display children and update value and children together in onEvent.",

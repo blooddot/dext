@@ -54,11 +54,18 @@ COMPONENT_TYPES.set("UiOpenResult", `export type UiOpenResult<T> = Omit<UiShowRe
   | { status: "submitted"; action: UiOpenAction<T>; values: Partial<UiValues<T>> }
   | { status: "cancelled"; action: "cancel"; values: {} }
 );`);
+COMPONENT_TYPES.set("UiDataQuery", `export interface UiDataQuery {
+  page: number;
+  pageSize: number;
+  search: string;
+  filters: { field: string; values: (string | number | boolean)[] }[];
+  sort?: { field: string; direction: "asc" | "desc" };
+}`);
 COMPONENT_TYPES.set("UiComponentPatch", `type UiComponentPatch<N> = N extends UiButton ? UiActionPatch
   : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
   : N extends { type: "Tree" } ? { open: boolean }
   : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
-  : N extends UiDataList ? Pick<UiDataList, "dataSource">
+  : N extends UiDataList ? Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination">>
   : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
   : N extends { type: "Tabs" } ? { value: string }
   : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
@@ -73,8 +80,10 @@ COMPONENT_TYPES.set("UiEventFor", `type UiEventFor<N> = N extends { id?: infer I
     ? { type: "change"; component: N["type"]; id: [NonNullable<N["id"]>] extends [never] ? N["name"] : I; name: N["name"]; value: UiValue<N> | undefined }
   : N extends { type: "Tabs" | "Pagination" } ? { type: "change"; component: N["type"]; id: I; value: N["type"] extends "Tabs" ? string : number }
   : N extends UiActionMenu ? { type: "action"; component: "Menu"; id: I; action: string }
+  : N extends UiDataList ? { component: "List"; id: I; type: "queryChange"; value: UiDataQuery }
   : N extends UiTable ? { component: "Table"; id: I } & (
-      { type: "rowClick"; value: string | number } | { type: "selectionChange"; value: (string | number)[] }
+      { type: "queryChange"; value: UiDataQuery }
+      | { type: "rowClick"; value: string | number } | { type: "selectionChange"; value: (string | number)[] }
       | { type: "sort"; value: string; direction: "asc" | "desc" } | { type: "pageChange"; value: number })
   : N extends { type: "Tree" | "FileTree" } ? { type: "select"; component: N["type"]; id: I; value: string }
     | (N extends { type: "Tree" } ? { type: "expand"; component: "Tree"; id: I; value: boolean } : never)

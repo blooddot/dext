@@ -121,6 +121,9 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
       }
       return { ...node, intent };
     }
+    if ((node.type === "Table" || node.type === "List") && node.pagination?.total !== undefined && !watchEvents) {
+      throw new Error("On-demand data requires ui.open with onEvent.");
+    }
     if (node.type === "Pagination" && node.total !== undefined) {
       if (!watchEvents) throw new Error("On-demand pagination requires ui.open with onEvent.");
       return { ...node, children: z.array(layoutChild).parse(node.children, { jitless: true }) };
