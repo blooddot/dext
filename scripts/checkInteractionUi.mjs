@@ -387,6 +387,23 @@ try {
     assert.equal(await evaluate(`replies.length`), count + 1);
     assert.equal(await evaluate(`replies.at(-1).result.action`), "revise");
     assert.equal(await evaluate(`view.element.textContent.includes('Submitted (补充说明，重新分析)')`), true);
+    assert.deepEqual(await evaluate(`(() => {
+      const history = view.element.querySelector('.agent-input-history');
+      const card = history.querySelector('.agent-input-card:last-child details');
+      history.open = card.open = true;
+      const footer = card.querySelector('[role=radiogroup]');
+      const options = Array.from(footer.querySelectorAll('[role=radio]'));
+      options[0].click();
+      const rows = options.map(row => [row.textContent, row.ariaChecked]);
+      const fits = footer.scrollWidth <= footer.clientWidth;
+      const wrapped = options[2].offsetTop > options[0].offsetTop;
+      footer.style.width = '640px';
+      const horizontal = options.every(option => option.offsetTop === options[0].offsetTop);
+      footer.style.removeProperty('width');
+      history.open = card.open = false;
+      return { rows, fits, wrapped, horizontal };
+    })()`), { rows: [["Cancel", "false"], ["补充说明，重新分析", "true"], ["确认，继续分析修复方案", "false"]],
+      fits: true, wrapped: true, horizontal: true });
     assert.equal(await evaluate(`replies.at(-1).result.answers.feedback.value.trim()`), "补充线索");
     await evaluate(`view.updateUi({...reviewState,status:'submitted',answers:replies.at(-1).result.answers});reviewState={...reviewState,requestId:'approve-${presentation}'};view.updateUi(reviewState);`);
     await evaluate(`[...document.querySelectorAll('form')].find(form=>form.querySelector('.interaction-reference-field')).querySelector('button[type=submit]').click()`);

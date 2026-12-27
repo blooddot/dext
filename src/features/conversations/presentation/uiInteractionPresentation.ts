@@ -156,18 +156,44 @@ function renderAnswerField<E>(adapter: UiRenderAdapter<E>, field: AnswerFieldPre
   return adapter.element("div", { class: "agent-input-field" }, [label, value]);
 }
 
-/** Render a read-only answer in a live turn or History. Native waiting hints
- * and submit controls belong to the editable question only. */
+/** 按原底栏顺序展示只读单选项，正文中的按钮由布局渲染。 */
+function renderFooterActions<E>(adapter: UiRenderAdapter<E>, card: InteractionCard): E | undefined {
+  const { form, status } = card;
+  const choices: E[] = [];
+  const option = (label: string, selected: boolean, description?: string) => {
+    const text = description ? adapter.element("span", {}, [label, adapter.element("small", {}, [description])]) : label;
+    return adapter.element("span", { class: "interaction-button", role: "radio", "aria-checked": String(selected) }, [text]);
+  };
+  if (form.show_cancel) {
+    choices.push(option(form.cancel_label, status === "cancelled", form.cancelButton?.description));
+  }
+  const actions = (form.actions ?? []).filter(action => !action.inline);
+  actions.sort((left, right) => Number(left.primary) - Number(right.primary));
+  for (const action of actions) {
+    choices.push(option(action.label, status === "submitted" && action.id === card.action, action.description));
+  }
+  if (!choices.length) return undefined;
+  return adapter.element("div", {
+    class: "interaction-actions agent-input-actions", role: "radiogroup", "aria-label": "Actions", "aria-readonly": "true"
+  }, choices);
+}
+
+/** 当前会话和历史回放共用只读答案，原生 Agent 问题只展示问题本身的选项。 */
 export function renderInteractionAnswer<E>(
   adapter: MarkupAdapter<E>, card: InteractionCard, markdown: (source: string) => E
 ): E {
   const { form, answers, agentQuestion } = card;
-  const action = agentQuestion ? undefined : form.actions?.find(action => action.id === card.action);
+  const action = !agentQuestion && card.status === "submitted"
+    ? form.actions?.find(item => item.id === card.action) : undefined;
   const title = answeredCardTitle(form.title, card.status === "submitted", action?.label);
   const fields = renderUiFields(adapter, form, form.fields.map(field => field.hidden
     ? adapter.element("span", { hidden: true }, [])
     : renderAnswerField(adapter, presentAnswerField(field, uiFieldAnswer(answers, field.id)))));
-  if (!agentQuestion && form.description) fields.unshift(markdown(form.description));
+  if (!agentQuestion) {
+    if (form.description) fields.unshift(markdown(form.description));
+    const footer = renderFooterActions(adapter, card);
+    if (footer) fields.push(footer);
+  }
   return renderInteractionSummary(adapter, title, fields);
 }
 

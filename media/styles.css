@@ -4603,6 +4603,32 @@ button.method-row:hover {
 .agent-input-choice.selected > .codicon { opacity: 1; color: var(--vscode-charts-green, var(--vscode-focusBorder)); }
 .agent-input-choice small { display: block; margin-top: 2px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .agent-input-choice small.agent-input-choice-source { margin: 0 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.agent-input-actions [role="radio"] {
+  cursor: default;
+  padding-inline: 6px;
+  color: var(--dext-ui-muted);
+  background: transparent;
+  &::before {
+    content: "";
+    flex: none;
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+  }
+  &[aria-checked="true"] {
+    color: var(--dext-ui-fg);
+    background: var(--dext-ui-selection);
+    border-color: var(--dext-ui-accent);
+    &::before {
+      padding: 2px;
+      border-color: var(--dext-ui-accent);
+      background: var(--dext-ui-accent) content-box;
+    }
+  }
+  & small { display: block; color: var(--dext-ui-muted); font-weight: 400; }
+}
 .agent-input-disclosure-body .interaction-description { margin: 0; }
 .agent-input-answer { margin: 4px 0 0; color: var(--vscode-descriptionForeground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-inputs > .agent-input-card.command-approval { padding: 8px 10px; }

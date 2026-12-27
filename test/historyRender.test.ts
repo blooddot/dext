@@ -3,6 +3,7 @@ import { conversationMarkdown, conversationTitle, historyTranscript, historyTurn
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 import type { RuntimeResponse } from "../src/shared/contracts/types.js";
 import { parseUiForm, type UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
+import { composeUiForm } from "../src/shared/ui/contracts/uiComposition.js";
 import { PLAN_DOCUMENT_END, PLAN_DOCUMENT_START } from "../src/features/conversations/domain/planResponse.js";
 
 /** Choice rows a submitted question card rendered, as [extra classes, icon]. */
@@ -181,13 +182,49 @@ describe("Dext history rendering", () => {
     ] });
     expect(html).toContain("No answer submitted");
   });
-  it("shows the selected form action in restored history", () => {
-    const form = parseUiForm({ title: "Review", fields: [], actions: [{ id: "revise", label: "Revise <analysis>" }, { id: "approve", label: "Approve" }] });
+  it("restores the full read-only footer below the preview and marks the submitted action", () => {
+    const form = composeUiForm({ type: "Form", title: "Review",
+      children: [{ type: "ScrollArea", label: "Report", maxHeight: 360, children: [{ type: "Markdown", source: "Analysis" }] }],
+      footer: [
+        { type: "Button", action: "approve", label: "Approve", variant: "primary" },
+        { type: "Button", action: "revise", label: "Revise <analysis>", description: "Check again" },
+        { type: "Button", action: "cancel", label: "Stop review", variant: "ghost" }
+      ]
+    });
+
     const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
       { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "submitted", action: "revise", answers: {} } }
     ] });
+
     expect(html).toContain("Submitted (Revise &lt;analysis&gt;)");
-    expect(html).not.toContain("Submitted (Approve)");
+    expect(html).toMatch(/Analysis.*role="radiogroup".*aria-readonly="true".*Stop review.*Revise &lt;analysis&gt;.*Check again.*Approve/s);
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(html).toContain('role="radio" aria-checked="true"><span>Revise &lt;analysis&gt;');
+    expect(html).not.toMatch(/<form|<input/);
+  });
+  it.each(["cancelled", "closed"] as const)("marks cancellation only for an explicit cancelled result when a dialog is %s", status => {
+    const form = parseUiForm({ title: "Review", presentation: "dialog", fields: [], cancel_label: "Stop", submit_label: "Continue" });
+
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
+      { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status } }
+    ] });
+
+    expect(html).toContain(`role="radio" aria-checked="${status === "cancelled"}">Stop</span>`);
+    expect(html).toContain('role="radio" aria-checked="false">Continue</span>');
+  });
+  it("keeps inline buttons in the body and omits a hidden cancel action", () => {
+    const form = composeUiForm({ type: "Dialog", title: "Review",
+      children: [{ type: "Button", action: "retry", label: "Try again" }],
+      footer: [{ type: "Button", action: "approve", label: "Approve" }]
+    });
+
+    const html = renderHistoryRecord({ id: "turn", createdAt: 1, input: "Review", output: "Done", process: [
+      { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "submitted", action: "approve" } }
+    ] });
+
+    expect(html.match(/Try again/g)).toHaveLength(1);
+    expect(html.match(/role="radio"/g)).toHaveLength(1);
+    expect(html).toContain('role="radio" aria-checked="true">Approve</span>');
   });
   it.each([
     ["Command", "git status", true],
@@ -298,8 +335,8 @@ describe("Dext history rendering", () => {
       { phase: "input", text: "", uiInteraction: { sessionId: "s", turnId: "turn", requestId: "r", form, status: "submitted", action: "submit",
         answers: { notes: { type: "input", value: "Straight text" }, token: { type: "input", value: "hidden-value" } } } }
     ] });
-    expect(html).toContain("Straight text");
-    expect(html).toContain("Answer hidden");
+    expect(html).toContain('<p class="agent-input-answer">Straight text</p>');
+    expect(html).toContain('<p class="agent-input-answer">Answer hidden</p>');
     expect(html).not.toContain("hidden-value");
     expect(html).not.toContain("<ul");
   });
