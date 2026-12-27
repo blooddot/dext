@@ -99,14 +99,21 @@ export const table = z.strictObject({
   type: z.literal("Table"), id: uiId, label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
   rows: z.array(z.array(cell).max(32)).max(500).optional(),
   rowKey: key.optional(), dataSource: z.array(z.record(key, cell)).max(500).optional(),
-  selectable: z.boolean().optional(), ...dataOptions
+  selectable: z.boolean().optional(),
+  selectedRowKeys: z.array(z.union([z.string().max(2000), z.number()])).optional(),
+  ...dataOptions
 }).refine(options => {
-  const { columns, rows, rowKey, dataSource } = options;
+  const { columns, rows, rowKey, dataSource, selectedRowKeys } = options;
   if (!validDataPage(options)) return false;
-  if (rows) return !dataSource && !rowKey && !options.filters?.length && !options.searchFields &&
+  if (selectedRowKeys && (!options.selectable || new Set(selectedRowKeys).size !== selectedRowKeys.length)) return false;
+  if (rows) return !selectedRowKeys && !dataSource && !rowKey && !options.filters?.length && !options.searchFields &&
     columns.every(column => typeof column === "string") && rows.length * columns.length <= 4096 &&
     rows.every(row => row.length === columns.length);
   if (!dataSource || !rowKey || !columns.every(column => typeof column !== "string")) return false;
+  if (selectedRowKeys && options.pagination?.total === undefined) {
+    const current = new Set(dataSource.map(row => row[rowKey]));
+    if (!selectedRowKeys.every(id => current.has(id))) return false;
+  }
   const keys = columns.map(column => column.key);
   return new Set(keys).size === keys.length && validRecords(options, dataSource, rowKey, keys);
 }, "Table rows must match the columns and contain at most 4096 cells in total. Use unique column and row keys with dataSource.");
@@ -403,7 +410,12 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
         const value: unknown = descriptor.value;
         characters += key.length + (typeof value === "string" ? value.length : 0);
         if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
-        if (key === "children") {
+        if (key === "selectedRowKeys" && type === "Table") {
+          const keys = denseItems(value, UI_VIEW_MAX_NODES);
+          if (!keys || !keys.every(id => typeof id === "number" || typeof id === "string")) {
+            return issue(fieldPath, "Invalid table selection.");
+          }
+        } else if (key === "children") {
           const nested = visit(value, depth + 1, fieldPath);
           if (nested) return nested;
         } else if (type === "FileTree" && key === "paths") {

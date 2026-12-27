@@ -345,6 +345,7 @@ if (result?.status === "submitted") {
 - `value` 是从 1 开始的页码，`total` 是本次查询匹配的总条目数。脚本根据查询结果更新总数。空结果使用第 1 页、`total: 0` 和空数组。
 - `event.value` 提供 `page`、`pageSize`、`search`、`filters` 和可选的 `sort`。搜索、筛选或排序会请求第 1 页。脚本在整个数据集上处理条件，返回一页数据。按需模式只展示传来的记录。
 - 脚本通过一次 `updateComponent` 更新 `dataSource` 和 `pagination`。脚本可保留旧内容，等到取数成功再提交新页。
+- `Table` 使用稳定的 `rowKey`，跨页复选由行键标识。打开 `selectable` 后，`selectionChange` 返回所有已选键，包括其他页的选择。用 `selectedRowKeys` 回填，传空数组清空。跨页选择需要所有页使用一致的行键。
 - `Pagination` 也可以在筛选后更新总数，调用 `updateComponent(id, { total, value, children })`。页码和当前内容一起更新。
 
 

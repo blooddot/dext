@@ -805,9 +805,18 @@ try {
     }});
     window.remote = selector => remoteView.element.querySelector(selector);
     window.remoteNext = () => remote('[aria-label="Next page"]').click();
+    window.remoteBack = () => remote('[aria-label="Previous page"]').click();
+    window.rowSelection = () => remote('tbody input[type=checkbox]');
   }`);
+  await evaluate("rowSelection().click()");
   await evaluate("remoteNext()");
   assert.equal(await evaluate("remote('tbody').textContent.includes('Two')"), true);
+  await evaluate("rowSelection().click()");
+  await evaluate("remoteBack()");
+  assert.equal(await evaluate("rowSelection().checked"), true);
+  await evaluate("rowSelection().click()");
+  assert.deepEqual(await evaluate("remoteEvents.filter(entry => entry[0] === 'selectionChange').map(entry=>entry[1])"),
+    [[1],[1,2],[2]]);
   await evaluate("remote('thead button').click()");
   assert.equal(await evaluate("remoteEvents.at(-1)[0]"), "queryChange");
   await evaluate("remote('input[type=search]').value='remote';remote('input[type=search]').dispatchEvent(new Event('input',{bubbles:true}))");
@@ -815,8 +824,10 @@ try {
   assert.equal(await evaluate("remote('tbody').textContent.includes('One')"), true);
   await evaluate("remoteView.element.querySelectorAll('[aria-label=\"Next page\"]')[1].click()");
   assert.equal(await evaluate("remoteView.element.textContent.includes('List 2')"), true);
+  await evaluate("remoteView.updateComponent('remoteTable', {selectedRowKeys: []})");
+  assert.equal(await evaluate("rowSelection().checked"), false);
   await evaluate("remoteView.close()");
-  console.log("PASS on-demand List and Table, navigation and query controls");
+  console.log("PASS on-demand List and Table, cross-page selection, navigation and query controls");
 
   for (const identified of [false, true]) {
     const { initial, edited, restored, explicit, afterTitle } = await evaluate(`(${checkReset.toString()})(${identified})`);

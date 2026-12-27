@@ -887,7 +887,7 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection. */
+  /** Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
   export interface UiTable {
     type: "Table";
     id?: string;
@@ -897,6 +897,7 @@ declare module "dext" {
     rowKey?: string;
     dataSource?: (Record<string, string | number | boolean>)[];
     selectable?: boolean;
+    selectedRowKeys?: (string | number)[]; // Selected rowKey values. Supply keys to restore selection, or [] to clear it. On-demand selection persists across pages.
     searchable?: boolean;
     searchFields?: string[]; // Search these dataSource fields or omit to search displayed columns.
     filters?: UiDataFilter[]; // Match all active filters against keyed dataSource records.
@@ -1324,7 +1325,7 @@ declare module "dext" {
     Tab<const C extends UiBody[], const I extends string = never>(props: Omit<UiTab, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTab, "children"> & { children: C; id?: NoInfer<I> };
     /** A collapsible group. Collapsed by default. */
     Disclosure<const C extends UiBody[], const I extends string = never>(props: Omit<UiDisclosure, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDisclosure, "children"> & { children: C; id?: NoInfer<I> };
-    /** A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection. */
+    /** Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
     Table<const I extends string = never>(props: Omit<UiTable, "type" | "id"> & { id?: I }): UiTable & { id?: NoInfer<I> };
     /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
     Progress<const I extends string = never>(props: Omit<UiProgress, "type" | "id"> & { id?: I }): UiProgress & { id?: NoInfer<I> };

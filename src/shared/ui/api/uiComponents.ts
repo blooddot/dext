@@ -31,7 +31,7 @@ export const UI_COMPONENTS = {
   Tabs: "A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index.",
   Tab: "One titled panel inside Tabs.",
   Disclosure: "A collapsible group. Collapsed by default.",
-  Table: "A labelled table of up to 32 columns, 500 rows and 4096 cells. Use rows or keyed dataSource with search, filters, sortable columns, pagination and live selection.",
+  Table: "Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys.",
   Progress: "Progress from zero to max (default 100). Omit value for indeterminate progress.",
   Tooltip: "A text label with additional help on focus or hover.",
   Menu: "A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed).",

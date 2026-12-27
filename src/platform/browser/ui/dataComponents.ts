@@ -55,7 +55,7 @@ export function captureBrowsing(root: HTMLElement): (target: HTMLElement) => voi
 function tableSettingsChanged(node: UiTable, previous: UiTable): boolean {
   function settings(table: UiTable) {
     const pagination = table.pagination?.total === undefined ? table.pagination : { pageSize: table.pagination.pageSize };
-    return { ...table, dataSource: undefined, rows: undefined, pagination };
+    return { ...table, dataSource: undefined, rows: undefined, selectedRowKeys: undefined, pagination };
   }
   return JSON.stringify(settings(node)) !== JSON.stringify(settings(previous));
 }
@@ -111,6 +111,10 @@ class DataViewController {
     this.rows = dataRows(node);
     const keys = new Set(this.rows.map(row => row.key));
     for (const key of this.selected) if (!keys.has(key)) this.selected.delete(key);
+    if (node.type === "Table" && node.selectedRowKeys !== undefined) {
+      this.selected.clear();
+      for (const key of node.selectedRowKeys) if (keys.has(key)) this.selected.add(key);
+    }
     this.refresh();
     for (const key of this.state.expanded.keys()) if (!keys.has(key)) this.state.expanded.delete(key);
   }
@@ -265,6 +269,12 @@ class DataViewController {
       const current = body.children[index];
       if (current !== element) body.insertBefore(element, current ?? null);
     });
+    if (node.type === "Table" && node.selectable) {
+      for (const [key, row] of this.results) {
+        const box = row.element.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (box) box.checked = this.selected.has(key);
+      }
+    }
   }
 
   private render(row: DataRow): HTMLElement {

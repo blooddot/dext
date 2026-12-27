@@ -83,8 +83,11 @@ export function componentEvent(form: UiFormDefinition, input: unknown): UiCompon
         if (event === "rowClick" && (typeof value === "string" || typeof value === "number") && keys.has(value))
           return { type: event, component, id, value };
         if (event === "selectionChange" && node.selectable && Array.isArray(value) &&
-            new Set(value).size === value.length && value.every(key => keys.has(key)))
-          return { type: event, component, id, value };
+            new Set(value).size === value.length && value.every(key => keys.has(key))) {
+          const retained = node.pagination?.total !== undefined
+            ? node.selectedRowKeys?.filter(key => !keys.has(key)) ?? [] : [];
+          return { type: event, component, id, value: [...retained, ...value] };
+        }
         if (event === "pageChange" && node.pagination && node.pagination.total === undefined && typeof value === "number" && Number.isInteger(value) &&
             value >= 1 && value <= Math.ceil(keys.size / node.pagination.pageSize)) return { type: event, component, id, value };
       }
@@ -202,7 +205,7 @@ function patchLayout<T extends LayoutNode>(nodes: T[], id: string, patch: Record
   } else if (node.type === "Menu") {
     Object.assign(node, uiActionMenu.parse({ ...node, ...patch }, { jitless: true }));
   } else if ((node.type === "Table" || node.type === "List") && "dataSource" in node && node.pagination?.total !== undefined) {
-    const allowed = ["dataSource", "pagination"];
+    const allowed = node.type === "Table" ? ["dataSource", "pagination", "selectedRowKeys"] : ["dataSource", "pagination"];
     if (Object.keys(patch).some(key => !allowed.includes(key))) throw new Error("Invalid data page update.");
     if (Object.hasOwn(patch, "pagination") && !Array.isArray(patch.dataSource)) {
       throw new Error("Update pagination and dataSource together.");

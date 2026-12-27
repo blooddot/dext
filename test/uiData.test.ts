@@ -136,6 +136,19 @@ it.each([
   expect(() => componentEvent(form, input)).toThrow();
 });
 
+it("keeps selections from other pages and accepts only row keys in the supplied page", () => {
+  const form = composeUiForm(ui.Form({ title: "Select", children: [
+    { ...table, selectable: true, selectedRowKeys: ["a", "c"], pagination: pageOptions,
+      id: "grid", dataSource: dataSource.slice(0, 2) }
+  ] }), true);
+  const response = { ...queryResponse, id: "grid", event: "selectionChange" };
+
+  const result = componentEvent(form, { ...response, value: ["b"] });
+  expect(result).toMatchObject({ type: "selectionChange", value: ["c", "b"] });
+  expect(() => componentEvent(form, { ...response, value: ["forged"] })).toThrow("Invalid component event");
+  expect(() => componentEvent(form, { ...response, value: ["b", "b"] })).toThrow("Invalid component event");
+});
+
 it("uses the supplied page even when local filters and ordering would hide its rows", () => {
   const rows = dataRows(table);
   const state = initialBrowseState();

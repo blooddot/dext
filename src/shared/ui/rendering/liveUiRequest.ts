@@ -1,5 +1,5 @@
 import { fieldControls, patchUiFields, resetSelectedFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
-import { checkComponentSize, componentEvent, patchComponent } from "../components/liveComponents.js";
+import { checkComponentSize, componentEvent, layoutNodes, patchComponent } from "../components/liveComponents.js";
 import { uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../contracts/uiLive.js";
 import { uiShowResult } from "../contracts/uiComposition.js";
 import { uiQueryResponseSchema, validateUiAnswers, validateUiFormResult, type UiQueryResponse, type UiFormResult, type UiInteractionState } from "../contracts/uiForm.js";
@@ -180,7 +180,14 @@ export function openLiveRequest(
     }
     if (value && typeof value === "object" && "status" in value && value.status === "event") {
       if (!handlers.onEvent || revision !== state.revision || state.busy) return false;
-      void dispatch(componentEvent(state.form, value));
+      const event = componentEvent(state.form, value);
+      if (event.type === "selectionChange" && event.component === "Table") {
+        const target = [...layoutNodes(state.form.layout ?? [])].find(item => "id" in item && item.id === event.id);
+        if (target?.type === "Table" && target.pagination?.total !== undefined) {
+          handle.updateComponent(event.id, { selectedRowKeys: event.value });
+        }
+      }
+      void dispatch(event);
       return true;
     }
     if (value && typeof value === "object" && "status" in value && value.status === "changed") {

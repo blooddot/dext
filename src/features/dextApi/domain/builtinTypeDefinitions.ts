@@ -65,6 +65,7 @@ const fieldHelp: Record<string, string> = {
   "Pagination.total": "Total item count for on-demand pages. Requires ui.open, onEvent, id and value. Omit for local paging.",
   "DataList.itemTemplate": "One display template per record. Use ui.field(name) for a scalar property.",
   "DataList.rowKey": "Unique string or numeric field required for object rows.",
+  "Table.selectedRowKeys": "Selected rowKey values. Supply keys to restore selection, or [] to clear it. On-demand selection persists across pages.",
   "TablePage.total": "Matching record count. In ui.open, provide id and onEvent to receive queryChange. Send the current page with updateComponent.",
   "TablePage.value": "Current page (from 1). Required with total. Set value and dataSource together.",
   "DataList.dataSource": "Strings or records. Replace the array with view.updateComponent(id, { dataSource }).",
