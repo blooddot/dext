@@ -61,7 +61,7 @@ export type UiBody = Content<UiControl>;
 export type UiSlot = Content<{ type: "Field"; name: string }>;
 const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(z.union([child, dataList, uiActionMenu])));
 const child = z.discriminatedUnion("type", [
-  ...groupSchemas(children), tabsSchema(tabSchema(children)), ...uiContent, ...uiControls, uiButton
+  ...groupSchemas(children, true), tabsSchema(tabSchema(children)), ...uiContent, ...uiControls, uiButton
 ]);
 export const uiSurfaceSchema = z.strictObject({
   type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
@@ -70,7 +70,7 @@ export const uiSurfaceSchema = z.strictObject({
 export type UiSurface = z.infer<typeof uiSurfaceSchema>;
 
 /** Bound the tree before entering the recursive schema, including nested traces. */
-export const uiShowSchema = z.unknown().superRefine((value, context) => {
+export const uiTreeLimits = z.unknown().superRefine((value, context) => {
   let count = 0;
   const ids = new Set<string>();
   function visit(node: unknown, depth: number): boolean {
@@ -91,7 +91,8 @@ export const uiShowSchema = z.unknown().superRefine((value, context) => {
   else if (new TextEncoder().encode(JSON.stringify(value)).length > UI_LIMITS.bytes) {
     context.addIssue({ code: "custom", message: "UI interaction exceeds the size limit." });
   }
-}).pipe(uiSurfaceSchema);
+});
+export const uiShowSchema = uiTreeLimits.pipe(uiSurfaceSchema);
 
 /** Compile once per request. The layout stores references, never a second copy of field data. */
 export function composeUiForm(value: unknown, watchEvents = false): UiFormDefinition {
@@ -119,6 +120,10 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
         clickTargets.add(key);
       }
       return { ...node, intent };
+    }
+    if (node.type === "Pagination" && node.total !== undefined) {
+      if (!watchEvents) throw new Error("On-demand pagination requires ui.open with onEvent.");
+      return { ...node, children: z.array(layoutChild).parse(node.children, { jitless: true }) };
     }
     if (watchEvents && (node.type === "Tabs" || node.type === "Pagination") && node.value !== undefined && !node.id) {
       throw new Error("Controlled navigation requires a component id.");

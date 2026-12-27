@@ -16,7 +16,7 @@ export const UI_COMPONENTS = {
   List: "Browse children, strings or keyed dataSource records locally. Bind itemTemplate properties with ui.field(name).",
   Tree: "A collapsible branch. Nest Tree children to create a hierarchy.",
   KeyValue: "One labelled value.",
-  Pagination: "Page through children locally, 1–500 per page (default 10).",
+  Pagination: "Page through children locally (pageSize 1–500, default 10). For on-demand pages in ui.open, set total, id and value, supply only the current display children and update value and children together in onEvent.",
   Toast: "Dismissible status message.",
   Loading: "Centered loading state for a content area. Replace it with the result or an error when ready.",
   Popover: "Open contextual content from a labelled button.",

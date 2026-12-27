@@ -13,27 +13,36 @@ export function registerUiNavigation(): void {
   customElements.define("dext-ui-pages", class extends HTMLElement {
     private events?: AbortController;
     connectedCallback(): void {
-      const nav = this.querySelector(":scope > nav");
+      const nav = this.querySelector<HTMLElement>(":scope > nav");
       if (!nav) return;
       const pages = [...this.querySelectorAll<HTMLElement>(":scope > [data-ui-page]")];
       const [previous, next] = nav.querySelectorAll("button");
       const status = nav.querySelector("span");
-      if (!status || !previous || !next || pages.length < 2) return;
-      let current = Math.max(0, pages.findIndex(page => !page.hidden));
+      const remote = this.dataset.pageCount !== undefined;
+      let count = remote ? Number(this.dataset.pageCount) : pages.length;
+      if (!status || !previous || !next || (!remote && count < 2)) return;
+      let current = remote ? Number(this.dataset.pageCurrent) - 1 : Math.max(0, pages.findIndex(page => !page.hidden));
       const show = (index: number): void => {
-        if (index === current || !pages[index]) return;
-        pages[current]!.hidden = true;
+        if (remote) {
+          count = Number(this.dataset.pageCount);
+          nav.hidden = count <= 1;
+        }
+        if (index < 0 || index >= Math.max(1, count) || (!remote && index === current)) return;
+        if (remote) this.dataset.pageCurrent = String(index + 1);
+        else {
+          pages[current]!.hidden = true;
+          pages[index]!.hidden = false;
+        }
         current = index;
-        pages[index].hidden = false;
-        status.textContent = `${current + 1} / ${pages.length}`;
+        status.textContent = `${current + 1} / ${count}`;
         const focused = document.activeElement;
         previous.disabled = current === 0;
-        next.disabled = current === pages.length - 1;
+        next.disabled = current >= count - 1;
         if (focused === previous && previous.disabled) next.focus();
         if (focused === next && next.disabled) previous.focus();
       };
       const request = (index: number): void => {
-        if (this.dispatchEvent(new CustomEvent("ui-select", { detail: index, cancelable: true }))) show(index);
+        if (this.dispatchEvent(new CustomEvent("ui-select", { detail: index, cancelable: true })) && !remote) show(index);
       };
       previous.onclick = () => request(current - 1);
       next.onclick = () => request(current + 1);

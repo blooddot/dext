@@ -62,6 +62,7 @@ function uiPropertyType(schema: z.core.$ZodType): string {
 }
 
 const fieldHelp: Record<string, string> = {
+  "Pagination.total": "Total item count for on-demand pages. Requires ui.open, onEvent, id and value. Omit for local paging.",
   "DataList.itemTemplate": "One display template per record. Use ui.field(name) for a scalar property.",
   "DataList.rowKey": "Unique string or numeric field required for object rows.",
   "DataList.dataSource": "Strings or records. Replace the array with view.updateComponent(id, { dataSource }).",

@@ -60,7 +60,8 @@ COMPONENT_TYPES.set("UiComponentPatch", `type UiComponentPatch<N> = N extends Ui
   : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
   : N extends UiDataList ? Pick<UiDataList, "dataSource">
   : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
-  : N extends { type: "Tabs" } ? { value: string } : N extends { type: "Pagination" } ? { value: number }
+  : N extends { type: "Tabs" } ? { value: string }
+  : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
   : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;`);
 COMPONENT_TYPES.set("UiComponentUpdates", `export type UiComponentUpdates<T> = {
   [N in UiMembers<T> as N extends { id?: infer I extends string }

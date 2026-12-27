@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { uiActionMenu, uiButton, type UiSlot, type TabPanel } from "../contracts/uiComposition.js";
+import { uiActionMenu, uiButton, uiTreeLimits, type UiSlot, type TabPanel } from "../contracts/uiComposition.js";
 import { uiComponentResponseSchema, UI_LIMITS, type UiFormDefinition } from "../contracts/uiForm.js";
 import { actionPatch, updateUiAction, type UiComponentEvent } from "../contracts/uiLive.js";
-import { dataList, tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiNode } from "../contracts/uiView.js";
+import { dataList, layoutChild, tableKeys, groupSchemas, tabsSchema, uiDisplaySchemas, type UiNode } from "../contracts/uiView.js";
 
 export type LayoutNode = UiSlot | UiNode | TabPanel<{ type: "Field"; name: string }>;
 
@@ -36,9 +36,10 @@ function copyPath<T extends LayoutNode>(nodes: T[], id: string): { nodes: T[]; t
 }
 
 const tabs = tabsSchema(z.looseObject({ value: z.string().optional() }));
-const groups = groupSchemas(z.array(z.unknown()));
+const groups = groupSchemas(z.array(z.unknown()), true);
 const disclosure = groups.find(schema => schema.shape.type.value === "Disclosure")!;
 const pages = groups.find(schema => schema.shape.type.value === "Pagination")!;
+const pageContent = z.array(layoutChild);
 
 export function componentEvent(form: UiFormDefinition, input: unknown): UiComponentEvent {
   const { id, value, event, direction } = uiComponentResponseSchema.parse(input, { jitless: true });
@@ -85,7 +86,7 @@ export function componentEvent(form: UiFormDefinition, input: unknown): UiCompon
       return { type: "change", component: "Tabs", id, value };
     }
     if (node.type === "Pagination" && node.id === id && typeof value === "number" &&
-        Number.isInteger(value) && value > 0 && value <= Math.ceil(node.children.length / (node.pageSize ?? 10))) {
+        Number.isInteger(value) && value > 0 && value <= Math.ceil((node.total ?? node.children.length) / (node.pageSize ?? 10))) {
       return { type: "change", component: "Pagination", id, value };
     }
   }
@@ -100,7 +101,23 @@ export function checkComponentSize(form: UiFormDefinition, fieldUpdates: unknown
 
 /** Keep the original tree for reset. Revalidate merged props with the construction schema. */
 export function patchComponent(form: UiFormDefinition, id: string, patch: Record<string, unknown>): UiFormDefinition {
-  validatePatch(id, patch);
+  const replacingPage = Object.hasOwn(patch ?? {}, "children");
+  validatePatch(id, patch, replacingPage);
+  if (replacingPage) {
+    const path = copyPath(form.layout ?? [], id);
+    const node = path?.target;
+    if (!path || node?.type !== "Pagination" || node.total === undefined) throw new Error("Invalid component update.");
+    if (Object.keys(patch).some(key => key !== "value" && key !== "children" && key !== "total") || patch.value === undefined) {
+      throw new Error("Update the page value and children together.");
+    }
+    if (Object.hasOwn(patch, "total") && patch.total === undefined) throw new Error("Expected a page total.");
+    Object.assign(node, patch);
+    const footer = form.actions.filter(action => !action.inline).map(action => ({ id: action.componentId }));
+    uiTreeLimits.parse({ id: form.componentId, children: path.nodes, footer }, { jitless: true });
+    pages.parse(node, { jitless: true });
+    node.children = pageContent.parse(node.children, { jitless: true });
+    return { ...form, layout: path.nodes };
+  }
   const action = form.actions.find(item => item.componentId === id);
   if (action) return updateUiAction(form, action.id, patch);
   if (form.cancelButton?.id === id) {
@@ -111,9 +128,10 @@ export function patchComponent(form: UiFormDefinition, id: string, patch: Record
   return { ...form, layout: patchLayout(form.layout ?? [], id, patch) };
 }
 
-function validatePatch(id: string, patch: Record<string, unknown>): void {
+function validatePatch(id: string, patch: Record<string, unknown>, allowChildren = false): void {
   if (!id || !patch || typeof patch !== "object" || Array.isArray(patch) ||
-      !Object.keys(patch).length || ["id", "type", "children", "action", "intent", "requires", "__proto__"].some(key => Object.hasOwn(patch, key))) {
+      !Object.keys(patch).length || (!allowChildren && Object.hasOwn(patch, "children")) ||
+      ["id", "type", "action", "intent", "requires", "__proto__"].some(key => Object.hasOwn(patch, key))) {
     throw new Error("Invalid component update.");
   }
 }
@@ -139,6 +157,9 @@ function patchLayout<T extends LayoutNode>(nodes: T[], id: string, patch: Record
     Object.assign(node, uiButton.parse({ ...node, ...props }, { jitless: true }));
   } else if (node.type === "Tabs" || node.type === "Pagination") {
     if (Object.keys(patch).length !== 1 || patch.value === undefined) throw new Error("Expected a navigation value.");
+    if (node.type === "Pagination" && node.total !== undefined) {
+      throw new Error("Update the page value and children together.");
+    }
     delete node.defaultValue;
     if (node.type === "Tabs") delete node.selected;
     Object.assign(node, patch);

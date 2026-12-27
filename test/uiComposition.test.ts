@@ -533,6 +533,55 @@ it.each([
 });
 
 const eventResponse = { kind: "ui", type: "form", status: "event" };
+
+it("loads only the requested page and validates page replacements before publishing", () => {
+  const first = ui.Text({ text: "First" });
+  const last = ui.Text({ text: "Last" });
+  const page = ui.Pagination({ id: "review", label: "Review", total: 5, pageSize: 2, value: 1, children: [first] });
+  const surface = ui.Form({ title, children: [page] });
+  const form = composeUiForm(surface, true);
+  const event = { ...eventResponse, id: "review", value: 3 };
+  const publish = vi.fn();
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent: vi.fn() }, undefined, publish, () => {});
+  request.start();
+
+  expect(componentEvent(form, event)).toMatchObject({ component: "Pagination", value: 3 });
+  expect(() => componentEvent(form, { ...event, value: 4 })).toThrow("Invalid component event");
+  const update = (patch: Record<string, unknown>) => request.handle.updateComponent("review", patch);
+  expect(() => update({ value: 3 })).toThrow("value and children together");
+  expect(() => update({ value: 3, children: [first, last] })).toThrow("valid page");
+  expect(() => update({ value: 3, children: [scope] })).toThrow(/Invalid|invalid/);
+  expect(() => update({ value: 3, children: [{ ...last, id: "review" }] })).toThrow("Duplicate UI component id");
+  update({ value: 3, children: [last] });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    form: expect.objectContaining({ layout: [expect.objectContaining({ value: 3, children: [last] })] })
+  }));
+  expect(form.layout).toMatchObject([{ value: 1, children: [first] }]);
+  request.handle.close();
+});
+
+it("updates a filtered total and page together and keeps the last valid page on rejected patches", () => {
+  const form = composeUiForm(ui.Form({ title, children: [ui.Pagination({
+    id: "review", label: "Review", value: 2, total: 20, pageSize: 10, children: []
+  })] }), true);
+  const publish = vi.fn();
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent: vi.fn() }, undefined, publish, () => {});
+  request.start();
+  const update = (props: Record<string, unknown>) => request.handle.updateComponent("review", props);
+
+  expect(() => update({ total: 0, value: 2, children: [] })).toThrow("valid page");
+  update({ total: 0, value: 1, children: [] });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    form: expect.objectContaining({ layout: [expect.objectContaining({ value: 1, total: 0, children: [] })] })
+  }));
+  request.handle.close();
+});
+
+it("requires an event handler for on-demand pages", () => {
+  const page = ui.Pagination({ id: "review", label: "Review", total: 10, value: 1, children: [] });
+  expect(() => composeUiForm(ui.Form({ title, children: [page] }))).toThrow("requires ui.open with onEvent");
+});
+
 it.each([
   { id: "builds", event: "sort", direction: "asc", value: "name" }, { id: "builds", event: "pageChange", value: 2 },
   { id: "builds", event: "selectionChange", value: [0, "b"] }, { id: "builds", event: "rowClick", value: 0 },

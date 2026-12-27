@@ -203,6 +203,19 @@ export class InteractionComponents {
   private syncBinding(binding: Binding, node: Binding["node"], reset: boolean, explicitOpen: boolean): void {
     const { element, node: previous } = binding;
     binding.node = node;
+    if (node.type === "Pagination" && node.total !== undefined) {
+      element.dataset.pageCount = String(Math.ceil(node.total / (node.pageSize ?? 10)));
+      const page = element.querySelector<HTMLElement>(":scope > [data-ui-page]")!;
+      for (const [id, child] of this.bindings) {
+        if (page.contains(child.element)) this.bindings.delete(id);
+      }
+      for (const child of this.anonymous) {
+        if (page.contains(child.element)) this.anonymous.delete(child);
+      }
+      const adapter = domUiAdapter(element.ownerDocument);
+      const context = { bind: (next: Binding["node"], el: HTMLElement) => this.bind(next, el) };
+      page.replaceChildren(...node.children.map(child => renderUiNode(adapter, child, context)));
+    }
     if (syncDisplay(binding, previous, reset, explicitOpen)) return;
     if (node.type === "Button" && element instanceof HTMLButtonElement) {
       if (node.intent !== "submit") syncButton(element, node);

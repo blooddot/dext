@@ -665,12 +665,13 @@ declare module "dext" {
     description?: string;
   }
 
-  /** Page through children locally, 1–500 per page (default 10). */
+  /** Page through children locally (pageSize 1–500, default 10). For on-demand pages in ui.open, set total, id and value, supply only the current display children and update value and children together in onEvent. */
   export interface UiPagination {
     type: "Pagination";
     id?: string;
     label: string;
     pageSize?: number;
+    total?: number; // Total item count for on-demand pages. Requires ui.open, onEvent, id and value. Omit for local paging.
     value?: number;
     defaultValue?: number;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
@@ -1123,7 +1124,8 @@ declare module "dext" {
     : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
     : N extends UiDataList ? Pick<UiDataList, "dataSource">
     : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
-    : N extends { type: "Tabs" } ? { value: string } : N extends { type: "Pagination" } ? { value: number }
+    : N extends { type: "Tabs" } ? { value: string }
+    : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
     : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;
 
   export type UiComponentUpdates<T> = {
@@ -1280,7 +1282,7 @@ declare module "dext" {
     Tree<const C extends UiBody[], const I extends string = never>(props: Omit<UiTree, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTree, "children"> & { children: C; id?: NoInfer<I> };
     /** One labelled value. */
     KeyValue<const I extends string = never>(props: Omit<UiKeyValue, "type" | "id"> & { id?: I }): UiKeyValue & { id?: NoInfer<I> };
-    /** Page through children locally, 1–500 per page (default 10). */
+    /** Page through children locally (pageSize 1–500, default 10). For on-demand pages in ui.open, set total, id and value, supply only the current display children and update value and children together in onEvent. */
     Pagination<const C extends UiBody[], const I extends string = never>(props: Omit<UiPagination, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPagination, "children"> & { children: C; id?: NoInfer<I> };
     /** Dismissible status message. */
     Toast<const I extends string = never>(props: Omit<UiToast, "type" | "id"> & { id?: I }): UiToast & { id?: NoInfer<I> };

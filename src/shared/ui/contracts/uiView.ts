@@ -42,6 +42,11 @@ const cell = z.union([z.string(), z.number(), z.boolean()]);
 const key = caption.refine(key => !["__proto__", "constructor", "prototype"].includes(key));
 export const tableColumn = z.strictObject({ key, title: caption, sortable: z.boolean().optional() });
 export const tablePage = z.strictObject({ pageSize: z.int().min(1).max(500) });
+
+function validPageSize(total: number, current: number, size: number, count: number): boolean {
+  const start = (current - 1) * size;
+  return current <= Math.max(1, Math.ceil(total / size)) && count <= Math.min(size, total - start);
+}
 export const filterOption = z.strictObject({ label: caption, value: cell });
 export const dataFilter = z.strictObject({
   field: key, label: caption, multiple: z.boolean().optional(),
@@ -156,7 +161,7 @@ const itemSettings = z.strictObject({
 });
 
 /** The display and form trees share container settings, with different child schemas. */
-export function groupSchemas<T extends z.ZodType>(children: T) {
+export function groupSchemas<T extends z.ZodType>(children: T, live = false) {
   return [
     z.strictObject({ type: z.literal("Grid"), id: uiId, columns: z.int().min(1).max(12).optional(),
       minColumnWidth: z.int().min(1).max(2048).optional(), gap, children })
@@ -168,10 +173,15 @@ export function groupSchemas<T extends z.ZodType>(children: T) {
       searchable: z.boolean().optional(), pagination: tablePage.optional() }),
     z.strictObject({ type: z.literal("Tree"), id: uiId, title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
     z.strictObject({ type: z.literal("Pagination"), id: uiId, label: caption, pageSize: z.int().min(1).max(500).optional(),
-      value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
-      .refine(group => (group.value === undefined || group.defaultValue === undefined) &&
-        (group.value ?? group.defaultValue ?? 1) <= Math.max(1, Math.ceil(("children" in group && Array.isArray(group.children) ? group.children.length : 0) / (group.pageSize ?? 10))),
-      "Choose one valid page."),
+      total: z.int().nonnegative().optional(), value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
+      .refine(group => {
+        if (group.value !== undefined && group.defaultValue !== undefined) return false;
+        const count = "children" in group && Array.isArray(group.children) ? group.children.length : 0;
+        const size = group.pageSize ?? 10;
+        const current = group.value ?? group.defaultValue ?? 1;
+        if (group.total === undefined) return current <= Math.max(1, Math.ceil(count / size));
+        return live && !!group.id && group.value !== undefined && validPageSize(group.total, current, size, count);
+      }, "Choose one valid page."),
     z.strictObject({ type: z.literal("Popover"), id: uiId, label: caption, children }),
     z.strictObject({ type: z.literal("Drawer"), id: uiId, label: caption, children }),
     z.strictObject({ type: z.literal("Stack"), id: uiId, gap, children }),

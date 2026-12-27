@@ -53,18 +53,22 @@ export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { titl
   ]);
 }
 
-export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label: string, pageSize = 10, current = 1): E {
+export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label: string, pageSize = 10, current = 1, total?: number): E {
   const { element } = adapter;
   const pages: E[] = [];
-  for (let i = 0; i < children.length; i += pageSize) {
+  if (total !== undefined) {
+    pages.push(element("div", { "data-ui-page": true }, children));
+  } else for (let i = 0; i < children.length; i += pageSize) {
     pages.push(element("div", { "data-ui-page": true, hidden: pages.length + 1 !== current }, children.slice(i, i + pageSize)));
   }
-  const navigation = Navigation(adapter, label, { hidden: pages.length <= 1 }, [
+  const pageCount = total === undefined ? pages.length : Math.ceil(total / pageSize);
+  const navigation = Navigation(adapter, label, { hidden: pageCount <= 1 }, [
     Button(adapter, { "aria-label": "Previous page", disabled: current === 1 }, ["‹"]),
-    element("span", { "aria-live": "polite" }, [`${current} / ${pages.length}`]),
-    Button(adapter, { "aria-label": "Next page", disabled: current === pages.length }, ["›"])
+    element("span", { "aria-live": "polite" }, [`${current} / ${pageCount}`]),
+    Button(adapter, { "aria-label": "Next page", disabled: current >= pageCount }, ["›"])
   ]);
-  return element("dext-ui-pages", { role: "group", "aria-label": label }, [...pages, navigation]);
+  return element("dext-ui-pages", { role: "group", "aria-label": label,
+    ...(total !== undefined && { "data-page-count": String(pageCount), "data-page-current": String(current) }) }, [...pages, navigation]);
 }
 
 export function Overlay<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, drawer: boolean): E {

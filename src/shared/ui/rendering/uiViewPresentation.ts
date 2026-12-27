@@ -73,7 +73,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
           type: "List", ordered: node.ordered, searchable: node.searchable, pagination: node.pagination, dataSource: []
         }) }, [list]);
       }
-      case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue);
+      case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue, node.total);
       case "Popover":
       case "Drawer": return Overlay(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.type === "Drawer");
       case "Toast": return Toast(adapter, node.text, node.tone);

@@ -97,7 +97,7 @@ const answer = await ui.confirm({
 | Grid | columns 指定 1 到 12 个等宽列，或 minColumnWidth 指定 1 到 2048 像素的最小列宽。两者互斥，默认按 180 像素自动换列。gap 默认 md |
 | Box、Card、ScrollArea | Box 支持 padding、gap（默认 md）和 border。Card 需要 title，description 可选。ScrollArea 需要 label，maxHeight 取 32 到 4096 像素，默认 240 |
 | List、Tree | List 每个直接子项占一行，ordered 可开启编号。Tree 用 title 定义分支，可递归嵌套，open 默认 false |
-| KeyValue、Pagination | KeyValue 展示 label 与字符串、数字或布尔值。Pagination 需要 label，按直接子项分页，pageSize 取 1 到 500，默认 10。一次创建所有子项，切页保留输入 |
+| KeyValue、Pagination | KeyValue 展示 label 与字符串、数字或布尔值。Pagination 需要 label，按直接子项分页，pageSize 取 1 到 500，默认 10。省略 total 时使用本地分页，翻页保留输入。提供 total 时按需加载当前页 |
 | Popover、Drawer | 按 label 创建触发按钮，children 作为浮层或侧边抽屉内容。可点击外部或按 Esc 收起。隐藏页面和收起面板里的字段仍参与表单校验 |
 | Loading | 用 `ui.Loading({ label: "正在加载会话…" })` 在内容区居中显示等待提示。label 必须包含可见文字。数据就绪或加载失败时，由调用方换成完整内容或错误提示。行内提示可用 Spinner |
 | Toast、Skeleton | Toast 在当前输出位置显示可关闭的 text，支持 tone，保留到手动关闭。Skeleton 用 label 说明加载内容，lines 取 1 到 12，默认 3 |
@@ -304,7 +304,8 @@ if (result?.status === "submitted") {
 
 - `onOpen(view)` 在请求开始时执行一次。它可以初始化状态，不能用来判断首帧已经绘制。回调结束前锁定操作。
 - `onEvent(event, view)` 通过 type 区分事件，component 给出组件类型。未给按钮或字段设置 id 时，event.id 分别使用 action 或 name。导航事件需要 id。提交按钮校验通过后先发送 click，再调用 onAction。字段变更先进入 onEvent，再进入 onChange。取消走 onCancel。
-- 在订阅事件的界面中，Tabs 和 Pagination 用 defaultValue 指定本地初始状态，用 id 和 value 声明受控状态。受控组件只发出切换请求，脚本调用 `await view.updateComponent(event.id, { value: event.value })` 确认切换。更新 value 后进入受控模式。程序更新不会再次触发事件。reset 恢复初始定义。
+- 在订阅事件的界面中，Tabs 和本地 Pagination 用 defaultValue 指定本地初始状态，用 id 和 value 声明受控状态。受控组件只发出切换请求，脚本调用 `await view.updateComponent(event.id, { value: event.value })` 确认切换。更新 value 后进入受控模式。程序更新不会再次触发事件。reset 恢复初始定义。
+- 按需分页需要在 `ui.open` 中订阅 `onEvent`。指定 `total`（总条目数）、`id` 和 `value`，只传当前页的展示组件。翻页时，脚本根据事件的 `value` 取数，再用一次 `updateComponent` 提交页码和内容。提交前保留当前页。表单输入、提交按钮放在分页外。
 - 用户手动切换 `Disclosure` 或 `Tree` 后，显式更新 `open` 会应用指定的展开状态，即使它与初始声明相同。只更新折叠面板的标题会保留用户的选择。
 - 异步操作期间，排队的表格行点击属于产生点击时的表格版本。替换该表格或重置界面后，旧点击会被丢弃，即使新数据复用了相同的行键。只更新其他组件时，原表格的点击仍然有效。
 - `onClose(result)` 在释放请求后执行一次，view.closed 等待回调完成。主动关闭时 result 为 undefined。运行被强制中止或脚本提前结束时，宿主会回收请求，脚本清理逻辑应在运行结束前完成。
@@ -336,6 +337,8 @@ if (result?.status === "submitted") {
 - `Menu` 操作项包含 `label` 和唯一的 `action`，可传 `group`、`submenu`、`disabled`、`icon` 和纯文本 `description`。`checked` 接受 `true`、`false` 或 `"mixed"`。省略时不显示选中标记。选中状态由脚本控制，点击不会自动切换。点击可用项触发 `action` 事件，从 `event.action` 取操作名。支持在运行中替换整个 `items` 数组。
 - `Image` 设置 `preview: true` 后可点击图片或按回车预览，打开时触发 `preview`。预览窗口可切换原始尺寸和适应窗口，按 Esc 关闭。`Video` 支持 `play`、`pause` 和 `ended` 事件。媒体继续使用宿主解析的本地路径。
 - `Editor` 的 `lineNumbers` 和 `wordWrap` 接受布尔值，`tabSize` 为 1 到 16 的整数，`height` 为 80 到 1200 的整数，单位为像素。
+
+- `Pagination` 也可以在筛选后更新总数，调用 `updateComponent(id, { total, value, children })`。页码和当前内容一起更新。
 
 ### 动态字段与联动
 

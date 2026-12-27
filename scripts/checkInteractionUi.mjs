@@ -758,6 +758,33 @@ try {
   assert.deepEqual(await evaluate("eventsSeen.slice(-2)"),[["commit","save"],"submitted"]);
   console.log("PASS body actions, focus and selection retention, controlled tabs, local pagination, reset and lifecycle");
 
+  await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    window.review = ui.open(ui.Dialog({ title: "Review", children: [
+      ui.Pagination({ id: "review", label: "Review", total: 3, pageSize: 1, value: 1,
+        children: [ui.Text({ text: "First" })] })
+    ] }), { onEvent(event, view) {
+      if (event.component === "Pagination") {
+        view.updateComponent(event.id, { value: event.value, children: [ui.Text({ text: "Page " + event.value })] });
+      }
+    } });
+    window.reviewPage = review.element.querySelector("[data-ui-page]");
+    window.reviewNav = review.element.querySelector("nav");
+  }`);
+  for (const [button, page] of [[1, 2], [1, 3], [0, 2]]) {
+    await evaluate(`reviewNav.querySelectorAll("button")[${button}].click()`);
+    assert.deepEqual(await evaluate("[reviewPage.textContent,reviewNav.querySelector('span').textContent]"),
+      ["Page " + page, page + " / 3"]);
+  }
+  await evaluate("review.updateComponent('review', {value:1,total:1,children:[]})");
+  assert.equal(await evaluate("reviewNav.hidden"), true);
+  await evaluate("review.updateComponent('review', {value:1,total:5,children:[]})");
+  assert.deepEqual(await evaluate("[reviewNav.hidden,reviewNav.querySelector('span').textContent]"), [false,"1 / 5"]);
+  await evaluate("review.reset()");
+  assert.deepEqual(await evaluate("[reviewPage.textContent,reviewNav.querySelector('span').textContent]"), ["First", "1 / 3"]);
+  await evaluate("review.close()");
+  console.log("PASS on-demand pagination, forward and back requests and reset");
+
   for (const identified of [false, true]) {
     const { initial, edited, restored, explicit, afterTitle } = await evaluate(`(${checkReset.toString()})(${identified})`);
     assert.deepEqual(initial, ["First", false, false, false, "Z", true]);
