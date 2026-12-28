@@ -170,10 +170,50 @@ await runLabChecks(async ({ send, evaluate, settle, artifacts }) => {
   assert.equal(await evaluate(`document.activeElement===document.querySelector('.image-annotator-row textarea')`), true, 'a press on a mark focuses its note');
   console.log('PASS pressing a mark focuses its note');
 
-  // A note is often more than one line: Shift+Enter breaks it, and the field has
-  // to grow with the line instead of hiding it behind a scrollbar.
   const noteBox = () => evaluate(`{const n=document.querySelector('.image-annotator-row textarea'),r=n.getBoundingClientRect();
     ({value:n.value,height:Math.round(r.height),scrolls:n.scrollHeight>n.clientHeight+1})}`);
+  // The first Process key precedes compositionstart and the last keyup follows
+  // compositionend. Neither should reach VS Code's window shortcut handler.
+  await evaluate(`window.noteKeys=[];
+    for (const type of ['keydown','keyup']) window.addEventListener(type,e=>noteKeys.push(e.key));`);
+  const emptyNote = await noteBox();
+  const pinyin = 'shurupinyin'.repeat(6);
+  const compose = () => send('Input.imeSetComposition', { text: pinyin, selectionStart: pinyin.length, selectionEnd: pinyin.length });
+  const processKey = { key: 'Process', code: 'KeyS', windowsVirtualKeyCode: 229 };
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...processKey });
+  await compose();
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 's', code: 'KeyS', windowsVirtualKeyCode: 83 });
+  await settle();
+  const composing = await noteBox();
+  assert.ok(composing.height > emptyNote.height, 'long pinyin wraps without clipping');
+  assert.equal(await evaluate(`posted.filter(m=>m.type==='saveAnnotations').at(-1).marks[0].note`), '');
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  await send('Input.insertText', { text: '输入拼音' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  await settle();
+  const committed = await noteBox();
+  assert.deepEqual(await evaluate('noteKeys'), [], 'IME keys stay in the note');
+  assert.equal(committed.value, '输入拼音');
+  assert.equal(committed.height, composing.height, 'selecting a shorter candidate keeps the row steady');
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70, modifiers: 2 });
+  }
+  assert.deepEqual(await evaluate('noteKeys'), ['f', 'f'], 'workbench shortcuts still bubble after composition');
+  await evaluate('document.activeElement.blur()');
+  assert.equal(await evaluate(`posted.filter(m=>m.type==='saveAnnotations').at(-1).marks[0].note`), '输入拼音');
+  assert.equal((await noteBox()).height, emptyNote.height, 'blur releases space used by the preedit');
+  await evaluate(`document.querySelector('.image-annotator-row textarea').focus()`);
+  await compose();
+  await settle();
+  await send('Input.insertText', { text: '字' });
+  assert.ok((await noteBox()).height > emptyNote.height);
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  }
+  assert.deepEqual(await noteBox(), { ...emptyNote, value: '输入拼音' }, 'deletion releases the extra height');
+  console.log('PASS IME composition stays local and keeps the note stable through candidate selection');
+
+  // Shift+Enter breaks the line and the field grows to show it.
   const noteBefore = await noteBox();
   const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: 8 };
   await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' });
