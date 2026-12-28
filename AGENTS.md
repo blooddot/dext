@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## 自定义 API
+
+创建或修改 `.dext/api/` 下的工作流前，先阅读 [.dext/HANDBOOK.md](.dext/HANDBOOK.md) 的自定义 API 章节，并遵循其中的结构规范。
+
 ## 测试范围
 
 - 项目测试只验证 `src/` 实现的行为及其构建产物，包括扩展宿主、Code 运行时、模块加载、内置方法和界面。

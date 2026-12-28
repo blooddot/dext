@@ -126,19 +126,27 @@ export async function explain(topic: string): Promise<AskResult> {
 }
 ```
 
-在 Code 中按文件相对路径导入，省略扩展名。选择已配置的 Agent 再运行。
+在 `.dext/api/team/index.ts` 聚合公开入口。Create 会自动维护这个文件，手动编写 API 时需要同步更新。
 
 ```ts
-import { explain } from "dext/api/team/explain";
+import { explain } from "./explain.ts";
+export const team = { explain };
+```
 
-const answer = await explain("搜索结果如何分页");
+在 Code 中导入命名空间。选择已配置的 Agent 再运行。
+
+```ts
+import { team } from "dext/api/team";
+
+const answer = await team.explain("搜索结果如何分页");
 console.log(answer.text);
 ```
 
 - 解析顺序为 `.dext/api`、`dext.apiDirectories` 中的目录、全局 API。全局资源只存在于本机，团队共享的依赖放在项目里。
 - 项目有 `.dext/api/**/*.ts` 时，Dext 同步 `.dext/api/dext.d.ts` 和 `.dext/tsconfig.json`。前者可查完整签名、结果类型和项目 MCP 工具。后者提供模块映射。`.dext/package.json` 只在缺失时创建，保留 `"type": "module"`。
 - 需要 Node 类型时，在 `.dext` 中安装项目依赖，并在 API 源文件顶部加入 `/// <reference types="node" />`。可直接使用 `import fs from "node:fs/promises"`。`dext` 由运行环境提供，无需安装同名 npm 包。
-- 新建 API 时，每个直接调用 `ask`、`agent`、`plan`、`skill`、`template` 或 `terminal` 的函数只调用其中一个一次。把参数准备、分支判断和其他本地函数调用放在上层入口中。用 **Execution flow** 检查调用关系，运行后再核对实际输出。
+
+{{apiGuidance}}
 
 ## 交互与展示
 

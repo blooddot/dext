@@ -91,6 +91,24 @@ export const RESOURCE_DRAFT_SCHEMA = {
   }
 };
 
+/** Shared by the generated handbook and resource generation, including global APIs. */
+export const API_GUIDANCE = {
+  en: [
+    "One public API per file. For team/review.ts, team/index.ts imports { review } from './review.ts' and exports const team = { review }. Preserve siblings. Never expose private helpers in the index.",
+    "Give each API one business goal. Export a named entry matching the filename. Keep simple APIs simple.",
+    "Each named wrapper may call only one of ask, agent, plan, skill, template or terminal once, without local helper calls. Compose wrappers and helpers in the entry function or in focused business steps.",
+    "Separate independent preparation, parsing and validation. Reuse identical wrappers. Keep helpers private unless imported elsewhere. Extract cohesive helpers into a sibling directory named after the entry, and use shared/ only for real reuse.",
+    "Preserve public paths, signatures, results, prompts, rules, ordering, confirmations, cancellation, errors and side effects when refactoring. Review the diff and types without running the workflow."
+  ],
+  zh: [
+    "一个公开 API 一个文件，由命名空间根目录的 index.ts 聚合导出。例如 team/review.ts 由 team/index.ts 导入 review，并导出 export const team = { review }。保留其他入口，不聚合内部辅助模块。",
+    "每个 API 完成一个业务目标，具名导出与文件同名的入口函数。简单流程可以直接在入口完成。",
+    "直接调用 ask、agent、plan、skill、template 或 terminal 的函数只调用其中一个一次，且不调用本地辅助函数。由入口或职责明确的业务步骤组合这些调用。",
+    "按需分离参数准备、解析和校验，复用相同包装函数。仅导出入口和跨文件使用的符号。复杂逻辑按职责拆到入口同名子目录，确实跨 API 复用时再放入 shared/。",
+    "重构时保留公开路径、签名、结果、提示词、规则、执行顺序、确认、取消、错误处理和副作用。检查差异和类型，避免自动运行工作流。"
+  ]
+};
+
 export function resourcePrompt(resource: ResourceSession, input: string, structured = false): string {
   const current = resource.draft ?? resource.target;
   return [
@@ -100,8 +118,9 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
     `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. Only rules/, templates/, and skills/ paths are allowed. Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,
     resource.type === "api" ? [
       "Use a dotted id and export a TypeScript function named after its last segment. Import built-ins and result types from dext.",
-      "Each named wrapper may call only one of ask, agent, plan, skill, template or terminal once, without local helper calls. Compose wrappers and helpers in the entry function.",
       'Use rules: ["example.md"] for reusable policy and template() with source ".dext/templates/example.md" for documents. Include new files in files.'
+      ...API_GUIDANCE.en,
+      "Dext manages the namespace index.ts. Do not return it in files.",
     ].join("\n")
       : resource.type === "mcp" ? "content is a complete JSONC MCP manifest with name, transport (stdio or http), command/args or url, and a tools allowlist array. Preserve existing tool schemas, auth and other settings unless the user requests changes. Credentials must be environment/SecretStorage references."
         : resource.type === "skill" ? "name is a safe directory name. content is a complete SKILL.md."

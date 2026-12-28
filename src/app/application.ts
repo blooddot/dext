@@ -2138,6 +2138,9 @@ export class DextApplication {
     } else if (mode === "agent") {
       prompt = [
         "Dext Agent mode for this turn. Previous Plan and Ask mode instructions have ended. Follow the current request. Do not automatically regenerate or execute an earlier plan.",
+        ...(this.availableHandbook && this.workspaceTrusted
+          ? [`Before creating or modifying Dext API modules, read .dext/${this.availableHandbook.path} (${this.availableHandbook.chapters.api}) and follow its API conventions.`]
+          : []),
         "", "User message:", prompt
       ].join("\n");
     } else if (metadata.executePlan) {

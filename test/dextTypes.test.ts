@@ -715,7 +715,8 @@ describe("generated Dext TypeScript surface", () => {
     expect(samples.length).toBeGreaterThanOrEqual(5);
     await mkdir(join(directory, "api", "team"));
     for (const [index, source] of samples.entries()) {
-      const name = source.includes("export async function explain(") ? "team/explain.ts" : `sample${index}.ts`;
+      const name = source.includes("export async function explain(") ? "team/explain.ts"
+        : source.includes("export const team =") ? "team/index.ts" : `sample${index}.ts`;
       await writeFile(join(directory, "api", name), source);
     }
     expect(typecheckWorkspace(root)).toEqual([]);

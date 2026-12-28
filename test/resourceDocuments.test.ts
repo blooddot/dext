@@ -62,7 +62,7 @@ afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(root,
 
 describe("resource documents", () => {
   it.each([
-    ["ask", false], ["agent", false], ["plan", false], ["plan", true]
+    ["ask", false], ["plan", false], ["plan", true]
   ] as const)("omits automatic handbook hints in %s (executePlan: %s) and preserves explicit references", async (mode, executePlan) => {
     const send = vi.fn(async () => ({ method: { id: mode }, result: { kind: mode, text: "OK" } }));
     Object.assign(application, { workspaceTrusted: true, availableHandbook: workspaceHandbooks.en, runtime: { executeConversation: send } });
@@ -72,6 +72,15 @@ describe("resource documents", () => {
 
     expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringContaining("HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
     expect(send).toHaveBeenNthCalledWith(2, mode, expect.stringContaining("Read @.dext/HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
+  });
+
+  it("directs Agent edits of custom APIs to the available handbook and preserves the user request", async () => {
+    const send = vi.fn(async () => ({ method: { id: "agent" }, result: { kind: "agent", text: "OK" } }));
+    Object.assign(application, { workspaceTrusted: true, availableHandbook: workspaceHandbooks.en, runtime: { executeConversation: send } });
+
+    await application.executeConversation("agent", "Edit .dext/api/team/run.ts");
+
+    expect(send).toHaveBeenCalledWith("agent", expect.stringMatching(/Before creating or modifying Dext API modules.*HANDBOOK.md.*Custom APIs[\s\S]*Edit .dext/), expect.anything(), expect.anything(), undefined);
   });
 
   it("syncs the handbook without project APIs and sends only its path when drafting a Dext resource", async () => {

@@ -126,19 +126,27 @@ export async function explain(topic: string): Promise<AskResult> {
 }
 ```
 
-In Code, import by relative module path without the extension. Select a configured agent before running.
+Collect public entries in `.dext/api/team/index.ts`. Create maintains this file automatically. Update it alongside manual changes.
 
 ```ts
-import { explain } from "dext/api/team/explain";
+import { explain } from "./explain.ts";
+export const team = { explain };
+```
 
-const answer = await explain("search result pagination");
+Import the namespace in Code. Select a configured agent before running.
+
+```ts
+import { team } from "dext/api/team";
+
+const answer = await team.explain("search result pagination");
 console.log(answer.text);
 ```
 
 - Dext searches `.dext/api`, directories in `dext.apiDirectories`, then global APIs. Global resources are local to one machine. Keep shared dependencies in the project.
 - When the project has `.dext/api/**/*.ts`, Dext syncs `.dext/api/dext.d.ts` for signatures, result types, and project MCP tools, and `.dext/tsconfig.json` for module mappings. Dext creates `.dext/package.json` only if missing. Keep `"type": "module"`.
 - For Node types, install project dependencies in `.dext` and add `/// <reference types="node" />` at the top of the API source. You can use `import fs from "node:fs/promises"`. The runtime supplies `dext`, so there is no need to install a package of that name.
-- In a new API, each function calling `ask`, `agent`, `plan`, `skill`, `template`, or `terminal` directly should call just one of them once. Put argument preparation, branching, and calls to local functions in a higher-level entry point. Inspect **Execution flow**, then run and verify the output.
+
+{{apiGuidance}}
 
 ## Interactive UI
 
