@@ -53,6 +53,47 @@ export function annotationRow(
     name: "note", label: `${timecode ? timecode + " annotation" : "Annotation"} ${index + 1} note`, defaultValue: mark.note,
     placeholder: timecode ? "What happens here?" : "What changes here?"
   }), { class: "ui-dialog-input", rows: "1" }) as HTMLTextAreaElement;
+  bindNoteComposition(note);
   const row = adapter.element("div", { class: "image-annotator-row" }, [numberBadge(adapter, index), label, remove, note]);
   return { row, note, remove };
+}
+
+function bindNoteComposition(note: HTMLTextAreaElement): void {
+  // The first IME key can precede compositionstart and the release of the
+  // candidate key can follow compositionend. Keep both out of VS Code's window
+  // handlers without preventing the native textarea or IME from handling them.
+  let imeCode: string | undefined;
+  note.addEventListener("keydown", (event) => {
+    if (!event.isComposing && event.key !== "Process" && event.keyCode !== 229) return;
+    imeCode = event.code;
+    event.stopPropagation();
+  });
+  note.addEventListener("keyup", (event) => {
+    if (event.isComposing || event.code === imeCode) event.stopPropagation();
+    if (event.code === imeCode) imeCode = undefined;
+  });
+
+  // Wrapped pinyin can occupy more lines than the committed text. Keep the
+  // space already painted without measuring layout on every input event.
+  let observer: ResizeObserver | undefined;
+  note.addEventListener("compositionstart", () => {
+    if (observer) return;
+    observer = new ResizeObserver(([entry]) => {
+      const height = entry?.borderBoxSize[0]?.blockSize;
+      if (height) note.style.minHeight = `${height}px`;
+    });
+    observer.observe(note);
+  });
+  function releaseHeight(): void {
+    observer?.disconnect();
+    observer = undefined;
+    note.style.minHeight = "";
+  }
+  note.addEventListener("beforeinput", (event) => {
+    if (!event.isComposing && event.inputType.startsWith("delete")) releaseHeight();
+  });
+  note.addEventListener("blur", () => {
+    imeCode = undefined;
+    releaseHeight();
+  });
 }
