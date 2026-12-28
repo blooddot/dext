@@ -1,9 +1,11 @@
 import { posix } from "node:path";
 import type ts from "typescript";
+import { API_REFACTOR_RULES } from "../contracts/apiRefactorRules.js";
 import type { ResourceDocument, ResourceTarget } from "../contracts/resourceSession.js";
 
 type Compiler = typeof ts;
 interface Step { key: string; node: ts.Node }
+interface ConstSite { output: ts.Identifier; block: ts.Block }
 
 /** Bind each snapshot separately. A draft helper must never resolve in the original graph. */
 function snapshot(t: Compiler, path: string, document: ResourceDocument) {
@@ -33,15 +35,17 @@ function moduleName(node: ts.StringLiteral): string {
 }
 
 /** Compare executable syntax in evaluation order. Keep the source location for actionable diagnostics. */
-function behavior(t: Compiler, path: string, document: ResourceDocument): Step[] {
+function behavior(t: Compiler, path: string, document: ResourceDocument) {
   const { files, entry, checker, exportsOf } = snapshot(t, path, document);
   const steps: Step[] = [];
+  const unsupported = new Map<string, string>();
+  const localResults = new Set<ts.FunctionDeclaration>();
   const imported = new Map<ts.Symbol, ts.Symbol | string>();
   const bindings = new Map<ts.Symbol, number>();
   const functions = new Set<ts.FunctionDeclaration>();
   const active = new Set<ts.FunctionDeclaration>();
   const evaluating = new Set<ts.Symbol>();
-  const argumentsOf = new Map<ts.Symbol, ts.Expression>();
+  const argumentsOf = new Map<ts.Symbol, ts.Expression | number>();
   const visited = new Set<string>();
   const emit = (key: string, node: ts.Node) => { steps.push({ key, node }); };
   const binding = (id: ts.Identifier) => {
@@ -57,42 +61,143 @@ function behavior(t: Compiler, path: string, document: ResourceDocument): Step[]
     const symbol = binding(arg);
     const decl = symbol && typeof symbol !== "string" && symbol.valueDeclaration;
     return !!decl && (t.isParameter(decl) || (t.isVariableDeclaration(decl) && t.isVariableDeclarationList(decl.parent)
-      && !!(decl.parent.flags & t.NodeFlags.Const) && decl.end < arg.pos));
+      && !!(decl.parent.flags & t.NodeFlags.BlockScoped) && decl.end < arg.pos));
   };
+  function collectionCallback(node: ts.Node): boolean {
+    if (!t.isArrowFunction(node) || node.modifiers?.length) return false;
+    const call = node.parent;
+    return t.isCallExpression(call) && call.arguments[0] === node && t.isPropertyAccessExpression(call.expression)
+      && ["map", "filter"].includes(call.expression.name.text);
+  }
   function sensitive(node: ts.Node): boolean {
-    return t.isFunctionLike(node) || t.isClassLike(node) || node.kind === t.SyntaxKind.ThisKeyword
+    return (t.isFunctionLike(node) && !collectionCallback(node)) || t.isClassLike(node) || node.kind === t.SyntaxKind.ThisKeyword
       || t.isMetaProperty(node) || (t.isIdentifier(node) && ["arguments", "eval"].includes(node.text))
       || (t.isBinaryExpression(node) && node.operatorToken.kind >= t.SyntaxKind.FirstAssignment
         && node.operatorToken.kind <= t.SyntaxKind.LastAssignment)
       || t.isPostfixUnaryExpression(node) || t.isPrefixUnaryExpression(node) && [t.SyntaxKind.PlusPlusToken, t.SyntaxKind.MinusMinusToken].includes(node.operator)
       || !!t.forEachChild(node, sensitive);
   }
-  function expand(call: ts.CallExpression, context: "value" | "statement" | "return"): boolean {
-    if (!t.isIdentifier(call.expression) || call.questionDotToken || !call.arguments.every(simpleInput)) return false;
+  function singleConst(statement: ts.Statement) {
+    if (!t.isVariableStatement(statement)) return;
+    const list = statement.declarationList;
+    const item = list.declarations[0];
+    if ((list.flags & t.NodeFlags.Const) && !(list.flags & t.NodeFlags.Using) && list.declarations.length === 1
+      && item?.initializer && t.isIdentifier(item.name)) return { name: item.name, initializer: item.initializer };
+  }
+
+  // Drop a local declaration only when its sole reference is a direct call we can expand.
+  function findLocalResults(block: ts.Block) {
+    if (!t.isFunctionDeclaration(block.parent) || !t.isSourceFile(block.parent.parent)
+      || !block.statements.some(t.isFunctionDeclaration)) return;
+    const names = new Map<string, number>();
+    function count(node: ts.Node) {
+      if (t.isIdentifier(node)) names.set(node.text, (names.get(node.text) ?? 0) + 1);
+      t.forEachChild(node, count);
+    }
+    count(block);
+    if (names.has("eval")) return;
+    for (const statement of block.statements) {
+      const call = singleConst(statement)?.initializer;
+      if (!call || !t.isCallExpression(call) || call.questionDotToken || call.arguments.length || !t.isIdentifier(call.expression)
+        || names.get(call.expression.text) !== 2) continue;
+      const fn = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+      if (!fn || !t.isFunctionDeclaration(fn) || fn.parent !== block || fn.parameters.length || fn.modifiers?.length
+        || fn.asteriskToken || !fn.body || fn.body.statements.length !== 1 || sensitive(fn.body)) continue;
+      const result = fn.body.statements[0]!;
+      if (t.isReturnStatement(result) && result.expression) localResults.add(fn);
+    }
+  }
+
+  // const out = validate(input) can stand for one const declaration followed by throw guards.
+  // Restrict inputs to stable values so evaluating a guard cannot re-read a changed argument.
+  function validatedResult(statements: ts.NodeArray<ts.Statement>, call: ts.CallExpression, { output, block }: ConstSite) {
+    const first = statements[0] && singleConst(statements[0]);
+    const last = statements.at(-1);
+    if (!first || !last || statements.length < 3 || !t.isReturnStatement(last) || !last.expression
+      || !t.isIdentifier(last.expression)) return;
+    const local = checker.getSymbolAtLocation(first.name);
+    if (!local || local !== binding(last.expression)) return;
+    for (const guard of statements.slice(1, -1)) {
+      if (!t.isIfStatement(guard) || guard.elseStatement) return;
+      const body = guard.thenStatement;
+      if (!t.isThrowStatement(body) && !(t.isBlock(body) && body.statements.length === 1 && t.isThrowStatement(body.statements[0]!))) return;
+    }
+    for (const arg of call.arguments) {
+      if (literal(arg)) continue;
+      const decl = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+      if (!decl || !t.isVariableDeclaration(decl) || !t.isVariableDeclarationList(decl.parent)
+        || !(decl.parent.flags & t.NodeFlags.Const) || decl.parent.parent.parent !== block) return;
+    }
+    // The caller's const stays uninitialized until the helper returns. A callback
+    // created earlier (or a hoisted function) could observe it during a guard.
+    const capturesOutput = (node: ts.Node): boolean => (t.isIdentifier(node)
+      && (node.text === "eval" || (node.text === output.text && binding(node) === binding(output))))
+      || !!t.forEachChild(node, capturesOutput);
+    if (block.statements.some(s => (s.end <= output.pos || (t.isFunctionDeclaration(s) && !localResults.has(s))) && capturesOutput(s))) return;
+    return local;
+  }
+
+  function expand(call: ts.CallExpression, context: "value" | "statement" | "return" | ConstSite): boolean {
+    if (!t.isIdentifier(call.expression) || call.questionDotToken) return false;
     const symbol = binding(call.expression);
     const fn = symbol && typeof symbol !== "string" && symbol.valueDeclaration;
-    if (!fn || !t.isFunctionDeclaration(fn) || !fn.body || !t.isSourceFile(fn.parent) || active.has(fn)
+    if (!fn || !t.isFunctionDeclaration(fn) || !fn.body || active.has(fn)
       || (fn.getSourceFile() === call.getSourceFile() && call.pos >= fn.pos && call.end <= fn.end)
-      || fn.asteriskToken || fn.modifiers?.some(m => m.kind === t.SyntaxKind.AsyncKeyword)
-      || fn.parameters.length !== call.arguments.length || sensitive(fn.body)) return false;
+      || fn.asteriskToken || fn.parameters.length !== call.arguments.length) return false;
     const statements = fn.body.statements;
+    const validated = typeof context !== "string" && validatedResult(statements, call, context);
+    if (typeof context !== "string" && !validated) return false;
+    const value = context === "value";
+    function reject(rule: keyof typeof API_REFACTOR_RULES) {
+      if (value) {
+        const name = call.expression.getText();
+        unsupported.set(name, `${locationOf(call)} cannot expand ${name}(). ${API_REFACTOR_RULES[rule]}`);
+      }
+      return false;
+    }
+    if (!t.isSourceFile(fn.parent) && !localResults.has(fn)) return reject("nested");
     const first = statements[0];
     const result = first && t.isReturnStatement(first) && statements.length === 1 ? first.expression : undefined;
+    const asyncWrapper = fn.modifiers?.some(m => m.kind === t.SyntaxKind.AsyncKeyword);
+    if (asyncWrapper) {
+      // Preserve the Promise boundary. Compare a forwarding wrapper at each call site,
+      // so several identical wrappers can become one without conflating their arguments.
+      const forwarded = result && t.isAwaitExpression(result) ? result.expression : result;
+      if (!value || !forwarded || !t.isCallExpression(forwarded) || !t.isIdentifier(forwarded.expression)
+        || forwarded.questionDotToken || call.arguments.some(t.isSpreadElement)) return reject("async");
+      const callee = binding(forwarded.expression);
+      if (callee && typeof callee !== "string") return reject("async");
+    } else if (!call.arguments.every(simpleInput)) return reject("inputs");
+    if (sensitive(fn.body)) return reject("sensitive");
     if (!first) return false;
-    if (context === "value" && !result) return false;
+    if (value && !result) return reject(t.isExpressionStatement(call.parent) ? "statement" : "value");
     if (context === "return" && !t.isReturnStatement(statements[statements.length - 1]!)) return false;
     if (context === "statement" && !statements.every(s => t.isExpressionStatement(s) || t.isIfStatement(s) || t.isThrowStatement(s))) return false;
     // A return inside a newly extracted conditional would exit the helper instead of the API.
-    const exits = (node: ts.Node): boolean => t.isReturnStatement(node) || !!t.forEachChild(node, exits);
+    const exits = (node: ts.Node): boolean => t.isReturnStatement(node) || (!t.isFunctionLike(node) && !!t.forEachChild(node, exits));
     if (context === "statement" && statements.some(exits)) return false;
     const parameters = fn.parameters.map(p => t.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name));
-    if (parameters.some(p => !p)) return false;
+    if (parameters.some(p => !p)) return reject("inputs");
+    // Evaluate nontrivial arguments exactly once, before the wrapper runs. Inside
+    // the body a parameter refers to its value even if used twice or out of order.
+    const inputs = call.arguments.map((arg, i) => {
+      if (simpleInput(arg)) return arg;
+      emit("evaluate argument " + i, arg);
+      visit(arg);
+      return i;
+    });
+    if (asyncWrapper) emit("async wrapper", call);
     active.add(fn);
-    parameters.forEach((p, i) => { if (p) argumentsOf.set(p, call.arguments[i]!); });
-    if (context === "value" && result) visit(result);
+    parameters.forEach((p, i) => { if (p) argumentsOf.set(p, inputs[i]!); });
+    if (validated && typeof context !== "string") {
+      argumentsOf.set(validated, context.output);
+      statements.slice(0, -1).forEach(visit);
+      argumentsOf.delete(validated);
+    } else if (value && result) visit(result);
     else statements.forEach(visit);
     parameters.forEach(p => { if (p) argumentsOf.delete(p); });
     active.delete(fn);
+    if (asyncWrapper) emit("end wrapper", call);
     return true;
   }
 
@@ -102,6 +207,7 @@ function behavior(t: Compiler, path: string, document: ResourceDocument): Step[]
     const declaration = symbol?.valueDeclaration;
     if (!symbol || !declaration) return emit("name " + node.text, node);
     const argument = argumentsOf.get(symbol);
+    if (typeof argument === "number") return emit("argument " + argument, node);
     if (argument && !evaluating.has(symbol)) {
       evaluating.add(symbol);
       visit(argument);
@@ -131,11 +237,24 @@ function behavior(t: Compiler, path: string, document: ResourceDocument): Step[]
       // A tag can read raw escapes even when the cooked string is unchanged.
       return emit("string " + (t.isTaggedTemplateExpression(node.parent) ? node.getText() : node.text), node);
     }
+    if (t.isBlock(node)) findLocalResults(node);
+    if (t.isFunctionDeclaration(node) && localResults.has(node)) return;
+    if (t.isVariableStatement(node) && !node.modifiers?.length && t.isBlock(node.parent)) {
+      const item = singleConst(node);
+      if (item && t.isCallExpression(item.initializer) && expand(item.initializer, { output: item.name, block: node.parent })) return;
+    }
     if (t.isCallExpression(node) && expand(node, "value")) return;
     if (t.isExpressionStatement(node) && t.isCallExpression(node.expression) && expand(node.expression, "statement")) return;
     if (t.isReturnStatement(node) && node.expression && t.isCallExpression(node.expression) && expand(node.expression, "return")) return;
     if (node.kind === t.SyntaxKind.ImportKeyword) emit(node.getSourceFile().fileName, node);
     if (node.kind <= t.SyntaxKind.LastToken) return emit(node.getText(), node);
+    // { command } and { command: TAG_COMMAND } can describe the same forwarded value.
+    if ((t.isShorthandPropertyAssignment(node) || t.isPropertyAssignment(node)) && t.isIdentifier(node.name)
+      && (t.isShorthandPropertyAssignment(node) ? !node.objectAssignmentInitializer : node.name.text !== "__proto__")) {
+      emit("property " + node.name.text, node);
+      visit(t.isShorthandPropertyAssignment(node) ? node.name : node.initializer);
+      return emit("end", node);
+    }
     emit(t.SyntaxKind[node.kind], node);
     if (t.isForStatement(node)) emit([!!node.initializer, !!node.condition, !!node.incrementor].join(","), node);
     if (t.isMetaProperty(node)) emit(node.getSourceFile().fileName, node);
@@ -195,28 +314,38 @@ function behavior(t: Compiler, path: string, document: ResourceDocument): Step[]
   for (const file of files.values()) {
     if (!visited.has(file.fileName)) emit("unlinked module " + file.fileName + " " + file.text, file);
   }
-  return steps;
+  return { steps, unsupported };
+}
+
+function locationOf(node: ts.Node) {
+  const source = node.getSourceFile();
+  return `${source.fileName.slice(1)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
 }
 
 function describe(step: Step | undefined) {
   if (!step) return "end of API";
   const source = step.node.getSourceFile();
   const start = step.node.getStart(source);
-  const { line } = source.getLineAndCharacterOfPosition(start);
-  return `${source.fileName.slice(1)}:${line + 1} ${step.key.slice(0, 100)} near ${source.text.slice(start, start + 100).split("\n")[0]!.trim()}`;
+  return `${locationOf(step.node)} ${step.key.slice(0, 100)} near ${source.text.slice(start, start + 100).split("\n")[0]!.trim()}`;
 }
 
 /** A mismatch is evidence to repair or simplify the draft, never a reason to execute a user workflow. */
 export function compareApiBehavior(t: Compiler, target: ResourceTarget, draft: ResourceDocument): string[] {
   const path = "api/" + target.path;
-  const before = behavior(t, path, target);
-  const after = behavior(t, path, draft);
+  const { steps: before, unsupported: original } = behavior(t, path, target);
+  const { steps: after, unsupported } = behavior(t, path, draft);
   const errors: string[] = [];
   for (let i = 0; i < Math.max(before.length, after.length); i++) {
     if (before[i]?.key === after[i]?.key) continue;
-    errors.push(`API behavior differs. Original: ${describe(before[i])}. Draft: ${describe(after[i])}. Restore the original operation and its order, or use a smaller extraction.`);
+    errors.push(`API behavior differs. Original: ${describe(before[i])}. Draft: ${describe(after[i])}.`);
     // Once the trees no longer align, downstream offsets give misleading diagnostics.
     if (before.length !== after.length || errors.length === 5) break;
+  }
+  if (errors.length) {
+    errors[0] += before.length !== after.length ? " " + API_REFACTOR_RULES.order : " Restore the original expression and its inputs.";
+    // These call sites remain reliable even when the first difference shifted every following step.
+    const hints = [...unsupported].filter(([name]) => !original.has(name)).slice(0, 5);
+    if (hints.length) errors.push("Review new unexpanded calls. Inline them if needed:\n" + hints.map(([, hint]) => hint).join("\n"));
   }
   return errors;
 }

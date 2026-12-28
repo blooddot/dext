@@ -7,6 +7,58 @@ const path = "docs/review.ts";
 const api = (body: string) => `export async function review(count: number) {\n  ${body}\n}`;
 
 describe("static API behavior comparison", () => {
+  const wrappers = `
+    import { terminal } from "dext";
+    const TAG = "list";
+    async function first(command: string) { return terminal({ command, timeout_ms: 100 }); }
+    async function second(command: string) { return terminal({ command, timeout_ms: 100 }); }
+    async function list() { return terminal({ command: TAG, timeout_ms: 100 }); }
+    export async function review(x: string) {
+      await first(prepare(x));
+      await second(x ? next() : fallback());
+      return await list();
+    }`;
+  const merged = `
+    import { terminal } from "dext";
+    const TAG = "list";
+    async function run(command: string) { return terminal({ command, timeout_ms: 100 }); }
+    export async function review(x: string) {
+      await run(prepare(x));
+      await run(x ? next() : fallback());
+      return await run(TAG);
+    }`;
+
+  it("merges equivalent async wrappers including constant arguments and conditional input", () => {
+    expect(compareApiBehavior(ts, { name, path, content: wrappers }, { name, content: merged })).toEqual([]);
+  });
+
+  it.each([
+    ["argument", "run(TAG)", "run('other')"],
+    ["call count", "prepare(x)", "prepare(prepare(x))"],
+    ["timeout", "timeout_ms: 100", "timeout_ms: 10"],
+    ["await", "await run(prepare", "run(prepare"],
+    ["async boundary", "async function run", "function run"],
+    ["callee", "return terminal", "return write"],
+    ["extra side effect", "return terminal", "log(); return terminal"],
+    ["argument evaluation order", "x ? next() : fallback()", "x ? fallback() : next()"]
+  ])("rejects merging wrappers with changed %s", (_, before, after) => {
+    const draft = { name, content: merged.replace(before, after) };
+    expect(compareApiBehavior(ts, { name, path, content: wrappers }, draft)[0]).toContain("API behavior differs");
+  });
+
+  it("compares extracted inputs and reports with callbacks, including the final value of a local flag", () => {
+    const body = "{ items: data.filter(item => item.ok).map(item => item.id) }";
+    const report = "{ written, labels: data.map(item => item.label) }";
+    const target = { name, path, content: api(`const data = read(count); send(${body}); let written = false; if (count) written = await save(); return ${report};`) };
+    const content = api("const data = read(count); send(input(data)); let written = false; if (count) written = await save(); return result(data, written);")
+      + `function input(data) { return ${body}; } function result(data, written) { return ${report}; }`;
+    expect(compareApiBehavior(ts, target, { name, content })).toEqual([]);
+    for (const changed of [content.replace("item.ok", "!item.ok"), content.replace("item.label", "item.id"),
+      content.replace("item.id", "log(item.id)"), content.replace("result(data, written)", "result(data, false)")]) {
+      expect(compareApiBehavior(ts, target, { name, content: changed })[0]).toContain("API behavior differs");
+    }
+  });
+
   it.each([
     ["condition", "if (count >= 10) send();", "if (count > 10) send();"],
     ["constant", "return count + 1;", "return count + 2;"],
@@ -45,6 +97,74 @@ describe("static API behavior comparison", () => {
     const target = { name, path, content: api(body) };
     const content = api("return check(count);") + "\nfunction check(count: number) { " + body + " }";
     expect(compareApiBehavior(ts, target, { name, content })).toEqual([]);
+  });
+
+  const original = { name, path, content: api(`const data = read(count);
+    const text = data.text.trim();
+    if (!text) { throw Error("empty"); }
+    if (text.length > 80) throw Error("long");
+    const report = { count, text };
+    return report;`) };
+  const extracted = api(`const data = read(count);
+    const text = validate(data);
+    const report = build();
+    return report;
+    function build() { return { count, text }; }`) + `
+    function validate(input) {
+      const value = input.text.trim();
+      if (!value) { throw Error("empty"); }
+      if (value.length > 80) throw Error("long");
+      return value;
+    }`;
+
+  it("compares a validated const and a single-use nested report at their original sites", () => {
+    expect(compareApiBehavior(ts, original, { name, content: extracted })).toEqual([]);
+  });
+
+  it.each([
+    ["initializer", ".trim()", ".toLowerCase()"],
+    ["guard", "> 80", ">= 80"],
+    ["error", '"empty"', '"blank"'],
+    ["early return", 'throw Error("empty")', "return value"],
+    ["result", "return value;", "return input.text;"],
+    ["async boundary", "function validate", "async function validate"],
+    ["captured value", "{ count, text }", "{ count, text: data.text }"],
+    ["side effect", "return { count", "send(); return { count"],
+    ["extra call", "return report;", "build(); return report;"],
+    ["escaping reference", "return report;", "save(build); return report;"],
+    ["mutation", "return { count", "count++; return { count"],
+    ["receiver", "{ count, text }", "{ count: this.count, text }"]
+  ])("rejects a changed %s inside a validator or nested helper", (_, before, after) => {
+    const content = extracted.replace(before, after);
+    expect(compareApiBehavior(ts, original, { name, content })[0]).toContain("API behavior differs");
+  });
+
+  it("keeps mutable input reads at their evaluation sites even in a matching validator", () => {
+    const content = api("let data = read(count); const n = data.size; if (data.bad) throw Error(); return n;");
+    const draft = api("let data = read(count); const n = check(data); return n;")
+      + "function check(data) { const n = data.size; if (data.bad) throw Error(); return n; }";
+    expect(compareApiBehavior(ts, { name, path, content }, { name, content: draft })[0]).toContain("API behavior differs");
+  });
+
+  it("rejects a guard that would read its caller's uninitialized const through a callback", () => {
+    const content = api("const probe = () => n; const n = 1; if (probe()) throw Error(); return n;");
+    const draft = api("const probe = () => n; const n = check(probe); return n;")
+      + "function check(read) { const x = 1; if (read()) throw Error(); return x; }";
+    expect(compareApiBehavior(ts, { name, path, content }, { name, content: draft })[0]).toContain("API behavior differs");
+  });
+
+  it("reports multiple unsupported helpers even after an earlier temporary shifts the comparison", () => {
+    const content = api("const x = await read({ count }); const n = x.size; return n;");
+    const draft = api(`const parts = { count };
+      const x = await read(parts);
+      const n = size(x);
+      const report = wrap(n);
+      return report;
+      function wrap(n) { return n; }`) + "function size(x) { const { size } = x; return size; }";
+    const errors = compareApiBehavior(ts, { name, path, content }, { name, content: draft });
+    expect(errors[0]).toContain("Do not hoist inline arguments");
+    expect(errors[1]).toContain("api/docs/review.ts:4 cannot expand size().");
+    expect(errors[1]).toContain("api/docs/review.ts:5 cannot expand wrap().");
   });
 
   it("rejects a cancellation that now exits a helper instead of the API", () => {
