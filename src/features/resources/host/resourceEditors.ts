@@ -20,7 +20,8 @@ export class ResourceEditors implements vscode.Disposable {
     const previous = new Map(target?.files?.map(file => [file.path, file.content]));
     const files = [
       { path: primary!, before: target?.content ?? "", after: draft.content },
-      ...(draft.files ?? []).map((file, i) => ({ path: labels[i]!, before: previous.get(file.path) ?? "", after: file.content }))
+      ...(draft.files ?? []).map((file, i) => ({ path: labels[i]!, before: previous.get(file.path) ?? "", after: file.content })),
+      ...(draft.apiIndex ? [{ path: labels.at(-1)!, before: draft.apiIndex.previous ?? "", after: draft.apiIndex.content }] : [])
     ];
     // A Skill import can have thousands of files. Open just the selected one.
     if (!target) {

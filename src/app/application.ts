@@ -54,6 +54,7 @@ import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../featu
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
 import { RESOURCE_DIRECTORIES, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
+import { apiIndexChange, apiIndexPath } from "../features/resources/host/apiIndex.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
 import { isSkillPackId, normalizeSkillPackManifest, skillPackId, SKILL_PACK_MANIFEST_FILE, SKILL_PACK_SOURCE_FILE, SKILL_PACKS_DIRECTORY, SKILLS_DIRECTORY, type SkillPackManifest } from "../features/resources/domain/skillPack.js";
@@ -1583,6 +1584,17 @@ export class DextApplication {
     return { name: manifest?.server?.name ?? name, path, content };
   }
 
+  async readApiIndex(scope: ResourceScope, path: string): Promise<string | undefined> {
+    const root = this.resourceBase(scope);
+    const uri = vscode.Uri.joinPath(root, ...apiIndexPath(path).split("/"));
+    if (!await insideRealRoot(root.fsPath, uri.fsPath)) throw new Error("API index leaves its storage directory.");
+    try { return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)); }
+    catch (error) {
+      if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") return undefined;
+      throw error;
+    }
+  }
+
   private validateResource(type: ResourceKind, draft: ResourceDocument): void {
     const tooLarge = type === "skill" ? new TextEncoder().encode(draft.content).byteLength > SKILL_FILE_MAX_BYTES : draft.content.length > 200_000;
     if (!draft.content.trim() || tooLarge) throw new Error("The resource draft is empty or too large.");
@@ -1814,6 +1826,11 @@ export class DextApplication {
     const draft: ResourceDocument = { name: resource.target?.name ?? value.name.trim(), content: value.content, ...(files.length ? { files } : {}) };
     if (!resource.target) resourceFileName(resource.type, draft.name);
     this.validateResource(resource.type, draft);
+    if (resource.type === "api" && !resource.target) {
+      const path = resourceFileName("api", draft.name);
+      const index = apiIndexChange(path, await this.readApiIndex(resource.scope, path));
+      if (index) draft.apiIndex = index;
+    }
     const flowIssues = resource.type === "api" ? await this.apiFlowIssues(draft.content) : [];
     // Keep generated JSON out of the final conversation response; list the files instead.
     response.result.text = this.renderDraftText(resource, draft, flowIssues);
@@ -1839,7 +1856,9 @@ export class DextApplication {
     return this.queueResourceWrite(async () => {
       const root = this.resourceBase(scope);
       const files = resourceFiles(target.files, this.resourceFileLimits({ type }, target.content));
+      const index = type === "api" ? target.apiIndex : undefined;
       await this.commitResourceFiles(scope, [
+        ...(index ? [{ uri: vscode.Uri.joinPath(root, ...apiIndexPath(target.path).split("/")), previous: index.content, content: index.previous }] : []),
         ...files.map(file => ({ uri: vscode.Uri.joinPath(root, ...file.path.split("/")), previous: file.content, content: undefined })),
         { uri: vscode.Uri.joinPath(root, RESOURCE_DIRECTORIES[type], ...target.path.split("/")), previous: target.content, content: undefined }
       ]);
@@ -1853,7 +1872,11 @@ export class DextApplication {
     // A historical API may already break the wrapper rule; only a newly created
     // API is blocked, so upgrading Dext cannot make existing work unsaveable.
     if (type === "api" && !target) {
-      const issues = await this.apiFlowIssues(draft.content);
+      const flow = await this.apiFlow(draft.content, draft.name.split(".").at(-1));
+      if (flow && (!flow.entry || flow.functions.filter(fn => fn.exported).length !== 1)) {
+        throw new Error("Use one public API function per file. Export only the named entry and keep helper functions private.");
+      }
+      const issues = flow?.issues.filter(issue => issue.severity === "error") ?? [];
       if (issues.length) {
         throw new Error(`${this.apiFlowIssueText(issues)}\n\nA new API must keep each top-level Dext API call in its own named wrapper and compose the wrappers in the entry function.`);
       }
@@ -1872,12 +1895,27 @@ export class DextApplication {
     const previousFiles = new Map(resourceFiles(target?.files, limits).map((file) => [file.path, file.content]));
     const uri = vscode.Uri.joinPath(this.resourceRoot(type, scope), ...resourcePathSegments(type, path));
     const supportingRoot = files.length ? vscode.Uri.joinPath(this.resourceRoot("rule", scope), "..") : undefined;
+    const index = type === "api" && !target ? apiIndexChange(path, await this.readApiIndex(scope, path)) : undefined;
+    if (draft.apiIndex && JSON.stringify(index) !== JSON.stringify(draft.apiIndex)) {
+      throw new Error("The API index changed on disk. Regenerate the draft before applying it.");
+    }
     const writes = [
       ...files.map((file) => ({ uri: vscode.Uri.joinPath(supportingRoot!, ...file.path.split("/")), content: file.content, previous: previousFiles.get(file.path) })),
-      { uri, content, previous: target?.content }
+      { uri, content, previous: target?.content },
+      ...(index ? [{ uri: vscode.Uri.joinPath(this.resourceBase(scope), ...index.path.split("/")), content: index.content, previous: index.previous }] : [])
     ];
     await this.commitResourceFiles(scope, writes, signal);
-    return { name: draft.name, path, content, ...(files.length ? { files } : {}) };
+    return { name: draft.name, path, content, ...(files.length ? { files } : {}), ...(index ? { apiIndex: index } : {}) };
+  }
+
+  /** Reuse the save transaction so a failed trash operation restores the namespace. */
+  async deleteApi(scope: ResourceScope, path: string, previous: string, indexSource: string | undefined): Promise<void> {
+    const root = this.resourceBase(scope);
+    const index = apiIndexChange(path, indexSource, true);
+    await this.queueResourceWrite(() => this.commitResourceFiles(scope, [
+      ...(index ? [{ uri: vscode.Uri.joinPath(root, ...index.path.split("/")), previous: indexSource, content: index.content }] : []),
+      { uri: vscode.Uri.joinPath(root, "api", ...resourcePathSegments("api", path)), previous, content: undefined }
+    ]));
   }
 
   private async commitResourceFiles(scope: ResourceScope, writes: {

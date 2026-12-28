@@ -488,11 +488,11 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (!target) throw new Error("Select a saved resource first.");
     const root = this.application.resourceRoot(type, scope);
     let file = vscode.Uri.joinPath(root, ...resourcePathSegments(type, target.path));
-    if (choose && target.files?.length) {
+    if (choose && (target.files?.length || target.apiIndex)) {
       const labels = resourceFileLabels(resource, target);
       const selected = await vscode.window.showQuickPick(labels.map((label, index) => ({ label, index })), { title: "Open resource file" });
       if (!selected) return;
-      const companion = target.files[selected.index - 1];
+      const companion = selected.index ? target.files?.[selected.index - 1] ?? target.apiIndex : undefined;
       if (companion) file = vscode.Uri.joinPath(root, "..", ...resourceFilePathSegments(companion.path));
     }
     await vscode.window.showTextDocument(file, { preview: false });
@@ -503,7 +503,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     const confirm = "Undo creation";
     const files = resourceFileLabels(resource, resource.target);
     const scope = resource.scope === "project" ? "Project" : "Global";
-    if (await vscode.window.showWarningMessage(`Move ${files.length} created file(s) to the trash?`, {
+    if (await vscode.window.showWarningMessage(resource.target.apiIndex ? "Undo API creation and restore index.ts?" : `Move ${files.length} created file(s) to the trash?`, {
       modal: true, detail: [scope, ...files].join("\n")
     }, confirm) !== confirm) return;
     await this.application.undoResourceCreation(resource);

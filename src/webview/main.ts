@@ -1106,7 +1106,7 @@ function renderResourceToolbar(): void {
   if (!resource) return;
   const locked = composerSelectionLocked();
   const document = resource.draft ?? resource.target;
-  const fileCount = 1 + (document?.files?.length ?? 0);
+  const fileCount = 1 + (document?.files?.length ?? 0) + (document?.apiIndex ? 1 : 0);
   const label = document?.name ?? "New resource";
   elements.resourceTargetLabel.textContent = resource.draft ? `${resource.target ? "Diff" : "Draft"} · ${label}` : label;
   elements.resourceTarget.querySelector(".codicon")!.className = `codicon codicon-${RESOURCE_ICONS[resource.type]}`;

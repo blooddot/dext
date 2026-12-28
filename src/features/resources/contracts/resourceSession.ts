@@ -13,6 +13,8 @@ export interface ResourceDocument {
   name: string;
   content: string;
   files?: ResourceFile[];
+  /** Computed by the host. Never accept index changes from a model response. */
+  apiIndex?: ResourceFile & { previous?: string };
 }
 
 export interface ResourceFile {
@@ -41,6 +43,7 @@ export interface ResourceSession {
 
 export function resourceFileName(type: ResourceKind, name: string): string {
   if (type === "api") {
+    if (/(^|\.)index$/i.test(name)) throw new Error("index.ts is reserved for namespace exports.");
     if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/.test(name)) throw new Error("Invalid API name.");
     return `${name.replaceAll(".", "/")}.ts`;
   }
@@ -72,7 +75,8 @@ export function resourcePathSegments(type: ResourceKind, path: string): string[]
 export function resourceFileLabels(resource: Pick<ResourceSession, "type" | "scope" | "target">, draft: ResourceDocument): string[] {
   const root = resource.scope === "project" ? ".dext/" : "";
   const primary = resource.target?.path ?? resourceFileName(resource.type, draft.name);
-  return [`${root}${RESOURCE_DIRECTORIES[resource.type]}/${primary}`, ...(draft.files ?? []).map((file) => `${root}${file.path}`)];
+  return [`${root}${RESOURCE_DIRECTORIES[resource.type]}/${primary}`, ...(draft.files ?? []).map((file) => `${root}${file.path}`),
+    ...(draft.apiIndex ? [root + draft.apiIndex.path] : [])];
 }
 
 /** Directories a resource lives in, below its kind's root. A rule or MCP manifest

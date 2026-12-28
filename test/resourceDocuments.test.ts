@@ -16,6 +16,7 @@ import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
 import { buildResourceList, isMcpApiId, renderResourceList, resourceCategory } from "../src/features/resources/presentation/resourceDocuments.js";
 import { createFileResourceDataSource } from "../src/features/resources/host/resourceEditorProvider.js";
+import { apiIndexChange } from "../src/features/resources/host/apiIndex.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { SkillCatalog } from "../src/features/dextApi/host/skillCatalog.js";
 import { skillEntryId, type ResourceEntry } from "../src/features/resources/contracts/resourceDocuments.js";
@@ -633,7 +634,7 @@ describe("resource documents", () => {
   });
 
   it("blocks a new API that mixes top-level API calls", async () => {
-    application.setApiFlowAnalyzer(describeApiFlow);
+    application.setApiFlowAnalyzer((content, name) => describeApiFlow(content, undefined, name));
     const resource: ResourceSession = { type: "api", scope: "global", draft: {
       name: "mixed",
       content: 'import { ask, agent } from "dext";\nexport function mixed() { return Promise.all([ask({}), agent({})]); }'
@@ -650,7 +651,7 @@ describe("resource documents", () => {
       content: 'import { ask } from "dext";\nexport function legacy() { return ask({}); }'
     } };
     resource.target = await application.saveResource(resource);
-    application.setApiFlowAnalyzer(describeApiFlow);
+    application.setApiFlowAnalyzer((content, name) => describeApiFlow(content, undefined, name));
     resource.draft = {
       name: "legacy",
       content: 'import { ask, agent } from "dext";\nexport function legacy() { return Promise.all([ask({}), agent({})]); }'
@@ -659,7 +660,7 @@ describe("resource documents", () => {
   });
 
   it("surfaces flow issues in the generated draft text", async () => {
-    application.setApiFlowAnalyzer(describeApiFlow);
+    application.setApiFlowAnalyzer((content, name) => describeApiFlow(content, undefined, name));
     const content = 'import { ask, agent } from "dext";\nexport function mixed() { return Promise.all([ask({}), agent({})]); }';
     const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "mixed", content }) } }));
     Object.assign(application, { runtime: { executeConversation: execute } });
@@ -1076,6 +1077,44 @@ describe("resource documents", () => {
       await expect(application.readResource("skill", "global", saved.path, saved.name)).rejects.toThrow("too large");
     }
     await expect(application.saveResource({ type: "rule", scope: "global", draft: { name: "large", content: "x".repeat(200_001) } })).rejects.toThrow("too large");
+  });
+
+  it("adds a namespace member, restores the original on undo and removes only the selected export on delete", async () => {
+    const resource = bundle();
+    const file = join(root, "api/docs/index.ts");
+    const previous = 'import { sync } from "./sync.ts";\r\n\r\nexport const docs = { sync };\r\n';
+    await mkdir(join(root, "api/docs"), { recursive: true });
+    await writeFile(file, previous);
+
+    const target = await application.saveResource(resource);
+    const index = await readFile(file, "utf8");
+    expect(index).toContain('import { review } from "./review.ts";');
+    expect(index).toContain("export const docs = { sync, review };");
+    expect(apiIndexChange(target.path, index)).toBeUndefined();
+    await application.undoResourceCreation({ type: "api", scope: "global", created: true, target });
+    expect(await readFile(file, "utf8")).toBe(previous);
+
+    const created = await application.saveResource(resource);
+    await application.deleteApi("global", created.path, created.content, index);
+    expect(await readFile(file, "utf8")).toBe(previous);
+    await expect(stat(join(root, "api/docs/review.ts"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("preserves an unfamiliar namespace without partially creating an API", async () => {
+    const file = join(root, "api/docs/index.ts");
+    await mkdir(join(root, "api/docs"), { recursive: true });
+    await writeFile(file, "export const docs = buildExports();");
+
+    await expect(application.saveResource(bundle())).rejects.toThrow("Cannot safely edit api/docs/index.ts");
+    expect(await readdir(join(root, "api/docs"))).toEqual(["index.ts"]);
+  });
+
+  it("rejects a second public function in a new API file", async () => {
+    const resource = bundle();
+    application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
+    resource.draft!.content += "\nexport function other() {}";
+    await expect(application.saveResource(resource)).rejects.toThrow("one public API function");
+    expect(await readdir(root)).toEqual([]);
   });
 
   it("undoes the entire creation only when every file is unchanged", async () => {

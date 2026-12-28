@@ -273,6 +273,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           if (!await vscode.env.openExternal(vscode.Uri.joinPath(vscode.Uri.file(path), ".."))) throw new Error("VS Code could not open the resource folder.");
           return;
         }
+        if (document.entry.kind === "api") {
+          const entry = document.entry;
+          const index = await application.readApiIndex(entry.scope, entry.path);
+          if (await vscode.window.showWarningMessage(`Delete API '${entry.name}'?`, {
+            modal: true, detail: `Move ${path} to Trash and remove its export from index.ts. Private modules are retained.`
+          }, "Move to Trash") !== "Move to Trash") return false;
+          await application.deleteApi(entry.scope, entry.path, document.content, index);
+          await application.reload();
+          await sidebar.resourcesChanged();
+          return true;
+        }
         let removed: boolean;
         try {
           removed = await removeManagedResource(document.entry, root, {
