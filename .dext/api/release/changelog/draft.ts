@@ -1,4 +1,5 @@
 import { asRecord, describeError } from './values.ts';
+import { asArray as arrayItems } from '../shared/json.ts';
 
 export const MAX_ENTRY_LENGTH = 200;
 export const MAX_ENTRIES = 60;
@@ -24,10 +25,6 @@ export interface Draft {
 
 function clipEntry(entry: string): string {
   return entry.slice(0, MAX_REPORT_ENTRY);
-}
-
-function arrayItems(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function readStringList(value: unknown): string[] {

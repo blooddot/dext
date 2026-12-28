@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { readFile } from 'node:fs/promises';
 import { CHANGELOG_PATH, PACKAGE_PATH, VERSION_HEADING, VERSION_IN_HEADING } from './constants.ts';
+import { asString, parsePackageJson } from '../shared/json.ts';
 
 interface PackageInfo {
   name: string;
@@ -27,23 +28,6 @@ interface VersionHeading {
   line: number;
   endLine: number;
   text: string;
-}
-
-function asString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-function asObject(value: unknown): Record<string, unknown> {
-  const object = typeof value === 'object' && value !== null && Array.isArray(value) === false;
-  return object ? (value as Record<string, unknown>) : {};
-}
-
-function parsePackageJson(text: string): Record<string, unknown> | null {
-  try {
-    return asObject(JSON.parse(text));
-  } catch {
-    return null;
-  }
 }
 
 function localDate(date: Date): string {

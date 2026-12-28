@@ -7,10 +7,14 @@ export function asObject(value: unknown): Record<string, unknown> {
   return object ? (value as Record<string, unknown>) : {};
 }
 
-export function lineOf(text: string, pattern: RegExp): number {
-  const lines = text.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    if (pattern.test(lines[index] ?? "")) return index + 1;
+export function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function parsePackageJson(text: string): Record<string, unknown> | null {
+  try {
+    return asObject(JSON.parse(text));
+  } catch {
+    return null;
   }
-  return 1;
 }

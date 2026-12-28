@@ -1,14 +1,10 @@
 import type { Advisory, Blocker, ChangelogGap, Judgement, VerdictDetail } from "./contracts.ts";
-import { asObject, asString } from "./values.ts";
+import { asArray, asObject, asString } from "../shared/json.ts";
 
 function asNumber(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === "string" && /^\d+$/u.test(value.trim())) return Number.parseInt(value.trim(), 10);
   return 0;
-}
-
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function parseJsonObject(text: string): Record<string, unknown> {

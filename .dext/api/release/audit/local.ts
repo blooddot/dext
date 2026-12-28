@@ -4,15 +4,8 @@ import {
   VERSION_HEADING, VERSION_IN_HEADING,
   type ChangelogFacts, type LocalFacts, type VersionHeading, type Versions
 } from "./contracts.ts";
-import { asObject, asString, lineOf } from "./values.ts";
-
-function safeParse(text: string): Record<string, unknown> | null {
-  try {
-    return asObject(JSON.parse(text));
-  } catch {
-    return null;
-  }
-}
+import { asObject, asString, parsePackageJson as safeParse } from "../shared/json.ts";
+import { lineOf } from "./shared/lines.ts";
 
 async function readOptional(target: string): Promise<string> {
   try {

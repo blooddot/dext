@@ -7,6 +7,7 @@ import {
 } from './layout.ts';
 import { CHANGELOG_PATH, sha256 } from './storage.ts';
 import { asRecord } from './values.ts';
+import { asString as parsePackageVersion } from '../shared/json.ts';
 
 const PACKAGE_PATH = 'package.json';
 
@@ -33,10 +34,6 @@ function localDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function parsePackageVersion(versionValue: unknown): string {
-  return typeof versionValue === 'string' ? versionValue.trim() : '';
 }
 
 export async function loadContext(): Promise<ChangelogContext> {
