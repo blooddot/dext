@@ -1,4 +1,5 @@
 import type { ApiFlow, ApiFlowEntry, ApiFlowFunction, ApiFlowIssue, ApiFlowStep } from "../../dextApi/contracts/apiFlow.js";
+import { renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { CodeBlock } from "../../../shared/ui/components/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
@@ -85,8 +86,13 @@ export function renderApiFlowMermaid(flow: ApiFlow): string {
   return lines.join("\n");
 }
 
-function renderIssue(issue: ApiFlowIssue): string {
-  return `<li data-api-flow-issue="${issue.rule}"><strong>${escapeHtml(issue.function)}</strong> (line ${issue.line}): `
+interface SourceLink { id: string; prefix: string }
+
+function renderIssue(issue: ApiFlowIssue, source?: SourceLink): string {
+  const line = source ? renderUiButton(htmlUiAdapter, ui.Button({ action: "openApiLine", label: `L${issue.line}` }), {
+    "data-resource-command": source.prefix + ".openApiLine", "data-resource-id": source.id, "data-resource-line": String(issue.line)
+  }).html : `L${issue.line}`;
+  return `<li data-api-flow-issue="${issue.rule}">${line} · ${issue.severity} · <strong>${escapeHtml(issue.function)}</strong> `
     + `${escapeHtml(issue.message)} ${escapeHtml(issue.suggestion)}</li>`;
 }
 
@@ -106,16 +112,21 @@ function renderFunction(fn: ApiFlowFunction): string {
  * host never runs Mermaid, so `apiFlow.js` renders the SVG in the Webview and
  * updates the state. The source and function list remain usable if that fails.
  */
-export function renderApiFlow(flow: ApiFlow | undefined, name: string): string {
-  if (!flow?.functions.length) return "";
-  const issues = flow.issues.filter((issue) => issue.severity === "error");
-  return `<figure class="resource-api-flow" data-api-flow data-api-flow-state="loading">`
+export function renderApiFlow(flow: ApiFlow | undefined, name: string, source?: SourceLink): string {
+  const refresh = source ? renderUiButton(htmlUiAdapter, ui.Button({
+    action: "checkApi", label: "Check API again", icon: "refresh", iconOnly: true
+  }), { class: "resource-icon-button", "data-resource-command": source.prefix + ".checkApi", "data-resource-id": source.id }).html : "";
+  const heading = `<h3 class="resource-structure-heading">Structure${refresh}</h3>`;
+  if (!flow?.functions.length) return source ? `${heading}<p>Structure unavailable. Check syntax and entry export.</p>` : "";
+  const metrics = flow.structure;
+  const summary = metrics ? `${metrics.lines} lines · ${flow.functions.length} functions · ${metrics.entryLines ?? "?"} entry lines` : "";
+  const findings = flow.issues.length
+    ? `<div class="resource-api-flow-issues"><ul>${flow.issues.map(issue => renderIssue(issue, source)).join("")}</ul></div>` : "";
+  const structure = `<section>${heading}${summary}${findings}</section>`;
+  return structure + `<figure class="resource-api-flow" data-api-flow data-api-flow-state="loading">`
     + `<figcaption>Execution flow</figcaption>`
     + `<p class="resource-api-flow-status" data-api-flow-status role="status">Rendering execution flow…</p>`
     + `<div class="resource-api-flow-preview" data-api-flow-preview aria-label="Execution flow for ${escapeHtml(name)}"></div>`
-    + (issues.length
-      ? `<div class="resource-api-flow-issues" role="alert"><h3>Function rule issues</h3><ul>${issues.map(renderIssue).join("")}</ul></div>`
-      : "")
     + Disclosure(htmlUiAdapter, DisclosureTrigger(htmlUiAdapter, ["Mermaid source"]), [
       CodeBlock(htmlUiAdapter, ui.CodeBlock({ code: renderApiFlowMermaid(flow) }), {}, { "data-api-flow-source": true })
     ], { class: "resource-api-flow-source", "data-api-flow-source-details": true }).html

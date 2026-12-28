@@ -105,7 +105,7 @@ export function mountResourcePage(renderFlows: () => void): void {
     else if (command || open) {
       if (element instanceof HTMLInputElement && element.type === "checkbox") toggleVisibility(element);
       else if (command) event.preventDefault();
-      const message = command ? { type: "resourceCommand", command, kind, path, id, pack } : { type: "resourceOpen", id: open };
+      const message = command ? { type: "resourceCommand", command, kind, path, id, pack, ...(element.dataset.resourceLine ? { line: Number(element.dataset.resourceLine) } : {}) } : { type: "resourceOpen", id: open };
       api.postMessage(document.querySelector(".resource-navigation") ? { ...message, viewState: viewState() } : message);
     }
   });

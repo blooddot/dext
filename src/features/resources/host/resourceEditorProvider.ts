@@ -1,3 +1,5 @@
+import { apiIndexChange, apiIndexPath } from "./apiIndex.js";
+import { createHash } from "node:crypto";
 import type { ApiReferenceCatalog, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
 import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodReturnType } from "../../dextApi/domain/methodSignature.js";
 import { editorTabKey } from "../../../platform/editor-tabs/editorTabTypes.js";
@@ -165,13 +167,35 @@ export function createFileResourceDataSource(options: FileResourceDataSourceOpti
     ));
     return files.flat();
   };
-  // The function call graph is only needed by a detail page: a list would pay for
-  // an extra parse of every API module just to show rows.
-  const documentApi = async (entry: ResourceEntry, content: string, includeFlow = false): Promise<ResourceEntry> => {
+  // Store only a fingerprint and count. Opening the list never re-parses a flow.
+  const checks = new Map<string, { hash: string; count: number | "unavailable" }>();
+  const documentApi = async (entry: ResourceEntry, content: string, includeFlow = false,
+    indexes = new Map<string, string | undefined>()): Promise<ResourceEntry> => {
     if (entry.kind !== "api") return entry;
     const functions = options.describeApi ? await options.describeApi(content) : [];
     const leaf = entry.name.split(".").at(-1);
-    const apiFlow = includeFlow && options.describeApiFlow ? await options.describeApiFlow(content, leaf) : undefined;
+    const listed = functions.some(item => item.name === leaf || item.name === "default");
+    const apiFlow = includeFlow && listed && options.describeApiFlow ? await options.describeApiFlow(content, leaf) : undefined;
+    if (apiFlow || checks.has(entry.id)) {
+      const key = entry.scope + "/" + apiIndexPath(entry.path);
+      if (!indexes.has(key)) indexes.set(key, await options.readApiIndex?.(entry.scope, entry.path));
+      const index = indexes.get(key);
+      const hash = createHash("sha256").update(content).update("\0").update(index ?? "").digest("hex");
+      if (apiFlow?.entry && options.readApiIndex) {
+        let message = "";
+        try {
+          if (apiIndexChange(entry.path, index)) message = "Missing namespace export.";
+        } catch { message = "Cannot verify this namespace export."; }
+        if (message) apiFlow.issues.push({
+          rule: "namespace-export", severity: "warning", function: entry.name, line: apiFlow.entry.line,
+          message, suggestion: `Check ${apiIndexPath(entry.path)} and expose only the public entry.`
+        });
+      }
+      if (apiFlow) checks.set(entry.id, { hash, count: apiFlow.entry ? apiFlow.issues.length : "unavailable" });
+      const cached = checks.get(entry.id);
+      if (cached?.hash === hash) entry = { ...entry, apiCheck: cached.count };
+      else checks.delete(entry.id);
+    }
     if (!functions.length) return apiFlow ? { ...entry, apiFlow } : entry;
     const apiFunctions = functions.map(item => ({ ...item,
       name: [leaf, "default"].includes(item.name) ? entry.name : `${entry.name}.${item.name}`
@@ -180,13 +204,14 @@ export function createFileResourceDataSource(options: FileResourceDataSourceOpti
     return { ...entry, api: primary.api, apiFunctions, ...(primary.description ? { description: primary.description } : {}), ...(apiFlow ? { apiFlow } : {}) };
   };
   return {
-    list: async (kinds, query) => {
+    list: async (kinds, query, checkScope) => {
       const result: ResourceEntry[] = [];
+      const indexes = new Map<string, string | undefined>();
       for (const entry of await entries(kinds)) {
         // Only API lists need source metadata. Read sequentially to bound memory and I/O.
         const content = entry.kind === "api" && options.describeApi ? await options.readFile(entry) : undefined;
         if (content === undefined) { result.push(entry); continue; }
-        const documented = await documentApi(entry, content);
+        const documented = await documentApi(entry, content, entry.scope === checkScope, indexes);
         // A Dext API exports the function its file names; a module that exports only
         // helpers is imported rather than run, so the page lists APIs only.
         if (!documented.apiFunctions?.some(item => item.name === entry.name)) continue;

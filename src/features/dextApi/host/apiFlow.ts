@@ -50,6 +50,7 @@ interface WorkingFunction {
   line: number;
   exported: boolean;
   body: Node | undefined;
+  depth: number;
   localCalls: LocalCall[];
   apiCalls: ApiCall[];
 }
@@ -113,7 +114,8 @@ function collectFunctions(root: Node): { functions: Map<string, WorkingFunction>
     if (!existing) {
       functions.set(name, {
         name,
-        line: body ? node.startPosition.row + 1 : node.startPosition.row + 1,
+        line: node.startPosition.row + 1,
+        depth: 0,
         exported,
         body,
         localCalls: [],
@@ -207,10 +209,15 @@ function memberTag(callee: Node, namespaces: ReadonlySet<string>): string | unde
 function collectCalls(body: Node, tags: ReadonlyMap<string, ApiFlowTag>, namespaces: ReadonlySet<string>, localNames: ReadonlySet<string>) {
   const localCalls: LocalCall[] = [];
   const apiCalls: ApiCall[] = [];
-  const visit = (node: Node): void => {
+  let depth = 0;
+  const visit = (node: Node, level: number): void => {
     // A function whose body is itself a function returns a function; calls inside
     // that nested body belong to the returned function, not to this one.
     if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) return;
+    if (LOOP_TYPES.has(node.type) || node.type === "if_statement" || node.type === "switch_statement" || node.type === "try_statement") {
+      level++;
+      depth = Math.max(depth, level);
+    }
     if (node.type === "call_expression") {
       const callee = node.childForFieldName("function");
       const line = node.startPosition.row + 1;
@@ -225,10 +232,10 @@ function collectCalls(body: Node, tags: ReadonlyMap<string, ApiFlowTag>, namespa
         if (name && isApiFlowTag(name)) apiCalls.push({ tag: name, line, index: position(node), callee: callee.text });
       }
     }
-    for (const child of node.namedChildren) visit(child);
+    for (const child of node.namedChildren) visit(child, level);
   };
-  visit(body);
-  return { localCalls, apiCalls };
+  visit(body, 0);
+  return { localCalls, apiCalls, depth };
 }
 
 /** Preserve all call sites in source order, including repeated calls to one API. */
@@ -272,6 +279,36 @@ function issuesFor(functions: readonly ApiFlowFunction[]): ApiFlowIssue[] {
     }
   }
   return issues;
+}
+
+/** These hints describe one module. An export can still be used by external callers. */
+function inspectStructure(content: string, functions: WorkingFunction[], entry: string, issues: ApiFlowIssue[]) {
+  const lines = content.trimEnd().split("\n").length;
+  const structure: NonNullable<ApiFlow["structure"]> = { lines };
+  const warn = (rule: ApiFlowIssue["rule"], name: string, line: number, message: string, suggestion: string) =>
+    issues.push({ rule, severity: "warning", function: name, line, message, suggestion });
+  if (lines > 300) warn("long-file", entry, 1, `${lines} lines in this file.`, "Consider extracting related business steps into separate modules.");
+  const bodies = new Map<string, string>();
+  for (const { name, body, line, depth, exported } of functions) {
+    if (!body) continue;
+    const length = body.endPosition.row + 2 - line;
+    if (name === entry) structure.entryLines = length;
+    if (length > (name === entry ? 40 : 50)) {
+      warn("long-function", name, line, `${length} lines.`, "Separate independent steps, keeping orchestration readable.");
+    }
+    const params = body.parent?.childForFieldName("parameters")?.namedChildren.filter(child => child.type !== "comment").length ?? 0;
+    if (params > 5) warn("many-parameters", name, line, `${params} parameters.`, "Group related inputs where it clarifies their purpose.");
+    if (depth > 3) warn("deep-nesting", name, line, `${depth} control-flow levels.`, "Consider early returns or extracting a step.");
+    if (exported && name !== entry) {
+      warn("review-export", name, line, "Additional exported function. Keep one public API per file.", "Check external callers before making it private.");
+    }
+    const text = body.text;
+    if (text.length < 12) continue;
+    const duplicate = bodies.get(text);
+    if (duplicate) warn("duplicate-body", name, line, `Same body as ${duplicate}.`, "Check parameter meanings before sharing the implementation.");
+    else bodies.set(text, name);
+  }
+  return structure;
 }
 
 /** An end of the statement chain a following statement connects from. */
@@ -455,7 +492,8 @@ export async function describeApiFlow(content: string, assetsPath?: string, entr
     const localNames = new Set(functions.keys());
     for (const fn of functions.values()) {
       if (!fn.body) continue;
-      const { localCalls, apiCalls } = collectCalls(fn.body, tags, namespaces, localNames);
+      const { localCalls, apiCalls, depth } = collectCalls(fn.body, tags, namespaces, localNames);
+      fn.depth = depth;
       fn.localCalls = dedupe(orderedBySource(localCalls), (call) => call.name);
       fn.apiCalls = orderedBySource(apiCalls);
     }
@@ -490,7 +528,9 @@ export async function describeApiFlow(content: string, assetsPath?: string, entr
       };
     });
     const entry = entryName ? entryFlowFor(entryName, functions, duplicates, tags, namespaces) : undefined;
-    return { functions: nodes, edges, issues: issuesFor(nodes), ...(entry ? { entry } : {}) };
+    const issues = issuesFor(nodes);
+    const structure = entryName ? inspectStructure(content, ordered, entryName, issues) : undefined;
+    return { functions: nodes, edges, issues, ...(structure ? { structure } : {}), ...(entry ? { entry } : {}) };
   } catch {
     return EMPTY_API_FLOW;
   } finally {

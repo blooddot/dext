@@ -166,7 +166,8 @@ try {
           { name: 'runAgent', line: 8, exported: false, calls: [], apiCalls: [{ tag: 'agent', line: 9, callee: 'agent' }], unused: false }
         ],
         edges: [{ from: 'commit', to: 'runAgent', line: 4 }],
-        issues: [],
+        structure: { lines: 10, entryLines: 5 },
+        issues: [{ rule: 'namespace-export', severity: 'warning', function: 'commit', line: 2, message: 'Missing namespace export.', suggestion: 'Check api/git/index.ts.' }],
         // A long vertical chain: the top-to-bottom layout has to fit 320px.
         entry: {
           name: 'commit', line: 2,
@@ -188,9 +189,19 @@ try {
         }
       };
       const flowSource = 'import { agent } from "dext";\nexport function commit() { return agent({}); }';
-      await load(ui.renderResourceDefinition(ui.buildResourceDefinition({ ...entries[0], name: 'git.commit', apiFlow: flowFixture }, flowSource)),
+      await load(ui.renderResourceDefinition(ui.buildResourceDefinition({ ...entries[1], name: 'git.commit', id: 'api:project:git/commit.ts',
+        source: { kind: 'project', path: 'git/commit.ts' }, apiFlow: flowFixture }, flowSource)),
         { scriptUri: `${origin}/apiFlow.js` }, `document.body.classList.add(${JSON.stringify(themeClass)});`);
       await waitFor(`document.querySelector('[data-api-flow]')?.dataset.apiFlowState === 'ready'`, 'API flow');
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.resource-toolbar button'), button => button.textContent.trim())`),
+        ['Open source', 'Edit in Dext']);
+      await evaluate(`document.querySelector('.resource-api-signature [aria-label="Insert reference"]').click();
+        document.querySelector('.resource-structure-heading [aria-label="Check API again"]').click()`);
+      assert.deepEqual(await evaluate(`messages.slice(-2).map(({ command, id }) => [command, id])`),
+        [['dext.insertResourceReference', 'api:project:git/commit.ts'], ['dext.checkApi', 'api:project:git/commit.ts']]);
+      await evaluate(`document.querySelector('[data-resource-line="2"]').click()`);
+      assert.deepEqual(await evaluate(`[messages.at(-1).command, messages.at(-1).id, messages.at(-1).line]`),
+        ['dext.openApiLine', 'api:project:git/commit.ts', 2]);
       assert.equal(await evaluate(`!!document.querySelector('[data-api-flow-preview] svg')`), true, 'Mermaid renders a real SVG');
       assert.equal(await evaluate(`document.querySelector('[data-api-flow-preview]').textContent.includes('agent')`), true, 'the agent tag is visible');
       assert.equal(await evaluate(`document.querySelector('[data-api-flow-source-details]').open`), false, 'source stays collapsed');
@@ -276,11 +287,16 @@ try {
       const row = await evaluate(`(() => { const r = document.querySelector('.resource-entry').getBoundingClientRect(); return { x:r.x+4, y:r.y+4 }; })()`);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...row });
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.resource-entry-actions')).opacity`), '1', 'hover reveals the resource toolbar');
+      if (width === 320) assert.equal(await evaluate(`document.querySelector('.resource-entry-actions').getBoundingClientRect().top >=
+        document.querySelector('.resource-entry .resource-name').getBoundingClientRect().bottom`), true, 'API actions leave the resource name visible');
       const fileButton = await evaluate(`(() => { const r = document.querySelector('.resource-entry-actions button').getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 }; })()`);
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fileButton, button: 'left', clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fileButton, button: 'left', clickCount: 1 });
-      for (const command of ['openResourceFolder', 'deleteResource']) await evaluate(`document.querySelector('.resource-entry-actions [data-resource-command="dext.${command}"] .codicon').click()`);
-      assert.deepEqual(await evaluate(`messages.map(message=>({type:message.type,command:message.command,id:message.id}))`), ['editResourceDocument','openResourceFolder','deleteResource'].map(command=>({type:'resourceCommand',command:`dext.${command}`,id:resourceEntries[0].id})), 'toolbar actions target the resource without opening its detail');
+      await evaluate(`Array.from(document.querySelector('.resource-entry-actions').querySelectorAll('button .codicon')).slice(1).forEach(icon => icon.click())`);
+      const commands = ['openResourceSource', 'editResourceDocument', 'checkApi', 'openResourceFolder', 'deleteResource'];
+      assert.deepEqual(await evaluate(`messages.map(message=>({type:message.type,command:message.command,id:message.id}))`),
+        commands.map(command=>({type:'resourceCommand',command:`dext.${command}`,id:resourceEntries[0].id})),
+        'API hover actions start in detail toolbar order and target the same resource');
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
       await evaluate(`document.querySelector('.resource-entry-actions button').focus()`);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.resource-entry-actions')).opacity`), '1', 'keyboard focus reveals the resource toolbar');
@@ -364,6 +380,7 @@ try {
   assert.equal(openRender.type, 'resourceOpen');
   await navigate(openRender);
   assert.equal(await evaluate(`window.tabState.resourceId`), openRender.id);
+  assert.equal(await evaluate(`document.querySelector('button[data-resource-scope]')`), null);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);

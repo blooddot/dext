@@ -43,6 +43,32 @@ const setup = () => {
 };
 
 describe("Resources editor tab", () => {
+  it("checks only the current API scope and opens a single check in the detail page", async () => {
+    const { host, manager, restorer } = setup();
+    const files = dataSource();
+    const list = vi.spyOn(files, "list");
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: files, scope: "project" });
+    await provider.showList();
+    const panel = host.created[0]!.panel;
+    for (const action of ["checkApis", "checkApi"]) {
+      expect(panel.html).toContain(`data-resource-command="dext.${action}"`);
+    }
+    expect(panel.html).not.toContain("formatApi");
+    expect(panel.html).toContain("resource-scope-switch");
+    await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkApis" });
+    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", "project");
+    await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkApi", id: "api:project:Task.Query" });
+    expect(panel.html).toContain("resource-definition");
+    expect(panel.html).not.toContain("resource-scope-switch");
+    expect(panel.html).not.toContain("formatApi");
+    const header = panel.html.match(/<header[^>]*class="resource-toolbar"[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
+    expect([...header.matchAll(/data-resource-command="dext\.(\w+)"/g)].map(match => match[1])).toEqual([
+      "openResourceSource", "editResourceDocument"
+    ]);
+    await provider.handleMessage(provider.listTabKey, { type: "resourceNavigate", direction: "back" });
+    expect(panel.html).toContain("resource-scope-switch");
+  });
+
   it("validates edited UI Kit code before copying or inserting and ignores stale actions", async () => {
     const { host, manager, restorer } = setup();
     const copyText = vi.fn(), insertExample = vi.fn(), postMessage = vi.fn();

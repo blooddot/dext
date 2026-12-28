@@ -123,6 +123,33 @@ export function commit() { return agent({}); }`);
     expect(flow.issues).toEqual([]);
   });
 
+  it("reports advisory metrics and links the exact source without running a module", async () => {
+    const content = `throw new Error("do not run");
+export function helper(value: number) { return value + 1; }
+function duplicate(value: number) { return value + 1; }
+export function work(a,b,c,d,e,f) {
+ if(a) { for(;;) { while(c) { if(d) return helper(e); } } }
+ ${"// pad\n".repeat(300)}
+}`;
+    const apiFlow = await describeApiFlow(content, undefined, "work");
+    expect(apiFlow.issues.map(issue => issue.rule)).toEqual([
+      "long-file", "review-export", "duplicate-body", "long-function", "many-parameters", "deep-nesting"
+    ]);
+    expect(apiFlow.issues.every(issue => issue.severity === "warning")).toBe(true);
+    const html = renderApiFlow(apiFlow, "work", { id: "api:project:work.ts", prefix: "dext" });
+    expect(html).toContain('data-resource-line="4"');
+    expect(html).toContain("3 functions");
+  });
+
+  it("keeps an entry at the length, nesting and parameter limits free of warnings", async () => {
+    const content = `export function work(a,b,c,d,e) {
+ if(a) { while(c) { if(d) return e; } }
+${"// pad\n".repeat(37)}}`;
+    const flow = await describeApiFlow(content, undefined, "work");
+    expect(flow.structure).toEqual({ lines: 40, entryLines: 40 });
+    expect(flow.issues).toEqual([]);
+  });
+
   it("fails safely on broken syntax and on modules without functions", async () => {
     expect(await describeApiFlow("export function broken(input: ): {")).toEqual({ functions: [], edges: [], issues: [] });
     expect(await describeApiFlow("export interface Shape { x: number }")).toEqual({ functions: [], edges: [], issues: [] });
@@ -296,6 +323,37 @@ describe("API flow presentation", () => {
       expect(html.indexOf("Execution flow")).toBeGreaterThan(html.indexOf("<h3>Returns</h3>"));
       expect(html.indexOf("Execution flow")).toBeLessThan(html.indexOf("resource-source-heading"));
     });
+  });
+
+  it("checks the selected scope on demand and invalidates the badge on content changes", async () => {
+    let content = "export function run() { return 1; }";
+    const describe = vi.fn((text: string, name?: string) => describeApiFlow(text, undefined, name));
+    const files = createFileResourceDataSource({
+      roots: () => ({ project: "/project", global: "/global" }),
+      listFiles: async () => (["project", "global"] as const).map(scope => ({ name: "run", path: "run.ts", scope })),
+      readFile: async () => content, describeApi: describeApiSource, describeApiFlow: describe
+    });
+    await files.list(["api"], "", "project");
+    expect((await files.list(["api"], "")).map(item => item.apiCheck)).toEqual([0, undefined]);
+    content = "export function run() { return 2; }";
+    expect((await files.list(["api"], ""))[0]?.apiCheck).toBeUndefined();
+    expect(describe).toHaveBeenCalledOnce();
+  });
+
+  it("reports a missing namespace export and invalidates the list count when only index.ts changes", async () => {
+    let index = "";
+    const files = createFileResourceDataSource({
+      roots: () => ({ project: "/project" }),
+      listFiles: async kind => kind === "api" ? [{ name: "team.run", path: "team/run.ts", scope: "project" }] : [],
+      readFile: async () => "export function run() { return 1; }", readApiIndex: async () => index,
+      describeApi: describeApiSource, describeApiFlow: (text, name) => describeApiFlow(text, undefined, name)
+    });
+    const id = "api:project:team/run.ts";
+    expect((await files.definition(id))?.entry.apiFlow?.issues).toMatchObject([{ rule: "namespace-export" }]);
+    expect((await files.list(["api"], ""))[0]?.apiCheck).toBe(1);
+    index = 'import { run } from "./run.ts";\nexport const team = { run };';
+    expect((await files.list(["api"], ""))[0]?.apiCheck).toBeUndefined();
+    expect((await files.definition(id))?.entry.apiCheck).toBe(0);
   });
 
   it("parses the flow only for a detail page, never for the list", async () => {

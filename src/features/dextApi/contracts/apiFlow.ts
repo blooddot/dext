@@ -39,12 +39,13 @@ export interface ApiFlowFunction {
   unused: boolean;
 }
 
-export type ApiFlowIssueRule = "multiple-api-calls" | "api-wrapper-composes";
+export type ApiFlowIssueRule = "multiple-api-calls" | "api-wrapper-composes"
+  | "long-file" | "long-function" | "many-parameters" | "deep-nesting" | "duplicate-body" | "review-export" | "namespace-export";
 
-/** A creation-rule violation. Every issue currently blocks a new API's save. */
+/** Only wrapper errors block new APIs. Structural suggestions are advisory. */
 export interface ApiFlowIssue {
   rule: ApiFlowIssueRule;
-  severity: "error";
+  severity: "error" | "warning";
   function: string;
   /** 1-based line of the function implementation. */
   line: number;
@@ -92,6 +93,7 @@ export interface ApiFlow {
   functions: ApiFlowFunction[];
   edges: ApiFlowEdge[];
   issues: ApiFlowIssue[];
+  structure?: { lines: number; entryLines?: number };
   /** Absent when the entry function is missing, ambiguous or unparseable. */
   entry?: ApiFlowEntry;
 }

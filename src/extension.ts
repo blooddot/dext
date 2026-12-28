@@ -169,6 +169,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     roots: resourceRoots,
     describeApi: content => describeApiSource(content, structureAssets),
     describeApiFlow: apiFlowFor,
+    readApiIndex: (scope, path) => application.readApiIndex(scope, path),
     listFiles: (kind) => application.listResources(kind),
     readFile: async (entry) => {
       const path = entry.source.path;
@@ -186,7 +187,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     reference: apiReference
   });
   const resourceCommandFor = (scope: ResourceScope, dataSource: ResourceEditorDataSource) =>
-    async (command: string, payload: { id?: string; kind?: string; pack?: string; path?: string; scope?: ResourcePage }): Promise<void | boolean> => {
+    async (command: string, payload: { id?: string; line?: number; kind?: string; pack?: string; path?: string; scope?: ResourcePage }): Promise<void | boolean> => {
       if (command.endsWith(".installSkillPack") || command.endsWith(".updateSkillPack")) {
         if (!payload.pack) throw new Error("Select a Skill pack first.");
         const script = command.endsWith(".installSkillPack") ? "install.mjs" : "update.mjs";
@@ -249,6 +250,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await application.toggleHiddenSkill(skillId);
         await sidebar.refresh();
         return true;
+      }
+      if (command.endsWith(".openApiLine")) {
+        const api = payload.id ? await dataSource.definition(payload.id) : undefined;
+        const root = resourceRoots()[scope];
+        if (!api || !root || api.entry.kind !== "api" || api.entry.scope !== scope) throw new Error("Select a managed API.");
+        const uri = vscode.Uri.file(managedResourcePath(api.entry, root));
+        const editor = await vscode.window.showTextDocument(uri);
+        if (payload.line) {
+          const position = new vscode.Position(Math.min(payload.line, editor.document.lineCount) - 1, 0);
+          editor.selection = new vscode.Selection(position, position);
+          editor.revealRange(editor.selection);
+        }
+        return;
       }
       if (command.endsWith(".editResourceDocument")) {
         const document = payload.id ? await dataSource.definition(payload.id) : undefined;

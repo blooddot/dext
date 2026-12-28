@@ -40,7 +40,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
 
   override async handleMessage(key: string, message: unknown): Promise<void> {
     if (key !== this.listTabKey) return;
-    const payload = (message ?? {}) as { type?: unknown; requestId?: unknown; action?: unknown; code?: unknown; scope?: unknown; direction?: unknown; query?: unknown; command?: unknown; id?: unknown; kind?: unknown; pack?: unknown; path?: unknown; viewState?: { query?: unknown; scrollTop?: unknown; collapsed?: unknown } };
+    const payload = (message ?? {}) as { type?: unknown; requestId?: unknown; action?: unknown; code?: unknown; scope?: unknown; direction?: unknown; query?: unknown; command?: unknown; line?: unknown; id?: unknown; kind?: unknown; pack?: unknown; path?: unknown; viewState?: { query?: unknown; scrollTop?: unknown; collapsed?: unknown } };
     const current = this.history[this.position]!;
     if (current.id === UI_GALLERY_ID && payload.type === "resourceScope") return;
     if (Array.isArray(payload.viewState?.collapsed)) current.collapsed = payload.viewState.collapsed.filter((value): value is string => typeof value === "string");
@@ -103,7 +103,17 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       return;
     }
     if (payload.type === "resourceCommand" && typeof payload.command === "string") {
+      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkApis` && current.scope !== "builtin") {
+        await this.navigate(current, this.position, true);
+        return;
+      }
+      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkApi` && typeof payload.id === "string") {
+        if (payload.id === current.id) await this.navigate(current, this.position);
+        else await this.showDetail(payload.id);
+        return;
+      }
       const parameters = {
+        ...(typeof payload.line === "number" && Number.isSafeInteger(payload.line) && payload.line > 0 ? { line: payload.line } : {}),
         scope: current.scope,
         ...(typeof payload.id === "string" ? { id: payload.id } : {}),
         ...(typeof payload.kind === "string" ? { kind: payload.kind } : {}),
@@ -135,7 +145,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     return page === "builtin" ? this.options.builtinDataSource : this.options.dataSource;
   }
 
-  private async navigate(location: ResourceLocation, targetPosition?: number): Promise<ResourceEditorShowResult> {
+  private async navigate(location: ResourceLocation, targetPosition?: number, checkApis = false): Promise<ResourceEditorShowResult> {
     const revision = ++this.revision;
     const builtin = location.scope === "builtin";
     const dataSource = this.dataSource(location.scope);
@@ -153,7 +163,9 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       }
     } else {
       // Keep all entries in the DOM so clearing a restored search reveals the full directory.
-      const all = await dataSource?.list(this.listKinds(), "") ?? [];
+      const all = checkApis && location.scope !== "builtin"
+        ? await dataSource?.list(this.listKinds(), "", location.scope) ?? []
+        : await dataSource?.list(this.listKinds(), "") ?? [];
       const entries = builtin ? all : all.filter((entry) => entry.scope === location.scope);
       const document = { ...buildResourceList({ kind: this.primaryKind(), scope: location.scope, entries, groupBy: builtin ? "directory" : "kind" }), query: location.query };
       render = builtin ? (options) => renderApiList(document, options) : (options) => renderGlobalResources(document, options);

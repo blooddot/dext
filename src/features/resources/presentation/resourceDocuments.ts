@@ -344,16 +344,26 @@ export function editableResource(entry: ResourceEntry): boolean {
   return !entry.reference && Boolean(entry.source.path) && entry.source.kind === entry.scope;
 }
 
+const API_ACTIONS = [
+  { action: "openResourceSource", label: "Open source", icon: "file-code" },
+  { action: "editResourceDocument", label: "Edit in Dext", icon: "edit", description: "Describe changes to this API" },
+] as const;
+
 function renderResourceActions(entry: ResourceEntry, prefix: string): HtmlFragment[] {
   if (!editableResource(entry)) return [];
   const actions = [
-    ["editResourceDocument", "Edit in Dext", "edit"],
-    ["openResourceSource", "Open file", "file"],
-    ["openResourceFolder", "Open containing folder", "folder-opened"],
-    ["deleteResource", "Delete resource", "trash"]
-  ] as const;
-  const buttons = actions.map(([command, label, icon]) =>
-    ui.Button({ action: prefix + "." + command, label, icon, iconOnly: true }));
+    ...(entry.kind === "api" ? [
+      ...API_ACTIONS,
+      { action: "checkApi", label: "Check API structure", icon: "checklist" }
+    ] : [
+      { action: "editResourceDocument", label: "Edit in Dext", icon: "edit" },
+      { action: "openResourceSource", label: "Open file", icon: "file" }
+    ]),
+    { action: "openResourceFolder", label: "Open containing folder", icon: "folder-opened" },
+    { action: "deleteResource", label: "Delete resource", icon: "trash" }
+  ];
+  const buttons = actions.map(({ action, label, icon }) =>
+    ui.Button({ action: prefix + "." + action, label, icon, iconOnly: true }));
   return [renderToolbar(htmlUiAdapter, ui.Toolbar({ label: "Resource actions", children: buttons }),
     { class: "resource-entry-actions" }, button => renderUiButton(htmlUiAdapter, button, {
       class: button.action.endsWith(".deleteResource") ? "resource-icon-button resource-delete" : "resource-icon-button",
@@ -390,8 +400,12 @@ function renderResourceEntry(entry: ResourceEntry, prefix: string, layout: "flat
     : [];
   const adapter = htmlUiAdapter;
   const name = adapter.element("span", { class: "resource-name" }, [flat ? entry.name : apiDisplayName(entry)]);
+  const status = entry.apiCheck;
+  const badges = status === undefined ? [] : [renderFeedback(adapter, ui.Badge({
+    text: status === "unavailable" ? "Check unavailable" : status ? `${status} findings` : "Checked ✓"
+  }))];
   const open = renderUiButton(adapter, ui.Button({ action: "open", label: entry.name }), { "data-resource-open": entry.id }, [
-    adapter.element("span", { class: "resource-entry-heading" }, [name]),
+    adapter.element("span", { class: "resource-entry-heading" }, [name, ...badges]),
     ...(signatures.length ? [adapter.markup("code", { class: "resource-entry-signature" }, signatures.join("<br>"), [])] : []),
     ...(entry.description ? [adapter.element("span", { class: "resource-description" }, [entry.description])] : [])
   ]);
@@ -477,6 +491,8 @@ export function renderResourceList(document: ResourceListDocument, options: Reso
     ui.SearchInput({ name: "query", label: "Search resources", required: false,
       defaultValue: document.query, placeholder: "Search by name or description" }),
     ui.Button({ action: prefix + ".reloadMethods", label: "Refresh", icon: "refresh", iconOnly: true }),
+    ...(document.groups.some(group => group.entries.some(entry => entry.kind === "api" && editableResource(entry)))
+      ? [ui.Button({ action: prefix + ".checkApis", label: "Check all APIs", icon: "checklist", iconOnly: true })] : []),
     ...(options.openResourceDirectory ? [ui.Button({ action: prefix + ".openResourceDirectory",
       label: directory, icon: "folder-opened", iconOnly: true })] : []),
     ...(options.createKinds?.length ? [ui.Menu({ id: "resource-create-menu", label: "New resource", items: options.createKinds.map(kind =>
@@ -518,7 +534,7 @@ export function renderResourceError(id: string, message: string, options: Resour
   return htmlUiAdapter.element("div", { class: "resource-panel resource-error", "data-resource-id": id, "data-resource-error": "1" }, [
     { html: renderResourceNavigation(options, "detail") },
     htmlUiAdapter.element("header", { class: "resource-toolbar" }, [
-      htmlUiAdapter.element("h2", { "aria-current": "page" }, [id]), ...resourceScopeSwitch(options), resourceRefreshButton(prefix)
+      htmlUiAdapter.element("h2", { "aria-current": "page" }, [id]), ...(id.startsWith("api:") ? [] : resourceScopeSwitch(options)), resourceRefreshButton(prefix)
     ]),
     Alert(htmlUiAdapter, message, { role: false })
   ]).html;
@@ -575,7 +591,7 @@ function referenceModule(module: ApiReferenceModule): HtmlFragment {
   return element("section", { class: "resource-api-reference" }, content);
 }
 
-function apiDocumentation(item: ResourceEntry): HtmlFragment[] {
+function apiDocumentation(item: ResourceEntry, insert?: HtmlFragment): HtmlFragment[] {
   const { api } = item;
   if (!api) return [];
   const { element, markup } = htmlUiAdapter;
@@ -597,7 +613,7 @@ function apiDocumentation(item: ResourceEntry): HtmlFragment[] {
   }) : element("p", {}, ["This API takes no parameters."]);
   return [element("section", { class: "resource-api-docs" }, [
     ...(item.description ? [element("p", { class: "resource-api-documentation" }, [item.description])] : []),
-    element("p", { class: "resource-api-signature" }, [markup("code", {}, renderApiSignature(item), [])]),
+    element("p", { class: "resource-api-signature" }, [markup("code", {}, renderApiSignature(item), []), ...(insert ? [insert] : [])]),
     element("h3", {}, ["Parameters"]), parameters,
     element("h3", {}, ["Returns"]), element("p", {}, [
       markup("code", { class: "resource-result-type", title: "Returned by " + api.signature }, highlightApiType(api.returnType), [])
@@ -609,7 +625,13 @@ function apiDocumentation(item: ResourceEntry): HtmlFragment[] {
 export function renderResourceDefinition(document: ResourceDefinitionDocument, options: ResourcePanelOptions = {}): string {
   const prefix = options.commandPrefix ?? "dext";
   const { entry } = document;
-  const apiDetails = entry.kind === "api" ? apiEntries(entry).flatMap(apiDocumentation) : [];
+  const editable = editableResource(entry);
+  const managedApi = editable && entry.kind === "api";
+  const insert = managedApi ? resourceIconButton(prefix + ".insertResourceReference", "Insert reference", "insert", {
+    "data-resource-id": entry.id
+  }) : undefined;
+  const apiDetails = entry.kind === "api" ? apiEntries(entry).flatMap(item =>
+    apiDocumentation(item, item.name === entry.name ? insert : undefined)) : [];
   const apiTypes = entry.apiTypes?.length
     ? Section(htmlUiAdapter, [
       Navigation(htmlUiAdapter, "Display types", { class: "resource-api-type-index" }, entry.apiTypes.map(({ name }) =>
@@ -623,15 +645,12 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
     : "";
   const referenceDetails = entry.reference ? referenceModule(entry.reference) : "";
   // A flow without source (a built-in or a reference entry) has no module to analyse.
-  const flow = entry.apiFlow ? renderApiFlow(entry.apiFlow, entry.name) : "";
-  // A managed file can also be revised in Dext: the same conversation layout the
-  // Resources panel uses for a new resource, opened on this document.
-  const editable = editableResource(entry);
+  const flow = entry.apiFlow ? renderApiFlow(entry.apiFlow, entry.name, managedApi ? { id: entry.id, prefix } : undefined) : "";
   // A reference entry is documentation rather than a file: it has no Dext call to
   // insert and no source to open, and its own section is the whole page.
   const controls = ui.Toolbar({ label: "Resource details", children: entry.reference
     ? [ui.Badge({ text: "TypeScript declaration" })]
-    : [
+    : managedApi ? API_ACTIONS.map(action => ui.Button(action)) : [
       ...(entry.source.path ? [ui.Button({ action: "openResourceSource", label: "Open source" })] : []),
       ...(editable ? [ui.Button({ action: "editResourceDocument", label: "Edit in Dext" })] : []),
       ui.Button({ action: "insertResourceReference", label: "Insert reference" })
@@ -641,9 +660,10 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
     ? renderFeedback(htmlUiAdapter, node, { class: "resource-source" })
     : renderUiButton(htmlUiAdapter, node, { "data-resource-command": prefix + "." + node.action,
       ...(node.action === "openResourceSource" ? { "data-resource-path": entry.source.path! } : { "data-resource-id": entry.id })
-    }), "header", [htmlUiAdapter.element("h2", { "aria-current": options.navigation ? "page" : false }, [entry.name]), ...resourceScopeSwitch(options)]);
+    }), "header", [htmlUiAdapter.element("h2", { "aria-current": options.navigation ? "page" : false }, [entry.name]),
+      ...(entry.kind === "api" ? [] : resourceScopeSwitch(options))], managedApi ? { class: "resource-api-actions" } : undefined);
   return htmlUiAdapter.element("div", { class: "resource-definition", "data-resource-id": entry.id }, [
-    { html: renderResourceNavigation(options, "detail") }, toolbar, ...apiDetails, apiTypes, apiExample,
+    { html: renderResourceNavigation(options, "detail") }, toolbar, ...apiDetails, ...(!apiDetails.length && insert ? [insert] : []), apiTypes, apiExample,
     { html: flow }, referenceDetails, source
   ]).html;
 }
