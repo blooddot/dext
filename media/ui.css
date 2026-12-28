@@ -473,17 +473,40 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.interaction-but
    inside it so the corner buttons stay put. A dialog fills to its border, a card to
    its padding. */
 .interaction-fullscreen { position: fixed; inset: 0 16px; z-index: 20; box-sizing: border-box; width: auto; height: auto; max-width: 1200px; max-height: none; margin: 0 auto; box-shadow: 0 16px 40px rgb(0 0 0 / 36%); overflow: hidden; }
-/* Fullscreen keeps the answers and their buttons on the bottom edge, the way the
-   Input does, so the request's text gets every pixel above them. The form fills the
-   surface's inner edge, which is its border for a dialog and its padding for a card. */
+/* Short forms leave spare space before the actions. Long reports shrink to
+   fit above them, with the form itself still scrollable on small screens. */
 .interaction-fullscreen .interaction-form { height: 100%; max-height: none; overflow: auto; }
-.interaction-fullscreen .interaction-head { flex: 1 1 auto; min-height: 25vh; overflow: auto; }
-.interaction-fullscreen .interaction-description.markdown-body { max-height: none; }
+.interaction-fullscreen .interaction-actions { margin-top: auto; }
+.interaction-fullscreen .interaction-head:has(.interaction-description) {
+  min-height: calc-size(min-content, min(size, 6lh));
+  overflow: auto;
+}
+.interaction-fullscreen .interaction-description.markdown-body { max-height: 100vh; }
 .interaction-fullscreen .interaction-field,
 .interaction-fullscreen .interaction-actions { flex: 0 0 auto; }
 .interaction-fullscreen .interaction-review .interaction-option small:not(.interaction-option-detail) { display: block; }
-.interaction-fullscreen .interaction-form:has(.interaction-review) .interaction-head { flex: none; min-height: auto; }
 .interaction-fullscreen .interaction-review { flex: 1 1 auto; max-height: none; }
+
+/* Follow the form's layout containers through the active tab. Stop at the
+   first scrolling region so its children keep their own sizes and limits. */
+@scope (.interaction-fullscreen [data-ui-body]) to (:not(
+  [data-ui-body], [data-ui="stack"]:not([data-scroll-area]), [data-ui="section"],
+  [data-ui="flex"], [data-ui="flex-item"], dext-ui-tabs, [role=tabpanel]
+) > *) {
+  :is(dext-ui-tabs, [role=tabpanel]):has([data-scroll-area], .markdown-body) { display: flex; flex-direction: column; }
+  [role=tablist] { flex: none; }
+  /* Allow flex columns to shrink below their contents without collapsing
+     a report or adding a minimum amount of whitespace to short content. */
+  :scope, :has([data-scroll-area], .markdown-body), [data-scroll-area], .markdown-body {
+    min-height: calc-size(min-content, min(size, 2lh));
+    overflow: auto;
+  }
+  /* Reserve room for the tab strip in addition to the report. */
+  :scope, dext-ui-tabs:has([data-scroll-area], .markdown-body) {
+    min-height: calc-size(min-content, min(size, 6lh));
+  }
+  [data-scroll-area], .markdown-body { max-height: 100vh; }
+}
 }
 
 @layer dext-components {
@@ -612,7 +635,7 @@ dext-ui-tooltip {
 [data-padding="lg"] { padding: 12px; }
 [data-border], [data-card] { border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-surface); }
 [data-card] { padding: 12px; }
-[data-scroll-area] { overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+[data-scroll-area] { max-height: var(--dext-scroll-max-height); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 [data-scroll-area] > * { flex-shrink: 0; }
 [data-ui="list"] { margin: 0; padding-inline-start: 22px; }
 [data-ui="list"] > li + li { margin-block-start: 6px; }

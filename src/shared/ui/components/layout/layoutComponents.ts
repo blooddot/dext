@@ -73,6 +73,6 @@ export function Box<E>(
 
 export function ScrollArea<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, maxHeight = 240): E {
   return Stack(adapter, children, { attributes: {
-    "data-scroll-area": true, "aria-label": label, role: "region", tabindex: "0", style: `max-height:${maxHeight}px`
+    "data-scroll-area": true, "aria-label": label, role: "region", tabindex: "0", style: `--dext-scroll-max-height:${maxHeight}px`
   } });
 }

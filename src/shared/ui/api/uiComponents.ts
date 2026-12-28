@@ -9,7 +9,7 @@ export const UI_COMPONENTS = {
   Grid: "Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one.",
   Box: "Group children with themed padding, optional border and vertical spacing.",
   Card: "A bordered section with a title and optional description.",
-  ScrollArea: "A named scrolling region capped at 32–4096 pixels. Defaults to 240.",
+  ScrollArea: "A named scrolling region. maxHeight is 32–4096 pixels (default 240). In fullscreen forms, outer report regions adapt to the available height.",
   NumberInput: "A numeric field with optional bounds and step.",
   SearchInput: "A search field with a clear action.",
   PasswordInput: "A secret field omitted from drafts, change events and history.",

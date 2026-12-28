@@ -148,6 +148,7 @@ const answer = await ui.confirm({
 
 - 需要共享列宽并在窄窗口中自动减少列数时，用 `ui.Grid({ minColumnWidth: 185, children })`。需要固定两列时用 `ui.Grid({ columns: 2, children })`。
 - 只是增加内边距时用 Box。需要展示标题和说明时用 Card。需要限制长内容高度时用 ScrollArea。
+- Form 和 Dialog 全屏时，正文中的 Markdown 和外层 ScrollArea 会根据可用高度滚动，Tabs 内的报告同样适用。内嵌在另一个 ScrollArea 中的区域保留自己的上限。还原后重新使用原来的 `maxHeight`，例如 `ui.ScrollArea({ label: "报告", maxHeight: 360, children: [ui.Markdown({ source: report })] })`。
 - [构建预览示例](./examples/ui-grid-dialog.ts)组合了自适应网格、输入、抽屉、分页和只读检查报告。示例仅使用模拟数据。
 
 ## 用 Flex 组织界面

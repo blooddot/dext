@@ -224,6 +224,16 @@ try {
     window.reviewFilter=reviewCard.querySelector('input[type=search]');`);
   assert.equal(await evaluate(`reviewCard.closest('dialog')===null && reviewCard.querySelector('details').open===false`), true);
   assert.equal(await evaluate(`reviewCard.querySelector('.interaction-review-count').textContent`), "2/11 selected");
+  assert.equal(await evaluate(`{
+    const toggle = reviewView.element.querySelector('.interaction-fullscreen-toggle');
+    const list = reviewCard.querySelector('.interaction-review');
+    const height = list.clientHeight;
+    toggle.click();
+    const expanded = list.clientHeight > height && list.scrollHeight > list.clientHeight &&
+      reviewCard.querySelector('.interaction-actions').getBoundingClientRect().bottom <= innerHeight;
+    toggle.click();
+    expanded && list.clientHeight === height;
+  }`), true, "fullscreen expands the review list and keeps actions visible");
   await evaluate(`reviewCard.querySelector('summary').click();reviewCard.querySelector('[value=extra]').click();reviewFilter.focus()`);
   assert.equal(await evaluate(`reviewCard.querySelector('details[open]').textContent.includes('private')`), true);
   await send("Input.insertText", { text: "tool0/" });
@@ -1187,12 +1197,123 @@ try {
   assert.equal(await evaluate("!!document.querySelector('.ui-image-preview')"),false);
   console.log("PASS live queries, scoped reset and focus, menu actions, keyed table sorting, selection, paging and replacement, tree events and image preview");
 
+  for (const height of [900, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height, deviceScaleFactor: 1, mobile: false });
+    for (const type of ["Form", "Dialog"]) {
+      const cases = height === 320 ? ["tabs"] : ["title", "input", "markdown", "scroll", "tabs", "multiple", "nested"];
+      for (const layout of cases) {
+        const { normal, full, restored, alternate } = await evaluate(`(${checkFullscreen.toString()})("${type}", "${layout}")`);
+        const label = `${type} ${layout} ${height}px`;
+        assert.deepEqual(restored, normal, label + " restores the original layout");
+        assert.equal(full.head, normal.head, label + " keeps the title at its natural height");
+        if (layout !== "title") assert.equal(full.gap, 14, label + " keeps the natural title gap");
+        assert.ok(full.bottom >= 0 && full.bottom <= 40, label + " keeps the actions in reach");
+        assert.deepEqual(full.controls, normal.controls, label + " preserves control heights");
+        if (layout === "tabs") {
+          assert.equal(full.editor, 160);
+          assert.equal(alternate.gap, 14);
+          assert.ok(alternate.reports.length === 1 && alternate.scrolls, label + " scrolls the active panel");
+          assert.ok(!full.wrapperScrolls && !alternate.wrapperScrolls, label + " avoids extra scrollbars around reports");
+        }
+        if (layout === "title" || layout === "input") continue;
+        if (layout !== "markdown") assert.equal(normal.reports[0], 360, label);
+        if (layout === "nested") assert.equal(full.reports[1], 96, label + " preserves the inner cap");
+        assert.equal(full.reports.length, ["multiple", "nested"].includes(layout) ? 2 : 1);
+        assert.ok(full.scrolls, label + " scrolls each report independently");
+        if (height === 900) {
+          assert.ok(full.reports[0] > 360, label + " gives reports the remaining height");
+          if (layout === "multiple") assert.ok(full.reports[1] > 360, label);
+          assert.equal(full.overflow, 0, label + " needs no outer scrolling");
+        } else {
+          assert.ok(full.reports[0] > 0 && full.overflow > 0 && full.lastFieldVisible,
+            label + " allows scrolling to fixed-height fields");
+        }
+        console.log("PASS", label, "report heights", normal.reports, "->", full.reports, "->", restored.reports);
+      }
+    }
+  }
+
   console.log("PASS: shared fields, dropdown keyboard and bounds, radio/checkbox keyboard, forms, action requirements in inline/dialog forms, fullscreen/restore toggle in inline/dialog forms, dropped files and pasted images in a form field, IME composition in a form answer, reference chips and Ctrl+Shift+V literal paste in single- and multiline answers, Markdown reports and HTTPS images under CSP, Mermaid flowcharts/classes and error recovery under CSP, duplicate submission, draft reconstruction, modal Escape/focus, native answers/secrets, 320px dark/light/contrast, MCP dialog. Screenshots: .tmp-tb/interaction-ui");
 } finally {
   try { await shutdown?.(); } catch {}
   socket?.close(); browser.kill();
   await new Promise((done) => setTimeout(done, 300));
   await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((error) => console.warn(`Temporary browser profile cleanup: ${error.message}`));
+}
+
+async function checkFullscreen(type, layout) {
+  const { ui, composeUiForm } = InteractionUI;
+  const report = () => ui.Markdown({ source: "Report line\n\n".repeat(100) });
+  const area = label => ui.ScrollArea({ label, maxHeight: 360, children: [report()] });
+  const note = ui.Input({ name: "note", label: "Note", required: false });
+  const children = {
+    title: [], input: [note], markdown: [report(), note], scroll: [area("Report"), note],
+    multiple: [ui.Stack({ children: [area("First"), area("Second")] })],
+    nested: [ui.ScrollArea({ label: "Outer", maxHeight: 360, children: [
+      ui.ScrollArea({ label: "Inner", maxHeight: 96, children: [report()] }), report()
+    ] })],
+    tabs: [
+      ui.Tabs({ label: "Preview", children: [
+        ui.Tab({ title: "Results", children: [area("Report")] }),
+        ui.Tab({ title: "Details", children: [ui.Box({ children: [report()] })] })
+      ] }),
+      ui.Editor({ name: "code", mode: "code", label: "Code", height: 160 }),
+      ui.Select({ name: "scope", label: "Scope", options: ["All", "Some"] })
+    ]
+  }[layout];
+  const cards = createView();
+  try {
+    cards.updateUi(state("layout", composeUiForm(ui[type]({ title: "Preview", children }))));
+    await Promise.resolve(); // Dialog opens in a microtask.
+    const toggle = cards.element.querySelector(".interaction-fullscreen-toggle");
+    const form = cards.element.querySelector("form");
+    const body = form.querySelector("[data-ui-body]");
+    const actions = form.querySelector(".interaction-actions");
+    const rect = element => element.getBoundingClientRect();
+    function measure() {
+      const reports = [...form.querySelectorAll("[data-scroll-area], .markdown-body:not([data-scroll-area] *)")]
+        .filter(element => element.checkVisibility());
+      const scrolls = reports.every(element => {
+        element.scrollTop = 50;
+        const moved = element.scrollTop === 50 && getComputedStyle(element).overflowY === "auto";
+        element.scrollTop = 0;
+        return moved;
+      });
+      const measurements = {
+        head: rect(form.querySelector(".interaction-head")).height,
+        gap: body && rect(body).top - rect(form.querySelector("h3")).bottom,
+        controls: [...form.querySelectorAll(".interaction-field")].map(field => rect(field).height),
+        editor: form.querySelector(".interaction-code-editor")?.offsetHeight,
+        reports: reports.map(element => element.clientHeight), scrolls,
+        wrapperScrolls: [...form.querySelectorAll("dext-ui-tabs, [role=tabpanel], [data-ui=stack]:not([data-scroll-area])")]
+          .some(element => element.scrollHeight > element.clientHeight),
+        bottom: innerHeight - rect(actions).bottom,
+        overflow: form.scrollHeight - form.clientHeight + (body ? body.scrollHeight - body.clientHeight : 0)
+      };
+      if (body && body.scrollHeight > body.clientHeight && layout === "tabs") {
+        body.scrollTop = body.scrollHeight;
+        const select = rect(form.querySelector(".interaction-select"));
+        measurements.lastFieldVisible = select.top >= rect(body).top && select.bottom <= rect(actions).top;
+        body.scrollTop = 0;
+      }
+      return measurements;
+    }
+    const normal = measure();
+    toggle.click();
+    const full = measure();
+    let alternate;
+    if (layout === "tabs") {
+      const tabs = form.querySelectorAll("[role=tab]");
+      tabs[1].click();
+      alternate = measure();
+      tabs[0].click();
+    }
+    toggle.click();
+    return { normal, full, restored: measure(), alternate };
+  } finally {
+    cards.dispose();
+    cards.element.remove();
+  }
 }
 
 async function checkReset(identified) {

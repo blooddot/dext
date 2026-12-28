@@ -739,7 +739,7 @@ declare module "dext" {
     message: string;
   }
 
-  /** A named scrolling region capped at 32–4096 pixels. Defaults to 240. */
+  /** A named scrolling region. maxHeight is 32–4096 pixels (default 240). In fullscreen forms, outer report regions adapt to the available height. */
   export interface UiScrollArea {
     type: "ScrollArea";
     id?: string;
@@ -1281,7 +1281,7 @@ declare module "dext" {
     Box<const C extends UiBody[], const I extends string = never>(props: Omit<UiBox, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiBox, "children"> & { children: C; id?: NoInfer<I> };
     /** A bordered section with a title and optional description. */
     Card<const C extends UiBody[], const I extends string = never>(props: Omit<UiCard, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiCard, "children"> & { children: C; id?: NoInfer<I> };
-    /** A named scrolling region capped at 32–4096 pixels. Defaults to 240. */
+    /** A named scrolling region. maxHeight is 32–4096 pixels (default 240). In fullscreen forms, outer report regions adapt to the available height. */
     ScrollArea<const C extends UiBody[], const I extends string = never>(props: Omit<UiScrollArea, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiScrollArea, "children"> & { children: C; id?: NoInfer<I> };
     /** A numeric field with optional bounds and step. */
     NumberInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiNumberInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiNumberInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
