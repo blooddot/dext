@@ -7,6 +7,7 @@ import {
 } from './layout.ts';
 import { CHANGELOG_PATH, sha256 } from './storage.ts';
 import { asRecord } from './values.ts';
+import { localDate } from '../shared/date.ts';
 import { asString as parsePackageVersion } from '../shared/json.ts';
 
 const PACKAGE_PATH = 'package.json';
@@ -27,13 +28,6 @@ export interface WritePlan {
   updated: boolean;
   unchanged: boolean;
   problems: string[];
-}
-
-function localDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 export async function loadContext(): Promise<ChangelogContext> {
