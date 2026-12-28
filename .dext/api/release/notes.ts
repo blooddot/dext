@@ -1,19 +1,16 @@
 /// <reference types="node" />
 import { mkdir, writeFile } from 'node:fs/promises';
-import { template, terminal, type TemplateResult, type TerminalResult } from 'dext';
-import { GIT_TIMEOUT_MS, LARGE_CHANGE_LINES, NOTES_DIR, NOTES_TEMPLATE, RULES } from './notes/constants.ts';
+import { template, type TemplateResult } from 'dext';
+import { NOTES_DIR, NOTES_TEMPLATE, RULES } from './notes/constants.ts';
 import {
-  assertUsableSource, composeChangeEvidence, composeKindCommand, composeLogCommand,
-  composePatchCommand, composeResolveCommand, composeStatCommand, countChangedLines,
-  kindFromSymbolic, parseSource, stripAnsi, type GitCommand
+  assertUsableSource, composeChangeEvidence, composeLogCommand, composeResolveCommand,
+  shouldUseLog, stripAnsi
 } from './notes/git.ts';
+import { composeKindCommand, composePatchCommand, composeStatCommand, kindFromSymbolic, parseSource } from './shared/git.ts';
+import { runGitCommand as runGit } from './shared/gitTerminal.ts';
 import { readLocalFacts } from './notes/local.ts';
 import { composeNotesInput, composeNotesTitle, validatedNotesText } from './notes/prompt.ts';
 import { collectWarnings, composeNotesPath, reportOutcome, type ReleaseNotesReport } from './notes/report.ts';
-
-async function runGit(command: GitCommand): Promise<TerminalResult> {
-  return terminal({ command, timeout_ms: GIT_TIMEOUT_MS });
-}
 
 async function renderNotes(title: string, input: string): Promise<TemplateResult> {
   return template({ source: NOTES_TEMPLATE, values: { title }, input, rules: RULES });
@@ -29,7 +26,7 @@ export async function notes(since: string): Promise<ReleaseNotesReport> {
   const sinceKind = kindFromSymbolic(kindResult.stdout);
   const statResult = await runGit(composeStatCommand(source.commit));
   const stat = stripAnsi(statResult.stdout);
-  const useLog = countChangedLines(stat) > LARGE_CHANGE_LINES;
+  const useLog = shouldUseLog(stat);
   const changeResult = await runGit(useLog ? composeLogCommand(source.commit) : composePatchCommand(source.commit));
   const local = await readLocalFacts();
   const changes = composeChangeEvidence(since, useLog, changeResult);

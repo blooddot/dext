@@ -1,11 +1,16 @@
-import { terminal, type TerminalResult } from "dext";
+import type { TerminalResult } from "dext";
 import {
-  ANSI, FILE_LIMIT, LINE_LIMIT, NON_SOURCE_DIRECTORIES, NON_SOURCE_EXTENSIONS,
-  NON_SOURCE_FILES, SAFE_SINCE, STAT_ROW, STAT_SUMMARY,
-  type DiffScope, type RefInfo, type RefMatches, type SinceKind, type SourceFacts
+  ANSI, FILE_LIMIT, LINE_LIMIT, SAFE_SINCE, STAT_ROW, STAT_SUMMARY,
+  type DiffScope, type RefInfo, type RefMatches
 } from "./contracts.ts";
+import {
+  composeCommitAndHeadCommand, kindFromSymbolic as readSinceKindValue,
+  type GitCommand, type SourceResolution
+} from "../shared/git.ts";
 
-const GIT_TIMEOUT_MS = 60_000;
+const NON_SOURCE_DIRECTORIES = ["test", "tests", "docs", ".dext", "release", "dist", "media", "node_modules", "vendor", ".vscode-test"];
+const NON_SOURCE_FILES = ["package-lock.json", "npm-shrinkwrap.json", "CHANGELOG.md", "README.md", "README.zh-CN.md"];
+const NON_SOURCE_EXTENSIONS = ["md", "lock", "snap"];
 
 /** 一次 git diff 的两种产物：范围统计与补丁正文。 */
 interface DiffDocument {
@@ -20,27 +25,22 @@ function assertSafeSince(since: string): void {
   }
 }
 
-/** 一条命令拿两个 commit：第一个参数无法解析时 && 短路，stdout 为空。 */
-export function composeResolveCommand(since: string): string {
+export function composeResolveCommand(since: string): GitCommand {
   assertSafeSince(since);
-  return `git rev-parse --verify --quiet "${since}^{commit}" && git rev-parse HEAD`;
+  return composeCommitAndHeadCommand(since);
 }
 
-export function composeKindCommand(since: string): string {
-  return `git rev-parse --symbolic-full-name "${since}"`;
-}
-
-export function composeRefCommand(since: string): string {
+export function composeRefCommand(since: string): GitCommand {
   return `git show-ref "${since}"`;
 }
 
 /** --stat 与 --patch 一起输出：第一次调用就同时给出范围与正文。 */
-export function composeDiffCommand(commit: string): string {
+export function composeDiffCommand(commit: string): GitCommand {
   return `git --no-pager diff --stat --patch --no-color --unified=3 "${commit}...HEAD"`;
 }
 
 /** 范围过大时只把源码文件的补丁交给判断步骤。排除式 pathspec：包含式要枚举上百条路径，超过 Windows 8191 字符的命令行上限，而且 --stat 里的长路径是缩写的（`.../x`），枚举出来根本匹配不到。 */
-export function composeSourceDiffCommand(commit: string): string {
+export function composeSourceDiffCommand(commit: string): GitCommand {
   const excluded = [
     ...NON_SOURCE_DIRECTORIES.map((directory) => `:(exclude)${directory}/**`),
     ...NON_SOURCE_FILES.map((file) => `:(exclude)${file}`),
@@ -49,44 +49,17 @@ export function composeSourceDiffCommand(commit: string): string {
   return `git --no-pager diff --no-color --unified=2 "${commit}...HEAD" -- ${excluded.map((spec) => `"${spec}"`).join(" ")}`;
 }
 
-export async function runGitCommand(command: string): Promise<TerminalResult> {
-  return terminal({ command, timeout_ms: GIT_TIMEOUT_MS });
-}
-
 function stripAnsi(value: string): string {
   return value.replace(ANSI, "");
 }
 
-export function readSource(result: TerminalResult): SourceFacts {
-  const lines = result.stdout.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line !== "");
-  const commit = lines[0] ?? "";
-  const head = lines[1] ?? "";
-  const usable = commit !== "" && head !== "";
-  const onHead = usable && commit === head;
-  const detail = result.stderr.trim();
-  const suffix = detail === "" ? "" : `；${detail}`;
-  const failure = commit === ""
-    ? `${result.command} 退出码 ${result.exit_code}，没有解析出 commit${suffix}`
-    : `解析出 commit ${commit}，但读不到 HEAD（${result.command} 退出码 ${result.exit_code}）${suffix}`;
-  return { commit, head, usable, onHead, failure };
-}
-
-export function assertAuditSource(source: SourceFacts, since: string): void {
+export function assertAuditSource(source: SourceResolution, since: string): void {
   if (source.usable === false) {
     throw new Error(`无法确定审查起点：${source.failure}`);
   }
   if (source.onHead) {
     throw new Error(`since "${since}" 解析到的就是 HEAD（${source.commit}），三点 diff 为空，审查会得到空的通过结论。请传更早的 tag、分支或 commit。`);
   }
-}
-
-function readSinceKindValue(stdout: string): SinceKind {
-  const first = stdout.split(/\r?\n/u).map((line) => line.trim()).find((line) => line !== "");
-  if (first === undefined) return "commit";
-  if (first.startsWith("refs/tags/")) return "tag";
-  if (first.startsWith("refs/heads/")) return "branch";
-  if (first.startsWith("refs/remotes/")) return "remote";
-  return "commit";
 }
 
 function readRefState(stdout: string, since: string): RefMatches {

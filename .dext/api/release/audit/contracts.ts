@@ -1,4 +1,5 @@
 import type { TerminalResult } from "dext";
+import type { SinceKind, SourceResolution } from "../shared/git.ts";
 
 export const AUDIT_RULES = ["release/audit.md"];
 export const FILE_LIMIT = 50;
@@ -9,12 +10,8 @@ export const STAT_ROW = /^(.+?)\s+\|\s+(?:(\d+)|Bin)\b/u;
 export const STAT_SUMMARY = /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/u;
 export const VERSION_HEADING = /^##\s+(.+?)\s*$/u;
 export const VERSION_IN_HEADING = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)(?=$|[\s(])/u;
-export const NON_SOURCE_DIRECTORIES = ["test", "tests", "docs", ".dext", "release", "dist", "media", "node_modules", "vendor", ".vscode-test"];
-export const NON_SOURCE_FILES = ["package-lock.json", "npm-shrinkwrap.json", "CHANGELOG.md", "README.md", "README.zh-CN.md"];
-export const NON_SOURCE_EXTENSIONS = ["md", "lock", "snap"];
 
 type Verdict = "pass" | "fail" | "skip";
-export type SinceKind = "tag" | "branch" | "remote" | "commit";
 
 export interface VerdictDetail {
   result: Verdict;
@@ -60,15 +57,6 @@ export interface AuditReport {
   blockers: Blocker[];
   advisories: Advisory[];
   changelogGap: ChangelogGap;
-}
-
-/** 审查起点：since 解析出的 commit + HEAD。两者来自同一条 git 命令。 */
-export interface SourceFacts {
-  commit: string;
-  head: string;
-  usable: boolean;
-  onHead: boolean;
-  failure: string;
 }
 
 export interface RefMatches {
@@ -134,7 +122,7 @@ export interface Judgement {
 interface AuditContext {
   since: string;
   sinceKind: SinceKind;
-  source: SourceFacts;
+  source: SourceResolution;
   scope: DiffScope;
   wide: boolean;
   local: LocalFacts;

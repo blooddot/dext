@@ -1,4 +1,8 @@
 import { terminal, type TerminalResult } from 'dext';
+import {
+  composeKindCommand, composeStatCommand, composePatchCommand as composeDiffCommand,
+  type GitCommand, type SinceKind,
+} from '../shared/git.ts';
 
 const HEAD_COMMAND = 'git rev-parse HEAD';
 const GIT_TIMEOUT_MS = 60000;
@@ -6,8 +10,6 @@ const MAX_DIFF_LENGTH = 120000;
 const MAX_STAT_LENGTH = 20000;
 const TAG_COMMAND = 'git tag --list';
 const SAFE_SINCE = /^[A-Za-z0-9._/@{}~^+-]+$/u;
-
-type SinceKind = 'tag' | 'branch' | 'remote' | 'commit';
 
 export interface GitRange {
   since: string;
@@ -48,20 +50,8 @@ function clipGitOutput(value: string, limit: number): string {
   return `${clean.slice(0, limit)}\n…（已截断，共 ${clean.length} 字符）`;
 }
 
-function composeCommitCommand(since: string): string {
+function composeCommitCommand(since: string): GitCommand {
   return `git rev-parse --verify --quiet "${since}^{commit}"`;
-}
-
-function composeKindCommand(since: string): string {
-  return `git rev-parse --symbolic-full-name "${since}"`;
-}
-
-function composeStatCommand(commit: string): string {
-  return `git --no-pager diff --stat --no-color "${commit}...HEAD"`;
-}
-
-function composeDiffCommand(commit: string): string {
-  return `git --no-pager diff --no-color --unified=3 "${commit}...HEAD"`;
 }
 
 async function runGitCommand(command: string): Promise<TerminalResult> {

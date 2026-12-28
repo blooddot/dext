@@ -1,5 +1,5 @@
 import { CHANGELOG_PATH, NOTES_DIR } from './constants.ts';
-import type { SinceKind } from './git.ts';
+import type { SinceKind } from '../shared/git.ts';
 import type { ChangelogSection, LocalFacts } from './local.ts';
 
 export interface ReleaseNotesReport {

@@ -1,6 +1,7 @@
 import type { TemplateResult } from 'dext';
 import { NOTES_TEMPLATE, PATCH_CHAR_LIMIT, PLACEHOLDER_LEFT, SECTION_CHAR_LIMIT, STAT_CHAR_LIMIT } from './constants.ts';
-import type { ChangeEvidence, SinceKind, SourceResolution } from './git.ts';
+import type { SinceKind, SourceResolution } from '../shared/git.ts';
+import type { ChangeEvidence } from './git.ts';
 import type { LocalFacts } from './local.ts';
 
 interface NotesInput {

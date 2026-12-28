@@ -4,7 +4,6 @@ export const CHANGELOG_PATH = 'CHANGELOG.md';
 export const NOTES_DIR = 'docs/releases';
 export const NOTES_TEMPLATE = '.dext/templates/release/notes.md';
 export const RULES = ['release/notes.md'];
-export const GIT_TIMEOUT_MS = 60_000;
 export const STAT_CHAR_LIMIT = 20_000;
 export const PATCH_CHAR_LIMIT = 120_000;
 /** terminal 只给 256 KiB，超预算的 patch 会被从中间截断；此时改用同样体积很小的 commit 列表。 */

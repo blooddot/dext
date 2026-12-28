@@ -2,10 +2,11 @@ import { ask, type AskResult } from "dext";
 import { readLocalFacts } from "./audit/local.ts";
 import { AUDIT_RULES, type AuditReport } from "./audit/contracts.ts";
 import {
-  assertAuditSource, composeDiffCommand, composeKindCommand, composeRefCommand,
-  composeResolveCommand, composeSourceDiffCommand, exceedsDiffLimits, readDiffDocument,
-  readRefInfo, readSource, runGitCommand, selectPatch
+  assertAuditSource, composeDiffCommand, composeRefCommand, composeResolveCommand,
+  composeSourceDiffCommand, exceedsDiffLimits, readDiffDocument, readRefInfo, selectPatch
 } from "./audit/git.ts";
+import { composeKindCommand, parseSource as readSource } from "./shared/git.ts";
+import { runGitCommand } from "./shared/gitTerminal.ts";
 import { CHECK_COMMAND, runCheckCommand } from "./audit/checks.ts";
 import { composeJudgeInput } from "./audit/prompt.ts";
 import { normalizeJudgement } from "./audit/judgement.ts";
