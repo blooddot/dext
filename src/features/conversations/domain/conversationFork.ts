@@ -1,13 +1,16 @@
+import type { InputExecutionResponse, RuntimeResponse, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import type { DextHistoryRecord, DextHistorySession } from "../contracts/history.js";
+import { resultCopyText, turnOutputCopyText, turnSteps } from "../presentation/turnPresentation.js";
 import { readHistoryResponse } from "./historyResponse.js";
 
 export const HISTORY_CONTEXT_LIMIT = 120_000;
 
+function outputText(turn: DextHistoryRecord, response: InputExecutionResponse | undefined): string {
+  return response ? turnOutputCopyText(turnSteps(response)) : turn.output;
+}
+
 export function historyAnswer(turn: DextHistoryRecord): string {
-  const response = readHistoryResponse(turn);
-  const text = response?.executions.map(({ result }) =>
-    "text" in result && typeof result.text === "string" ? result.text : JSON.stringify(result)
-  ).filter(Boolean).join("\n") ?? turn.output;
+  const text = outputText(turn, readHistoryResponse(turn));
   return [text, turn.error && `[error] ${turn.error}`].filter(Boolean).join("\n");
 }
 
@@ -15,18 +18,59 @@ export function historySection(turn: DextHistoryRecord, answer = historyAnswer(t
   return `User: ${turn.input}\nAssistant: ${answer}`;
 }
 
+function textAnswer(text: string): RuntimeResponse {
+  return {
+    invocation: { kind: "invocation", method: "agent", arguments: [], source: "chat" },
+    method: { id: "agent", title: "Agent", kind: "command", source: "builtin" },
+    result: { kind: "agent", text }, durationMs: 0
+  };
+}
+
+/** Preserve the read-only layout, never the call arguments, instructions or plan actions. */
+function codeAnswer(response: InputExecutionResponse): InputExecutionResponse {
+  const steps: WorkflowStepResponse[] = [];
+  const executions: RuntimeResponse[] = [];
+  for (const step of turnSteps(response)) {
+    if (step.quiet) continue;
+    if (!step.response) {
+      steps.push(step);
+      continue;
+    }
+    const { result, patchApplication, method } = step.response;
+    let answer: RuntimeResponse;
+    if (result.kind === "view") {
+      answer = {
+        invocation: { kind: "invocation", method: method.id, arguments: [], source: "code" },
+        method, result, durationMs: 0
+      };
+    } else {
+      const text = resultCopyText(result, patchApplication);
+      if (!text) continue;
+      answer = textAnswer(text);
+    }
+    executions.push(answer);
+    steps.push({ ...step, response: answer });
+  }
+  return { kind: "workflow", executions, steps };
+}
+
+export function cleanForkAnswer(turn: DextHistoryRecord) {
+  const workflow = readHistoryResponse(turn);
+  const output = outputText(turn, workflow);
+  const response: InputExecutionResponse = turn.mode === "code" && workflow
+    ? codeAnswer(workflow)
+    : { kind: "workflow", executions: output ? [textAnswer(output)] : [] };
+  if (turn.mode === "code" && !workflow) response.steps = turnSteps(response);
+  return { output, response, ...(turn.error ? { error: turn.error } : {}) };
+}
+
 /** A copied answer cannot run a plan, open a spill file, or point at a native thread. */
 export function cleanForkTurn(turn: DextHistoryRecord): DextHistoryRecord {
-  const text = historyAnswer(turn);
   return {
-    id: turn.id, createdAt: turn.createdAt, input: turn.input, process: [], output: text,
+    id: turn.id, createdAt: turn.createdAt, input: turn.input, process: [],
     ...(turn.title ? { title: turn.title } : {}),
     ...(turn.mode ? { mode: turn.mode } : {}),
-    response: { kind: "workflow", executions: [{
-      invocation: { kind: "invocation", method: "agent", arguments: [], source: "chat" },
-      method: { id: "agent", title: "Agent", kind: "command", source: "builtin" },
-      result: { kind: "agent", text }, durationMs: 0
-    }] }
+    ...cleanForkAnswer(turn)
   };
 }
 

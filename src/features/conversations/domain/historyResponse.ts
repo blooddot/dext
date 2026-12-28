@@ -1,5 +1,6 @@
 import type { InputExecutionResponse, RuntimeResponse } from "../../../shared/contracts/types.js";
 import type { DextHistoryRecord } from "../contracts/history.js";
+import { turnOutputCopyText } from "../presentation/turnPresentation.js";
 
 /** Compatibility belongs at the persisted-data boundary, not in API contracts. */
 export function normalizeHistoryResponse(response: InputExecutionResponse, mode?: DextHistoryRecord["mode"]): InputExecutionResponse {
@@ -27,7 +28,11 @@ export function normalizeHistoryResponse(response: InputExecutionResponse, mode?
  * reply text and error. Reply text only lives in the stored response. */
 export function turnSearchText(record: Pick<DextHistoryRecord, "title" | "input" | "error" | "response" | "output" | "mode">): string {
   const parts = [record.title ?? "", record.input, record.error ?? ""];
-  for (const execution of readHistoryResponse(record)?.executions ?? []) {
+  const response = readHistoryResponse(record);
+  if (record.mode === "code" && response?.steps) {
+    return [...parts, turnOutputCopyText(response.steps)].join("\n");
+  }
+  for (const execution of response?.executions ?? []) {
     const text = (execution.result as { text?: unknown }).text;
     if (typeof text === "string") parts.push(text);
   }

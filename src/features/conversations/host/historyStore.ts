@@ -22,7 +22,7 @@ import {
   type PlanStatus,
   type TurnRecordContext
 } from "../contracts/history.js";
-import { cleanForkTurn, removeHistoryRows } from "../domain/conversationFork.js";
+import { cleanForkAnswer, cleanForkTurn, removeHistoryRows } from "../domain/conversationFork.js";
 import { truncateMiddle } from "../domain/truncation.js";
 
 function bounded(value: string, limit: number, spill: HistorySpillPart[], source: SpillSource): string {
@@ -149,8 +149,28 @@ export class DextHistoryStore implements ConversationHistoryStore {
   }
 
   async session(sessionId: string): Promise<DextHistorySession | undefined> {
-    const session = await this.backend.read(sessionId);
-    return session ? normalizeSession(session) : undefined;
+    return this.readSession(sessionId, new Set());
+  }
+
+  private async readSession(sessionId: string, seen: Set<string>): Promise<DextHistorySession | undefined> {
+    const stored = await this.backend.read(sessionId);
+    if (!stored) return undefined;
+    const session = normalizeSession(stored);
+    // Older compact forks flattened Code results into one agent message. Recover
+    // only those rows in memory, leaving the saved branch and its IDs intact.
+    const source = session.forkSource;
+    if (!source || source.mode === "native") return session;
+    const flattened = session.turns.filter(turn => turn.sourceTurnId && turn.mode === "code" && !turn.response?.steps);
+    seen.add(sessionId);
+    if (!flattened.length || seen.has(source.sessionId)) return session;
+    const parent = await this.readSession(source.sessionId, seen).catch(() => undefined);
+    if (!parent) return session;
+    const originals = new Map(parent.turns.map(turn => [turn.id, turn]));
+    for (const turn of flattened) {
+      const original = originals.get(turn.sourceTurnId!);
+      if (original?.mode === "code") Object.assign(turn, cleanForkAnswer(original));
+    }
+    return session;
   }
 
   async searchTurns(sessionId: string): Promise<HistorySearchTurn[]> {
@@ -166,8 +186,8 @@ export class DextHistoryStore implements ConversationHistoryStore {
   async sessions(includeArchived = false): Promise<DextHistorySession[]> {
     const sessions: DextHistorySession[] = [];
     for (const summary of this.summaries(includeArchived)) {
-      const session = await this.backend.read(summary.id);
-      if (session) sessions.push(normalizeSession(session));
+      const session = await this.session(summary.id);
+      if (session) sessions.push(session);
     }
     return sessions;
   }

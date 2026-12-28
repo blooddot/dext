@@ -1,14 +1,96 @@
 import { expect, it } from "vitest";
 import { createConversationHarness, conversation } from "./conversationHarness.js";
-import { forkChoices, needsHistory } from "../src/features/conversations/domain/conversationFork.js";
+import { cleanForkTurn, forkChoices, historyAnswer, needsHistory } from "../src/features/conversations/domain/conversationFork.js";
 import { historyLookup } from "../src/features/conversations/domain/historyRecall.js";
 import { framesResponse } from "../src/features/agents/host/components/framesMcp.js";
 import type { DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
+import type { RuntimeResponse } from "../src/shared/contracts/types.js";
+import { historyTurnMarkdown, renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
 function turn(id: string, input: string, output = ""): DextHistoryRecord {
   return { id, input, output, createdAt: 1, process: [{ phase: "tool", text: "tool " + id }],
     providerTurn: { provider: "codex", sessionId: "provider", id } };
 }
+
+function codeReport(): DextHistoryRecord {
+  const view: RuntimeResponse = {
+    invocation: { kind: "invocation", method: "ui.render", source: "code", arguments: [] },
+    method: { id: "ui.render", title: "UI", kind: "command", source: "builtin" },
+    instruction: "private instruction", durationMs: 10,
+    result: { kind: "view", nodes: [{ type: "Disclosure", title: "Report", children: [{ type: "Text", text: "Passed" }] }] }
+  };
+  const hidden: RuntimeResponse = { ...view, result: { kind: "agent", text: "private draft" } };
+  const terminal: RuntimeResponse = { ...view, result: { kind: "terminal", status: "succeeded", command: "git diff",
+    cwd: "/work", exit_code: 0, stdout: "private diff", stderr: "", duration_ms: 1 } };
+  return { ...turn("code", "run", "raw workflow"), mode: "code", response: {
+    kind: "workflow", executions: [hidden, terminal, view], steps: [
+      { method: "agent", state: "success", quiet: true, response: hidden },
+      { method: "terminal", state: "success", response: terminal },
+      { method: "stdout", state: "success", stream: { channel: "stdout", text: "Ready" } },
+      { method: "ui.render", state: "success", response: view }
+    ]
+  } };
+}
+
+it.each(["clean", "selective"] as const)("keeps visible Code output in a %s fork and sends only its text to the agent", async mode => {
+  const h = createConversationHarness();
+  const source = conversation("source", [codeReport()]);
+  await h.seed([source]);
+  const branch = await h.history.fork(source.turns, undefined, undefined, { mode, recall: true, sessionId: source.id, turnId: "code" });
+  const copy = branch.turns[0]!;
+  const html = renderHistoryRecord(copy, branch.id);
+  const lookup = historyLookup(h.history, branch);
+  await h.controller.open(branch);
+  await h.coordinator.execute(h.controller.active(), "agent", "continue");
+  const context = h.executeConversation.mock.lastCall![2].conversationContext;
+
+  expect(context).toContain("Assistant: Ready\n\nReport\nPassed");
+  expect(context).not.toMatch(/private|git diff|nodes|Disclosure/);
+  expect(forkChoices(source).turns[0]?.answer).toBe("Ready\n\nReport\nPassed");
+  expect(JSON.stringify(copy)).not.toMatch(/private|git diff|raw workflow|tool code/);
+  expect(html).toMatch(/process-output-stdout[^]*Ready[^]*data-script-view[^]*Report[^]*Passed/);
+  expect(historyTurnMarkdown(copy)).toContain("### Output\n\nReady\n\nReport\nPassed");
+  expect(await lookup("read_history", { id: "0:" + copy.id })).toBe(JSON.stringify({
+    id: "0:" + copy.id, text: "User: run\nAssistant: Ready\n\nReport\nPassed"
+  }));
+  expect(await lookup("search_history", { query: "Passed" })).toContain(copy.id);
+});
+
+it("recovers a flattened Code report across old Clean Forks without overwriting the saved fallback", async () => {
+  const h = createConversationHarness();
+  const source = conversation("source", [codeReport()]);
+  const old = cleanForkTurn(turn("copy", "run", "old serialized results"));
+  old.mode = "code";
+  old.title = "Renamed";
+  const middle = conversation("middle", [{ ...old, sourceTurnId: "code" }]);
+  middle.forkSource = { mode: "clean", recall: true, sessionId: source.id, turnId: "code" };
+  const branch = conversation("branch", [{ ...old, id: "nested", sourceTurnId: "copy" }]);
+  branch.forkSource = { mode: "clean", recall: true, sessionId: middle.id, turnId: "copy" };
+  await h.seed([source, middle, branch]);
+
+  const restored = (await h.history.session(branch.id))!.turns[0]!;
+  await h.history.remove(middle.id);
+  const fallback = (await h.history.session(branch.id))!.turns[0]!;
+
+  expect(restored).toMatchObject({ id: "nested", title: "Renamed", sourceTurnId: "copy", process: [], output: "Ready\n\nReport\nPassed" });
+  expect(renderHistoryRecord(restored)).toContain("data-script-view");
+  expect(fallback).toEqual(branch.turns[0]);
+});
+
+it("keeps a failed Code turn's visible stream and error without reviving executable plan actions", () => {
+  const record = codeReport();
+  const plan: RuntimeResponse = { ...record.response!.executions[0]!, result: {
+    kind: "plan", text: "Plan summary", executePlan: true, planPath: "private.md"
+  } };
+  record.response!.steps!.push({ method: "plan", state: "success", response: plan });
+  record.error = "Stopped";
+
+  const copy = cleanForkTurn(record);
+
+  expect(historyAnswer(copy)).toBe("Ready\n\nReport\nPassed\n\nPlan summary\n[error] Stopped");
+  expect(historyTurnMarkdown(copy)).toContain("Plan summary\n\n### Error\n\nStopped");
+  expect(JSON.stringify(copy)).not.toMatch(/executePlan|private/);
+});
 
 it.each(["clean", "selective"] as const)("restores a %s fork as a new provider context and keeps omitted information retrievable", async mode => {
   const h = createConversationHarness();
