@@ -30,6 +30,10 @@ export interface WritePlan {
   problems: string[];
 }
 
+export function isReadyToWrite(plan: WritePlan): boolean {
+  return plan.problems.length === 0 && plan.nextText !== '';
+}
+
 export async function loadContext(): Promise<ChangelogContext> {
   const packageRaw = await readFile(PACKAGE_PATH, 'utf8');
   const packageJson = asRecord(JSON.parse(packageRaw));
