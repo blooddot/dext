@@ -82,8 +82,8 @@ function confirmWrite(directory: string): Promise<UiConfirmResult> {
       "按上面的审计结论更新 docs/ 与 README 指南表格？草稿会直接写入工作区内的文件，可能新增、改写或删除页面。",
       "取消则不会写入任何文件。",
     ].join("\n\n"),
-    confirm_label: "开始更新文档",
-    cancel_label: "取消",
+    confirmLabel: "开始更新文档",
+    cancelLabel: "取消",
   });
 }
 
