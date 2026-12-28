@@ -12,6 +12,7 @@ import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { API_REFACTOR_RULES } from "../src/features/resources/contracts/apiRefactorRules.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
 import { buildResourceList, isMcpApiId, renderResourceList, resourceCategory } from "../src/features/resources/presentation/resourceDocuments.js";
@@ -1162,6 +1163,9 @@ describe("resource documents", () => {
     const onAgentEvent = vi.fn();
     const { draft } = await application.draftResource(resource, "Extract comparison", { onAgentEvent });
     expect(execute).toHaveBeenCalledTimes(3);
+    for (const call of execute.mock.calls) {
+      for (const rule of Object.values(API_REFACTOR_RULES)) expect(call).toContainEqual(expect.stringContaining(rule));
+    }
     expect(execute.mock.calls[1]).toContainEqual(expect.stringContaining("API behavior differs"));
     expect(execute.mock.calls[2]).toContainEqual(expect.stringContaining("n >= 10"));
     expect(onAgentEvent).toHaveBeenCalledTimes(2);
@@ -1181,6 +1185,63 @@ describe("resource documents", () => {
     expect(execute).toHaveBeenCalledTimes(3);
     expect(resource.draft).toBeUndefined();
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it("repairs behavior and structure together and reports remaining single-file warnings before Apply", async () => {
+    const name = "docs.review";
+    const header = "// documentation\n".repeat(300);
+    const helper = "async function run(input: string) { return ask({ input }); }\n";
+    const duplicate = helper.replace("run", "other");
+    const entry = "export async function review(input: string) {\n  await run(input);\n  return await run(input);\n}";
+    const long = entry.replace("  await", "// explanation\n".repeat(38) + "  await");
+    const content = header + helper + duplicate + long.replace("return await run", "return await other");
+    const target = { name, path: "docs/review.ts", content };
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "single" };
+    const fixed = header + helper + entry;
+    const reply = (code: string) => ({ result: { kind: "ask", text: JSON.stringify({ name, content: code }) } });
+    const execute = vi.fn(async () => reply(fixed))
+      .mockResolvedValueOnce(reply(header + helper + long.replace("return await run(input)", "return await run('changed')")))
+      .mockResolvedValueOnce(reply(content));
+    Object.assign(application, { runtime: { executeConversation: execute },
+      checkRefactorTypes: (_scope: string, original: typeof target, draft: { name: string; content: string }) => compareApiBehavior(ts, original, draft) });
+    application.setApiFlowAnalyzer((text, entry) => describeApiFlow(text, undefined, entry));
+    const onAgentEvent = vi.fn();
+
+    const { draft, response } = await application.draftResource(resource, "Merge duplicates", { onAgentEvent });
+
+    expect(onAgentEvent).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: expect.stringMatching(/42 lines[\s\S]*API behavior differs/) }));
+    expect(execute.mock.calls[1]).toContainEqual(expect.stringContaining("Keep these improvements:\n\napi/docs/review.ts · other (duplicate-body)"));
+    expect(onAgentEvent).toHaveBeenNthCalledWith(2, expect.objectContaining({ text: expect.stringContaining("Same body as run") }));
+    expect(draft.content).toBe(fixed);
+    const result = response.executions[0]!.result;
+    const text = result.kind === "ask" ? result.text : "";
+    expect(text).toContain("| Entry lines | 42 | 4 |");
+    expect(text).toContain("| Duplicate bodies | 1 | 0 |");
+    expect(text).toContain("| Structure warnings | 3 | 1 |");
+    expect(text).toContain("Remaining advisory warnings:");
+    expect(text).toContain("305 lines in this file");
+    await expect(application.saveResource({ ...resource, draft: { ...draft, content } })).rejects.toThrow("Same body as run");
+    await expect(application.saveResource({ ...resource, refactor: "split", draft })).rejects.toThrow("305 lines in this file");
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("reports newly introduced warnings and oversized private modules while permitting private exports", async () => {
+    const name = "docs.review";
+    const content = "export function review() { return 1; }";
+    const target = { name, path: "docs/review.ts", content };
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "split" };
+    const helper = { path: "api/docs/review/data.ts", content: "// constants\n".repeat(300) + "export const value = 1;" };
+    const extra = { path: "api/docs/review/helpers.ts", content: "export function count(a,b,c,d,e,f) { return 1; }" };
+    const reply = (files: typeof helper[]) => ({ result: { kind: "ask", text: JSON.stringify({ name, content, files }) } });
+    const execute = vi.fn(async () => reply([{ ...extra, content: "export function count() { return 1; }" }]))
+      .mockResolvedValueOnce(reply([helper, extra]));
+    Object.assign(application, { runtime: { executeConversation: execute }, checkRefactorTypes: async () => [] });
+    application.setApiFlowAnalyzer((text, entry) => describeApiFlow(text, undefined, entry));
+    const onAgentEvent = vi.fn();
+    const { draft } = await application.draftResource(resource, "Split", { onAgentEvent });
+    expect(onAgentEvent).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/data.ts.*301 lines[\s\S]*helpers.ts.*6 parameters/) }));
+    expect(onAgentEvent).toHaveBeenCalledTimes(1);
+    expect(draft.files?.map(f => f.path)).toEqual([extra.path]);
   });
 
   it("cancelling a failed refactor check prevents a repair turn", async () => {

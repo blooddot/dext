@@ -1,3 +1,5 @@
+import { API_REFACTOR_RULES } from "./apiRefactorRules.js";
+
 export type ResourceKind = "api" | "mcp" | "rule" | "skill";
 export type ResourceScope = "project" | "global";
 /** A Resources page: the two file scopes, plus the built-in APIs Dext ships itself. */
@@ -136,7 +138,14 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
       "Use a dotted id and export a TypeScript function named after its last segment. Import built-ins and result types from dext.",
       ...API_GUIDANCE.en,
       "Dext manages the namespace index.ts. Do not return it in files.",
-      resource.refactor ? "Refactor without changing behavior. Preserve executable expressions, branches, constants, prompts, call arguments, order, await and error handling. Prefer simple synchronous helpers. Never execute the API or write files." : 'Use rules: ["example.md"] for reusable policy and template() with source ".dext/templates/example.md" for documents. Include new files in files.'
+      resource.refactor ? [
+        "Refactor without changing behavior. Preserve executable expressions, branches, constants, prompts, call arguments, order, await and error handling. Never execute the API or write files.",
+        "Consolidate duplicate bodies. Keep the entry within 40 lines and other functions within 50. Do not introduce new structure warnings or compress statements to bypass the limits.",
+        helpers ? "Keep each file within 300 lines. Move focused implementation steps into private modules as needed."
+          : "An existing file over 300 lines may stay in one file. Focus on function boundaries and duplicate implementations.",
+        "Use only transformations the static behavior checker can compare. Check each extraction against these constraints before returning the draft:",
+        ...Object.values(API_REFACTOR_RULES)
+      ].join("\n") : 'Use rules: ["example.md"] for reusable policy and template() with source ".dext/templates/example.md" for documents. Include new files in files.'
     ].join("\n")
       : resource.type === "mcp" ? "content is a complete JSONC MCP manifest with name, transport (stdio or http), command/args or url, and a tools allowlist array. Preserve existing tool schemas, auth and other settings unless the user requests changes. Credentials must be environment/SecretStorage references."
         : resource.type === "skill" ? "name is a safe directory name. content is a complete SKILL.md."

@@ -38,10 +38,13 @@ export function checkApiRefactor({ compiler, root, target, draft }: ApiRefactorC
   host.directoryExists = path => directories.has(localPathKey(path)) || Boolean(directoryExists?.(path));
   const program = typescript.createProgram([baseline, ...fileNames, ...files.map(file => join(root, file.path))], options, host);
   const diagnostics = [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()];
+  let syntaxValid = true;
   for (const file of files) {
     const source = program.getSourceFile(join(root, file.path));
     if (!source) throw new Error(`Cannot check ${file.path}`);
-    diagnostics.push(...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source));
+    const syntax = program.getSyntacticDiagnostics(source);
+    if (syntax.length) syntaxValid = false;
+    diagnostics.push(...syntax, ...program.getSemanticDiagnostics(source));
   }
   const checker = program.getTypeChecker();
   const entryType = (path: string) => {
@@ -60,7 +63,7 @@ export function checkApiRefactor({ compiler, root, target, draft }: ApiRefactorC
       || before.getCallSignatures().map(call => call.parameters.length).join() !== after.getCallSignatures().map(call => call.parameters.length).join()) {
     errors.push("The public API signature changed. Restore the original parameters and result type.");
   }
-  if (!errors.length) errors.push(...compareApiBehavior(typescript, target, draft));
+  if (syntaxValid) errors.push(...compareApiBehavior(typescript, target, draft));
   return errors;
 }
 

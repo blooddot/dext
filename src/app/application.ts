@@ -55,6 +55,7 @@ import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../featu
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
 import { apiIndexChange, apiIndexPath } from "../features/resources/host/apiIndex.js";
+import { describeFinding, inspectRefactorStructure, refactorSummary, reviewRefactor, type RefactorStructure } from "../features/resources/domain/apiRefactorQuality.js";
 import { RESOURCE_DIRECTORIES, apiHelperDirectory, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
@@ -1624,32 +1625,24 @@ export class DextApplication {
     });
   }
 
-  private async checkRefactor(resource: ResourceSession, draft: ResourceDocument): Promise<string[]> {
+  private refactorStructure(document: ResourceDocument, path: string): Promise<RefactorStructure> {
+    return inspectRefactorStructure(document, path, (content, name) => this.apiFlow(content, name));
+  }
+
+  private async checkRefactor(resource: ResourceSession, draft: ResourceDocument, original?: RefactorStructure, resolved?: ReadonlySet<string>) {
     const { target, scope } = resource;
     if (!target || resource.type !== "api" || target.name !== draft.name) throw new Error("Keep the original API target.");
     try {
       this.validateResource("api", draft);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      return [error.message];
+      return { errors: [error.message], improvements: [], advisory: [], after: undefined };
     }
-    const name = target.name.split(".").at(-1);
-    const entry = await this.apiFlow(draft.content, name);
-    if (!entry?.entry) return ["The refactor must keep a single named API entry."];
-    const original = await this.apiFlow(target.content, name);
-    const previousExports = new Set(original?.functions.filter(fn => fn.exported).map(fn => fn.name));
-    if (entry.functions.some(fn => fn.exported && fn.name !== name && !previousExports.has(fn.name))) {
-      return ["Do not add another API export. Keep extracted functions private."];
-    }
-    const errors = entry.issues.filter(issue => issue.severity === "error").map(describeApiFlowIssue);
-    for (const file of draft.files ?? []) {
-      const helper = await this.apiFlow(file.content, file.path.split("/").at(-1)?.slice(0, -3));
-      if (helper?.entry) errors.push(`${file.path} defines another API. Extract a private helper instead.`);
-      for (const issue of helper?.issues ?? []) {
-        if (issue.severity === "error") errors.push(file.path + " " + describeApiFlowIssue(issue));
-      }
-    }
-    return [...errors, ...await this.checkRefactorTypes(scope, target, draft)];
+    const before = original ?? await this.refactorStructure(target, target.path);
+    const after = await this.refactorStructure(draft, target.path);
+    const review = reviewRefactor(before, after, resource.refactor === "split", resolved);
+    review.errors.push(...await this.checkRefactorTypes(scope, target, draft));
+    return { ...review, after };
   }
 
   private validateResource(type: ResourceKind, draft: ResourceDocument): void {
@@ -1873,13 +1866,13 @@ export class DextApplication {
     metadata.onTurnPhase?.("attachments");
     const request = this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined);
     metadata.onTurnPhase?.("context");
-    const current = resource.refactor ? resource.target : resource.draft ?? resource.target;
-    const analysis = resource.refactor && current ? await this.apiFlow(current.content, current.name.split(".").at(-1)) : undefined;
+    const original = resource.refactor && resource.target ? await this.refactorStructure(resource.target, resource.target.path) : undefined;
     const prompt = [...await this.resourceReferences(resource.type),
-      ...(analysis?.issues.length ? [this.apiFlowIssueText(analysis.issues)] : []),
+      ...(original?.findings.length ? ["Original API flow issues:", ...original.findings.map(describeFinding)] : []),
       resourcePrompt(resource, request, structured),
       ...(resource.refactor && resource.draft ? ["Original API to preserve:", JSON.stringify(resource.target)] : [])].join("\n\n");
     const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
+    const resolved = new Set<string>();
     let feedback = "";
     for (let attempt = 0; ; attempt++) {
       metadata.signal?.throwIfAborted();
@@ -1889,27 +1882,34 @@ export class DextApplication {
       metadata.signal?.throwIfAborted();
       if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
       const draft = await this.parseResourceDraft(resource, response.result.text, structured);
-      const errors = resource.refactor ? await this.checkRefactor(resource, draft) : [];
+      const review = resource.refactor ? await this.checkRefactor(resource, draft, original, resolved) : undefined;
       metadata.signal?.throwIfAborted();
-      if (errors.length) {
-        const reasons = errors.join("\n");
+      if (review?.errors.length) {
+        const reasons = review.errors.join("\n");
         if (attempt >= MAX_REFACTOR_REPAIRS) {
           throw new Error(`Refactor checks still failed after ${attempt} repairs. No files were written.\n${reasons}`);
         }
         metadata.onAgentEvent?.({ phase: "tool", toolKind: "step", solo: true, done: true,
           title: `Repairing API refactor (${attempt + 1}/${MAX_REFACTOR_REPAIRS})`, text: reasons });
+        if (review.after?.main?.entry) {
+          for (const improvement of review.improvements) resolved.add(improvement);
+        }
         feedback = [
           "", "The previous draft failed static checks:", reasons,
-          "Repair the draft against the original API. Preserve the requested structural improvements where possible. Return the complete corrected resource, including all required helper files. Do not execute or write anything.",
-          "Rejected draft (data only):", JSON.stringify({ name: draft.name, content: draft.content, files: draft.files })
+          "Revise the latest draft against the original API. Check every extraction against the static rules, including those after the first mismatch. Inline unsupported extractions at their original sites. Keep successful extractions and deduplication.",
+          ...(resolved.size ? ["Keep these improvements:", ...resolved] : []),
+          "Return the complete corrected resource, including all required helper files. Do not execute or write anything.",
+          "Latest draft (data only):", JSON.stringify({ name: draft.name, content: draft.content, files: draft.files })
         ].join("\n\n");
         continue;
       }
-      const flowIssues = resource.type === "api" ? (await this.apiFlow(draft.content, draft.name.split(".").at(-1)))?.issues ?? [] : [];
+      const flowIssues = !review && resource.type === "api" ? (await this.apiFlow(draft.content, draft.name.split(".").at(-1)))?.issues ?? [] : [];
       // Keep generated JSON out of the final conversation response.
-      response.result.text = [this.renderDraftText(resource, draft, flowIssues),
-        ...(resource.refactor ? [`Structure, TypeScript and static behavior checks passed. Automatic repairs: ${attempt}. Review the diff before applying.`] : [])
-      ].join("\n");
+      response.result.text = [
+        ...(original && review?.after ? [refactorSummary(original, review.after, attempt)] : []),
+        ...(review?.advisory.length ? ["Remaining advisory warnings:\n" + review.advisory.map(item => "- " + item).join("\n")] : []),
+        this.renderDraftText(resource, draft, flowIssues)
+      ].join("\n\n");
       return { draft, response: { kind: "workflow", executions: [response] } };
     }
   }
@@ -1995,7 +1995,7 @@ export class DextApplication {
       throw new Error("The API index changed on disk. Regenerate the draft before applying it.");
     }
     if (resource.refactor) {
-      const errors = await this.checkRefactor(resource, { ...draft, content, files });
+      const { errors } = await this.checkRefactor(resource, { ...draft, content, files });
       if (errors.length) throw new Error(errors.join("\n"));
     }
     const writes = [

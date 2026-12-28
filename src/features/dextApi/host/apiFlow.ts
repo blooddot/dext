@@ -488,7 +488,7 @@ export async function describeApiFlow(content: string, assetsPath?: string, entr
     if (!tree || tree.rootNode.hasError) return EMPTY_API_FLOW;
     const { tags, namespaces } = collectDextImports(tree.rootNode);
     const { functions, duplicates } = collectFunctions(tree.rootNode);
-    if (!functions.size) return EMPTY_API_FLOW;
+    if (!functions.size && !entryName) return EMPTY_API_FLOW;
     const localNames = new Set(functions.keys());
     for (const fn of functions.values()) {
       if (!fn.body) continue;
