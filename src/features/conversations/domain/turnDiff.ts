@@ -1,6 +1,8 @@
 import type { DextHistoryRecord } from "../contracts/history.js";
-import type { DextResult, Range } from "../../../shared/contracts/types.js";
+import type { Range } from "../../../shared/contracts/types.js";
+import { turnOutputCopyText, turnSteps } from "../presentation/turnPresentation.js";
 import { readHistoryResponse } from "./historyResponse.js";
+
 /** Written for a file the turn changed but never explained. */
 export const NO_STATED_REASON = "no stated reason";
 
@@ -19,19 +21,23 @@ const BULLET = /^[-*+•]\s+/;
 /** A line that names files and nothing else: `**`a.ts`**`, or `## path`. */
 const SECTION_HEAD = /^(?:\*\*.*\*\*|#{1,6}\s.*)$/;
 
-function resultText(result: DextResult): string {
-  return "text" in result && typeof result.text === "string" ? result.text : "";
-}
-
-/** The text a turn already stored. The Agent's own words come first: a tool
- * event can name the file while saying nothing about it. Status, todo and form
- * frames carry no description of a file. */
+/** Code workflows also record private drafts and raw command/file output.
+ * Their path lists must not outrank the visible report's explanations. */
 function evidenceLines(record: DextHistoryRecord): string[] {
-  const texts = [
-    ...(readHistoryResponse(record)?.executions ?? []).map((execution) => resultText(execution.result)),
-    ...record.process.flatMap((event) =>
-      event.phase === "status" || event.phase === "todo" || event.phase === "input" ? [] : [event.text])
-  ];
+  const response = readHistoryResponse(record);
+  const texts: string[] = [];
+  if (response) {
+    const steps = turnSteps(response).filter(({ stream, response }) => {
+      const result = response?.result;
+      return stream || result?.kind === "view" || (result && "text" in result);
+    });
+    texts.push(turnOutputCopyText(steps));
+  }
+  for (const event of record.process) {
+    if (event.phase === "status" || event.phase === "todo" || event.phase === "input") continue;
+    if (record.mode === "code" && event.phase === "tool" && (event.toolKind === "command" || event.toolKind === "file")) continue;
+    texts.push(event.text);
+  }
   return texts.flatMap(textLines);
 }
 
@@ -46,7 +52,9 @@ function textLines(text: string): string[] {
       continue;
     }
     const line = raw.trim();
-    if (!fenced && line) lines.push(line);
+    // Ignore JSON records, including property and array item lines in pretty-printed output.
+    if (fenced || !line || /^(?:\{\s*"|\[\s*[{["]|"[^"]*"(?:\s*:|,?$))/.test(line)) continue;
+    lines.push(line);
   }
   return lines;
 }
@@ -89,7 +97,7 @@ function describeLine(line: string, path: string, name: string): string {
   const plain = line.replace(/[`*]/g, "").replace(/^[\s>*+\-•]+/, "");
   for (const mention of [path, name]) {
     if (!plain.startsWith(mention)) continue;
-    const rest = plain.slice(mention.length).replace(/^[:：—–\-\s]+/, "").trim();
+    const rest = plain.slice(mention.length).replace(/^:\d+(?:-\d+)?(?=\s)/, "").replace(/^[:：—–\-\s]+/, "").trim();
     if (rest) return rest;
   }
   return line;
@@ -107,8 +115,8 @@ export function turnChanges(record: DextHistoryRecord): TurnChange[] {
     const section = sectionReason(lines, path, name);
     if (section) return { path, reason: section };
     // A name shorter than 5 characters matches too much prose to be evidence.
-    const line = lines.find((text) => text.includes(path))
-      ?? (name.length >= 5 ? lines.find((text) => text.includes(name)) : undefined);
+    const line = lines.find((text) => text !== path && text.includes(path))
+      ?? (name.length >= 5 ? lines.find((text) => text !== path && text !== name && text.includes(name)) : undefined);
     if (!line) return { path, reason: NO_STATED_REASON };
     return { path, reason: clip(describeLine(line, path, name), MAX_REASON_LENGTH) };
   });

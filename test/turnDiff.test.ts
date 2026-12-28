@@ -17,6 +17,52 @@ function answer(text: string): InputExecutionResponse {
 }
 
 describe("turnChanges", () => {
+  it("uses the visible Code report and ignores hidden drafts, file lists and command output", () => {
+    const path = "src/controller.ts";
+    const other = "src/view.ts";
+    const draft = answer(`${path}: Discarded proposal`).executions[0]!;
+    const report = { ...draft, result: { kind: "view" as const, nodes: [
+      { type: "Markdown" as const, source: "> controller.ts:12-20 Validate the selection before saving." },
+      { type: "FileTree" as const, label: "Files", paths: [path, other] }
+    ] } };
+    const turn = record([path, other], [
+      { phase: "tool", toolKind: "command", text: `12: import from ${path}\n23: import from ${other}` },
+      { phase: "tool", toolKind: "file", text: `+++ b/${other}` }
+    ], {
+      kind: "workflow", executions: [draft, report], steps: [
+        { method: "agent", state: "success", response: draft, quiet: true },
+        { method: "ui.render", state: "success", response: report }
+      ]
+    });
+    turn.mode = "code";
+
+    expect(turnChanges(turn)).toEqual([
+      { path, reason: "Validate the selection before saving." },
+      { path: other, reason: NO_STATED_REASON }
+    ]);
+  });
+
+  it.each([
+    '{"files":["src/view.ts"]}',
+    '[{"file":"src/view.ts"}]',
+    JSON.stringify({ files: ["src/view.ts"] }, null, 2)
+  ])("ignores structured replies and process echoes when looking for a reason in %s", text => {
+    const turn = record(["src/view.ts"], [{ phase: "message", text }], answer(text));
+
+    expect(turnChanges(turn)).toEqual([{ path: "src/view.ts", reason: NO_STATED_REASON }]);
+  });
+
+  it("uses a visible console description after a JSON line", () => {
+    const turn = record(["src/view.ts"], [], {
+      kind: "workflow", executions: [], steps: [
+        { method: "stdout", state: "success", stream: { channel: "stdout", text: '{"file":"' } },
+        { method: "stdout", state: "success", stream: { channel: "stdout", text: 'src/view.ts"}\nsrc/view.ts: Show details' } }
+      ]
+    });
+
+    expect(turnChanges(turn)).toEqual([{ path: "src/view.ts", reason: "Show details" }]);
+  });
+
   it("takes the tool event line that names the whole path", () => {
     const changes = turnChanges(record(["src/app/sidebarProvider.ts"], [
       { phase: "status", text: "src/app/sidebarProvider.ts is unrelated status" },
