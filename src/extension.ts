@@ -11,6 +11,7 @@ import { redactedMcpUrl } from "./features/mcp/host/mcpRegistry.js";
 import { skillEntryId, type ResourceEditorDataSource } from "./features/resources/contracts/resourceDocuments.js";
 import type { ResourcePage, ResourceScope } from "./features/resources/contracts/resourceSession.js";
 import { ResourceBrowserProvider } from "./features/resources/host/resourceBrowserProvider.js";
+import { formatApiFiles } from "./features/resources/host/resourceEditors.js";
 import { createApiDataSource, createFileResourceDataSource } from "./features/resources/host/resourceEditorProvider.js";
 import { managedResourcePath, removeManagedResource } from "./features/resources/host/resourceActions.js";
 import { renderResourceError } from "./features/resources/presentation/resourceDocuments.js";
@@ -251,7 +252,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.refresh();
         return true;
       }
-      if (/\.(refactorApi|refactorNamespace|refactorDirectory|apiReferences|openApiLine)$/.test(command)) {
+      if (/\.(refactorApi|refactorNamespace|refactorDirectory|apiReferences|formatApi|formatNamespace|openApiLine)$/.test(command)) {
         const api = payload.id ? await dataSource.definition(payload.id) : undefined;
         const root = resourceRoots()[scope];
         if (!api || !root || api.entry.kind !== "api" || api.entry.scope !== scope) throw new Error("Select a managed API.");
@@ -277,7 +278,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             if (caller) await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), "api", caller.label));
             return;
           }
-          const range = directory ? { directory } : namespace ? "namespace" : !graph.entries.has(path) ? "single" :
+          const format = command.endsWith(".formatApi") || command.endsWith(".formatNamespace");
+          const range = directory ? { directory } : namespace ? "namespace" : format || !graph.entries.has(path) ? "single" :
             (await vscode.window.showQuickPick([
               { label: "Current entry", range: "single" as const },
               { label: "Entry and dependencies", range: "dependencies" as const }
@@ -291,9 +293,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
               ...(writable.length ? [{ label: "Keep shared modules read-only", include: false }] : []),
               { label: `Include ${shared.length} shared module(s)`, include: true, description: shared.join(", "),
                 detail: "Affected APIs: " + (affected.join(", ") || "No static public callers") }
-            ], { title: `Refactor ${title} · shared modules` });
+            ], { title: `${format ? "Format" : "Refactor"} ${title} · shared modules` });
             if (!choice) return;
             includeShared = choice.include;
+          }
+          if (format) {
+            const paths = includeShared ? [...writable, ...shared] : writable;
+            await formatApiFiles(root, paths);
+            return;
           }
           const count = writable.length + (includeShared ? shared.length : 0);
           const choices = await vscode.window.showQuickPick<vscode.QuickPickItem & { mode?: "split" | "modules" | "cleanup" }>([

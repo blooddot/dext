@@ -358,6 +358,7 @@ const API_ACTIONS = [
 const MODULE_ACTIONS = [
   API_ACTIONS[0],
   { action: "apiReferences", label: "Find references", icon: "references" },
+  { action: "formatApi", label: "Format module", icon: "indent" },
   API_ACTIONS[2]
 ] as const;
 
@@ -434,6 +435,7 @@ function namespaceActions(node: ResourceTreeNode, prefix: string): HtmlFragment[
   const attrs = { "data-resource-id": entry.id, "data-resource-path": entry.apiModule!.namespace };
   return [htmlUiAdapter.element("span", { class: "resource-group-actions" }, [
     resourceIconButton(prefix + ".checkNamespace", "Check namespace", "checklist", attrs),
+    resourceIconButton(prefix + ".formatNamespace", "Format namespace", "indent", attrs),
     resourceIconButton(prefix + ".refactorNamespace", "Refactor namespace", "wand", attrs)
   ])];
 }

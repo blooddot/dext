@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type * as Esbuild from "esbuild";
 import { moduleDraft } from "../src/features/resources/contracts/moduleDraft.js";
+import { formatApiFiles } from "../src/features/resources/host/resourceEditors.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
@@ -614,6 +615,10 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const helperDraft = { name: helper.name, content: "export const value=42;" };
   await app.saveResource({ type: "api", scope: "project", target: helper, draft: helperDraft, refactor: "single" });
   assert.equal((await app.readApiGraph("project")).entries.has(helper.path), false);
+  await formatApiFiles(directory.fsPath, [helper.path]);
+  const formatted = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(directory, "api", helper.path));
+  assert.match(formatted.getText(), /value = 42/);
+  await formatted.save();
   const second = await app.saveResource({ type: "api", scope: "project", draft: {
     name: hostTypesDirectory + ".second", content: draft.content.replace("function answer()", "function second()")
   } });
@@ -629,7 +634,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const updated = await app.readApiGraph("project");
   assert.equal(updated.sources.has(helper.path), false);
   assert.deepEqual(updated.callers(saved.path).sort(), [target.path, second.path]);
-  console.log("API refactoring passed with the bundled checker, private helper move and namespace import.");
+  console.log("API refactoring passed with the bundled checker, private helper move, editor formatting and namespace import.");
   console.log("Generated types: the workspace commits .dext/api/dext.d.ts, its paths project and the ESM marker; each is regenerated when it drifts, and the project's own MCP tools are typed.");
 }
 
