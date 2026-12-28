@@ -25,6 +25,8 @@ const response = { kind: 'workflow', executions: [execution({ kind: 'ask', text:
   execution({ kind: 'ask', text: '{invalid JSON}' })] };
 const usageEvents = [{ phase: 'status', text: '', usage: { totalTokens: 900 } },
   { phase: 'status', text: '', usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 234 } }];
+const instruction = { phase: 'tool', toolKind: 'step', solo: true, title: 'User instruction',
+  text: 'verify(input): Promise<string>\n保留这三种签名', done: true };
 const commandEvent = { phase: 'tool', id: 'three', solo: true, toolKind: 'command',
   title: 'pwsh -NoProfile -Command "rg -n ' + 'long-pattern'.repeat(20) + ' src\ngit status --short"',
   text: '223:- matching text\n M src/error.ts\n' + command };
@@ -334,9 +336,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await progressAnimation(), 'dext-progress-shimmer');
   await settle();
   assert.equal(await evaluate(`[...document.querySelectorAll('.agent-stream-panel > details')].every(row=>!row.offsetHeight)`), true);
+  await evaluate(`host({type:'agentEvent',sessionId:'active',event:${JSON.stringify(instruction)}})`);
+  await settle();
+  const visibleInstructions = `[...document.querySelectorAll('.agent-stream-panel > details code')]
+    .filter(code=>code.offsetHeight).map(code=>code.textContent)`;
+  assert.deepEqual(await evaluate(visibleInstructions), [instruction.text]);
   await click('.process-toolbar > [title="Copy process"]');
   const proseCopy = await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`);
   assert.match(proseCopy, /Following the group[\s\S]*Reviewing results/);
+  assert.ok(proseCopy.endsWith('Reviewing results\n\nUser instruction\n' + instruction.text));
   assert.doesNotMatch(proseCopy, /First|start|Second|other|EncodedCommand|one\.ts|EditDone/);
   await click(allView);
   assert.equal(await evaluate(`firstCommand.open && firstCommand.offsetHeight>0 && firstCommand===document.querySelector('.agent-trace-command')`), true);
@@ -951,6 +959,18 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     await checkWidths('.history-content,.json-output,.agent-stream-panel > .agent-trace-command');
   }
   console.log('PASS Conversation re-open and History replay including legacy raw JSON, exact CRLF copy and narrow layout');
+
+  const steered = { ...record, process: [commandEvent, instruction] };
+  await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(steered))};
+    document.querySelector('.history-record').open=true;
+    document.querySelector('[data-turn-section="process"]').open=true;`);
+  await click(textView);
+  assert.deepEqual(await evaluate(visibleInstructions), [instruction.text]);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.agent-stream-panel'),'::before').content`), 'none');
+  await click('[data-turn-section="process"] > summary [data-copy]');
+  assert.equal(await evaluate("messages.findLast(m=>m.type==='copy').text"), 'User instruction\n' + instruction.text);
+  await click(allView);
+  console.log('PASS Text shows and copies user instructions even with no agent prose');
 
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(markdownRecord))};
     document.querySelector('.history-record').open=true;`);

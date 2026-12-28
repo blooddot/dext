@@ -5,6 +5,7 @@ import {
   renderTraceNode, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger
 } from "../../../shared/ui/components/content/traceComponents.js";
 import type { Children, UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
+import { isUserInstruction } from "./agentMessagePresentation.js";
 import { terminalSegments } from "./terminalText.js";
 
 const TOOL_ICONS = {
@@ -92,7 +93,8 @@ export function renderToolCommand<E>(
   const code = adapter.element("code", {}, output);
   const body = CodeBlock(adapter, [code], { class: "terminal-output agent-trace-command-body" });
   const content = TraceCollapsibleContent(adapter, [body, ...actions], { class: "agent-trace-command-content" }, "div");
+  const instruction = isUserInstruction(event);
   const disclosure = TraceCollapsible(adapter, toolSummary(adapter, summaryLabel, event.toolKind), content,
-    { class: "agent-trace-command" });
+    { class: "agent-trace-command", "data-user-instruction": instruction, open: instruction });
   return { disclosure, body, code, summaryLabel };
 }

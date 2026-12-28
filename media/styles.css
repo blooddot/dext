@@ -3999,8 +3999,8 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-messag
 }
 /* Filtering leaves native details mounted, including expanded groups and commands. */
 body[data-process-text-only] [data-turn-section="process"] {
-  & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command) { display: none; }
-  &:has(.process-filter):not(:has(.agent-trace-message:not([hidden]), .agent-trace-compaction)) {
+  & .agent-stream-panel > :is(.agent-trace-tool, .agent-trace-command:not([data-user-instruction])) { display: none; }
+  &:has(.process-filter):not(:has(.agent-trace-message:not([hidden]), .agent-trace-compaction, [data-user-instruction])) {
     & .process-toolbar > .output-copy, & .turn-section-actions > .copy-button { display: none; }
     & .agent-stream-panel::before {
       content: "No text to show";

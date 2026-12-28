@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
+import { conversationMarkdown, conversationTitle, historyProcessCopyText, historyTranscript, historyTurnMarkdown, historyTurnTitle, renderHistoryRecord, renderHistorySession, renderHistorySessionBody, renderHistoryTurnBody } from "../src/features/conversations/presentation/historyRender.js";
 import { DEFAULT_HISTORY_LIMITS, type DextHistoryRecord } from "../src/features/conversations/contracts/history.js";
 import type { RuntimeResponse } from "../src/shared/contracts/types.js";
 import { parseUiForm, type UiFormDefinition } from "../src/shared/ui/contracts/uiForm.js";
@@ -837,6 +837,23 @@ describe("Dext history rendering", () => {
     expect(html).toContain('class="agent-stream-item agent-trace-message"');
     expect(html).toContain('<details class="agent-trace-command">');
     expect(html).not.toContain('class="agent-trace-tool-body"');
+  });
+
+  it("keeps user instructions in Text copy order while omitting other standalone steps and commands", () => {
+    const turn: DextHistoryRecord = {
+      id: "steered", createdAt: 1, input: "Check", output: "",
+      process: [
+        { phase: "message", text: "Adding four signatures" },
+        { phase: "tool", toolKind: "step", solo: true, title: "MCP server", text: "Connected" },
+        { phase: "tool", toolKind: "step", solo: true, title: "User instruction", text: "Keep three" },
+        { phase: "tool", toolKind: "command", solo: true, title: "User instruction", text: "Command output" },
+        { phase: "message", text: "Removed the fourth" }
+      ]
+    };
+
+    const text = historyProcessCopyText(turn, true);
+
+    expect(text).toBe("Adding four signatures\n\nUser instruction\nKeep three\n\nRemoved the fourth");
   });
 
   it("copies command titles with their output and keeps commands with no output", () => {

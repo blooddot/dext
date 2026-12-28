@@ -265,8 +265,7 @@ export class AgentTraceView {
       const copyKey = event.id ? `tool:${event.id}` : `event:${this.copySequence++}`;
       const previous = this.copyEvents.get(copyKey);
       const raw = streamText(previous?.text ?? "", event);
-      const title = event.title ?? previous?.title;
-      this.copyEvents.set(copyKey, { phase: "tool", text: raw, ...(title ? { title } : {}) });
+      this.copyEvents.set(copyKey, { ...previous, ...event, text: raw });
       const body = this.bodies.get(command.code);
       if (body?.kind === "command") {
         body.raw = raw;

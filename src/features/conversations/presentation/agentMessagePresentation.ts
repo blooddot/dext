@@ -192,12 +192,18 @@ export function presentAgentMessage(raw: string): AgentMessagePresentation {
   return { structured: true, kind, title, text, meta, details, changes, references, sections };
 }
 
+/** Steer acknowledgements are stored as standalone steps in the process log. */
+export function isUserInstruction(event: AgentStreamEvent): boolean {
+  return event.phase === "tool" && event.toolKind === "step" && event.solo === true && event.title === "User instruction";
+}
+
 /** Tool events can carry the command only in their title, even after completion. */
 export function processCopyText(events: Iterable<AgentStreamEvent>, textOnly = false): string {
   const rows: string[] = [];
-  for (const { phase, title, text } of events) {
+  for (const event of events) {
+    const { phase, title, text } = event;
     if (phase === "compaction") rows.push(text);
-    else if (phase === "tool" && !textOnly) {
+    else if (phase === "tool" && (!textOnly || isUserInstruction(event))) {
       const showTitle = title && text.split(/\r?\n/, 1)[0] !== title;
       rows.push(showTitle ? [title, text].filter(Boolean).join("\n") : text);
     } else if (phase === "message" || phase === "reasoning") {
