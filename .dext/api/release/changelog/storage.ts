@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { rename, unlink, writeFile } from 'node:fs/promises';
-import { describeError } from './values.ts';
+import { describeError } from './shared/values.ts';
 
 export const CHANGELOG_PATH = 'CHANGELOG.md';
 

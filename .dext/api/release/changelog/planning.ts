@@ -6,7 +6,7 @@ import {
   parseLayout, UNRELEASED_HEADING, type ChangelogLayout, type VersionTarget,
 } from './layout.ts';
 import { CHANGELOG_PATH, sha256 } from './storage.ts';
-import { asRecord } from './values.ts';
+import { asRecord } from './shared/values.ts';
 import { localDate } from '../shared/date.ts';
 import { asString as parsePackageVersion } from '../shared/json.ts';
 

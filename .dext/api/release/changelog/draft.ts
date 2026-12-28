@@ -1,4 +1,4 @@
-import { asRecord, describeError } from './values.ts';
+import { asRecord, describeError } from './shared/values.ts';
 import { asArray as arrayItems } from '../shared/json.ts';
 
 export const MAX_ENTRY_LENGTH = 200;
