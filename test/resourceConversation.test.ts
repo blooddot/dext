@@ -435,6 +435,30 @@ describe("resource conversations", () => {
     expect((await harness.history.sessions())[0]?.resource?.target).toBeUndefined();
   });
 
+  it("starts a targeted refactor and previews the entry, private module and namespace without saving", async () => {
+    const target = { name: "docs.review", path: "docs/review.ts", content: "original" };
+    const draft = {
+      name: target.name, content: "updated", files: [{ path: "api/docs/review/values.ts", content: "private" }],
+      apiIndex: { path: "api/docs/index.ts", previous: "old index", content: "new index" }
+    };
+    const harness = createSidebarHarness({ draftResource: async () => ({ draft, response: askResponse("Preview") }) });
+    await harness.receive({ type: "ready" });
+    const commands = vi.mocked(vscode.commands.executeCommand);
+    commands.mockClear();
+
+    await harness.sidebar.refactorApi("project", target, true, "Extract functions");
+
+    expect(harness.draftResource).toHaveBeenCalledWith(expect.objectContaining({ target, refactor: "split" }), "Extract functions", expect.anything());
+    expect(harness.saveResource).not.toHaveBeenCalled();
+    const diff = commands.mock.calls.find(call => call[0] === "_workbench.openMultiDiffEditor")!;
+    const { resources } = diff[1] as { resources: { originalUri: vscode.Uri; modifiedUri: vscode.Uri }[] };
+    expect(resources.map(file => [file.originalUri, file.modifiedUri].map(uri =>
+      webviewState.previewProvider!.provideTextDocumentContent(uri)))).toEqual([
+      ["original", "updated"], ["", "private"], ["old index", "new index"]
+    ]);
+    commands.mockClear();
+  });
+
   it("shows both changed files and discards the draft without touching its target", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({

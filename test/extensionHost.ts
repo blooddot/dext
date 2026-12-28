@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type * as Esbuild from "esbuild";
+import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
@@ -588,6 +589,22 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
     await vscode.commands.executeCommand("dext.reloadMethods");
     await eventually(async () => !(await read(declaration)).includes("HostfixturePingResult"), "the declaration without the fixture manifest");
   }
+  // Check the packaged worker and real directory import using only the owned fixture.
+  app.setApiFlowAnalyzer((text, name) => describeApiFlow(text, join(__dirname, "structure-index"), name));
+  const name = hostTypesDirectory + ".answer";
+  const target = await app.saveResource({ type: "api", scope: "project", draft: {
+    name, content: "export function answer(): number { return 42; }"
+  } });
+  const draft = {
+    name, content: 'import { value } from "./answer/data.ts";\nexport function answer(): number { return value; }',
+    files: [{ path: "api/" + hostTypesDirectory + "/answer/data.ts", content: "export const value = 42;" }]
+  };
+  const changed = { ...draft, files: draft.files.map(file => ({ ...file, content: "export const value = 43;" })) };
+  await assert.rejects(app.saveResource({ type: "api", scope: "project", target, draft: changed, refactor: "split" }), /API behavior differs/);
+  await app.saveResource({ type: "api", scope: "project", target, draft, refactor: "split" });
+  const result = await app.executeInput(`import { ${hostTypesDirectory} } from "dext/api/${hostTypesDirectory}"; console.log(${hostTypesDirectory}.answer());`);
+  assert.equal(result.steps?.[0]?.stream?.text.trim(), "42");
+  console.log("API refactoring passed with the bundled checker, private helper and namespace import.");
   console.log("Generated types: the workspace commits .dext/api/dext.d.ts, its paths project and the ESM marker; each is regenerated when it drifts, and the project's own MCP tools are typed.");
 }
 

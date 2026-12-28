@@ -251,11 +251,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.refresh();
         return true;
       }
-      if (command.endsWith(".openApiLine")) {
+      if (command.endsWith(".refactorApi") || command.endsWith(".openApiLine")) {
         const api = payload.id ? await dataSource.definition(payload.id) : undefined;
         const root = resourceRoots()[scope];
         if (!api || !root || api.entry.kind !== "api" || api.entry.scope !== scope) throw new Error("Select a managed API.");
         const uri = vscode.Uri.file(managedResourcePath(api.entry, root));
+        if (command.endsWith(".refactorApi")) {
+          const choices = await vscode.window.showQuickPick([
+            { label: "Extract focused functions", picked: true },
+            { label: "Simplify entry orchestration", picked: true },
+            { label: "Consolidate duplicate implementations", picked: true },
+            { label: "Remove demonstrably unused private code", picked: true },
+            { label: "Improve internal names and types", picked: true },
+            { label: "Split into private TypeScript modules", split: true }
+          ], { title: `Refactor ${api.entry.name}`, canPickMany: true });
+          if (!choices?.length) return;
+          const extra = await vscode.window.showInputBox({ title: "Additional refactoring instructions (optional)", placeHolder: "Press Enter to continue" });
+          if (extra === undefined) return;
+          const split = choices.some(choice => choice.split);
+          const target = await application.readApiRefactorTarget(scope, api.entry.path, api.entry.name, split);
+          await sidebar.refactorApi(scope, target, split, [`Refactor ${target.name}`, ...choices.map(choice => "- " + choice.label), extra].join("\n"));
+          return;
+        }
         const editor = await vscode.window.showTextDocument(uri);
         if (payload.line) {
           const position = new vscode.Position(Math.min(payload.line, editor.document.lineCount) - 1, 0);

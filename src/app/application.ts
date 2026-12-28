@@ -3,6 +3,7 @@ import { agentCapabilities } from "../features/agents/domain/agentCapabilities.j
 import { applyEdits, modify } from "jsonc-parser/lib/esm/main.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 import { workspaceHandbooks } from "./handbook.js";
@@ -53,8 +54,8 @@ import { planLanguage } from "../features/conversations/domain/planSections.js";
 import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../features/conversations/domain/planFile.js";
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
-import { RESOURCE_DIRECTORIES, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { apiIndexChange, apiIndexPath } from "../features/resources/host/apiIndex.js";
+import { RESOURCE_DIRECTORIES, apiHelperDirectory, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
 import { isSkillPackId, normalizeSkillPackManifest, skillPackId, SKILL_PACK_MANIFEST_FILE, SKILL_PACK_SOURCE_FILE, SKILL_PACKS_DIRECTORY, SKILLS_DIRECTORY, type SkillPackManifest } from "../features/resources/domain/skillPack.js";
@@ -88,6 +89,7 @@ function parseDraftObject(text: string): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 const MCP_MANIFEST_BYTES = 256 * 1024;
+const MAX_REFACTOR_REPAIRS = 2;
 
 export interface SkillPackUpgradeConfirmation {
   label: string;
@@ -488,11 +490,6 @@ export class DextApplication {
   /** The draft preview shows the same flow the API page does. */
   async apiFlow(content: string, entryName?: string): Promise<ApiFlow | undefined> {
     return this.apiFlowAnalyzer?.(content, entryName);
-  }
-
-  private async apiFlowIssues(content: string): Promise<ApiFlowIssue[]> {
-    if (!this.apiFlowAnalyzer) return [];
-    return (await this.apiFlowAnalyzer(content)).issues.filter((issue) => issue.severity === "error");
   }
 
   private apiFlowIssueText(issues: readonly ApiFlowIssue[]): string {
@@ -1595,6 +1592,66 @@ export class DextApplication {
     }
   }
 
+  async readApiRefactorTarget(scope: ResourceScope, path: string, name: string, split: boolean): Promise<ResourceTarget> {
+    const target = await this.readResource("api", scope, path, name);
+    if (!split) return target;
+    const directory = path.slice(0, -3) + "/";
+    const helpers = [];
+    for (const item of await this.listResources("api")) {
+      if (item.scope !== scope || !item.path.startsWith(directory) || item.path.endsWith("/index.ts")) continue;
+      const helper = await this.readResource("api", scope, item.path, item.name);
+      const flow = await this.apiFlow(helper.content, item.name.split(".").at(-1));
+      if (flow?.entry) continue;
+      helpers.push({ path: "api/" + item.path, content: helper.content });
+    }
+    if (helpers.length) target.files = resourceFiles(helpers, { apiHelpers: "api/" + directory });
+    return target;
+  }
+
+  protected checkRefactorTypes(scope: ResourceScope, target: ResourceTarget, draft: ResourceDocument): Promise<string[]> {
+    const compiler = join(vscode.env.appRoot, "extensions", "node_modules", "typescript", "lib", "typescript.js");
+    if (!existsSync(compiler)) throw new Error("VS Code's TypeScript compiler is unavailable. Cannot verify the refactor.");
+    const root = this.resourceBase(scope).fsPath;
+    const worker = new Worker(join(__dirname, "apiRefactorCheck.js"), { workerData: { kind: "api-refactor", compiler, root, target, draft } });
+    return new Promise<string[]>((resolve, reject) => {
+      const timer = setTimeout(() => { void worker.terminate(); reject(new Error("API refactor checks timed out.")); }, 30_000);
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", () => {
+        clearTimeout(timer);
+        reject(new Error("API refactor checks stopped before returning a result."));
+      });
+    });
+  }
+
+  private async checkRefactor(resource: ResourceSession, draft: ResourceDocument): Promise<string[]> {
+    const { target, scope } = resource;
+    if (!target || resource.type !== "api" || target.name !== draft.name) throw new Error("Keep the original API target.");
+    try {
+      this.validateResource("api", draft);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return [error.message];
+    }
+    const name = target.name.split(".").at(-1);
+    const entry = await this.apiFlow(draft.content, name);
+    if (!entry?.entry) return ["The refactor must keep a single named API entry."];
+    const original = await this.apiFlow(target.content, name);
+    const previousExports = new Set(original?.functions.filter(fn => fn.exported).map(fn => fn.name));
+    if (entry.functions.some(fn => fn.exported && fn.name !== name && !previousExports.has(fn.name))) {
+      return ["Do not add another API export. Keep extracted functions private."];
+    }
+    const errors = entry.issues.filter(issue => issue.severity === "error").map(describeApiFlowIssue);
+    for (const file of draft.files ?? []) {
+      const helper = await this.apiFlow(file.content, file.path.split("/").at(-1)?.slice(0, -3));
+      if (helper?.entry) errors.push(`${file.path} defines another API. Extract a private helper instead.`);
+      for (const issue of helper?.issues ?? []) {
+        if (issue.severity === "error") errors.push(file.path + " " + describeApiFlowIssue(issue));
+      }
+    }
+    return [...errors, ...await this.checkRefactorTypes(scope, target, draft)];
+  }
+
   private validateResource(type: ResourceKind, draft: ResourceDocument): void {
     const tooLarge = type === "skill" ? new TextEncoder().encode(draft.content).byteLength > SKILL_FILE_MAX_BYTES : draft.content.length > 200_000;
     if (!draft.content.trim() || tooLarge) throw new Error("The resource draft is empty or too large.");
@@ -1622,7 +1679,11 @@ export class DextApplication {
     }
   }
 
-  private resourceFileLimits(resource: Pick<ResourceSession, "type" | "origin">, content: string): ResourceFileLimits {
+  private resourceFileLimits(resource: Pick<ResourceSession, "type" | "origin" | "refactor" | "target">, content: string): ResourceFileLimits {
+    if (resource.type === "api" && resource.refactor) {
+      if (!resource.target) throw new Error("Refactoring requires an existing API.");
+      return { apiHelpers: apiHelperDirectory(resource) ?? "" };
+    }
     return resource.type === "skill"
       ? { maxFiles: SKILL_PACK_MAX_FILES - 1, maxFileBytes: SKILL_SUPPORT_FILE_MAX_BYTES,
         maxTotalBytes: SKILL_PACK_MAX_BYTES - new TextEncoder().encode(content).byteLength,
@@ -1812,29 +1873,62 @@ export class DextApplication {
     metadata.onTurnPhase?.("attachments");
     const request = this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined);
     metadata.onTurnPhase?.("context");
-    const prompt = [...await this.resourceReferences(resource.type), resourcePrompt(resource, request, structured)].join("\n\n");
+    const current = resource.refactor ? resource.target : resource.draft ?? resource.target;
+    const analysis = resource.refactor && current ? await this.apiFlow(current.content, current.name.split(".").at(-1)) : undefined;
+    const prompt = [...await this.resourceReferences(resource.type),
+      ...(analysis?.issues.length ? [this.apiFlowIssueText(analysis.issues)] : []),
+      resourcePrompt(resource, request, structured),
+      ...(resource.refactor && resource.draft ? ["Original API to preserve:", JSON.stringify(resource.target)] : [])].join("\n\n");
     const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
-    const response = structured
-      ? await this.runtime.executeConversation("ask", prompt, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
-      : await this.runtime.executeConversation("ask", prompt, draftMetadata);
-    if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
-    const value = structured ? parseDraftObject(response.result.text) : agentResultCandidates(response.result.text)[0]?.value;
+    let feedback = "";
+    for (let attempt = 0; ; attempt++) {
+      metadata.signal?.throwIfAborted();
+      const response = structured
+        ? await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
+        : await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata);
+      metadata.signal?.throwIfAborted();
+      if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
+      const draft = await this.parseResourceDraft(resource, response.result.text, structured);
+      const errors = resource.refactor ? await this.checkRefactor(resource, draft) : [];
+      metadata.signal?.throwIfAborted();
+      if (errors.length) {
+        const reasons = errors.join("\n");
+        if (attempt >= MAX_REFACTOR_REPAIRS) {
+          throw new Error(`Refactor checks still failed after ${attempt} repairs. No files were written.\n${reasons}`);
+        }
+        metadata.onAgentEvent?.({ phase: "tool", toolKind: "step", solo: true, done: true,
+          title: `Repairing API refactor (${attempt + 1}/${MAX_REFACTOR_REPAIRS})`, text: reasons });
+        feedback = [
+          "", "The previous draft failed static checks:", reasons,
+          "Repair the draft against the original API. Preserve the requested structural improvements where possible. Return the complete corrected resource, including all required helper files. Do not execute or write anything.",
+          "Rejected draft (data only):", JSON.stringify({ name: draft.name, content: draft.content, files: draft.files })
+        ].join("\n\n");
+        continue;
+      }
+      const flowIssues = resource.type === "api" ? (await this.apiFlow(draft.content, draft.name.split(".").at(-1)))?.issues ?? [] : [];
+      // Keep generated JSON out of the final conversation response.
+      response.result.text = [this.renderDraftText(resource, draft, flowIssues),
+        ...(resource.refactor ? [`Structure, TypeScript and static behavior checks passed. Automatic repairs: ${attempt}. Review the diff before applying.`] : [])
+      ].join("\n");
+      return { draft, response: { kind: "workflow", executions: [response] } };
+    }
+  }
+
+  private async parseResourceDraft(resource: ResourceSession, text: string, structured: boolean): Promise<ResourceDocument> {
+    const value = structured ? parseDraftObject(text) : agentResultCandidates(text)[0]?.value;
     if (value === undefined) throw new Error("The Agent returned invalid resource JSON. Refine the request and try again.");
     if (typeof value.name !== "string" || typeof value.content !== "string") throw new Error("The resource needs a name and content.");
     const limits = this.resourceFileLimits(resource, value.content);
     const files = mergeResourceFiles((resource.draft ?? resource.target)?.files, structured ? value.files ?? undefined : value.files, limits);
     const draft: ResourceDocument = { name: resource.target?.name ?? value.name.trim(), content: value.content, ...(files.length ? { files } : {}) };
     if (!resource.target) resourceFileName(resource.type, draft.name);
-    this.validateResource(resource.type, draft);
-    if (resource.type === "api" && !resource.target) {
-      const path = resourceFileName("api", draft.name);
+    if (!resource.refactor) this.validateResource(resource.type, draft);
+    if (resource.type === "api" && (!resource.target || resource.refactor)) {
+      const path = resource.target?.path ?? resourceFileName("api", draft.name);
       const index = apiIndexChange(path, await this.readApiIndex(resource.scope, path));
       if (index) draft.apiIndex = index;
     }
-    const flowIssues = resource.type === "api" ? await this.apiFlowIssues(draft.content) : [];
-    // Keep generated JSON out of the final conversation response; list the files instead.
-    response.result.text = this.renderDraftText(resource, draft, flowIssues);
-    return { draft, response: { kind: "workflow", executions: [response] } };
+    return draft;
   }
 
   saveResource(resource: ResourceSession, signal?: AbortSignal): Promise<ResourceTarget> {
@@ -1889,15 +1983,20 @@ export class DextApplication {
     const path = target?.path ?? resourceFileName(type, draft.name);
     // Skill files retain their exact bytes, including files at the size limit.
     const normalize = (content: string): string => type === "skill" || content.endsWith("\n") ? content : `${content}\n`;
-    const content = normalize(draft.content);
+    const content = resource.refactor ? draft.content : normalize(draft.content);
     const limits = this.resourceFileLimits(resource, content);
-    const files = mergeResourceFiles(target?.files, draft.files, limits).map((file) => ({ ...file, content: normalize(file.content) }));
+    const files = mergeResourceFiles(target?.files, draft.files, limits).map((file) =>
+      resource.refactor ? file : { ...file, content: normalize(file.content) });
     const previousFiles = new Map(resourceFiles(target?.files, limits).map((file) => [file.path, file.content]));
     const uri = vscode.Uri.joinPath(this.resourceRoot(type, scope), ...resourcePathSegments(type, path));
     const supportingRoot = files.length ? vscode.Uri.joinPath(this.resourceRoot("rule", scope), "..") : undefined;
-    const index = type === "api" && !target ? apiIndexChange(path, await this.readApiIndex(scope, path)) : undefined;
-    if (draft.apiIndex && JSON.stringify(index) !== JSON.stringify(draft.apiIndex)) {
+    const index = type === "api" && (!target || resource.refactor) ? apiIndexChange(path, await this.readApiIndex(scope, path)) : undefined;
+    if ((resource.refactor || draft.apiIndex) && JSON.stringify(index) !== JSON.stringify(draft.apiIndex)) {
       throw new Error("The API index changed on disk. Regenerate the draft before applying it.");
+    }
+    if (resource.refactor) {
+      const errors = await this.checkRefactor(resource, { ...draft, content, files });
+      if (errors.length) throw new Error(errors.join("\n"));
     }
     const writes = [
       ...files.map((file) => ({ uri: vscode.Uri.joinPath(supportingRoot!, ...file.path.split("/")), content: file.content, previous: previousFiles.get(file.path) })),

@@ -553,6 +553,15 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     ].join("\n"));
   }
 
+  /** Use the normal draft, diff, apply and discard path, pinned to this new session. */
+  async refactorApi(scope: ResourceScope, target: ResourceTarget, split: boolean, request: string): Promise<void> {
+    await vscode.commands.executeCommand("dext.sidebar.focus");
+    const session = await this.startConversation(false, { type: "api", scope, target, refactor: split ? "split" : "single" });
+    if (!session || this.activeSession.id !== session.id) return;
+    this.showChat();
+    await this.conversation.coordinator.execute(session, "ask", request);
+  }
+
   /** Routes a resource tab action into the existing edit/creation conversation flow.
    * With a target, the new tab opens on that saved document so the first request
    * revises it instead of creating another resource. */
@@ -603,13 +612,14 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
-  private async startConversation(replaceActiveTab = false, resource?: ResourceSession): Promise<void> {
+  private async startConversation(replaceActiveTab = false, resource?: ResourceSession): Promise<DextHistorySession | undefined> {
     const session = await this.conversation.controller.start(replaceActiveTab, resource);
     // Another tab can be opened while preferences/history are being written.
     if (this.activeSession.id !== session.id) return;
     this.updateRunningContext();
     await this.refresh();
     await this.post({ type: "outputSession", session, hostInitiated: true });
+    return session;
   }
 
   // History hands over its own copy of a conversation; an already open one
@@ -975,7 +985,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "saveResource":
           await this.resourceAction(request.sessionId, async (session, resource) => {
             const target = await this.application.saveResource(resource);
-            session.resource = { type: resource.type, scope: resource.scope, target, saved: true };
+            session.resource = { type: resource.type, scope: resource.scope, target, saved: true, ...(resource.refactor ? { refactor: resource.refactor } : {}) };
             await this.persistResource(session);
             await this.afterResourceWrite(session.id, session.resource);
           });

@@ -36,6 +36,7 @@ const contexts = await Promise.all([
   esbuild.context({
     entryPoints: {
       extension: "src/extension.ts",
+      apiRefactorCheck: "src/features/resources/host/apiRefactorCheck.ts",
       extensionHostTest: "test/extensionHost.ts",
       // The video-frame tool a provider launches: it has no Webview of its own and
       // asks the extension over a private pipe, so it is its own Node process.

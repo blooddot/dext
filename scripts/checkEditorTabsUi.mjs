@@ -194,7 +194,7 @@ try {
         { scriptUri: `${origin}/apiFlow.js` }, `document.body.classList.add(${JSON.stringify(themeClass)});`);
       await waitFor(`document.querySelector('[data-api-flow]')?.dataset.apiFlowState === 'ready'`, 'API flow');
       assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.resource-toolbar button'), button => button.textContent.trim())`),
-        ['Open source', 'Edit in Dext']);
+        ['Open source', 'Edit in Dext', 'Refactor']);
       await evaluate(`document.querySelector('.resource-api-signature [aria-label="Insert reference"]').click();
         document.querySelector('.resource-structure-heading [aria-label="Check API again"]').click()`);
       assert.deepEqual(await evaluate(`messages.slice(-2).map(({ command, id }) => [command, id])`),
@@ -293,7 +293,7 @@ try {
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fileButton, button: 'left', clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fileButton, button: 'left', clickCount: 1 });
       await evaluate(`Array.from(document.querySelector('.resource-entry-actions').querySelectorAll('button .codicon')).slice(1).forEach(icon => icon.click())`);
-      const commands = ['openResourceSource', 'editResourceDocument', 'checkApi', 'openResourceFolder', 'deleteResource'];
+      const commands = ['openResourceSource', 'editResourceDocument', 'refactorApi', 'checkApi', 'openResourceFolder', 'deleteResource'];
       assert.deepEqual(await evaluate(`messages.map(message=>({type:message.type,command:message.command,id:message.id}))`),
         commands.map(command=>({type:'resourceCommand',command:`dext.${command}`,id:resourceEntries[0].id})),
         'API hover actions start in detail toolbar order and target the same resource');

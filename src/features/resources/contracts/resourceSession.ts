@@ -36,6 +36,8 @@ export interface ResourceSession {
   saved?: boolean;
   /** The last operation created these files in this conversation. */
   created?: boolean;
+  /** Only an explicit refactor of an existing API can include private TypeScript modules. */
+  refactor?: "single" | "split";
   /** How a new Skill draft was produced. Imported packs are the only drafts
    * allowed to write below `skill-packs/`, and their targets are preflighted. */
   origin?: "describe" | "import";
@@ -113,18 +115,28 @@ export const API_GUIDANCE = {
   ]
 };
 
+export function apiHelperDirectory(resource: Pick<ResourceSession, "type" | "refactor" | "target">): string | undefined {
+  if (resource.type !== "api" || resource.refactor !== "split" || !resource.target) return undefined;
+  resourcePathSegments("api", resource.target.path);
+  return "api/" + resource.target.path.slice(0, -3) + "/";
+}
+
 export function resourcePrompt(resource: ResourceSession, input: string, structured = false): string {
   const current = resource.draft ?? resource.target;
+  const helpers = apiHelperDirectory(resource);
+  const allowed = helpers ? `Only helper .ts modules under ${helpers} are allowed. Import them by relative paths with .ts extensions. Keep exports distinct from helper filenames.`
+    : resource.refactor ? "Keep all changes in the primary file. Return no supporting files."
+    : "Only rules/, templates/, and skills/ paths are allowed.";
   return [
     `Generate one complete Dext ${RESOURCE_LABELS[resource.type]} resource and its supporting files. Return the files as data. Only Dext may save them.`,
     structured ? "Use name and content for the primary resource and files only for supporting files." :
     'Return exactly one JSON object with string fields name and content, and an optional files array of { "path": "rules/example.md", "content": "complete file content" }, without markdown fences or commentary. name/content describe the primary resource; files contains only supporting files.',
-    `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. Only rules/, templates/, and skills/ paths are allowed. Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,
+    `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. ${allowed} Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,
     resource.type === "api" ? [
       "Use a dotted id and export a TypeScript function named after its last segment. Import built-ins and result types from dext.",
-      'Use rules: ["example.md"] for reusable policy and template() with source ".dext/templates/example.md" for documents. Include new files in files.'
       ...API_GUIDANCE.en,
       "Dext manages the namespace index.ts. Do not return it in files.",
+      resource.refactor ? "Refactor without changing behavior. Preserve executable expressions, branches, constants, prompts, call arguments, order, await and error handling. Prefer simple synchronous helpers. Never execute the API or write files." : 'Use rules: ["example.md"] for reusable policy and template() with source ".dext/templates/example.md" for documents. Include new files in files.'
     ].join("\n")
       : resource.type === "mcp" ? "content is a complete JSONC MCP manifest with name, transport (stdio or http), command/args or url, and a tools allowlist array. Preserve existing tool schemas, auth and other settings unless the user requests changes. Credentials must be environment/SecretStorage references."
         : resource.type === "skill" ? "name is a safe directory name. content is a complete SKILL.md."
@@ -143,6 +155,8 @@ export interface ResourceFileLimits {
   maxTotalBytes?: number;
   /** Imported Skill packs are the only drafts allowed below skill-packs/. */
   allowSkillPacks?: boolean;
+  /** When present, only .ts helpers under this prefix are allowed. Empty disables all companions. */
+  apiHelpers?: string;
 }
 
 export function resourceFiles(value: unknown, limits: ResourceFileLimits = {}): ResourceFile[] {
@@ -158,7 +172,10 @@ export function resourceFiles(value: unknown, limits: ResourceFileLimits = {}): 
     if (!file || typeof file !== "object" || !("path" in file) || typeof file.path !== "string"
       || !("content" in file) || typeof file.content !== "string") throw new Error("Supporting files need a path and content.");
     const parts = resourceFilePathSegments(file.path);
-    if (parts.length < 2 || !allowed.has(parts[0]!)
+    const supported = limits.apiHelpers === undefined ? allowed.has(parts[0]!)
+      : Boolean(limits.apiHelpers) && file.path.startsWith(limits.apiHelpers)
+        && file.path.endsWith(".ts") && !file.path.endsWith(".d.ts") && !/\/index\.ts$/i.test(file.path);
+    if (parts.length < 2 || !supported
       || (parts[0] === "rules" && !file.path.endsWith(".md"))
       || parts.some((part) => /[<>"|?*]|[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
       throw new Error(`Invalid supporting file path: ${file.path}`);

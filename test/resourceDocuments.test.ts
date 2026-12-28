@@ -16,6 +16,10 @@ import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
 import { buildResourceList, isMcpApiId, renderResourceList, resourceCategory } from "../src/features/resources/presentation/resourceDocuments.js";
 import { createFileResourceDataSource } from "../src/features/resources/host/resourceEditorProvider.js";
+import { createRequire } from "node:module";
+import { checkApiRefactor } from "../src/features/resources/host/apiRefactorCheck.js";
+import { compareApiBehavior } from "../src/features/resources/host/apiBehavior.js";
+import ts from "typescript";
 import { apiIndexChange } from "../src/features/resources/host/apiIndex.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { SkillCatalog } from "../src/features/dextApi/host/skillCatalog.js";
@@ -1115,6 +1119,106 @@ describe("resource documents", () => {
     resource.draft!.content += "\nexport function other() {}";
     await expect(application.saveResource(resource)).rejects.toThrow("one public API function");
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it.each(["api/docs/other.ts", "api/docs/review/index.ts", "rules/new.md", "api/docs/review/a.d.ts", "api/docs/review/../bad.ts"])(
+    "keeps split drafts inside the private directory and rejects %s", path => {
+      expect(() => resourceFiles([{ path, content: "x" }], { apiHelpers: "api/docs/review/" })).toThrow(/Invalid/);
+    }
+  );
+
+  it("type-checks virtual helpers and entry signatures before applying a split without running the module", async () => {
+    const compiler = createRequire(join(root, "check.js")).resolve("typescript", { paths: [process.cwd()] });
+    const config = { compilerOptions: { strict: true, noEmit: true, allowImportingTsExtensions: true, types: [], target: "ES2022" } };
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify(config));
+    const original = 'throw new Error("never execute");\nexport function review(input: string): number { return input.length; }';
+    const target = await application.saveResource({ type: "api", scope: "global", draft: { name: "docs.review", content: original } });
+    const file = "api/docs/review/values.ts";
+    const content = 'import { lengthOf } from "./review/values.ts";\nthrow new Error("never execute");\nexport function review(input: string): number { return lengthOf(input); }';
+    const draft = { name: target.name, content, files: [{ path: file, content: "export function lengthOf(input: string) { return input.length; }" }] };
+    expect(checkApiRefactor({ root, compiler, target, draft })).toEqual([]);
+    const changed = { ...draft, content: content.replace('throw new Error("never execute");', "") };
+    expect(checkApiRefactor({ root, compiler, target, draft: changed })[0]).toContain("API behavior differs");
+    const invalid = { ...draft, content: content.replace("input: string", "input: number") };
+    const errors = checkApiRefactor({ root, compiler, target, draft: invalid });
+    expect(errors).toEqual(expect.arrayContaining([expect.stringContaining("TS2345"), expect.stringContaining("signature changed")]));
+    expect(await readFile(join(root, "api/docs/review.ts"), "utf8")).toEqual(target.content);
+    await expect(stat(join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([true, false])("repairs refactors against the original before preview and rechecks Apply (schema %s)", async structured => {
+    const name = "docs.review";
+    const content = "export function review(n: number) { return n >= 10; }";
+    const target = { name, content, path: "docs/review.ts" };
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "single" };
+    const reply = (code: string) => ({ result: { kind: "ask", text: JSON.stringify({ name, content: code }) } });
+    const fixed = "function ready(value: number) { return value >= 10; }\nexport function review(n: number) { return ready(n); }";
+    const execute = vi.fn(async () => reply(fixed))
+      .mockResolvedValueOnce(reply(content.replace(">=", ">")))
+      .mockResolvedValueOnce(reply(content.replace("10", "11")));
+    Object.assign(application, { runtime: { executeConversation: execute, supportsConversationSchema: () => structured },
+      checkRefactorTypes: (_scope: string, original: typeof target, draft: { name: string; content: string }) => compareApiBehavior(ts, original, draft) });
+    application.setApiFlowAnalyzer((text, entry) => describeApiFlow(text, undefined, entry));
+    const onAgentEvent = vi.fn();
+    const { draft } = await application.draftResource(resource, "Extract comparison", { onAgentEvent });
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute.mock.calls[1]).toContainEqual(expect.stringContaining("API behavior differs"));
+    expect(execute.mock.calls[2]).toContainEqual(expect.stringContaining("n >= 10"));
+    expect(onAgentEvent).toHaveBeenCalledTimes(2);
+    expect(draft.content).toBe(fixed);
+    const tampered = { ...draft, content: fixed.replace("10", "11") };
+    await expect(application.saveResource({ ...resource, draft: tampered })).rejects.toThrow("API behavior differs");
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("stops after two unsuccessful repairs without exposing or writing a failed draft", async () => {
+    const target = { name: "docs.review", path: "docs/review.ts", content: "export function review() { return 1; }" };
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "single" };
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: target.name, content: "export function other() {}" }) } }));
+    Object.assign(application, { runtime: { executeConversation: execute } });
+    await expect(application.draftResource(resource, "Extract")).rejects.toThrow(/after 2 repairs.*\nThe API must export review/);
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(resource.draft).toBeUndefined();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("cancelling a failed refactor check prevents a repair turn", async () => {
+    const controller = new AbortController();
+    const target = { name: "docs.review", path: "docs/review.ts", content: "export function review() { return 1; }" };
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "single" };
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify(target) } }));
+    Object.assign(application, { runtime: { executeConversation: execute }, checkRefactorTypes: () => {
+      controller.abort();
+      return ["TS2322"];
+    } });
+    application.setApiFlowAnalyzer((text, entry) => describeApiFlow(text, undefined, entry));
+    await expect(application.draftResource(resource, "Extract", { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("includes the index in a refactor preview and rechecks all files when applying", async () => {
+    const path = "docs/review.ts";
+    await mkdir(join(root, "api/docs"), { recursive: true });
+    await writeFile(join(root, "api", path), "export function review() { return 1; }");
+    const helper = { path: "api/docs/review/values.ts", content: "export function one() { return 1; }" };
+    const content = 'import { one } from "./review/values.ts";\nexport function review() { return one(); }';
+    const checkRefactorTypes = vi.fn(async (): Promise<string[]> => []);
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "docs.review", content, files: [helper] }) } }));
+    Object.assign(application, { runtime: { executeConversation: execute }, checkRefactorTypes });
+    application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
+    const target = await application.readApiRefactorTarget("global", path, "docs.review", true);
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "split" };
+    const { draft } = await application.draftResource(resource, "Extract helpers");
+    expect(draft.apiIndex?.content).toContain("export const docs = { review };");
+    expect(await readdir(join(root, "api/docs"))).toEqual(["review.ts"]);
+    checkRefactorTypes.mockResolvedValueOnce(["TS2322"]);
+    await expect(application.saveResource({ ...resource, draft })).rejects.toThrow("TS2322");
+    await application.saveResource({ ...resource, draft });
+    expect(await readFile(join(root, helper.path), "utf8")).toBe(helper.content);
+    expect(await readFile(join(root, "api/docs/index.ts"), "utf8")).toBe(draft.apiIndex?.content);
+    expect((await application.readApiRefactorTarget("global", path, "docs.review", true)).files).toEqual([helper]);
+    expect(checkRefactorTypes).toHaveBeenCalledTimes(3);
   });
 
   it("undoes the entire creation only when every file is unchanged", async () => {

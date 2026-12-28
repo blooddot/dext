@@ -347,6 +347,7 @@ export function editableResource(entry: ResourceEntry): boolean {
 const API_ACTIONS = [
   { action: "openResourceSource", label: "Open source", icon: "file-code" },
   { action: "editResourceDocument", label: "Edit in Dext", icon: "edit", description: "Describe changes to this API" },
+  { action: "refactorApi", label: "Refactor", icon: "wand", description: "Reorganize the API while preserving its behavior" }
 ] as const;
 
 function renderResourceActions(entry: ResourceEntry, prefix: string): HtmlFragment[] {

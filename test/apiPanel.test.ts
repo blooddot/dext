@@ -50,7 +50,7 @@ describe("Resources editor tab", () => {
     const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: files, scope: "project" });
     await provider.showList();
     const panel = host.created[0]!.panel;
-    for (const action of ["checkApis", "checkApi"]) {
+    for (const action of ["checkApis", "checkApi", "refactorApi"]) {
       expect(panel.html).toContain(`data-resource-command="dext.${action}"`);
     }
     expect(panel.html).not.toContain("formatApi");
@@ -63,7 +63,7 @@ describe("Resources editor tab", () => {
     expect(panel.html).not.toContain("formatApi");
     const header = panel.html.match(/<header[^>]*class="resource-toolbar"[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
     expect([...header.matchAll(/data-resource-command="dext\.(\w+)"/g)].map(match => match[1])).toEqual([
-      "openResourceSource", "editResourceDocument"
+      "openResourceSource", "editResourceDocument", "refactorApi"
     ]);
     await provider.handleMessage(provider.listTabKey, { type: "resourceNavigate", direction: "back" });
     expect(panel.html).toContain("resource-scope-switch");
