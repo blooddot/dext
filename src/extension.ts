@@ -160,7 +160,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // disagree about whether a function breaks the wrapper rule.
   const structureAssets = vscode.Uri.joinPath(context.extensionUri, "dist", "structure-index").fsPath;
   const apiFlowFor = (content: string, entryName?: string) => describeApiFlow(content, structureAssets, entryName);
-  application.setApiFlowAnalyzer(apiFlowFor);
+  application.setApiFlowAnalyzer(apiFlowFor, structureAssets);
   const resourceRoots = () => ({
     global: application.storage.globalStorageUri.fsPath,
     ...(vscode.workspace.isTrusted && folder?.uri.scheme === "file" ? { project: vscode.Uri.joinPath(folder.uri, ".dext").fsPath } : {})
@@ -169,7 +169,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     roots: resourceRoots,
     describeApi: content => describeApiSource(content, structureAssets),
     describeApiFlow: apiFlowFor,
-    readApiIndex: (scope, path) => application.readApiIndex(scope, path),
+    syntaxAssets: structureAssets,
     listFiles: (kind) => application.listResources(kind),
     readFile: async (entry) => {
       const path = entry.source.path;
@@ -251,26 +251,77 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.refresh();
         return true;
       }
-      if (command.endsWith(".refactorApi") || command.endsWith(".openApiLine")) {
+      if (/\.(refactorApi|refactorNamespace|refactorDirectory|apiReferences|openApiLine)$/.test(command)) {
         const api = payload.id ? await dataSource.definition(payload.id) : undefined;
         const root = resourceRoots()[scope];
         if (!api || !root || api.entry.kind !== "api" || api.entry.scope !== scope) throw new Error("Select a managed API.");
         const uri = vscode.Uri.file(managedResourcePath(api.entry, root));
-        if (command.endsWith(".refactorApi")) {
-          const choices = await vscode.window.showQuickPick([
+        if (!command.endsWith(".openApiLine")) {
+          const { path, name } = api.entry;
+          const graph = await application.readApiGraph(scope);
+          const group = graph.namespace(path);
+          const namespace = command.endsWith("Namespace");
+          const directory = command.endsWith(".refactorDirectory") ? payload.path : undefined;
+          if (command.endsWith(".refactorDirectory") && !directory) throw new Error("Select a module directory.");
+          const title = directory ?? (namespace ? group : name);
+          if (command.endsWith(".apiReferences")) {
+            const direct = new Set(graph.callers(path));
+            const callers = graph.affected([path]).filter(file => file !== path);
+            if (!callers.length) {
+              void vscode.window.showInformationMessage(`No static references to ${path} in this API scope.`);
+              return;
+            }
+            const caller = await vscode.window.showQuickPick(callers.map(file => ({
+              label: file, description: [direct.has(file) ? "Direct" : "Indirect", graph.entries.has(file) ? "public API" : ""].join(" ")
+            })), { title: `References to ${path}` });
+            if (caller) await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), "api", caller.label));
+            return;
+          }
+          const range = directory ? { directory } : namespace ? "namespace" : !graph.entries.has(path) ? "single" :
+            (await vscode.window.showQuickPick([
+              { label: "Current entry", range: "single" as const },
+              { label: "Entry and dependencies", range: "dependencies" as const }
+            ], { title: `Refactor ${name}` }))?.range;
+          if (!range) return;
+          const { shared, writable } = graph.selection(path, range);
+          let includeShared = false;
+          if (shared.length) {
+            const affected = graph.affected(shared).filter(file => graph.entries.has(file));
+            const choice = await vscode.window.showQuickPick([
+              ...(writable.length ? [{ label: "Keep shared modules read-only", include: false }] : []),
+              { label: `Include ${shared.length} shared module(s)`, include: true, description: shared.join(", "),
+                detail: "Affected APIs: " + (affected.join(", ") || "No static public callers") }
+            ], { title: `Refactor ${title} · shared modules` });
+            if (!choice) return;
+            includeShared = choice.include;
+          }
+          const count = writable.length + (includeShared ? shared.length : 0);
+          const choices = await vscode.window.showQuickPick<vscode.QuickPickItem & { mode?: "split" | "modules" | "cleanup" }>([
+            { label: "Code refactoring", kind: vscode.QuickPickItemKind.Separator },
             { label: "Extract focused functions", picked: true },
             { label: "Simplify entry orchestration", picked: true },
             { label: "Consolidate duplicate implementations", picked: true },
             { label: "Remove demonstrably unused private code", picked: true },
             { label: "Improve internal names and types", picked: true },
-            { label: "Split into private TypeScript modules", split: true }
-          ], { title: `Refactor ${api.entry.name}`, canPickMany: true });
+            { label: "Split into private TypeScript modules", mode: "split" },
+            { label: "Module reorganization", kind: vscode.QuickPickItemKind.Separator },
+            { label: "Extract shared functions across files", mode: "modules",
+              detail: "Use shared/ under the nearest directory shared by the callers" },
+            { label: "Move or rename modules by responsibility", mode: "modules" },
+            { label: "Merge fragmented modules", mode: "cleanup", detail: "Allow deletion of superseded private files" },
+            { label: "Simplify dependencies and remove cycles", mode: "modules" },
+            { label: "Delete obsolete private modules", mode: "cleanup" }
+          ], { title: `Refactor ${title} · ${count} file(s)`, canPickMany: true });
           if (!choices?.length) return;
-          const extra = await vscode.window.showInputBox({ title: "Additional refactoring instructions (optional)", placeHolder: "Press Enter to continue" });
+          const modes = new Set(choices.map(choice => choice.mode));
+          const cleanup = modes.has("cleanup");
+          const target = graph.target(path, range, includeShared, modes.has("modules") || cleanup ? { cleanup } : undefined);
+          const imports = target.selection?.modules?.importsOnly;
+          const extra = await vscode.window.showInputBox({ title: "Additional refactoring instructions (optional)",
+            ...(imports?.length ? { prompt: "May update imports only in: " + imports.join(", ") } : {}), placeHolder: "Press Enter to continue" });
           if (extra === undefined) return;
-          const split = choices.some(choice => choice.split);
-          const target = await application.readApiRefactorTarget(scope, api.entry.path, api.entry.name, split);
-          await sidebar.refactorApi(scope, target, split, [`Refactor ${target.name}`, ...choices.map(choice => "- " + choice.label), extra].join("\n"));
+          await sidebar.refactorApi(scope, target, modes.has("split"), [`Refactor ${title} (${typeof range === "object" ? "directory" : range})`,
+            ...choices.map(choice => "- " + choice.label), extra].join("\n"));
           return;
         }
         const editor = await vscode.window.showTextDocument(uri);
@@ -306,6 +357,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
         if (document.entry.kind === "api") {
           const entry = document.entry;
+          if (entry.apiModule?.public === false) throw new Error("Select a public API entry.");
           const index = await application.readApiIndex(entry.scope, entry.path);
           if (await vscode.window.showWarningMessage(`Delete API '${entry.name}'?`, {
             modal: true, detail: `Move ${path} to Trash and remove its export from index.ts. Private modules are retained.`
@@ -362,6 +414,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (command.endsWith(".insertResourceReference")) {
         const entry = payload.id ? await dataSource.definition(payload.id) : undefined;
         if (!entry) throw new Error("Select a resource before inserting a reference.");
+        if (entry.entry.apiModule?.public === false) throw new Error("Select a public API entry.");
         if (entry.entry.kind === "api") sidebar.insertReferences([`${entry.entry.name}()`]);
         else await sidebar.editResource(entry.entry.kind, entry.entry.scope);
         return;

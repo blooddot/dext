@@ -1,5 +1,5 @@
 import { describeApiFlowIssue, type ApiFlow, type ApiFlowIssue } from "../../dextApi/contracts/apiFlow.js";
-import type { ResourceDocument } from "../contracts/resourceSession.js";
+import type { ApiSelection, ResourceDocument } from "../contracts/resourceSession.js";
 
 interface Finding {
   path: string;
@@ -9,24 +9,28 @@ interface Finding {
 export interface RefactorStructure {
   main: ApiFlow | undefined;
   findings: Finding[];
-  extraEntries: string[];
+  missingEntries: string[];
+  module: boolean;
+  crossFileDuplicates?: number | undefined;
 }
 
 /** Compare the entry and its private modules on both sides of the preview. */
 export async function inspectRefactorStructure(document: ResourceDocument, path: string,
-  analyze: (content: string, name: string) => Promise<ApiFlow | undefined>): Promise<RefactorStructure> {
-  const main = await analyze(document.content, document.name.split(".").at(-1)!);
-  const findings = (main?.issues ?? []).map(issue => ({ path: "api/" + path, issue }));
-  const extraEntries: string[] = [];
+  analyze: (content: string, name: string) => Promise<ApiFlow | undefined>, selection?: ApiSelection): Promise<RefactorStructure> {
+  const module = !!selection && !selection.entries.includes(path);
+  const main = await analyze(document.content, module ? "<module>" : path.split("/").at(-1)!.slice(0, -3));
+  const findings = (main?.issues ?? []).filter(issue => !module || issue.rule !== "review-export").map(issue => ({ path: "api/" + path, issue }));
+  const missingEntries: string[] = [];
   for (const file of document.files ?? []) {
-    const helper = await analyze(file.content, file.path.split("/").at(-1)!.slice(0, -3));
-    if (helper?.entry) extraEntries.push(file.path);
+    const entry = selection?.entries.includes(file.path.slice(4));
+    const helper = await analyze(file.content, entry ? file.path.split("/").at(-1)!.slice(0, -3) : "<module>");
+    if (entry && !helper?.entry) missingEntries.push(file.path);
     for (const issue of helper?.issues ?? []) {
       // A private module exports functions to its caller. They are not public API entries.
-      if (issue.rule !== "review-export") findings.push({ path: file.path, issue });
+      if (entry || issue.rule !== "review-export") findings.push({ path: file.path, issue });
     }
   }
-  return { main, findings, extraEntries };
+  return { main, findings, missingEntries, module, crossFileDuplicates: selection?.modules?.duplicates.length };
 }
 
 export function describeFinding({ path, issue }: Finding): string {
@@ -38,19 +42,19 @@ function key({ path, issue }: Finding): string {
 }
 
 /** A single-file request cannot require splitting an already oversized module. */
-export function reviewRefactor(before: RefactorStructure, after: RefactorStructure, split: boolean, resolved?: ReadonlySet<string>) {
+export function reviewRefactor(before: RefactorStructure, after: RefactorStructure, split: boolean, resolved?: ReadonlySet<string>, reorganize = false) {
   const errors: string[] = [];
   const advisory: string[] = [];
-  if (!after.main?.entry) errors.push("The refactor must keep a single named API entry.");
+  if (!after.module && !after.main?.entry) errors.push("The refactor must keep a single named API entry.");
   const previousExports = new Set(before.main?.functions.filter(fn => fn.exported).map(fn => fn.name));
-  if (after.main?.functions.some(fn => fn.exported && fn.name !== after.main?.entry?.name && !previousExports.has(fn.name))) {
+  if (!before.module && !after.module && after.main?.functions.some(fn => fn.exported && fn.name !== after.main?.entry?.name && !previousExports.has(fn.name))) {
     errors.push("Do not add another API export. Keep extracted functions private.");
   }
-  for (const path of after.extraEntries) errors.push(`${path} defines another API. Extract a private helper instead.`);
+  for (const path of after.missingEntries) errors.push(`${path} must keep its named API entry.`);
   const previous = new Set(before.findings.map(key));
   for (const finding of after.findings) {
     const { severity, rule } = finding.issue;
-    if (severity === "error" || rule === "duplicate-body" || rule === "long-function"
+    if (severity === "error" || (!reorganize && (rule === "duplicate-body" || rule === "long-function"))
       || (rule === "long-file" && split) || !previous.has(key(finding)) || resolved?.has(key(finding))) {
       errors.push(describeFinding(finding));
     } else {
@@ -71,6 +75,7 @@ export function refactorSummary(before: RefactorStructure, after: RefactorStruct
     `| Main file lines | ${before.main?.structure?.lines ?? "—"} | ${after.main?.structure?.lines ?? "—"} |`,
     `| Entry lines | ${before.main?.structure?.entryLines ?? "—"} | ${after.main?.structure?.entryLines ?? "—"} |`,
     `| Duplicate bodies | ${duplicates(before)} | ${duplicates(after)} |`,
+    ...(before.crossFileDuplicates === undefined ? [] : [`| Cross-file matches | ${before.crossFileDuplicates} | ${after.crossFileDuplicates} |`]),
     `| Structure warnings | ${warnings(before)} | ${warnings(after)} |`,
     "| Static behavior check | — | Passed |",
     "", `TypeScript checks passed. Automatic repairs: ${repairs}.`

@@ -459,6 +459,30 @@ describe("resource conversations", () => {
     commands.mockClear();
   });
 
+  it("previews both paths of a pure move and the contents of a removed file before discard", async () => {
+    const move = { from: "api/team/a.ts", to: "api/team/lib/a.ts" };
+    const deleted = "api/team/b.ts";
+    const harness = createSidebarHarness();
+    const sessionId = await harness.seed({
+      type: "api", scope: "global", refactor: "modules",
+      target: { name: "team.a", path: "team/a.ts", content: "one", files: [{ path: deleted, content: "two" }] },
+      draft: { name: "team.a", content: "one", layout: { primary: move.to, moves: [move], deletes: [deleted] } }
+    });
+    const commands = vi.mocked(vscode.commands.executeCommand);
+    commands.mockClear();
+
+    await harness.receive({ type: "openResource", sessionId });
+    const diff = commands.mock.calls.find(call => call[0] === "_workbench.openMultiDiffEditor")!;
+    const { resources } = diff[1] as { resources: { originalUri: vscode.Uri; modifiedUri: vscode.Uri }[] };
+    expect(resources.map(file => [file.originalUri, file.modifiedUri].map(uri =>
+      webviewState.previewProvider!.provideTextDocumentContent(uri)))).toEqual([["one", "one"], ["two", ""]]);
+    expect(resources[0]!.originalUri.toString()).toContain(move.from);
+    expect(resources[0]!.modifiedUri.toString()).toContain(move.to);
+    commands.mockClear();
+    await harness.receive({ type: "discardResource", sessionId });
+    expect(harness.saveResource).not.toHaveBeenCalled();
+  });
+
   it("shows both changed files and discards the draft without touching its target", async () => {
     const harness = createSidebarHarness();
     const sessionId = await harness.seed({

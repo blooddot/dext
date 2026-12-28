@@ -48,6 +48,10 @@ export function resourceKindForLabel(label: string): ResourceKind | undefined {
  */
 export function categoryTreePath(entry: ResourceEntry, kind: ResourceKind | undefined): string[] {
   if (entry.kind !== "api") return resourceDirectorySegments(entry.kind, entry.path);
+  if (entry.apiModule) {
+    const parts = entry.apiModule.namespace === "." ? [] : entry.apiModule.namespace.split("/");
+    return kind === "mcp" && parts[0] === "mcp" ? parts.slice(1) : parts;
+  }
   const namespace = entry.name.split(".").slice(0, -1);
   return kind === "mcp" && namespace[0] === "mcp" ? namespace.slice(1) : namespace;
 }
@@ -151,6 +155,7 @@ interface ResourceGroup {
   count: number;
   entries: string;
   namespace?: boolean;
+  controls?: HtmlFragment[];
   pack?: { id: string; version: string; controls: HtmlFragment[] };
 }
 
@@ -162,11 +167,11 @@ function renderResourceGroup(group: ResourceGroup, collapsed: Set<string>): stri
     adapter.element("span", { class: "resource-group-toggle", "data-resource-toggle": path }, [label]),
     ...(pack?.version ? [renderFeedback(adapter, ui.Badge({ text: pack.version }), { class: "resource-pack-version" })] : []),
     renderFeedback(adapter, ui.Badge({ text: String(count) }), { class: "resource-count" }),
-    ...(pack?.controls ?? []),
+    ...(group.controls ?? pack?.controls ?? []),
     adapter.element("span", { class: "resource-group-chevron", "aria-hidden": "true" }, [TraceIcon(adapter, "chevron-down")])
   ]);
   const body = [Trace(adapter, [{ html: group.entries }])];
-  if (!namespace && !pack && !count) body.push(renderFeedback(adapter, ui.Empty({ text: `No ${path} resources found.` }), { class: "resource-empty" }));
+  if (!namespace && !pack && !count && !group.entries) body.push(renderFeedback(adapter, ui.Empty({ text: `No ${path} resources found.` }), { class: "resource-empty" }));
   return TraceCollapsible(adapter, summary, body, {
     class: pack ? "resource-group resource-pack" : namespace ? "resource-group resource-api-node" : "resource-group",
     "data-resource-group": pack ? "Skill" : path, "data-resource-node": path, "data-resource-type": type,
@@ -296,7 +301,7 @@ function renderSkillPack(pack: ResourcePackRef, entries: readonly ResourceEntry[
 
 
 export function countTreeNodeEntries(node: ResourceTreeNode): number {
-  return node.entries.length + [...node.children.values()].reduce((total, child) => total + countTreeNodeEntries(child), 0);
+  return node.entries.filter(entry => entry.apiModule?.public !== false).length + [...node.children.values()].reduce((total, child) => total + countTreeNodeEntries(child), 0);
 }
 
 
@@ -350,18 +355,24 @@ const API_ACTIONS = [
   { action: "refactorApi", label: "Refactor", icon: "wand", description: "Reorganize the API while preserving its behavior" }
 ] as const;
 
+const MODULE_ACTIONS = [
+  API_ACTIONS[0],
+  { action: "apiReferences", label: "Find references", icon: "references" },
+  API_ACTIONS[2]
+] as const;
+
 function renderResourceActions(entry: ResourceEntry, prefix: string): HtmlFragment[] {
   if (!editableResource(entry)) return [];
   const actions = [
     ...(entry.kind === "api" ? [
-      ...API_ACTIONS,
+      ...(entry.apiModule?.public === false ? MODULE_ACTIONS : API_ACTIONS),
       { action: "checkApi", label: "Check API structure", icon: "checklist" }
     ] : [
       { action: "editResourceDocument", label: "Edit in Dext", icon: "edit" },
       { action: "openResourceSource", label: "Open file", icon: "file" }
     ]),
     { action: "openResourceFolder", label: "Open containing folder", icon: "folder-opened" },
-    { action: "deleteResource", label: "Delete resource", icon: "trash" }
+    ...(entry.apiModule?.public === false ? [] : [{ action: "deleteResource", label: "Delete resource", icon: "trash" }])
   ];
   const buttons = actions.map(({ action, label, icon }) =>
     ui.Button({ action: prefix + "." + action, label, icon, iconOnly: true }));
@@ -411,14 +422,47 @@ function renderResourceEntry(entry: ResourceEntry, prefix: string, layout: "flat
     ...(entry.description ? [adapter.element("span", { class: "resource-description" }, [entry.description])] : [])
   ]);
   return TraceLine(adapter, [open, ...renderSkillVisibility(entry, prefix), ...renderResourceActions(entry, prefix)], {
-    class: "resource-entry", "data-resource-search-text": flat ? `${entry.name} ${entry.description ?? ""}` : resourceSearchText(entry),
+    class: "resource-entry", "data-resource-search-text": entry.apiModule?.public === false ? false : flat ? `${entry.name} ${entry.description ?? ""}` : resourceSearchText(entry),
     "data-resource-id": entry.id, "data-resource-path": flat ? entry.path : false
   }).html;
 }
 
 
+function namespaceActions(node: ResourceTreeNode, prefix: string): HtmlFragment[] {
+  const entry = node.entries.find(item => item.apiModule?.public) ?? node.entries.find(item => item.apiModule);
+  if (!entry || entry.apiModule?.namespace === ".") return [];
+  const attrs = { "data-resource-id": entry.id, "data-resource-path": entry.apiModule!.namespace };
+  return [htmlUiAdapter.element("span", { class: "resource-group-actions" }, [
+    resourceIconButton(prefix + ".checkNamespace", "Check namespace", "checklist", attrs),
+    resourceIconButton(prefix + ".refactorNamespace", "Refactor namespace", "wand", attrs)
+  ])];
+}
+
+function renderModules(modules: ResourceEntry[], prefix: string) {
+  if (!modules.length) return "";
+  const adapter = htmlUiAdapter;
+  const group = modules[0]!.apiModule!.namespace;
+  const tree = buildResourceTree(newTreeNode("Modules", "."), modules.map(entry => ({
+    entry, parts: resourceDirectorySegments("api", entry.path).slice(group === "." ? 0 : group.split("/").length)
+  })));
+  function folder(node: ResourceTreeNode, directory: string): HtmlFragment {
+    const rows = node.entries.map(entry => ({ html: renderResourceEntry({ ...entry, displayName: entry.path.split("/").at(-1)! }, prefix, "tree") }));
+    const children = [...node.children.values()].map(child => folder(child, directory ? directory + "/" + child.label : child.label));
+    const member = node !== tree && modules.find(entry => entry.path.startsWith(directory + "/"));
+    const actions = member ? [resourceIconButton(prefix + ".refactorDirectory", "Refactor directory", "wand",
+      { "data-resource-id": member.id, "data-resource-path": directory })] : [];
+    const findings = node === tree ? modules.reduce((sum, entry) => sum + (typeof entry.apiCheck === "number" ? entry.apiCheck : 0), 0) : 0;
+    const label = node === tree ? `Modules (${modules.length})${findings ? ` · ${findings} findings` : ""}` : node.label;
+    return TraceCollapsible(adapter, TraceCollapsibleTrigger(adapter, [label, ...actions]),
+      [...(rows.length ? [Trace(adapter, rows)] : []), ...children],
+      { class: "resource-modules", "data-api-modules": node === tree });
+  }
+  return folder(tree, group === "." ? "" : group).html;
+}
+
 export function renderTreeContents(node: ResourceTreeNode, collapsed: Set<string>, type: string, prefix = "dext"): string {
-  return [...node.entries].sort((left, right) => left.name.localeCompare(right.name)).map((entry) => renderResourceEntry(entry, prefix, "tree")).join("")
+  return node.entries.filter(entry => entry.apiModule?.public !== false).sort((left, right) => left.name.localeCompare(right.name)).map((entry) => renderResourceEntry(entry, prefix, "tree")).join("")
+    + renderModules(node.entries.filter(entry => entry.apiModule?.public === false), prefix)
     + [...node.children.values()].sort((left, right) => left.label.localeCompare(right.label)).map((child) => renderTreeNode(child, collapsed, type, prefix)).join("");
 }
 
@@ -426,7 +470,7 @@ export function renderTreeContents(node: ResourceTreeNode, collapsed: Set<string
 export function renderTreeNode(node: ResourceTreeNode, collapsed: Set<string>, type: string, prefix = "dext"): string {
   return renderResourceGroup({
     path: node.path, label: node.label, type, count: countTreeNodeEntries(node), namespace: true,
-    entries: renderTreeContents(node, collapsed, type, prefix)
+    controls: namespaceActions(node, prefix), entries: renderTreeContents(node, collapsed, type, prefix)
   }, collapsed);
 }
 
@@ -468,7 +512,7 @@ export function renderCategoryTree(document: ResourceListDocument, collapsed: Se
         .map(({ pack, entries }) => renderSkillPack(pack, entries, collapsed, prefix)).join("")
       : "";
     return renderResourceGroup({
-      path: group.label, label: group.label, type, count: group.entries.length,
+      path: group.label, label: group.label, type, count: countTreeNodeEntries(root) + (group.entries.length - loose.length), controls: namespaceActions(root, prefix),
       entries: packHtml + renderTreeContents(root, collapsed, type, prefix)
     }, collapsed);
   }).join("");
@@ -628,7 +672,8 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
   const { entry } = document;
   const editable = editableResource(entry);
   const managedApi = editable && entry.kind === "api";
-  const insert = managedApi ? resourceIconButton(prefix + ".insertResourceReference", "Insert reference", "insert", {
+  const helper = entry.apiModule?.public === false;
+  const insert = managedApi && !helper ? resourceIconButton(prefix + ".insertResourceReference", "Insert reference", "insert", {
     "data-resource-id": entry.id
   }) : undefined;
   const apiDetails = entry.kind === "api" ? apiEntries(entry).flatMap(item =>
@@ -646,12 +691,12 @@ export function renderResourceDefinition(document: ResourceDefinitionDocument, o
     : "";
   const referenceDetails = entry.reference ? referenceModule(entry.reference) : "";
   // A flow without source (a built-in or a reference entry) has no module to analyse.
-  const flow = entry.apiFlow ? renderApiFlow(entry.apiFlow, entry.name, managedApi ? { id: entry.id, prefix } : undefined) : "";
+  const flow = entry.apiFlow ? renderApiFlow(entry.apiFlow, entry.name, managedApi ? { id: entry.id, prefix, module: helper } : undefined) : "";
   // A reference entry is documentation rather than a file: it has no Dext call to
   // insert and no source to open, and its own section is the whole page.
   const controls = ui.Toolbar({ label: "Resource details", children: entry.reference
     ? [ui.Badge({ text: "TypeScript declaration" })]
-    : managedApi ? API_ACTIONS.map(action => ui.Button(action)) : [
+    : managedApi ? (helper ? MODULE_ACTIONS : API_ACTIONS).map(action => ui.Button(action)) : [
       ...(entry.source.path ? [ui.Button({ action: "openResourceSource", label: "Open source" })] : []),
       ...(editable ? [ui.Button({ action: "editResourceDocument", label: "Edit in Dext" })] : []),
       ui.Button({ action: "insertResourceReference", label: "Insert reference" })

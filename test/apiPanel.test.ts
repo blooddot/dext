@@ -56,7 +56,9 @@ describe("Resources editor tab", () => {
     expect(panel.html).not.toContain("formatApi");
     expect(panel.html).toContain("resource-scope-switch");
     await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkApis" });
-    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", "project");
+    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", "project", { scope: "project" });
+    await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkNamespace", path: "Task" });
+    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", "project", { scope: "project", checkNamespace: "Task" });
     await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkApi", id: "api:project:Task.Query" });
     expect(panel.html).toContain("resource-definition");
     expect(panel.html).not.toContain("resource-scope-switch");
@@ -170,7 +172,7 @@ describe("Resources editor tab", () => {
     expect(onCommand).not.toHaveBeenCalled();
     await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.reloadMethods", query: "user" });
     expect(onCommand).toHaveBeenCalledOnce();
-    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "");
+    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", undefined, { scope: "project" });
     expect(host.created[0]!.panel.html).toContain("Task.Query");
   });
 

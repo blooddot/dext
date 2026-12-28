@@ -556,7 +556,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
   /** Use the normal draft, diff, apply and discard path, pinned to this new session. */
   async refactorApi(scope: ResourceScope, target: ResourceTarget, split: boolean, request: string): Promise<void> {
     await vscode.commands.executeCommand("dext.sidebar.focus");
-    const session = await this.startConversation(false, { type: "api", scope, target, refactor: split ? "split" : "single" });
+    const session = await this.startConversation(false, { type: "api", scope, target, refactor: target.selection?.modules ? "modules" : split ? "split" : "single" });
     if (!session || this.activeSession.id !== session.id) return;
     this.showChat();
     await this.conversation.coordinator.execute(session, "ask", request);

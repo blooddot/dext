@@ -65,8 +65,12 @@ describe("file API documentation", () => {
     const readFile = vi.fn(async () => content);
     const files = createFileResourceDataSource({
       roots: () => ({ project: "/project/.dext" }),
-      listFiles: async kind => kind === "api" ? [{ name: "git.commit", path: "git/commit.ts", scope: "project" }] : [],
-      readFile, describeApi: describeApiSource
+      listFiles: async kind => kind === "api" ? [
+        { name: "git.commit", path: "git/commit.ts", scope: "project" },
+        { name: "git.index", path: "git/index.ts", scope: "project" }
+      ] : [],
+      readFile: async entry => entry.path.endsWith("/index.ts") ? 'import { commit } from "./commit.ts"; export const git = { commit };' : readFile(),
+      describeApi: describeApiSource
     });
     const fromResources = await files.list(["api"], "");
     const resourcesHtml = renderGlobalResources(buildResourceList({ kind: "api", scope: "project", entries: fromResources, groupBy: "kind" }), { createKinds: ["api"] });
@@ -105,9 +109,11 @@ describe("file API documentation", () => {
     expect(renderApiDetail(buildResourceDefinition(builtin.entry, builtin.content))).not.toContain('class="resource-source-heading"');
   });
 
-  it("lists only modules that export the function their file names", async () => {
+  it("lists only callable exports registered by the namespace index", async () => {
     const sources: Record<string, string> = {
-      "dev/feat.ts": "export async function feat(): Promise<void> {}",
+      "dev/index.ts": 'import { feat } from "./feat.ts"; import { other } from "./other.ts"; export const dev = { feat };',
+      "dev/other.ts": "export function other() {}",
+      "dev/feat.ts": "export async function feat(): Promise<void> {} export function hidden() {}",
       "dev/types.ts": "export interface Shape { x: number }",
       "dev/teambition.ts": "export function needsNoteImages(note: string): boolean { return false; }"
     };
@@ -120,6 +126,14 @@ describe("file API documentation", () => {
       describeApi: describeApiSource
     });
     expect((await files.list(["api"], "")).map(entry => entry.name)).toEqual(["dev.feat"]);
+    expect(await files.list(["api"], "hidden")).toEqual([]);
+    expect(await files.list(["api"], "other")).toEqual([]);
+    const entries = await files.list(["api"], "", undefined, { scope: "project" });
+    const html = renderGlobalResources(buildResourceList({ kind: "api", scope: "project", entries, groupBy: "kind" }), { createKinds: ["api"] });
+    expect(html).toContain("Modules (3)");
+    expect(html).toContain("dext.refactorNamespace");
+    expect(html).toContain("dext.apiReferences");
+    expect(html.match(/data-resource-search-text=/g)).toHaveLength(1);
   });
 
   it("renders every exported signature and escapes source markup", async () => {

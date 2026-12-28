@@ -103,6 +103,10 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       return;
     }
     if (payload.type === "resourceCommand" && typeof payload.command === "string") {
+      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkNamespace` && typeof payload.path === "string" && !current.id) {
+        await this.navigate(current, this.position, true, payload.path);
+        return;
+      }
       if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkApis` && current.scope !== "builtin") {
         await this.navigate(current, this.position, true);
         return;
@@ -145,7 +149,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
     return page === "builtin" ? this.options.builtinDataSource : this.options.dataSource;
   }
 
-  private async navigate(location: ResourceLocation, targetPosition?: number, checkApis = false): Promise<ResourceEditorShowResult> {
+  private async navigate(location: ResourceLocation, targetPosition?: number, checkApis = false, checkNamespace?: string): Promise<ResourceEditorShowResult> {
     const revision = ++this.revision;
     const builtin = location.scope === "builtin";
     const dataSource = this.dataSource(location.scope);
@@ -163,9 +167,9 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       }
     } else {
       // Keep all entries in the DOM so clearing a restored search reveals the full directory.
-      const all = checkApis && location.scope !== "builtin"
-        ? await dataSource?.list(this.listKinds(), "", location.scope) ?? []
-        : await dataSource?.list(this.listKinds(), "") ?? [];
+      const all = location.scope === "builtin" ? await dataSource?.list(this.listKinds(), "") ?? []
+        : await dataSource?.list(this.listKinds(), "", checkApis ? location.scope : undefined,
+          { scope: location.scope, ...(checkNamespace !== undefined ? { checkNamespace } : {}) }) ?? [];
       const entries = builtin ? all : all.filter((entry) => entry.scope === location.scope);
       const document = { ...buildResourceList({ kind: this.primaryKind(), scope: location.scope, entries, groupBy: builtin ? "directory" : "kind" }), query: location.query };
       render = builtin ? (options) => renderApiList(document, options) : (options) => renderGlobalResources(document, options);

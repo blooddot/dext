@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { showMultiFileDiff } from "../../../platform/vscode/multiFileDiff.js";
+import { moduleChanges } from "../contracts/moduleDraft.js";
 import { resourceFileLabels, type ResourceSession } from "../contracts/resourceSession.js";
 
 /** Native read-only documents for changes that have not been written to disk. */
@@ -31,15 +32,17 @@ export class ResourceEditors implements vscode.Disposable {
       if (file) await vscode.window.showTextDocument(this.document(file.path, file.after), { preview: true });
       return;
     }
-    const changed = files.filter(file => file.before !== file.after);
+    const changed = draft.layout ? moduleChanges(target, draft) : files.filter(file => file.before !== file.after);
     if (!changed.length) {
       await vscode.window.showInformationMessage("No changes to apply.");
       return;
     }
-    const entries = changed.map(({ path, before, after }) => ({
-      path, before: this.document(path, before), after: this.document(path, after)
-    }));
-    const title = `Dext changes · ${draft.name}`;
+    const entries = changed.map(file => {
+      const from = "from" in file && file.from || file.path;
+      return { path: file.path, before: this.document(from, file.before ?? ""), after: this.document(file.path, file.after ?? "") };
+    });
+    const only = changed.length === 1 ? changed[0] : undefined;
+    const title = only && "from" in only && only.from ? `${only.from} → ${only.path}` : `Dext changes · ${draft.name}`;
     if (entries.length === 1) {
       await vscode.commands.executeCommand("vscode.diff", entries[0]!.before, entries[0]!.after, title);
     } else {

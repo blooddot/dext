@@ -308,6 +308,23 @@ try {
         description: 'Split changes into Conventional Commits.', source: { kind: 'project', label: 'Project', path: '/project/.dext/api/git/commit.ts' },
         api: { signature: 'git.commit(input?: string): Promise<AgentResult>', parameters: [{ name: 'input', type: 'string', required: false, defaultValue: '""' }], returnType: 'Promise<AgentResult>' }
       };
+      const managed = [{ ...commit, apiModule: { namespace: 'git', public: true } },
+        { ...commit, id: 'api:project:git/internal/helper.ts', name: 'git.internal.helper', path: 'git/internal/helper.ts',
+          api: undefined, description: undefined, apiModule: { namespace: 'git', public: false } }];
+      await load(ui.renderGlobalResources(ui.buildResourceList({ kind: 'api', scope: 'project', entries: managed, groupBy: 'kind' }), { createKinds: ['api'] }));
+      assert.deepEqual(await evaluate(`[document.querySelector('[data-api-modules]').open, ...Array.from(document.querySelectorAll('.resource-count'), n => n.textContent)]`), [false, '1', '1']);
+      await evaluate(`document.querySelector('[data-resource-command="dext.refactorNamespace"]').click();
+        document.querySelector('[data-api-modules] > summary').click();
+        document.querySelector('[data-api-modules] details > summary').click();
+        document.querySelector('[data-resource-command="dext.refactorDirectory"]').click();
+        document.querySelector('[data-resource-command="dext.apiReferences"]').click()`);
+      assert.deepEqual(await evaluate(`messages.map(m => [m.command, m.id])`), [
+        ['dext.refactorNamespace', commit.id], ['dext.refactorDirectory', managed[1].id], ['dext.apiReferences', managed[1].id]
+      ]);
+      assert.deepEqual(await evaluate(`[messages[1].path, document.querySelector('[data-api-modules] details').open]`), ['git/internal', true]);
+      assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'module controls fit the viewport');
+      await evaluate(`const filter = document.querySelector('[data-resource-search]'); filter.value = 'helper'; filter.dispatchEvent(new Event('input', {bubbles:true}))`);
+      assert.equal(await evaluate(`document.querySelector('[data-resource-no-results]').hidden`), false, 'helpers are outside public search');
       const fileList = ui.buildResourceList({ kind: 'api', scope: 'project', entries: [commit], groupBy: 'kind' });
       let signature;
       for (const page of ['Resources', 'APIs']) {

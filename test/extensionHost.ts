@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type * as Esbuild from "esbuild";
+import { moduleDraft } from "../src/features/resources/contracts/moduleDraft.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
@@ -590,7 +591,8 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
     await eventually(async () => !(await read(declaration)).includes("HostfixturePingResult"), "the declaration without the fixture manifest");
   }
   // Check the packaged worker and real directory import using only the owned fixture.
-  app.setApiFlowAnalyzer((text, name) => describeApiFlow(text, join(__dirname, "structure-index"), name));
+  const assets = join(__dirname, "structure-index");
+  app.setApiFlowAnalyzer((text, name) => describeApiFlow(text, assets, name), assets);
   const name = hostTypesDirectory + ".answer";
   const target = await app.saveResource({ type: "api", scope: "project", draft: {
     name, content: "export function answer(): number { return 42; }"
@@ -604,7 +606,30 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   await app.saveResource({ type: "api", scope: "project", target, draft, refactor: "split" });
   const result = await app.executeInput(`import { ${hostTypesDirectory} } from "dext/api/${hostTypesDirectory}"; console.log(${hostTypesDirectory}.answer());`);
   assert.equal(result.steps?.[0]?.stream?.text.trim(), "42");
-  console.log("API refactoring passed with the bundled checker, private helper and namespace import.");
+  const graph = await app.readApiGraph("project");
+  const group = graph.target(target.path, "dependencies", false);
+  assert.deepEqual(group.files, draft.files);
+  assert.deepEqual(group.selection?.entries, [target.path]);
+  const helper = graph.target(hostTypesDirectory + "/answer/data.ts", "single", false);
+  const helperDraft = { name: helper.name, content: "export const value=42;" };
+  await app.saveResource({ type: "api", scope: "project", target: helper, draft: helperDraft, refactor: "single" });
+  assert.equal((await app.readApiGraph("project")).entries.has(helper.path), false);
+  const second = await app.saveResource({ type: "api", scope: "project", draft: {
+    name: hostTypesDirectory + ".second", content: draft.content.replace("function answer()", "function second()")
+  } });
+  const moduleFolder = (await app.readApiGraph("project")).target(helper.path, { directory: hostTypesDirectory + "/answer" },
+    true, { cleanup: false });
+  const move = { from: "api/" + helper.path, to: "api/" + hostTypesDirectory + "/shared/value.ts" };
+  const moved = moduleDraft(moduleFolder, {
+    files: moduleFolder.files!.map(file => ({ path: file.path, content: file.content.replace("./answer/data.ts", "./shared/value.ts") })),
+    moves: [move], deletes: []
+  });
+  const saved = await app.saveResource({ type: "api", scope: "project", target: moduleFolder, draft: moved, refactor: "modules" });
+  assert.equal(saved.path, move.to.slice(4));
+  const updated = await app.readApiGraph("project");
+  assert.equal(updated.sources.has(helper.path), false);
+  assert.deepEqual(updated.callers(saved.path).sort(), [target.path, second.path]);
+  console.log("API refactoring passed with the bundled checker, private helper move and namespace import.");
   console.log("Generated types: the workspace commits .dext/api/dext.d.ts, its paths project and the ESM marker; each is regenerated when it drifts, and the project's own MCP tools are typed.");
 }
 

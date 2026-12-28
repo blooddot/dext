@@ -26,8 +26,7 @@ function snapshot(t: Compiler, path: string, document: ResourceDocument) {
     const symbol = checker.getSymbolAtLocation(source);
     return symbol ? checker.getExportsOfModule(symbol) : [];
   };
-  const entry = files.get("/" + path)!;
-  return { files, entry, checker, exportsOf };
+  return { files, checker, exportsOf };
 }
 
 function moduleName(node: ts.StringLiteral): string {
@@ -35,8 +34,8 @@ function moduleName(node: ts.StringLiteral): string {
 }
 
 /** Compare executable syntax in evaluation order. Keep the source location for actionable diagnostics. */
-function behavior(t: Compiler, path: string, document: ResourceDocument) {
-  const { files, entry, checker, exportsOf } = snapshot(t, path, document);
+function behavior(t: Compiler, graph: ReturnType<typeof snapshot>, roots: string[], modules = false) {
+  const { files, checker, exportsOf } = graph;
   const steps: Step[] = [];
   const unsupported = new Map<string, string>();
   const localResults = new Set<ts.FunctionDeclaration>();
@@ -274,7 +273,9 @@ function behavior(t: Compiler, path: string, document: ResourceDocument) {
       const clause = stmt.importClause;
       const named = clause?.namedBindings;
       if (named && t.isNamedImports(named) && named.elements.length && named.elements.every(e => e.isTypeOnly) && !clause?.name) continue;
-      const path = moduleName(stmt.moduleSpecifier);
+      const name = moduleName(stmt.moduleSpecifier);
+      const local = name.startsWith("dext/api/") ? name.slice(4) : name;
+      const path = [local, local + ".ts", local + "/index.ts"].find(file => files.has(file)) ?? name;
       const dependency = files.get(path);
       if (dependency) load(dependency);
       else if (!visited.has(path)) {
@@ -301,20 +302,26 @@ function behavior(t: Compiler, path: string, document: ResourceDocument) {
       visit(stmt);
     }
   }
-  load(entry);
-  for (const symbol of exportsOf(entry)) {
-    if (symbol.valueDeclaration) {
-      emit("export " + symbol.name, symbol.valueDeclaration);
-      if (t.isFunctionDeclaration(symbol.valueDeclaration)) functions.add(symbol.valueDeclaration);
-      if (t.isVariableDeclaration(symbol.valueDeclaration)) visit(symbol.valueDeclaration.name);
+  // Existing modules can be independent roots (including type-only and unreferenced files).
+  // Newly extracted files must still be linked from an existing root.
+  for (const root of roots) {
+    const source = files.get("/" + root);
+    if (!source) throw new Error(`Missing behavior root ${root}.`);
+    load(source);
+    for (const symbol of exportsOf(source)) {
+      if (symbol.valueDeclaration) {
+        emit("export " + symbol.name, symbol.valueDeclaration);
+        if (t.isFunctionDeclaration(symbol.valueDeclaration)) functions.add(symbol.valueDeclaration);
+        if (t.isVariableDeclaration(symbol.valueDeclaration)) visit(symbol.valueDeclaration.name);
+      }
     }
   }
   // Non-inlineable functions (async, recursive, closures) keep their boundaries and call sites.
   for (const fn of functions) visit(fn);
   for (const file of files.values()) {
-    if (!visited.has(file.fileName)) emit("unlinked module " + file.fileName + " " + file.text, file);
+    if (!modules && !visited.has(file.fileName)) emit("unlinked module " + file.fileName + " " + file.text, file);
   }
-  return { steps, unsupported };
+  return { steps, unsupported, visited };
 }
 
 function locationOf(node: ts.Node) {
@@ -332,8 +339,46 @@ function describe(step: Step | undefined) {
 /** A mismatch is evidence to repair or simplify the draft, never a reason to execute a user workflow. */
 export function compareApiBehavior(t: Compiler, target: ResourceTarget, draft: ResourceDocument): string[] {
   const path = "api/" + target.path;
-  const { steps: before, unsupported: original } = behavior(t, path, target);
-  const { steps: after, unsupported } = behavior(t, path, draft);
+  const modules = target.selection?.modules;
+  const beforeGraph = snapshot(t, path, target);
+  const afterGraph = snapshot(t, draft.layout?.primary ?? path, draft);
+  if (!modules || !draft.layout) {
+    const roots = [path, ...target.files?.map(file => file.path) ?? []];
+    return compareSteps(behavior(t, beforeGraph, roots), behavior(t, afterGraph, roots));
+  }
+  // Evaluate each contract independently. Moving a private function must not hide
+  // changes to a second caller, or force preservation of the old module's exports.
+  const errors: string[] = [];
+  const moves = new Map(draft.layout.moves.map(move => [move.from, move.to]));
+  const visited = new Set<string>();
+  const compare = (from: string) => {
+    const before = behavior(t, beforeGraph, [from], true);
+    const after = behavior(t, afterGraph, [moves.get(from) ?? from], true);
+    for (const file of before.visited) visited.add(file);
+    const differences = compareSteps(before, after);
+    if (differences.length) errors.push(`${from}: ${differences.join("\n")}`);
+  };
+  const deleted = new Set(draft.layout.deletes);
+  for (const root of modules.roots) {
+    const from = "api/" + root;
+    if (!deleted.has(from)) compare(from);
+  }
+  // A re-export, dynamic import or disconnected cycle may not have been traversed.
+  // Compare these modules independently rather than losing their exported behavior.
+  for (const [name, source] of beforeGraph.files) {
+    const from = name.slice(1);
+    if (visited.has(name) || from.endsWith("/index.ts")) continue;
+    if (!deleted.has(from)) compare(from);
+    else if (source.statements.some(stmt => !t.isFunctionDeclaration(stmt) && !t.isTypeAliasDeclaration(stmt)
+      && !t.isInterfaceDeclaration(stmt) && !(t.isImportDeclaration(stmt) && stmt.importClause?.isTypeOnly))) {
+      errors.push(`Cannot verify side effects of removing ${from}.`);
+    }
+  }
+  return errors;
+}
+
+function compareSteps({ steps: before, unsupported: original }: ReturnType<typeof behavior>,
+  { steps: after, unsupported }: ReturnType<typeof behavior>) {
   const errors: string[] = [];
   for (let i = 0; i < Math.max(before.length, after.length); i++) {
     if (before[i]?.key === after[i]?.key) continue;

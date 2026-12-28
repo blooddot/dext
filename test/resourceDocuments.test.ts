@@ -14,7 +14,8 @@ import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js
 import type { AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
 import { API_REFACTOR_RULES } from "../src/features/resources/contracts/apiRefactorRules.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
-import { resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
+import { moduleDraft } from "../src/features/resources/contracts/moduleDraft.js";
+import { MODULE_DRAFT_SCHEMA, type ResourceDocument, resourceFileName, resourceFiles, resourcePathSegments, resourcePrompt, type ResourceSession } from "../src/features/resources/contracts/resourceSession.js";
 import { buildResourceList, isMcpApiId, renderResourceList, resourceCategory } from "../src/features/resources/presentation/resourceDocuments.js";
 import { createFileResourceDataSource } from "../src/features/resources/host/resourceEditorProvider.js";
 import { createRequire } from "node:module";
@@ -1258,28 +1259,149 @@ describe("resource documents", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it("includes the index in a refactor preview and rechecks all files when applying", async () => {
+  it("preserves the namespace index during refactoring and rechecks all files when applying", async () => {
     const path = "docs/review.ts";
     await mkdir(join(root, "api/docs"), { recursive: true });
     await writeFile(join(root, "api", path), "export function review() { return 1; }");
+    const index = 'import { review } from "./review.ts"; export const docs = { review };';
+    await writeFile(join(root, "api/docs/index.ts"), index);
     const helper = { path: "api/docs/review/values.ts", content: "export function one() { return 1; }" };
     const content = 'import { one } from "./review/values.ts";\nexport function review() { return one(); }';
     const checkRefactorTypes = vi.fn(async (): Promise<string[]> => []);
     const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "docs.review", content, files: [helper] }) } }));
     Object.assign(application, { runtime: { executeConversation: execute }, checkRefactorTypes });
     application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
-    const target = await application.readApiRefactorTarget("global", path, "docs.review", true);
+    const target = (await application.readApiGraph("global")).target(path, "dependencies", false);
     const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "split" };
+    await mkdir(join(root, "api/docs/review"), { recursive: true });
+    await writeFile(join(root, "api/docs/review/unrelated.ts"), helper.content);
+    execute.mockResolvedValueOnce({ result: { kind: "ask", text: JSON.stringify({ name: target.name, content,
+      files: [{ ...helper, path: "api/docs/review/unrelated.ts" }] }) } });
+    await expect(application.draftResource(resource, "Extract helpers")).rejects.toThrow("Existing module outside this refactor");
     const { draft } = await application.draftResource(resource, "Extract helpers");
-    expect(draft.apiIndex?.content).toContain("export const docs = { review };");
-    expect(await readdir(join(root, "api/docs"))).toEqual(["review.ts"]);
+    expect(draft.apiIndex).toBeUndefined();
+    expect(await readdir(join(root, "api/docs"))).toEqual(["index.ts", "review", "review.ts"]);
     checkRefactorTypes.mockResolvedValueOnce(["TS2322"]);
     await expect(application.saveResource({ ...resource, draft })).rejects.toThrow("TS2322");
     await application.saveResource({ ...resource, draft });
     expect(await readFile(join(root, helper.path), "utf8")).toBe(helper.content);
-    expect(await readFile(join(root, "api/docs/index.ts"), "utf8")).toBe(draft.apiIndex?.content);
-    expect((await application.readApiRefactorTarget("global", path, "docs.review", true)).files).toEqual([helper]);
+    expect(await readFile(join(root, "api/docs/index.ts"), "utf8")).toBe(index);
+    expect(((await application.readApiGraph("global")).target(path, "dependencies", false)).files).toEqual([helper]);
     expect(checkRefactorTypes).toHaveBeenCalledTimes(3);
+  });
+
+  it("previews a directory merge, repairs missing imports and rolls back when the second removal fails", async () => {
+    await mkdir(join(root, "api/team/number"), { recursive: true });
+    const index = 'export { run } from "./run.ts";';
+    const caller = 'import { one } from "./number/a.ts"; import { two } from "./number/b.ts"; export function run() { return one() + two(); }';
+    const a = "export function one() { return 1; }";
+    const b = "export function two() { return 2; }";
+    const original = { "index.ts": index, "run.ts": caller, "number/a.ts": a, "number/b.ts": b };
+    for (const [path, content] of Object.entries(original)) await writeFile(join(root, "api/team", path), content);
+    const target = (await application.readApiGraph("global")).target("team/number/a.ts", { directory: "team/number" },
+      false, { cleanup: true });
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "modules" };
+    const merged = { path: "api/team/run/numbers.ts", content: a + "\n" + b };
+    const updated = { path: "api/team/run.ts", content: 'import { one, two } from "./run/numbers.ts"; export function run() { return one() + two(); }' };
+    const actions = { moves: [{ from: "api/team/number/a.ts", to: merged.path }], deletes: ["api/team/number/b.ts"] };
+    const reply = (files: typeof merged[]) => ({ result: { kind: "ask", text: JSON.stringify({ ...actions, files }) } });
+    const execute = vi.fn(async () => reply([merged, updated])).mockResolvedValueOnce(reply([merged]));
+    Object.assign(application, { runtime: { executeConversation: execute, supportsConversationSchema: () => true },
+      checkRefactorTypes: (_scope: string, original: typeof target, draft: ResourceDocument) => compareApiBehavior(ts, original, draft) });
+    application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
+
+    const { draft, response } = await application.draftResource(resource, "Merge related modules");
+
+    expect(execute.mock.calls[0]).toContainEqual({ outputSchema: MODULE_DRAFT_SCHEMA });
+    expect(execute.mock.calls[1]).toContainEqual(expect.stringContaining("still references removed module"));
+    expect(response.executions[0]?.result).toMatchObject({ text: expect.stringContaining("Move api/team/number/a.ts → api/team/run/numbers.ts") });
+    expect(response.executions[0]?.result).toMatchObject({ text: expect.stringContaining("Delete api/team/number/b.ts") });
+    await expect(stat(join(root, merged.path))).rejects.toMatchObject({ code: "ENOENT" });
+    await writeFile(join(root, updated.path), caller + "\n");
+    await expect(application.saveResource({ ...resource, draft })).rejects.toThrow("references changed on disk");
+    await writeFile(join(root, updated.path), caller);
+    const remove = vi.spyOn(vscode.workspace.fs, "delete").mockImplementationOnce(async uri => rm(uri.fsPath))
+      .mockRejectedValueOnce(new Error("trash unavailable"));
+    await expect(application.saveResource({ ...resource, draft })).rejects.toThrow("trash unavailable");
+    remove.mockRestore();
+    for (const [path, content] of Object.entries(original)) expect(await readFile(join(root, "api/team", path), "utf8")).toBe(content);
+    await expect(stat(join(root, merged.path))).rejects.toMatchObject({ code: "ENOENT" });
+    const saved = await application.saveResource({ ...resource, draft });
+    expect(saved.path).toBe("team/run/numbers.ts");
+    expect(await readdir(join(root, "api/team/number"))).toEqual([]);
+    for (const { path, content } of [merged, updated]) expect(await readFile(join(root, path), "utf8")).toBe(content);
+    expect(await readFile(join(root, "api/team/index.ts"), "utf8")).toBe(index);
+  });
+
+  it("checks changed imports against a virtual filesystem without moved files and protects caller bodies", async () => {
+    const compiler = createRequire(join(root, "check.js")).resolve("typescript", { paths: [process.cwd()] });
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+      noEmit: true, allowImportingTsExtensions: true, types: [], target: "ES2022", moduleResolution: "Bundler"
+    } }));
+    await mkdir(join(root, "api/team/lib"), { recursive: true });
+    const caller = 'import { one } from "./lib/a.ts"; export function run() { return one(); }';
+    await writeFile(join(root, "api/team/index.ts"), 'export { run } from "./run.ts";');
+    await writeFile(join(root, "api/team/run.ts"), caller);
+    await writeFile(join(root, "api/team/lib/a.ts"), "export function one() { return 1; }");
+    const target = (await application.readApiGraph("global")).target("team/lib/a.ts", "single", false, { cleanup: false });
+    const check = (content: string) => checkApiRefactor({ root, compiler, target, draft: moduleDraft(target, {
+      files: [{ path: "api/team/run.ts", content }], moves: [{ from: "api/team/lib/a.ts", to: "api/team/run/a.ts" }], deletes: []
+    }) });
+
+    const updated = caller.replace("lib", "run");
+    expect(check(updated)).toEqual([]);
+    expect(check(updated.replace("return one()", "return 1"))).toEqual(["Only import declarations may change in api/team/run.ts."]);
+    expect(check(caller).join()).toContain("TS2307");
+  });
+
+  it("checks inferred signatures of all callers when only a shared module has changed", async () => {
+    const compiler = createRequire(join(root, "check.js")).resolve("typescript", { paths: [process.cwd()] });
+    const config = { compilerOptions: { strict: true, noEmit: true, allowImportingTsExtensions: true, types: [], target: "ES2022",
+      paths: { "dext/api/*": ["./api/*.ts"] } } };
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify(config));
+    for (const name of ["first", "second"]) {
+      await mkdir(join(root, "api", name), { recursive: true });
+      const source = name === "first" ? "./data.ts" : "dext/api/first/data";
+      await writeFile(join(root, "api", name, "run.ts"), `import { value } from "${source}"; export function run() { return value(); }`);
+      await writeFile(join(root, "api", name, "index.ts"), `import { run } from "./run.ts"; export const ${name} = { run };`);
+    }
+    const content = "export function value() { return 1; }";
+    await writeFile(join(root, "api/first/data.ts"), content);
+    const target = (await application.readApiGraph("global")).target("first/data.ts", "single", true);
+
+    expect(checkApiRefactor({ root, compiler, target, draft: { ...target, content: content + "\n" } })).toEqual([]);
+    const errors = checkApiRefactor({ root, compiler, target, draft: { ...target, content: content.replace("1", "true") } });
+
+    expect(errors).toEqual(expect.arrayContaining([expect.stringContaining("first/run.ts: The public API signature changed"),
+      expect.stringContaining("second/run.ts: The public API signature changed"), expect.stringContaining("API behavior differs")]));
+  });
+
+  it("applies a private module without registering it and blocks a stale namespace draft when a new caller appears", async () => {
+    await mkdir(join(root, "api/team/lib"), { recursive: true });
+    const content = "export function value() { return 1; }";
+    const index = 'import { run } from "./run.ts"; export const team = { run };';
+    await writeFile(join(root, "api/team/index.ts"), index);
+    await writeFile(join(root, "api/team/run.ts"), 'import { value } from "./lib/data.ts"; export function run() { return value(); }');
+    await writeFile(join(root, "api/team/lib/data.ts"), content);
+    const target = (await application.readApiGraph("global")).target("team/lib/data.ts", "single", false);
+    const resource: ResourceSession = { type: "api", scope: "global", target, refactor: "single" };
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: target.name, content: content + "\n" }) } }));
+    Object.assign(application, { runtime: { executeConversation: execute }, checkRefactorTypes: async () => [] });
+    application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
+
+    const { draft } = await application.draftResource(resource, "Refactor module");
+    await application.saveResource({ ...resource, draft });
+
+    expect(await readFile(join(root, "api/team/lib/data.ts"), "utf8")).toBe(content + "\n");
+    expect(await readFile(join(root, "api/team/index.ts"), "utf8")).toBe(index);
+    await expect(stat(join(root, "api/team/lib/index.ts"))).rejects.toMatchObject({ code: "ENOENT" });
+    const group = (await application.readApiGraph("global")).target("team/run.ts", "namespace", false);
+    const changed = { ...group, content: group.content + "\n" };
+    await expect(application.saveResource({ ...resource, target: group, draft: { ...changed,
+      files: [{ path: "api/team/other.ts", content }] } })).rejects.toThrow("Invalid supporting file path");
+    await writeFile(join(root, "api/caller.ts"), 'import "./team/lib/data.ts";');
+    await expect(application.saveResource({ ...resource, target: group, draft: changed })).rejects.toThrow("references changed on disk");
+    expect(await readFile(join(root, "api/team/run.ts"), "utf8")).toBe(group.content);
   });
 
   it("undoes the entire creation only when every file is unchanged", async () => {

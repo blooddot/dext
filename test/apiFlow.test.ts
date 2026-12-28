@@ -330,8 +330,10 @@ describe("API flow presentation", () => {
     const describe = vi.fn((text: string, name?: string) => describeApiFlow(text, undefined, name));
     const files = createFileResourceDataSource({
       roots: () => ({ project: "/project", global: "/global" }),
-      listFiles: async () => (["project", "global"] as const).map(scope => ({ name: "run", path: "run.ts", scope })),
-      readFile: async () => content, describeApi: describeApiSource, describeApiFlow: describe
+      listFiles: async () => (["project", "global"] as const).flatMap(scope => [
+        { name: "run", path: "run.ts", scope }, { name: "index", path: "index.ts", scope }
+      ]),
+      readFile: async entry => entry.path === "index.ts" ? 'export { run } from "./run.ts";' : content, describeApi: describeApiSource, describeApiFlow: describe
     });
     await files.list(["api"], "", "project");
     expect((await files.list(["api"], "")).map(item => item.apiCheck)).toEqual([0, undefined]);
@@ -340,20 +342,45 @@ describe("API flow presentation", () => {
     expect(describe).toHaveBeenCalledOnce();
   });
 
-  it("reports a missing namespace export and invalidates the list count when only index.ts changes", async () => {
+  it("keeps unregistered modules private and refreshes eligibility when only index.ts changes", async () => {
     let index = "";
     const files = createFileResourceDataSource({
       roots: () => ({ project: "/project" }),
-      listFiles: async kind => kind === "api" ? [{ name: "team.run", path: "team/run.ts", scope: "project" }] : [],
-      readFile: async () => "export function run() { return 1; }", readApiIndex: async () => index,
+      listFiles: async kind => kind === "api" ? [{ name: "team.run", path: "team/run.ts", scope: "project" },
+        { name: "team.index", path: "team/index.ts", scope: "project" }] : [],
+      readFile: async entry => entry.path.endsWith("/index.ts") ? index : "export function run() { return 1; }",
       describeApi: describeApiSource, describeApiFlow: (text, name) => describeApiFlow(text, undefined, name)
     });
     const id = "api:project:team/run.ts";
-    expect((await files.definition(id))?.entry.apiFlow?.issues).toMatchObject([{ rule: "namespace-export" }]);
-    expect((await files.list(["api"], ""))[0]?.apiCheck).toBe(1);
+    expect((await files.definition(id))?.entry.apiFlow?.issues).toEqual([]);
+    expect(await files.list(["api"], "")).toEqual([]);
     index = 'import { run } from "./run.ts";\nexport const team = { run };';
     expect((await files.list(["api"], ""))[0]?.apiCheck).toBeUndefined();
     expect((await files.definition(id))?.entry.apiCheck).toBe(0);
+  });
+
+  it("checks only the selected namespace and keeps type-only module diagnostics independent of a public entry", async () => {
+    const sources: Record<string, string> = {
+      "team/index.ts": 'import { run } from "./run.ts"; export const team = { run };',
+      "team/run.ts": "export function run() {}",
+      "team/shared/types.ts": "export type Request = string;",
+      "other/index.ts": 'import { run } from "./run.ts"; export const other = { run };',
+      "other/run.ts": "export function run() {}"
+    };
+    const files = createFileResourceDataSource({
+      roots: () => ({ project: "/project" }),
+      listFiles: async kind => kind === "api" ? Object.keys(sources).map(path => ({
+        name: path.slice(0, -3).replaceAll("/", "."), path, scope: "project" as const
+      })) : [],
+      readFile: async entry => sources[entry.path], describeApi: describeApiSource,
+      describeApiFlow: (text, name) => describeApiFlow(text, undefined, name)
+    });
+
+    const result = await files.list(["api"], "", "project", { scope: "project", checkNamespace: "team" });
+
+    expect(result.map(entry => [entry.path, entry.apiCheck])).toEqual([
+      ["team/run.ts", 0], ["team/shared/types.ts", 0], ["other/run.ts", undefined]
+    ]);
   });
 
   it("parses the flow only for a detail page, never for the list", async () => {
@@ -361,8 +388,9 @@ describe("API flow presentation", () => {
     const describe = vi.fn((content: string, entryName?: string) => describeApiFlow(content, undefined, entryName));
     const files = createFileResourceDataSource({
       roots: () => ({ project: "/project/.dext" }),
-      listFiles: async (kind) => kind === "api" ? [{ name: "dev.flow", path: "dev/flow.ts", scope: "project" as const }] : [],
-      readFile: async () => content,
+      listFiles: async (kind) => kind === "api" ? [{ name: "dev.flow", path: "dev/flow.ts", scope: "project" },
+        { name: "dev.index", path: "dev/index.ts", scope: "project" }] : [],
+      readFile: async entry => entry.path.endsWith("/index.ts") ? 'import { flow } from "./flow.ts"; export const dev = { flow };' : content,
       describeApi: describeApiSource,
       describeApiFlow: describe
     });

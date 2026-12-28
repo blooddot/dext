@@ -86,7 +86,7 @@ export function renderApiFlowMermaid(flow: ApiFlow): string {
   return lines.join("\n");
 }
 
-interface SourceLink { id: string; prefix: string }
+interface SourceLink { id: string; prefix: string; module?: boolean }
 
 function renderIssue(issue: ApiFlowIssue, source?: SourceLink): string {
   const line = source ? renderUiButton(htmlUiAdapter, ui.Button({ action: "openApiLine", label: `L${issue.line}` }), {
@@ -117,12 +117,15 @@ export function renderApiFlow(flow: ApiFlow | undefined, name: string, source?: 
     action: "checkApi", label: "Check API again", icon: "refresh", iconOnly: true
   }), { class: "resource-icon-button", "data-resource-command": source.prefix + ".checkApi", "data-resource-id": source.id }).html : "";
   const heading = `<h3 class="resource-structure-heading">Structure${refresh}</h3>`;
-  if (!flow?.functions.length) return source ? `${heading}<p>Structure unavailable. Check syntax and entry export.</p>` : "";
+  if (source?.module && !flow?.structure) return `${heading}<p>Structure unavailable. Check module syntax.</p>`;
+  if (!flow?.functions.length && !source?.module) return source ? `${heading}<p>Structure unavailable. Check syntax and entry export.</p>` : "";
+  if (!flow) return "";
   const metrics = flow.structure;
-  const summary = metrics ? `${metrics.lines} lines · ${flow.functions.length} functions · ${metrics.entryLines ?? "?"} entry lines` : "";
+  const summary = metrics ? `${metrics.lines} lines · ${flow.functions.length} functions` + (source?.module ? "" : ` · ${metrics.entryLines ?? "?"} entry lines`) : "";
   const findings = flow.issues.length
     ? `<div class="resource-api-flow-issues"><ul>${flow.issues.map(issue => renderIssue(issue, source)).join("")}</ul></div>` : "";
   const structure = `<section>${heading}${summary}${findings}</section>`;
+  if (!flow.functions.length) return structure;
   return structure + `<figure class="resource-api-flow" data-api-flow data-api-flow-state="loading">`
     + `<figcaption>Execution flow</figcaption>`
     + `<p class="resource-api-flow-status" data-api-flow-status role="status">Rendering execution flow…</p>`

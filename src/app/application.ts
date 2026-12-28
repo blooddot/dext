@@ -54,9 +54,11 @@ import { planLanguage } from "../features/conversations/domain/planSections.js";
 import { DEFAULT_PLAN_DIRECTORY, planFileName, planPathSegments } from "../features/conversations/domain/planFile.js";
 import { splitPlanResponse } from "../features/conversations/domain/planResponse.js";
 import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorage.js";
+import { moduleChanges, moduleDraft, moduleResponse } from "../features/resources/contracts/moduleDraft.js";
+import { apiGraph, reviewModuleGraph } from "../features/resources/host/apiGraph.js";
 import { apiIndexChange, apiIndexPath } from "../features/resources/host/apiIndex.js";
 import { describeFinding, inspectRefactorStructure, refactorSummary, reviewRefactor, type RefactorStructure } from "../features/resources/domain/apiRefactorQuality.js";
-import { RESOURCE_DIRECTORIES, apiHelperDirectory, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
+import { RESOURCE_DIRECTORIES, MODULE_DRAFT_SCHEMA, apiSnapshot, apiHelperDirectory, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
 import { isSkillPackId, normalizeSkillPackManifest, skillPackId, SKILL_PACK_MANIFEST_FILE, SKILL_PACK_SOURCE_FILE, SKILL_PACKS_DIRECTORY, SKILLS_DIRECTORY, type SkillPackManifest } from "../features/resources/domain/skillPack.js";
@@ -449,6 +451,7 @@ export class DextApplication {
   private workspaceTrusted = false;
   private resourceWrite: Promise<void> = Promise.resolve();
   /** Static API flow analysis for creation rules. Absent in hostless unit setups. */
+  private syntaxAssets: string | undefined;
   private apiFlowAnalyzer: ((content: string, entryName?: string) => Promise<ApiFlow>) | undefined;
   private globalDiagnostics: string[] = [];
   /** Why a configured server was dropped, by server name; a rejected server is
@@ -484,7 +487,8 @@ export class DextApplication {
    * when a function breaks the single-purpose wrapper rule; existing APIs stay
    * editable and only show the flow issues.
    */
-  setApiFlowAnalyzer(analyzer: ((content: string, entryName?: string) => Promise<ApiFlow>) | undefined): void {
+  setApiFlowAnalyzer(analyzer: ((content: string, entryName?: string) => Promise<ApiFlow>) | undefined, assets?: string): void {
+    this.syntaxAssets = assets;
     this.apiFlowAnalyzer = analyzer;
   }
 
@@ -1593,20 +1597,14 @@ export class DextApplication {
     }
   }
 
-  async readApiRefactorTarget(scope: ResourceScope, path: string, name: string, split: boolean): Promise<ResourceTarget> {
-    const target = await this.readResource("api", scope, path, name);
-    if (!split) return target;
-    const directory = path.slice(0, -3) + "/";
-    const helpers = [];
-    for (const item of await this.listResources("api")) {
-      if (item.scope !== scope || !item.path.startsWith(directory) || item.path.endsWith("/index.ts")) continue;
-      const helper = await this.readResource("api", scope, item.path, item.name);
-      const flow = await this.apiFlow(helper.content, item.name.split(".").at(-1));
-      if (flow?.entry) continue;
-      helpers.push({ path: "api/" + item.path, content: helper.content });
-    }
-    if (helpers.length) target.files = resourceFiles(helpers, { apiHelpers: "api/" + directory });
-    return target;
+  async readApiGraph(scope: ResourceScope) {
+    const paths = new Set((await this.listResources("api")).filter(item => item.scope === scope).map(item => item.path));
+    const root = this.resourceRoot("api", scope);
+    return apiGraph(paths, async path => {
+      const uri = vscode.Uri.joinPath(root, ...resourcePathSegments("api", path));
+      if (!await insideRealRoot(root.fsPath, uri.fsPath)) throw new Error("API module leaves its storage directory.");
+      return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+    }, this.syntaxAssets);
   }
 
   protected checkRefactorTypes(scope: ResourceScope, target: ResourceTarget, draft: ResourceDocument): Promise<string[]> {
@@ -1625,27 +1623,35 @@ export class DextApplication {
     });
   }
 
-  private refactorStructure(document: ResourceDocument, path: string): Promise<RefactorStructure> {
-    return inspectRefactorStructure(document, path, (content, name) => this.apiFlow(content, name));
+  private refactorStructure(document: ResourceDocument, target: ResourceTarget): Promise<RefactorStructure> {
+    return inspectRefactorStructure(document, document.layout?.primary.slice(4) ?? target.path, (content, name) => this.apiFlow(content, name), target.selection);
   }
 
-  private async checkRefactor(resource: ResourceSession, draft: ResourceDocument, original?: RefactorStructure, resolved?: ReadonlySet<string>) {
+  private async checkRefactor(resource: ResourceSession, draft: ResourceDocument, original?: RefactorStructure,
+    resolved?: ReadonlySet<string>, graph?: Awaited<ReturnType<typeof apiGraph>>) {
     const { target, scope } = resource;
     if (!target || resource.type !== "api" || target.name !== draft.name) throw new Error("Keep the original API target.");
     try {
-      this.validateResource("api", draft);
+      this.validateResource("api", draft, target);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       return { errors: [error.message], improvements: [], advisory: [], after: undefined };
     }
-    const before = original ?? await this.refactorStructure(target, target.path);
-    const after = await this.refactorStructure(draft, target.path);
-    const review = reviewRefactor(before, after, resource.refactor === "split", resolved);
+    const before = original ?? await this.refactorStructure(target, target);
+    const after = await this.refactorStructure(draft, target);
+    const review = reviewRefactor(before, after, resource.refactor === "split", resolved, !!draft.layout);
+    if (draft.layout) {
+      const result = await reviewModuleGraph(graph ?? await this.readApiGraph(scope), target, draft, this.syntaxAssets);
+      review.errors.push(...result.errors);
+      review.advisory.push(...result.duplicates.map(match => "Matching bodies across files: " + match));
+      after.crossFileDuplicates = result.duplicates.length;
+      if (result.errors.length) return { ...review, after };
+    }
     review.errors.push(...await this.checkRefactorTypes(scope, target, draft));
     return { ...review, after };
   }
 
-  private validateResource(type: ResourceKind, draft: ResourceDocument): void {
+  private validateResource(type: ResourceKind, draft: ResourceDocument, target?: ResourceTarget): void {
     const tooLarge = type === "skill" ? new TextEncoder().encode(draft.content).byteLength > SKILL_FILE_MAX_BYTES : draft.content.length > 200_000;
     if (!draft.content.trim() || tooLarge) throw new Error("The resource draft is empty or too large.");
     if (type === "skill" && draft.files?.some((file) => /(?:^|\/)SKILL\.md$/i.test(file.path)
@@ -1653,6 +1659,7 @@ export class DextApplication {
       throw new Error(`SKILL.md is larger than ${SKILL_FILE_MAX_BYTES} bytes.`);
     }
     if (type === "api") {
+      if (target?.selection && !target.selection.entries.includes(target.path)) return;
       // A Dext API is an ordinary TypeScript module now: the editor's own
       // TypeScript service reports type errors, so this only checks the shape a
       // callable API needs — an entry function the kernel can import, named after
@@ -1675,7 +1682,8 @@ export class DextApplication {
   private resourceFileLimits(resource: Pick<ResourceSession, "type" | "origin" | "refactor" | "target">, content: string): ResourceFileLimits {
     if (resource.type === "api" && resource.refactor) {
       if (!resource.target) throw new Error("Refactoring requires an existing API.");
-      return { apiHelpers: apiHelperDirectory(resource) ?? "" };
+      return { apiHelpers: apiHelperDirectory(resource) ?? "",
+        ...(resource.target.selection ? { apiFiles: new Set(resource.target.files?.map(file => file.path)), maxFiles: (resource.target.files?.length ?? 0) + 32 } : {}) };
     }
     return resource.type === "skill"
       ? { maxFiles: SKILL_PACK_MAX_FILES - 1, maxFileBytes: SKILL_SUPPORT_FILE_MAX_BYTES,
@@ -1695,7 +1703,15 @@ export class DextApplication {
   }
 
   private renderDraftText(resource: ResourceSession, draft: ResourceDocument, flowIssues: readonly ApiFlowIssue[] = []): string {
-    return [`Draft files:\n${resourceFileLabels(resource, draft).map((label) => `- ${label}`).join("\n")}`,
+    const labels = draft.layout && resource.target ? moduleChanges(resource.target, draft).map(file =>
+      file.from ? `Move ${file.from} → ${file.path}` : `${file.after === undefined ? "Delete" : file.before === undefined ? "Add" : "Update"} ${file.path}`)
+      : resourceFileLabels(resource, draft);
+    return [labels.length ? `Draft files:\n${labels.map(label => "- " + label).join("\n")}` : "No changes to apply.",
+      ...(draft.layout && resource.target?.selection?.entries.length
+        ? ["Affected public APIs: " + resource.target.selection.entries.join(", ")] : []),
+      ...(resource.target?.selection?.unreferenced.length
+        ? ["No static public caller found. Check direct usage before changing these modules:\n" +
+          resource.target.selection.unreferenced.map(path => "- " + path).join("\n")] : []),
       ...(flowIssues.length ? [this.apiFlowIssueText(flowIssues)] : []),
       resource.target ? "Review the diff, then apply, discard or describe changes."
         : resource.origin === "import" ? "Choose Install to add the selected Skills and files." : "Review the files before saving."].join("\n\n");
@@ -1854,9 +1870,10 @@ export class DextApplication {
     // the user has saved there, while a pending diff keeps its original baseline.
     if (resource.saved && resource.target && !resource.draft) {
       const { type, scope, target } = resource;
-      const current = await this.readResource(type, scope, target.path, target.name);
-      if (current.content !== target.content) {
-        resource.target = { ...target, ...current };
+      const current = target.selection ? (await this.readApiGraph(scope)).target(target.path, target.selection.range, target.selection.shared, target.selection.modules)
+        : await this.readResource(type, scope, target.path, target.name);
+      if (target.selection || current.content !== target.content) {
+        resource.target = target.selection ? current : { ...target, ...current };
         delete resource.created;
       }
     }
@@ -1866,18 +1883,18 @@ export class DextApplication {
     metadata.onTurnPhase?.("attachments");
     const request = this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined);
     metadata.onTurnPhase?.("context");
-    const original = resource.refactor && resource.target ? await this.refactorStructure(resource.target, resource.target.path) : undefined;
+    const original = resource.refactor && resource.target ? await this.refactorStructure(resource.target, resource.target) : undefined;
     const prompt = [...await this.resourceReferences(resource.type),
       ...(original?.findings.length ? ["Original API flow issues:", ...original.findings.map(describeFinding)] : []),
       resourcePrompt(resource, request, structured),
-      ...(resource.refactor && resource.draft ? ["Original API to preserve:", JSON.stringify(resource.target)] : [])].join("\n\n");
+      ...(resource.refactor && resource.refactor !== "modules" && resource.draft ? ["Original API to preserve:", JSON.stringify(resource.target)] : [])].join("\n\n");
     const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
     const resolved = new Set<string>();
     let feedback = "";
     for (let attempt = 0; ; attempt++) {
       metadata.signal?.throwIfAborted();
       const response = structured
-        ? await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata, { outputSchema: RESOURCE_DRAFT_SCHEMA })
+        ? await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata, { outputSchema: resource.refactor === "modules" ? MODULE_DRAFT_SCHEMA : RESOURCE_DRAFT_SCHEMA })
         : await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata);
       metadata.signal?.throwIfAborted();
       if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
@@ -1899,7 +1916,7 @@ export class DextApplication {
           "Revise the latest draft against the original API. Check every extraction against the static rules, including those after the first mismatch. Inline unsupported extractions at their original sites. Keep successful extractions and deduplication.",
           ...(resolved.size ? ["Keep these improvements:", ...resolved] : []),
           "Return the complete corrected resource, including all required helper files. Do not execute or write anything.",
-          "Latest draft (data only):", JSON.stringify({ name: draft.name, content: draft.content, files: draft.files })
+          "Latest draft (data only):", JSON.stringify(draft.layout ? moduleResponse(resource.target!, draft) : { name: draft.name, content: draft.content, files: draft.files })
         ].join("\n\n");
         continue;
       }
@@ -1917,14 +1934,22 @@ export class DextApplication {
   private async parseResourceDraft(resource: ResourceSession, text: string, structured: boolean): Promise<ResourceDocument> {
     const value = structured ? parseDraftObject(text) : agentResultCandidates(text)[0]?.value;
     if (value === undefined) throw new Error("The Agent returned invalid resource JSON. Refine the request and try again.");
+    if (resource.refactor === "modules" && resource.type === "api" && resource.target) return moduleDraft(resource.target, value);
     if (typeof value.name !== "string" || typeof value.content !== "string") throw new Error("The resource needs a name and content.");
     const limits = this.resourceFileLimits(resource, value.content);
     const files = mergeResourceFiles((resource.draft ?? resource.target)?.files, structured ? value.files ?? undefined : value.files, limits);
+    if (resource.target?.selection && resource.refactor === "split") {
+      for (const file of files) {
+        if (!limits.apiFiles?.has(file.path) && await this.resourceTargetExists(this.resourceBase(resource.scope), file.path)) {
+          throw new Error(`Existing module outside this refactor: ${file.path}`);
+        }
+      }
+    }
     const draft: ResourceDocument = { name: resource.target?.name ?? value.name.trim(), content: value.content, ...(files.length ? { files } : {}) };
     if (!resource.target) resourceFileName(resource.type, draft.name);
     if (!resource.refactor) this.validateResource(resource.type, draft);
-    if (resource.type === "api" && (!resource.target || resource.refactor)) {
-      const path = resource.target?.path ?? resourceFileName("api", draft.name);
+    if (resource.type === "api" && !resource.target) {
+      const path = resourceFileName("api", draft.name);
       const index = apiIndexChange(path, await this.readApiIndex(resource.scope, path));
       if (index) draft.apiIndex = index;
     }
@@ -1962,7 +1987,41 @@ export class DextApplication {
   private async writeResource(resource: ResourceSession, signal?: AbortSignal): Promise<ResourceTarget> {
     if (!resource.draft) throw new Error("Generate a resource draft first.");
     const { type, scope, draft, target } = resource;
-    this.validateResource(type, draft);
+    if (resource.refactor && target?.selection) {
+      const { range, shared, modules } = target.selection;
+      const graph = await this.readApiGraph(scope);
+      const current = graph.target(target.path, range, shared, modules);
+      if (JSON.stringify(current.selection) !== JSON.stringify(target.selection)
+        || JSON.stringify(current.files) !== JSON.stringify(target.files) || current.content !== target.content) {
+        throw new Error("The API or its references changed on disk. Restart the refactor.");
+      }
+      if (type === "api" && resource.refactor === "modules" && modules && draft.layout) {
+        const checked = moduleDraft(current, { files: apiSnapshot(current, draft), moves: draft.layout.moves, deletes: draft.layout.deletes });
+        if (JSON.stringify(checked) !== JSON.stringify(draft)) throw new Error("The module draft is incomplete. Regenerate it before applying.");
+        const { errors } = await this.checkRefactor(resource, checked, undefined, undefined, graph);
+        if (errors.length) throw new Error(errors.join("\n"));
+        const root = this.resourceBase(scope);
+        const previous = new Map(apiSnapshot(current).map(file => [file.path, file.content]));
+        const next = new Map(apiSnapshot(current, checked).map(file => [file.path, file.content]));
+        // Include unchanged callers and indexes in preflight, then remove old paths last.
+        for (const path of current.selection!.affected) {
+          if (!previous.has("api/" + path)) {
+            const source = graph.sources.get(path)!;
+            previous.set("api/" + path, source);
+            next.set("api/" + path, source);
+          }
+        }
+        const paths = new Set([...next.keys(), ...previous.keys()]);
+        await this.commitResourceFiles(scope, [...paths].map(path => ({
+          uri: vscode.Uri.joinPath(root, ...path.split("/")), previous: previous.get(path), content: next.get(path)
+        })), signal);
+        const path = draft.layout.primary.slice(4);
+        const selection = path === current.path ? current.selection! : { ...current.selection!, range: "single" as const };
+        return { name: path.slice(0, -3).replaceAll("/", "."), path, selection, content: checked.content, files: checked.files ?? [] };
+      }
+    }
+    if (draft.layout || resource.refactor === "modules" || target?.selection?.modules) throw new Error("Invalid module refactor session.");
+    this.validateResource(type, draft, target);
     // A historical API may already break the wrapper rule; only a newly created
     // API is blocked, so upgrading Dext cannot make existing work unsaveable.
     if (type === "api" && !target) {
@@ -1990,7 +2049,7 @@ export class DextApplication {
     const previousFiles = new Map(resourceFiles(target?.files, limits).map((file) => [file.path, file.content]));
     const uri = vscode.Uri.joinPath(this.resourceRoot(type, scope), ...resourcePathSegments(type, path));
     const supportingRoot = files.length ? vscode.Uri.joinPath(this.resourceRoot("rule", scope), "..") : undefined;
-    const index = type === "api" && (!target || resource.refactor) ? apiIndexChange(path, await this.readApiIndex(scope, path)) : undefined;
+    const index = type === "api" && !target ? apiIndexChange(path, await this.readApiIndex(scope, path)) : undefined;
     if ((resource.refactor || draft.apiIndex) && JSON.stringify(index) !== JSON.stringify(draft.apiIndex)) {
       throw new Error("The API index changed on disk. Regenerate the draft before applying it.");
     }
@@ -2004,7 +2063,7 @@ export class DextApplication {
       ...(index ? [{ uri: vscode.Uri.joinPath(this.resourceBase(scope), ...index.path.split("/")), content: index.content, previous: index.previous }] : [])
     ];
     await this.commitResourceFiles(scope, writes, signal);
-    return { name: draft.name, path, content, ...(files.length ? { files } : {}), ...(index ? { apiIndex: index } : {}) };
+    return { name: draft.name, path, content, ...(target?.selection ? { selection: target.selection } : {}), ...(files.length ? { files } : {}), ...(index ? { apiIndex: index } : {}) };
   }
 
   /** Reuse the save transaction so a failed trash operation restores the namespace. */

@@ -1,4 +1,4 @@
-import { apiIndexChange, apiIndexPath } from "./apiIndex.js";
+import { apiGraph } from "./apiGraph.js";
 import { createHash } from "node:crypto";
 import type { ApiReferenceCatalog, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
 import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodReturnType } from "../../dextApi/domain/methodSignature.js";
@@ -169,59 +169,63 @@ export function createFileResourceDataSource(options: FileResourceDataSourceOpti
   };
   // Store only a fingerprint and count. Opening the list never re-parses a flow.
   const checks = new Map<string, { hash: string; count: number | "unavailable" }>();
-  const documentApi = async (entry: ResourceEntry, content: string, includeFlow = false,
-    indexes = new Map<string, string | undefined>()): Promise<ResourceEntry> => {
+  async function classify(files: ResourceEntry[], scope: ResourceScope) {
+    const paths = new Map(files.filter(entry => entry.kind === "api" && entry.scope === scope).map(entry => [entry.path, entry]));
+    if (!paths.size || !options.describeApi) return;
+    const graph = await apiGraph(new Set(paths.keys()), path => options.readFile(paths.get(path)!), options.syntaxAssets, false);
+    for (const [path, entry] of paths) {
+      entry.apiModule = { namespace: graph.namespace(path), public: graph.entries.has(path) };
+    }
+  }
+
+  async function documentApi(entry: ResourceEntry, content: string, includeFlow = false): Promise<ResourceEntry> {
     if (entry.kind !== "api") return entry;
-    const functions = options.describeApi ? await options.describeApi(content) : [];
-    const leaf = entry.name.split(".").at(-1);
-    const listed = functions.some(item => item.name === leaf || item.name === "default");
-    const apiFlow = includeFlow && listed && options.describeApiFlow ? await options.describeApiFlow(content, leaf) : undefined;
+    const helper = entry.apiModule?.public === false;
+    const leaf = entry.name.split(".").at(-1)!;
+    const apiFlow = includeFlow && options.describeApiFlow ? await options.describeApiFlow(content, helper ? "<module>" : leaf) : undefined;
     if (apiFlow || checks.has(entry.id)) {
-      const key = entry.scope + "/" + apiIndexPath(entry.path);
-      if (!indexes.has(key)) indexes.set(key, await options.readApiIndex?.(entry.scope, entry.path));
-      const index = indexes.get(key);
-      const hash = createHash("sha256").update(content).update("\0").update(index ?? "").digest("hex");
-      if (apiFlow?.entry && options.readApiIndex) {
-        let message = "";
-        try {
-          if (apiIndexChange(entry.path, index)) message = "Missing namespace export.";
-        } catch { message = "Cannot verify this namespace export."; }
-        if (message) apiFlow.issues.push({
-          rule: "namespace-export", severity: "warning", function: entry.name, line: apiFlow.entry.line,
-          message, suggestion: `Check ${apiIndexPath(entry.path)} and expose only the public entry.`
-        });
+      const hash = createHash("sha256").update(content).update(String(helper)).digest("hex");
+      if (apiFlow) {
+        const issues = helper ? apiFlow.issues.filter(issue => issue.rule !== "review-export") : apiFlow.issues;
+        checks.set(entry.id, { hash, count: apiFlow.entry || (helper && apiFlow.structure) ? issues.length : "unavailable" });
+        entry.apiFlow = { ...apiFlow, issues };
       }
-      if (apiFlow) checks.set(entry.id, { hash, count: apiFlow.entry ? apiFlow.issues.length : "unavailable" });
       const cached = checks.get(entry.id);
-      if (cached?.hash === hash) entry = { ...entry, apiCheck: cached.count };
+      if (cached?.hash === hash) entry.apiCheck = cached.count;
       else checks.delete(entry.id);
     }
-    if (!functions.length) return apiFlow ? { ...entry, apiFlow } : entry;
-    const apiFunctions = functions.map(item => ({ ...item,
-      name: [leaf, "default"].includes(item.name) ? entry.name : `${entry.name}.${item.name}`
-    }));
-    const primary = apiFunctions.find(item => item.name === entry.name) ?? apiFunctions[0]!;
-    return { ...entry, api: primary.api, apiFunctions, ...(primary.description ? { description: primary.description } : {}), ...(apiFlow ? { apiFlow } : {}) };
-  };
+    if (helper || !options.describeApi) return entry;
+    const functions = (await options.describeApi(content)).filter(item => item.name === leaf);
+    const primary = functions[0];
+    if (!primary) return entry;
+    return { ...entry, api: primary.api, apiFunctions: functions.map(item => ({ ...item, name: entry.name })),
+      ...(primary.description ? { description: primary.description } : {}) };
+  }
   return {
-    list: async (kinds, query, checkScope) => {
+    list: async (kinds, query, checkScope, modules) => {
       const result: ResourceEntry[] = [];
-      const indexes = new Map<string, string | undefined>();
-      for (const entry of await entries(kinds)) {
-        // Only API lists need source metadata. Read sequentially to bound memory and I/O.
-        const content = entry.kind === "api" && options.describeApi ? await options.readFile(entry) : undefined;
-        if (content === undefined) { result.push(entry); continue; }
-        const documented = await documentApi(entry, content, entry.scope === checkScope, indexes);
-        // A Dext API exports the function its file names; a module that exports only
-        // helpers is imported rather than run, so the page lists APIs only.
-        if (!documented.apiFunctions?.some(item => item.name === entry.name)) continue;
-        result.push(documented);
+      const files = await entries(kinds);
+      for (const scope of modules ? [modules.scope] : ["project", "global"] as const) await classify(files, scope);
+      for (const entry of files) {
+        if (modules && entry.scope !== modules.scope) continue;
+        if (!entry.apiModule) { result.push(entry); continue; }
+        if (/(^|\/)index\.ts$/.test(entry.path)) continue;
+        const helper = !entry.apiModule.public;
+        if (helper && (!modules || query.trim())) continue;
+        const check = entry.scope === checkScope && (modules?.checkNamespace === undefined || modules.checkNamespace === entry.apiModule.namespace);
+        if (helper && !check && !checks.has(entry.id)) { result.push(entry); continue; }
+        const content = await options.readFile(entry);
+        if (content === undefined) continue;
+        const documented = await documentApi(entry, content, check);
+        if (helper || documented.api) result.push(documented);
       }
       return filterResourceEntries(result, query);
     },
     definition: async (id) => {
-      const entry = (await entries(["api", "mcp", "rule", "skill"])).find(candidate => candidate.id === id);
+      const files = await entries(["api", "mcp", "rule", "skill"]);
+      const entry = files.find(candidate => candidate.id === id);
       if (!entry) return undefined;
+      if (entry.kind === "api") await classify(files, entry.scope);
       const content = await options.readFile(entry);
       return content === undefined ? undefined : { entry: await documentApi(entry, content, true), content };
     }

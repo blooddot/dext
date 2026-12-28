@@ -15,6 +15,8 @@ export interface ResourceDocument {
   name: string;
   content: string;
   files?: ResourceFile[];
+  /** Snapshot of a reviewed module reorganization. Paths are relative to the resource root. */
+  layout?: { primary: string; moves: { from: string; to: string }[]; deletes: string[] };
   /** Computed by the host. Never accept index changes from a model response. */
   apiIndex?: ResourceFile & { previous?: string };
 }
@@ -25,7 +27,31 @@ export interface ResourceFile {
   content: string;
 }
 
+export type ApiRefactorRange = "single" | "dependencies" | "namespace" | { directory: string };
+
+export interface ModuleOptions {
+  cleanup: boolean;
+}
+
+export interface ApiSelection {
+  range: ApiRefactorRange;
+  modules?: ModuleOptions & {
+    root: string;
+    additionalRoots: string[];
+    importsOnly: string[];
+    duplicates: string[];
+    roots: string[];
+  };
+  shared: boolean;
+  /** Paths relative to api/. Only the primary and target.files are writable. */
+  entries: string[];
+  affected: string[];
+  readOnly: string[];
+  unreferenced: string[];
+}
+
 export interface ResourceTarget extends ResourceDocument {
+  selection?: ApiSelection;
   /** Path relative to the resource type's project/global directory. */
   path: string;
 }
@@ -39,7 +65,7 @@ export interface ResourceSession {
   /** The last operation created these files in this conversation. */
   created?: boolean;
   /** Only an explicit refactor of an existing API can include private TypeScript modules. */
-  refactor?: "single" | "split";
+  refactor?: "single" | "split" | "modules";
   /** How a new Skill draft was produced. Imported packs are the only drafts
    * allowed to write below `skill-packs/`, and their targets are preflighted. */
   origin?: "describe" | "import";
@@ -99,20 +125,30 @@ export const RESOURCE_DRAFT_SCHEMA = {
   }
 };
 
+export const MODULE_DRAFT_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["files", "moves", "deletes"],
+  properties: {
+    files: RESOURCE_DRAFT_SCHEMA.properties.files,
+    moves: { type: "array", items: { type: "object", additionalProperties: false, required: ["from", "to"],
+      properties: { from: { type: "string" }, to: { type: "string" } } } },
+    deletes: { type: "array", items: { type: "string" } }
+  }
+};
+
 /** Shared by the generated handbook and resource generation, including global APIs. */
 export const API_GUIDANCE = {
   en: [
     "One public API per file. For team/review.ts, team/index.ts imports { review } from './review.ts' and exports const team = { review }. Preserve siblings. Never expose private helpers in the index.",
     "Give each API one business goal. Export a named entry matching the filename. Keep simple APIs simple.",
     "Each named wrapper may call only one of ask, agent, plan, skill, template or terminal once, without local helper calls. Compose wrappers and helpers in the entry function or in focused business steps.",
-    "Separate independent preparation, parsing and validation. Reuse identical wrappers. Keep helpers private unless imported elsewhere. Extract cohesive helpers into a sibling directory named after the entry, and use shared/ only for real reuse.",
+    "Separate independent preparation, parsing and validation. Reuse identical wrappers. Keep helpers private unless imported elsewhere. Keep dedicated logic with its entry. Put reused helpers in shared/ under the nearest common parent of their callers, such as api/team/shared/ or api/shared/.",
     "Preserve public paths, signatures, results, prompts, rules, ordering, confirmations, cancellation, errors and side effects when refactoring. Review the diff and types without running the workflow."
   ],
   zh: [
     "一个公开 API 一个文件，由命名空间根目录的 index.ts 聚合导出。例如 team/review.ts 由 team/index.ts 导入 review，并导出 export const team = { review }。保留其他入口，不聚合内部辅助模块。",
     "每个 API 完成一个业务目标，具名导出与文件同名的入口函数。简单流程可以直接在入口完成。",
     "直接调用 ask、agent、plan、skill、template 或 terminal 的函数只调用其中一个一次，且不调用本地辅助函数。由入口或职责明确的业务步骤组合这些调用。",
-    "按需分离参数准备、解析和校验，复用相同包装函数。仅导出入口和跨文件使用的符号。复杂逻辑按职责拆到入口同名子目录，确实跨 API 复用时再放入 shared/。",
+    "按需分离参数准备、解析和校验，复用相同包装函数。仅导出入口和跨文件使用的符号。专用逻辑就近放在入口或入口同名子目录。复用逻辑放在调用方最近的公共父目录下的 shared/ 中，例如 api/team/shared/ 或 api/shared/。",
     "重构时保留公开路径、签名、结果、提示词、规则、执行顺序、确认、取消、错误处理和副作用。检查差异和类型，避免自动运行工作流。"
   ]
 };
@@ -126,7 +162,33 @@ export function apiHelperDirectory(resource: Pick<ResourceSession, "type" | "ref
 export function resourcePrompt(resource: ResourceSession, input: string, structured = false): string {
   const current = resource.draft ?? resource.target;
   const helpers = apiHelperDirectory(resource);
-  const allowed = helpers ? `Only helper .ts modules under ${helpers} are allowed. Import them by relative paths with .ts extensions. Keep exports distinct from helper filenames.`
+  const selection = resource.target?.selection;
+  const modules = selection?.modules;
+  if (resource.refactor === "modules" && modules && resource.target) {
+    return [
+      "Reorganize Dext TypeScript modules as a single reviewed change. Never execute the API or write files.",
+      'Return only one JSON object {"files":[{"path":"api/team/shared/example.ts","content":"complete final source"}],"moves":[{"from":"api/team/a.ts","to":"api/team/b.ts"}],"deletes":[]}. Use empty arrays for unused operations.',
+      "All operation paths start with api/. Return the full set of changes against the original snapshot, including earlier changes to retain. Omit unchanged files. For a move, include a file at the destination only if its contents change. Update every affected import, including relative imports inside moved files.",
+      "Only edit existing files included in the snapshot. Use relative .ts imports. Files marked importsOnly may change import declarations only. Do not move or delete them, public entries, declarations or index.ts. Never overwrite another file with a move.",
+      `New files belong under ${[modules.root, ...modules.additionalRoots].join(" or ")}. ${modules.cleanup ? "Use deletes for obsolete private modules after verifying all consumers. Absence of references alone is insufficient." : "Keep deletes empty."}`,
+      "Group shared functions by business responsibility. Check actual callers after moving code. Move helpers back next to the caller if only one remains. Check bindings, effects and signatures before merging similar bodies. Avoid new cycles.",
+      "Preserve public paths, signatures, results, prompts, confirmations, cancellation, effects, ordering and errors. Keep independent modules usable. Preserve all imports outside the selected scope.",
+      ...API_GUIDANCE.en.slice(2), ...Object.values(API_REFACTOR_RULES),
+      "Selection paths are relative to api/ except modules.root and modules.additionalRoots. Original files and scope:",
+      JSON.stringify({ selection, files: apiSnapshot(resource.target) }),
+      ...(resource.draft ? ["Current proposed files and operations:", JSON.stringify({
+        files: apiSnapshot(resource.target, resource.draft), moves: resource.draft.layout?.moves, deletes: resource.draft.layout?.deletes
+      })] : []),
+      "User request:", input
+    ].join("\n\n");
+  }
+  const primaryModule = selection && !selection.entries.includes(resource.target!.path);
+  const allowed = selection ? [
+    "You may edit the primary file and existing files listed in files. Preserve every public entry and all exports of standalone modules. Never promote modules to entries or delete files.",
+    "The selection contains paths relative to api/. affected and readOnly describe callers and dependencies, not write permissions.",
+    "Files in unreferenced have no known public caller. Review their purpose and preserve their exports. They may be imported directly.",
+    helpers ? `New private .ts modules may only be created under ${helpers}. Use relative .ts imports.` : "Do not create files."
+  ].join(" ") : helpers ? `Only helper .ts modules under ${helpers} are allowed. Import them by relative paths with .ts extensions.`
     : resource.refactor ? "Keep all changes in the primary file. Return no supporting files."
     : "Only rules/, templates/, and skills/ paths are allowed.";
   return [
@@ -135,8 +197,9 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
     'Return exactly one JSON object with string fields name and content, and an optional files array of { "path": "rules/example.md", "content": "complete file content" }, without markdown fences or commentary. name/content describe the primary resource; files contains only supporting files.',
     `Save scope: ${resource.scope}. Supporting paths are relative to ${resource.scope === "project" ? ".dext/" : "the global resource root"}, without that prefix. ${allowed} Return complete contents for every new or changed supporting file. Preserve existing supporting files; omitting one does not delete it.`,
     resource.type === "api" ? [
+      primaryModule ? "The primary file is a private module. Preserve its existing exports and filename." :
       "Use a dotted id and export a TypeScript function named after its last segment. Import built-ins and result types from dext.",
-      ...API_GUIDANCE.en,
+      ...API_GUIDANCE.en.slice(primaryModule ? 2 : 0),
       "Dext manages the namespace index.ts. Do not return it in files.",
       resource.refactor ? [
         "Refactor without changing behavior. Preserve executable expressions, branches, constants, prompts, call arguments, order, await and error handling. Never execute the API or write files.",
@@ -157,6 +220,10 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
   ].join("\n\n");
 }
 
+export function apiSnapshot(target: ResourceTarget, document: ResourceDocument = target): ResourceFile[] {
+  return [{ path: document.layout?.primary ?? "api/" + target.path, content: document.content }, ...document.files ?? []];
+}
+
 /** Validate model output before any path reaches the filesystem. */
 export interface ResourceFileLimits {
   maxFiles?: number;
@@ -164,8 +231,11 @@ export interface ResourceFileLimits {
   maxTotalBytes?: number;
   /** Imported Skill packs are the only drafts allowed below skill-packs/. */
   allowSkillPacks?: boolean;
-  /** When present, only .ts helpers under this prefix are allowed. Empty disables all companions. */
+  /** New .ts helpers must use this prefix. An empty prefix disables creation. */
   apiHelpers?: string;
+  /** Existing files explicitly selected by the host, including other public entries. */
+  apiFiles?: Set<string>;
+  apiAdditionalRoots?: readonly string[];
 }
 
 export function resourceFiles(value: unknown, limits: ResourceFileLimits = {}): ResourceFile[] {
@@ -180,9 +250,10 @@ export function resourceFiles(value: unknown, limits: ResourceFileLimits = {}): 
   return value.map((file: unknown) => {
     if (!file || typeof file !== "object" || !("path" in file) || typeof file.path !== "string"
       || !("content" in file) || typeof file.content !== "string") throw new Error("Supporting files need a path and content.");
-    const parts = resourceFilePathSegments(file.path);
+    const { path } = file;
+    const parts = resourceFilePathSegments(path);
     const supported = limits.apiHelpers === undefined ? allowed.has(parts[0]!)
-      : Boolean(limits.apiHelpers) && file.path.startsWith(limits.apiHelpers)
+      : (limits.apiFiles?.has(path) || limits.apiAdditionalRoots?.some(root => path.startsWith(root)) || (Boolean(limits.apiHelpers) && path.startsWith(limits.apiHelpers)))
         && file.path.endsWith(".ts") && !file.path.endsWith(".d.ts") && !/\/index\.ts$/i.test(file.path);
     if (parts.length < 2 || !supported
       || (parts[0] === "rules" && !file.path.endsWith(".md"))

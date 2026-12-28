@@ -40,6 +40,7 @@ export function mountResourcePage(renderFlows: () => void): void {
   function filter(): void {
     const needle = query();
     let total = 0;
+    for (const modules of document.querySelectorAll<HTMLElement>("[data-api-modules]")) modules.hidden = Boolean(needle);
     for (const row of document.querySelectorAll<HTMLElement>("[data-resource-search-text]")) {
       row.hidden = !row.dataset.resourceSearchText!.toLocaleLowerCase().includes(needle);
       if (!row.hidden) total++;

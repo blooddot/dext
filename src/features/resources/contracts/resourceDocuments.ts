@@ -52,6 +52,7 @@ export interface ResourceEntry {
   apiFunctions?: ApiSourceFunction[];
   /** Function-level Execution flow. Parsed only for a detail page, never for a list. */
   apiFlow?: ApiFlow;
+  apiModule?: { namespace: string; public: boolean };
   apiCheck?: number | "unavailable";
   /** A read-only reference entry: a Node module or JavaScript global documented
    * from its own declaration rather than a callable Dext API. */
@@ -116,7 +117,7 @@ export interface ResourceTreeNode { label: string; path: string; entries: Resour
 
 export interface ResourceEditorDataSource {
   /** Lists every entry whose kind is requested; a multi-kind page reports its own categories. */
-  list(kinds: readonly ResourceKind[], query: string, checkScope?: ResourceScope): Promise<readonly ResourceEntry[]>;
+  list(kinds: readonly ResourceKind[], query: string, checkScope?: ResourceScope, modules?: { scope: ResourceScope; checkNamespace?: string }): Promise<readonly ResourceEntry[]>;
   definition(id: string): Promise<{ entry: ResourceEntry; content: string } | undefined>;
 }
 
@@ -153,7 +154,7 @@ export interface FileResourceDataSourceOptions {
   /** Enumerates files without importing or executing TypeScript API modules. */
   listFiles(kind: ResourceKind): Promise<Array<{ name: string; path: string; scope: ResourceScope; pack?: ResourcePackRef; hidden?: boolean }>>;
   readFile(entry: ResourceEntry): Promise<string | undefined>;
-  readApiIndex?(scope: ResourceScope, path: string): Promise<string | undefined>;
+  syntaxAssets?: string;
   describeApi?(content: string): Promise<ApiSourceFunction[]>;
   /** Builds the flow for a detail page; lists deliberately skip it. The second
    * argument is the API's leaf name, which is the entry function's name. */
