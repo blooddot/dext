@@ -44,6 +44,7 @@
 
 - `ui.render` 创建一个输出位置。[展示实例](../src/shared/ui/rendering/displayView.ts) 在更新组件或替换整棵树后校验完整快照，再更新原步骤和运行中的输出。切换回运行中的对话时，宿主重发每个位置的最新快照。
 - `ui.open` 返回交互实例，支持事件、校验和主动关闭。`ui.show` 在支持实时交互的宿主中等待同一套交互实例的最终结果，旧宿主仍可通过单次表单协议提交。
+- 进度面板等通过 `onEvent` 持续交互的 `ui.open` 视图可指定 `footer: []` 隐藏操作栏，由脚本调用 `view.close()` 结束。省略 `footer` 时仍提供默认操作。
 
 
 [![ui.open 从打开、响应和局部更新到提交的时序](./images/dext-ui-interaction.svg)](./images/dext-ui-interaction.svg)
