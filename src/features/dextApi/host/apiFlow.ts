@@ -231,7 +231,7 @@ function collectCalls(body: Node, tags: ReadonlyMap<string, ApiFlowTag>, namespa
   return { localCalls, apiCalls };
 }
 
-/** Keeps the first occurrence of a name and the source order of the calls. */
+/** Preserve all call sites in source order, including repeated calls to one API. */
 function orderedBySource<T extends PositionedCall>(calls: T[]): T[] {
   return [...calls].sort((left, right) => left.index - right.index);
 }
@@ -256,10 +256,10 @@ function issuesFor(functions: readonly ApiFlowFunction[]): ApiFlowIssue[] {
   const issues: ApiFlowIssue[] = [];
   for (const fn of functions) {
     const tags = [...new Set(fn.apiCalls.map((call) => call.tag))];
-    if (tags.length > 1) {
+    if (fn.apiCalls.length > 1) {
       issues.push(issueFor(
         "multiple-api-calls", fn,
-        `calls ${tags.join(" and ")} directly from one function.`,
+        `calls ${fn.apiCalls.map(call => call.tag).join(" and ")} directly from one function.`,
         `Split each top-level API call into its own named wrapper (for example ${tags.map((tag) => WRAPPER_EXAMPLES[tag]).join(" and ")}) and compose those wrappers in the entry function.`
       ));
     }
@@ -457,7 +457,7 @@ export async function describeApiFlow(content: string, assetsPath?: string, entr
       if (!fn.body) continue;
       const { localCalls, apiCalls } = collectCalls(fn.body, tags, namespaces, localNames);
       fn.localCalls = dedupe(orderedBySource(localCalls), (call) => call.name);
-      fn.apiCalls = dedupe(orderedBySource(apiCalls), (call) => call.tag);
+      fn.apiCalls = orderedBySource(apiCalls);
     }
 
     // Reachability starts at exported functions and follows direct local calls.

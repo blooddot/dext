@@ -80,6 +80,17 @@ export function entry() { return Promise.all([ask({}), agent({})]); }`);
     expect(flow.issues[0]?.suggestion).toContain("wrapper");
   });
 
+  it("keeps repeated calls to the same API through aliases and reports both sites", async () => {
+    const flow = await describeApiFlow(`import { ask as review } from "dext";
+import * as ai from "dext";
+export async function run() {
+  await review({});
+  return ai.ask({});
+}`);
+    expect(flow.functions[0]?.apiCalls.map(call => call.line)).toEqual([4, 5]);
+    expect(flow.issues).toMatchObject([{ rule: "multiple-api-calls", function: "run" }]);
+  });
+
   it("reports a top-level API wrapper that also composes a local helper", async () => {
     const flow = await describeApiFlow(`import { ask } from "dext";
 function prepare() {}
