@@ -13,5 +13,3 @@ export const CHURN = /(\d+) (?:insertion|deletion)s?\([+-]\)/gu;
 export const PLACEHOLDER_LEFT = /\{\{[^}]+\}\}/u;
 export const SAFE_SINCE = /^[A-Za-z0-9._/@{}~^+-]+$/u;
 export const ANSI = /\u001b\[[0-9;]*[a-z]/giu;
-export const VERSION_HEADING = /^##\s+(.+?)\s*$/u;
-export const VERSION_IN_HEADING = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)(?=$|[\s(])/u;

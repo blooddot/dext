@@ -1,5 +1,6 @@
 import type { TerminalResult } from "dext";
 import type { SinceKind, SourceResolution } from "../shared/git.ts";
+import type { VersionHeading } from "../shared/changelog.ts";
 
 export const AUDIT_RULES = ["release/audit.md"];
 export const FILE_LIMIT = 50;
@@ -8,8 +9,6 @@ export const SAFE_SINCE = /^[A-Za-z0-9._/@{}~^+-]+$/u;
 export const ANSI = /\u001b\[[0-9;]*[a-z]/giu;
 export const STAT_ROW = /^(.+?)\s+\|\s+(?:(\d+)|Bin)\b/u;
 export const STAT_SUMMARY = /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/u;
-export const VERSION_HEADING = /^##\s+(.+?)\s*$/u;
-export const VERSION_IN_HEADING = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)(?=$|[\s(])/u;
 
 type Verdict = "pass" | "fail" | "skip";
 
@@ -75,13 +74,6 @@ export interface DiffScope {
   fileCount: number;
   changedLines: number;
   summary: string;
-}
-
-export interface VersionHeading {
-  version: string;
-  line: number;
-  endLine: number;
-  text: string;
 }
 
 export interface Versions {

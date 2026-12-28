@@ -1,5 +1,6 @@
 import { terminal, type TerminalResult } from "dext";
-import type { Blocker, ChangelogFacts, VerdictDetail, VersionHeading, Versions } from "./contracts.ts";
+import type { Blocker, ChangelogFacts, VerdictDetail, Versions } from "./contracts.ts";
+import type { VersionHeading } from "../shared/changelog.ts";
 import { lineOf } from "./shared/lines.ts";
 
 const CHECK_TIMEOUT_MS = 600_000;
