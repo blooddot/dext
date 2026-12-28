@@ -354,6 +354,25 @@ export async function develop(): Promise<void> {
 
 Helpers are ordinary functions: a module may export as many values as it likes, another module imports any of them, and recursion, classes, generics and npm packages all work. There is no required result type — the entry function may return a Dext result, a plain value, or nothing. Completion, signature help and hover in `.dext/api/*.ts` come from VS Code's TypeScript service against the generated declaration.
 
+### Managing APIs
+
+Use one public API per file. Give the entry function the same name as the file. Collect public entries in the namespace root's `index.ts`. For `team.analyze`, use this `.dext/api/team/index.ts` file.
+
+```ts
+import { analyze } from "./analyze.ts";
+export const team = { analyze };
+```
+
+In Code, use `import { team } from "dext/api/team"` and call `team.analyze(input)`. Top-level entries use named re-exports in `api/index.ts`. Create updates standard indexes, Undo restores the original, and deleting an API in Resources removes its export. Dext stops if custom index logic prevents a safe edit. Keep the index in sync when editing manually or with an Agent.
+
+In **Resources → Project / Global → API**, use the following actions.
+
+- **Check all APIs** checks saved entries in the current scope. **Check API** opens details with clickable source lines. The next list read invalidates results when the entry or index changes.
+- **Structure** flags files over 300 lines, entries over 40 lines, other functions over 50 lines, more than five parameters or three control-flow levels, identical function bodies, extra exported functions and missing namespace exports. Complexity hints are advisory.
+- Switch scopes in the list. In API details, use **Open source** to format the document in VS Code or **Edit in Dext** to describe changes. Use **Insert reference** beside the signature or refresh **Structure** to check again.
+- **Refactor** lets you choose goals and add instructions. It edits the entry by default. Opt into splitting to include private TypeScript modules in the entry's sibling directory of the same name. Avoid naming exported helpers after their files so they stay out of the API list. Dext checks the Agent's draft for structure, types and entry compatibility. It compares conditions, constants, prompts, call order and arguments, awaits, error handling and side effects against the original files. If checks fail, the Agent receives the diagnostics and can make up to two automatic repairs. Remaining problems are reported without writing files.
+- Review the resulting diff. **Apply** repeats the checks before saving. **Discard** drops the draft. Static analysis recognizes some function extractions and renames without executing the workflow. It cannot prove equivalence. Use **Edit in Dext** to change behavior.
+
 ### Execution flow
 
 Every API detail page shows an **Execution flow** between its signature and Source. It is built statically from the module with tree-sitter; the module is never imported or executed. The main diagram is the statement-level control flow of the entry function, in source order: the entry node on top, one node per call (`prepare L4`), a `{…}` decision for each `if` with its yes and no branches, a loop node with its back edge for `while`/`for`/`do`, `try` as one step, and an `([结束])` node wherever a branch returns. A condition keeps its short string literals (`source.label === "no-plan"`) and folds a long one to `…`. Assignments, `console.log` and comments are not steps, and a statement the analyser does not recognise is skipped. A step that calls one of the six labelled top-level APIs directly, or a local wrapper of one, carries a `· ask`-style label. Only the entry function is walked: what happens inside a called function is not expanded.
@@ -383,7 +402,7 @@ export async function <leaf>(input: string): Promise<AgentResult> {
 }
 ```
 
-Creating a new API is blocked when a function calls two labelled APIs, or when a labelled wrapper also calls a local helper. The generated draft text and the detail page name the function, line and a fix. Existing APIs still save, so an upgrade cannot make a historical workflow uneditable; their detail page still shows the issues. The rule is deliberately strict: move argument preparation into the entry function or into a separate helper that the entry calls.
+Creating a new API is blocked when a function makes two labelled calls (including repeated calls to one API), or when a labelled wrapper also calls a local helper. The generated draft text and the detail page name the function, line and a fix. Existing APIs still save, so an upgrade cannot make a historical workflow uneditable; their detail page still shows the issues. The rule is deliberately strict: move argument preparation into the entry function or into a separate helper that the entry calls.
 
 ### Generated types
 
