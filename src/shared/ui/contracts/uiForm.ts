@@ -82,7 +82,7 @@ export interface UiFormDefinition {
   cancelButton?: UiButton;
   title: string; fields: UiField[]; description: string; submit_label: string;
   cancel_label: string; show_cancel: boolean; presentation: UiPresentation;
-  /** Always nonempty: a form without declared actions gets one built from submit_label. */
+  /** Event-only live views can omit all submit actions with an explicit empty footer. */
   actions: UiFormAction[];
   /** Component order for composed forms. Field slots reference the normalized controls. */
   layout?: UiSlot[];

@@ -65,7 +65,7 @@ const child = z.discriminatedUnion("type", [
 ]);
 export const uiSurfaceSchema = z.strictObject({
   type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
-  footer: z.array(uiButton).min(1).max(UI_LIMITS.actions + 1).optional()
+  footer: z.array(uiButton).max(UI_LIMITS.actions + 1).optional()
 });
 export type UiSurface = z.infer<typeof uiSurfaceSchema>;
 
@@ -170,7 +170,8 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
   if (cancel.length > 1 || cancel[0]?.requires?.length || (cancel[0]?.variant && cancel[0].variant !== "ghost")) {
     throw new Error("Use at most one ghost cancel button without requirements.");
   }
-  if (submit && (!submit.length || submit.filter(button => button.variant === "primary").length > 1)) {
+  const eventOnly = watchEvents && root.footer?.length === 0 && inline.length === 0;
+  if (submit && !eventOnly && (!submit.length || submit.filter(button => button.variant === "primary").length > 1)) {
     throw new Error("Provide a submit action and at most one primary button.");
   }
   const form = parseUiForm({
@@ -180,6 +181,8 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
     actions: submit?.map(button => ({ id: button.action, label: button.label, description: button.description,
       primary: button.variant === "primary", requires: button.requires }))
   });
+  // An event-only view stays open until the script closes it or the user dismisses it.
+  if (eventOnly) form.actions = [];
   if (root.id) form.componentId = root.id;
   if (cancel[0]) form.cancelButton = cancel[0];
   for (const field of form.fields) {

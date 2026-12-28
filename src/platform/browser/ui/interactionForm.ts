@@ -279,10 +279,12 @@ export class InteractionForm {
     }
     this.feedback = element("div", { class: "interaction-feedback", role: "status" }, []);
     head.after(this.feedback);
-    this.element.append(error, actions);
+    this.element.append(error);
+    if (actions.childElementCount) this.element.append(actions);
     this.element.addEventListener("submit", (event) => {
       event.preventDefault();
-      submit(primary ?? definition.actions[0]!.id);
+      const action = primary ?? definition.actions[0]?.id;
+      if (action !== undefined) submit(action);
     });
     this.refresh = refresh;
     refresh();

@@ -81,6 +81,14 @@ it("keeps omitted local field values and clears only explicit nulls", () => {
   handle.close();
 });
 
+it("omits submit and cancel only for an explicit empty footer on an event-driven view", () => {
+  const view = ui.Form({ title, children: [scope], footer: [] });
+  expect(composeUiForm(view, true)).toMatchObject({ actions: [], show_cancel: false });
+  expect(() => composeUiForm(view)).toThrow("Provide a submit action");
+  expect(composeUiForm(ui.Form({ title, children: [scope] }), true))
+    .toMatchObject({ actions: [{ id: "submit" }], show_cancel: true });
+});
+
 it("validates an inline submit and replays the last button label without a live control or DOM id", async () => {
   const form = composeUiForm(ui.Form({ title, children: [
     ui.Input({ name: "note", label: "Note" }),
