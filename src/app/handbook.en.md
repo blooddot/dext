@@ -133,6 +133,12 @@ import { explain } from "./explain.ts";
 export const team = { explain };
 ```
 
+The Resources API list and search show only public entries registered in `index.ts`. Expand **Modules** to inspect source, find references, check structure or format a helper. Refactoring a module does not register it in the index.
+
+Use **Refactor** on an entry to change only that file or include static dependencies. The namespace action includes entries and helpers, even files without static references. Shared modules stay read-only unless you explicitly include them after reviewing affected entries. Static references are limited to the current Project or Global scope. Check dynamically constructed paths manually.
+
+You can also start **Refactor** from a directory under **Modules**. Combine code refactoring and module reorganization in the same selection. Include the callers when extracting shared functions. Refactor chooses the nearest shared directory from their imports. For example, `prefab.design` and `prefab.verify` share helpers in `api/prefab/shared/`, while `prefab` and `dev` share them in `api/shared/`. Keep single-use helpers with their caller. Reorganization supports moving, renaming and splitting modules. Only merge or cleanup options allow deleting old files. Listed callers outside the selection may only change imports. Review additions, moves, deletions, callers and side effects before applying.
+
 Import the namespace in Code. Select a configured agent before running.
 
 ```ts

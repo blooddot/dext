@@ -133,6 +133,12 @@ import { explain } from "./explain.ts";
 export const team = { explain };
 ```
 
+Resources 的 API 列表和搜索只显示 `index.ts` 注册的公开入口。展开 **Modules** 查看辅助文件、查找引用、检查结构或格式化。未注册的文件仍可单独重构，重构不会自动将其加入 `index.ts`。
+
+入口的 **Refactor** 可只处理当前文件，也可包含静态依赖。命名空间标题上的 **Refactor** 覆盖本组入口和辅助模块，包括没有静态引用的文件。共享模块默认只读，可在查看受影响的入口后明确纳入。检查范围限于当前 Project 或 Global 中可静态解析的引用，动态拼接的路径需要手动核对。
+
+也可从 **Modules** 的子目录发起 **Refactor**。代码重构和模块重组可以同时勾选。抽取公共方法时，选取包含各调用方的范围。Refactor 按引用关系确定最近的共享目录。例如 `prefab.design` 和 `prefab.verify` 共用的方法放在 `api/prefab/shared/`，`prefab` 和 `dev` 共用的方法放在 `api/shared/`。只有一个调用方时，专用逻辑就近存放。重组可移动、重命名或拆分模块，合并或清理选项才允许删除旧文件。范围外列出的调用方只允许调整导入。检查差异中的新增、移动和删除，确认调用方及副作用后再应用。
+
 在 Code 中导入命名空间。选择已配置的 Agent 再运行。
 
 ```ts
