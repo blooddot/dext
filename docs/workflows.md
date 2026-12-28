@@ -113,7 +113,7 @@ Node built-ins and workspace packages work directly, because the code runs in a 
 
 `print` is gone. `console.log(...)` and `console.error(...)` are captured as process-output steps and forwarded to the real streams, but they are not Dext results: they carry no invocation and no duration. Return a value, or call an API, when the run needs a typed result.
 
-Values that cross a Dext API boundary must be JSON-serializable, because the kernel and the extension host exchange JSON. Functions, symbols, `bigint` values, non-finite numbers (`NaN` and `±Infinity`), `undefined`, `Map`, `Set`, `Buffer`, typed arrays, class instances (unless they have a `toJSON()` method) and circular references cannot be sent, a `Date` is converted to an ISO string, and a value nested more than 64 levels deep is refused. The error names the path and the replacement, so `{ createdAt: new Date() }` becomes an ISO string, `{ cache: new Map() }` is reported at `cache`, and a `bigint` is reported with the suggestion to convert it with `String()` or `Number()`. User code may use anything inside itself — only what it hands to a Dext API, or returns from an API module, is checked.
+The kernel and extension host exchange JSON. Dext omits `undefined` properties of plain objects and rejects `undefined` at the root or in arrays. Functions, symbols, `bigint`, non-finite numbers (`NaN` and `±Infinity`), `Map`, `Set`, `Buffer`, typed arrays and circular references cannot cross this boundary. General API calls convert `Date` to ISO strings and accept classes with `toJSON()`, with a nesting limit of 64 levels. UI component trees and updates require plain JSON and have separate size and depth limits. Errors identify the offending path. For example, `{ cache: new Map() }` fails at `cache`.
 
 ### Plan documents
 
@@ -568,6 +568,8 @@ Old `.dx` checkpoints from earlier versions are not read and cannot be resumed; 
 Interactive UI calls wait for the user's answer and produce one workflow step. `presentation: "inline"` places the interaction above Process in its conversation and `"dialog"` uses a dialog. `ui.form` defaults to `"inline"`. The other interactive calls default to `"dialog"`. Waiting pauses only the calling workflow. Stopping the task interrupts the wait and skips subsequent steps.
 
 `await ui.render({ nodes })` records a read-only `UiNode[]` in the current turn's Output and returns a `UiRenderView`. Nodes display in array order and replay in History. The tree supports up to 32 levels, 1,000 nodes and 256 KiB of UTF-8 JSON.
+
+`ui.render`, `ui.show`, `ui.open` and view updates omit plain object properties whose value is `undefined`. For example, `id: selectable ? "files1" : undefined` omits `id` when `selectable` is `false`. Missing required properties and `undefined` array elements still cause errors. Patches keep omitted properties unchanged. To clear a form field, use `await view.updateField("note", { value: null })` or `await view.setValues({ note: null })`.
 
 **Searchable reports**
 

@@ -1,6 +1,6 @@
 import { fieldControls, patchUiFields, resetSelectedFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
 import { checkComponentSize, componentEvent, layoutNodes, patchComponent } from "../components/liveComponents.js";
-import { uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../contracts/uiLive.js";
+import { definedUiProps, uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../contracts/uiLive.js";
 import { uiShowResult } from "../contracts/uiComposition.js";
 import { uiQueryResponseSchema, validateUiAnswers, validateUiFormResult, type UiQueryResponse, type UiFormResult, type UiInteractionState } from "../contracts/uiForm.js";
 import { updateUiAction, uiFieldErrors, uiStatusText, type UiOpenView, type UiOpenHandlers, type UiOpenResult } from "../contracts/uiLive.js";
@@ -110,9 +110,10 @@ export function openLiveRequest(
       const errors = Object.entries(state.fieldErrors?.messages ?? {}).filter(([name]) => !Object.hasOwn(changes, name));
       advance({ ...next, ...(state.fieldErrors && { fieldErrors: { revision: state.fieldErrors.revision, messages: Object.fromEntries(errors) } }) });
     }),
-    updateComponent: (id, patch) => {
+    updateComponent: (id, props) => {
       if (!active) throw new Error("UI view is closed.");
       if (typeof id !== "string" || !id) throw new Error("Expected a component id.");
+      const patch = definedUiProps(props);
       const field = state.form.fields.find(item => item.componentId === id);
       if (field) return handle.updateField(field.id, uiFieldPatch.parse(patch, { jitless: true }));
       const form = patchComponent(state.form, id, patch);
@@ -127,10 +128,10 @@ export function openLiveRequest(
     reset: () => advance({ ...resetUiFields(initial.form, state.revision + 1), feedback: "",
       componentUpdates: {}, layoutRevision: state.revision + 1, resetRevision: state.revision + 1,
       fieldErrors: { revision: state.revision + 1, messages: {} } }),
-    update: (id, props) => advance({ form: updateUiAction(state.form, id, props) }),
+    update: (id, props) => advance({ form: updateUiAction(state.form, id, definedUiProps(props)) }),
     setStatus: text => advance({ feedback: uiStatusText(text) }),
     setErrors: errors => advance({ fieldErrors: {
-      revision: state.revision + 1, messages: uiFieldErrors(state.form, errors)
+      revision: state.revision + 1, messages: uiFieldErrors(state.form, definedUiProps(errors))
     } }),
     close: () => finish()
   };

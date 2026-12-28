@@ -155,6 +155,34 @@ export function workflowCases(runnerDirectory: string): void {
       expect(states.at(-1)?.answers).not.toHaveProperty("branch");
     });
 
+    it("omits undefined live properties and preserves explicit field clears", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("");
+      const { execution, states } = liveSession();
+      await kernel.runSource(`
+        import { ui } from "dext";
+        const view = await ui.open(ui.Dialog({ title: "Review", footer: undefined, children: [
+          ui.Progress({ id: "bar", label: "Build", value: 0, max: undefined }),
+          ui.Input({ name: "note", label: "Note", defaultValue: "draft" })
+        ] }));
+        await view.updateComponent("bar", { label: "Ready", value: undefined });
+        await view.update("submit", { label: undefined, loading: true });
+        await view.updateField("note", { value: "edited", hidden: undefined });
+        await view.updateFields({ note: { value: undefined, required: false } });
+        await view.setValues({ note: null, unused: undefined });
+        await view.setErrors({ note: "Check", unused: undefined });
+        await view.close();
+        await view.closed;
+      `, { execution });
+
+      expect(states.at(-3)).toMatchObject({
+        form: { layout: [expect.objectContaining({ label: "Ready", value: 0 }), { type: "Field", name: "note" }],
+          actions: [expect.objectContaining({ loading: true })] },
+        fieldUpdates: { note: { value: { answer: { type: "input", value: "" } } } }
+      });
+      expect(states.at(-4)?.fieldUpdates?.note?.value?.answer).toEqual({ type: "input", value: "edited" });
+      expect(states.at(-2)?.fieldErrors?.messages).toStrictEqual({ note: "Check" });
+    });
+
     it("routes component events through the kernel and closes once after submission", { timeout: 30000 }, async () => {
       const { kernel } = await setup("");
       const { execution, states, send, waitForState } = liveSession();

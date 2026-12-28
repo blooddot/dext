@@ -50,18 +50,35 @@ it("tracks explicit patches across coalesced snapshots and resets versions with 
   const { handle, start } = openLiveRequest({ form, status: "waiting" }, {}, undefined, publish, () => {});
   start();
   handle.updateComponent("details", { open: false });
-  handle.updateComponent("details", { title: "New" });
+  handle.updateComponent("details", { title: "New", open: undefined });
   handle.updateComponent("rows", { rows: [["b"]] });
   handle.updateComponent("finish", { icon: "save" });
   expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
     layoutRevision: 3, componentUpdates: { details: { revision: 2, openRevision: 1 }, rows: { revision: 3 } },
-    form: expect.objectContaining({ actions: [expect.objectContaining({ icon: "save" })] })
+    form: expect.objectContaining({ actions: [expect.objectContaining({ icon: "save" })],
+      layout: expect.arrayContaining([expect.objectContaining({ title: "New", open: false })]) })
   }));
   handle.reset();
   expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ componentUpdates: {}, resetRevision: 5, form }));
   handle.close();
   await handle.closed;
   expect(publish).toHaveBeenLastCalledWith(expect.not.objectContaining({ componentUpdates: expect.anything() }));
+});
+
+it("keeps omitted local field values and clears only explicit nulls", () => {
+  const form = composeUiForm(ui.Form({ title, children: [scope, ui.Input({ name: "text", label: "Text" })] }));
+  const publish = vi.fn();
+  const { handle, start } = openLiveRequest({ form, status: "waiting" }, {}, undefined, publish, () => {});
+  start();
+  handle.setValues({ text: "draft" });
+  handle.setValues({ text: undefined, scope: null });
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    fieldUpdates: {
+      text: expect.objectContaining({ value: { revision: 1, answer: { type: "input", value: "draft" } } }),
+      scope: expect.objectContaining({ value: { revision: 2, answer: { type: "select", selected: [] } } })
+    }
+  }));
+  handle.close();
 });
 
 it("validates an inline submit and replays the last button label without a live control or DOM id", async () => {
@@ -104,6 +121,8 @@ it("rejects duplicate ids across body and footer and ambiguous tab values", () =
 it.each<[string, Record<string, unknown>, string]>([
   ["unknown", { text: "missing" }, "Unknown UI component"],
   ["progress", { value: 11 }, "Progress exceeds max"],
+  ["progress", { value: undefined }, "Invalid component update"],
+  ["progress", { get value() { throw new Error("getter ran"); } }, "UI updates require plain JSON properties"],
   ["progress", { type: "Text" }, "Invalid component update"],
   ["progress", { children: [] }, "Invalid component update"],
   ["table", { rows: [[1, 2]] }, "Table rows must match"],
@@ -455,6 +474,20 @@ it("renders grouped data and all pages as escaped HTML and plain text without to
   expect(uiViewText(payload)).toContain("Count: 0\nLogs\nPages\nReports\nPatch\n@@ test\n-old\n+<img>\nLog\n<script>\nFiles\nRoot\nsrc/a\nsrc\\b");
 });
 
+it("accepts undefined optional properties in local displays and forms while requiring paths", () => {
+  const children = [
+    ui.FileTree({ id: undefined, label: title, paths: ["src/a"], selectable: false }),
+    ui.List({ dataSource: ["a"], pagination: { pageSize: 1, total: undefined } }),
+    ui.Canvas({ label: "Plot", width: 10, height: 10, shapes: [
+      { type: "line", x: 0, y: 0, x2: 1, y2: 1, color: "#123456", width: undefined }
+    ] })
+  ];
+  const nodes = [ui.Stack({ children, gap: undefined })];
+  expect(uiRenderArgumentsSchema.parse({ nodes }).nodes).toEqual(nodes);
+  expect(composeUiForm(ui.Dialog({ title, children: nodes })).layout).toEqual(nodes);
+  expect(() => uiRenderArgumentsSchema.parse({ nodes: [{ ...children[0], paths: undefined }] })).toThrow("paths");
+});
+
 it("does not invoke getters in a file tree when inspecting read-only output", () => {
   const getter = vi.fn(() => "src/a");
   const paths = Object.defineProperty([], "0", { get: getter, enumerable: true });
@@ -552,9 +585,9 @@ it("loads only the requested page and validates page replacements before publish
   expect(() => update({ value: 3, children: [first, last] })).toThrow("valid page");
   expect(() => update({ value: 3, children: [scope] })).toThrow(/Invalid|invalid/);
   expect(() => update({ value: 3, children: [{ ...last, id: "review" }] })).toThrow("Duplicate UI component id");
-  update({ value: 3, children: [last] });
+  update({ value: 3, total: undefined, children: [last] });
   expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
-    form: expect.objectContaining({ layout: [expect.objectContaining({ value: 3, children: [last] })] })
+    form: expect.objectContaining({ layout: [expect.objectContaining({ value: 3, total: 5, children: [last] })] })
   }));
   expect(form.layout).toMatchObject([{ value: 1, children: [first] }]);
   request.handle.close();

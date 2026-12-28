@@ -161,6 +161,8 @@ Run **Dext: View Resources** and open **UI Kit**. Find a component by name and e
 
 `await ui.render(node)` returns a `UiRenderView`. `await ui.open(form, handlers)` returns a `UiOpenView<T>`. Both expose `view.id` and `updateComponent`. Replace a whole display with `await view.updateContent(node)`. History keeps the final valid content. Use `await view.closed` to wait for the interaction to end. For a single submission or cancellation, `await ui.show(form)` returns a `UiShowResult<T>`.
 
+`ui.render`, `ui.show`, `ui.open` and view updates omit plain object properties whose value is `undefined`. For example, `id: selectable ? "files1" : undefined` omits `id` when `selectable` is `false`. Missing required properties and `undefined` array elements still cause errors. Patches keep omitted properties unchanged. To clear a form field, use `await view.updateField("note", { value: null })` or `await view.setValues({ note: null })`.
+
 Browse local data with `ui.List({ searchable: true, pagination: { pageSize: 10 }, dataSource: ["Build", "Test"] })`. For arrays of objects, supply a unique `rowKey` and an `itemTemplate` such as `ui.Markdown({ source: ui.field("content") })`. During a run, use `await view.updateComponent("report", { dataSource: rows })` to replace data in the list or table with `id: "report"`. Search terms stay in the UI and are excluded from form answers. History retains the final data and template.
 
 This example displays a selection only after submission. Component builders return data synchronously. Compose a page with `children`. Pass handlers to `ui.open` for live events.

@@ -369,6 +369,9 @@ describe("API reference catalog", () => {
     expect(show.entry.apiTypes?.map(type => type.name)).toEqual(expect.arrayContaining(["UiNumberInput", "UiPasswordInput", "UiSearchInput", "UiMenu", "UiSwitch", "UiSlider", "UiEditor", "UiControl", "UiButton", "UiSurface", "UiShowResult"]));
     const detail = (await apis.definition("api:global:ui/render.ts"))!;
     const html = renderResourceDefinition({ ...detail, source: detail.entry.source });
+    expect(html).toContain("omit undefined object properties");
+    expect(show.entry.description).toContain("omit undefined object properties");
+    expect(open.entry.description).toContain("Use null in updateField or setValues");
     const displayNames = ["Grid", "Box", "Card", "ScrollArea", "Tree", "List", "Pagination", "KeyValue", "Popover", "Drawer",
       "Toast", "Skeleton", "Diff", "FileTree", "TerminalOutput", "Flex", "FlexItem", "Toolbar", "Disclosure", "Tabs", "Tab", "Table", "Progress", "Tooltip", "Image", "Video", "Canvas", "CanvasShape", "CanvasRect", "Stack", "Inline", "Section", "Empty", "Trace", "TraceLine", "TraceIcon", "TraceTitle", "TraceDescription",
       "Text", "Markdown", "Code", "CodeBlock", "Separator", "Badge", "Spinner", "Loading", "Alert"];

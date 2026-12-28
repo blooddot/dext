@@ -1,5 +1,5 @@
 import { patchDisplay } from "../components/liveComponents.js";
-import type { UiView } from "../contracts/uiLive.js";
+import { definedUiProps, type UiView } from "../contracts/uiLive.js";
 import { uiRenderArgumentsSchema, type UiViewResult } from "../contracts/uiView.js";
 
 export interface UiRenderView extends UiView {
@@ -18,6 +18,6 @@ export function createDisplayView(id: string, initial: UiViewResult,
   return {
     id,
     updateContent: content => replace(content),
-    updateComponent: (key, patch) => replace({ nodes: patchDisplay(nodes, key, patch) }, key)
+    updateComponent: (key, patch) => replace({ nodes: patchDisplay(nodes, key, definedUiProps(patch)) }, key)
   };
 }

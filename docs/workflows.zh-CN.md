@@ -104,7 +104,7 @@ Node 内置模块和工作区依赖可以直接使用，因为代码运行在真
 
 `print` 已移除。`console.log(...)`、`console.error(...)` 会被捕获为进程输出步骤并转发到真实输出流，但它们不是 Dext 结果：没有调用信息，也没有耗时。需要类型化结果时请返回值或调用 API。
 
-跨 Dext API 边界的值必须可 JSON 序列化，因为内核与扩展宿主之间通过 JSON 通信。函数、Symbol、`bigint`、非有限数字（`NaN` 与 `±Infinity`）、`undefined`、`Map`、`Set`、`Buffer`、类型化数组、类实例（除非实现了 `toJSON()`）和循环引用都无法传递，`Date` 会转换为 ISO 字符串，嵌套超过 64 层的值也会被拒绝。报错会指出具体路径和替代写法：`{ createdAt: new Date() }` 会变成 ISO 字符串，`{ cache: new Map() }` 会在 `cache` 处报错，`bigint` 会提示先用 `String()` 或 `Number()` 转换。用户代码内部可以使用任意值——只有交给 Dext API 的值、以及 API 模块返回的值会被检查。
+内核与扩展宿主通过 JSON 通信。Dext 会忽略普通对象中值为 `undefined` 的属性，拒绝顶层值或数组元素为 `undefined` 的数据。函数、Symbol、`bigint`、非有限数字（`NaN` 与 `±Infinity`）、`Map`、`Set`、`Buffer`、类型化数组和循环引用都无法传递。常规 API 调用会将 `Date` 转为 ISO 字符串，接受实现了 `toJSON()` 的类实例，嵌套上限为 64 层。UI 组件树及其更新只接受普通 JSON 数据，另有大小和深度限制。报错会指出具体路径，例如 `{ cache: new Map() }` 会在 `cache` 处报错。
 
 ### 计划文档
 
@@ -554,6 +554,8 @@ Code 运行会在 Node 内核中立即执行。每次 Dext API 调用都会派�
 交互式 UI 调用等待用户回答，每次调用记录一个工作流步骤。`presentation: "inline"` 在所属对话的 Process 上方展示卡片，`"dialog"` 使用弹窗。`ui.form` 默认使用 `"inline"`，其余交互调用默认使用 `"dialog"`。等待只暂停所属工作流，停止任务会中断等待并跳过后续步骤。
 
 `await ui.render({ nodes })` 将只读 `UiNode[]` 记录到当前回合的 Output，随后返回 `UiRenderView`。节点按数组顺序展示，并可在 History 回放。树最多有 32 层、1,000 个节点，UTF-8 JSON 大小上限为 256 KiB。
+
+`ui.render`、`ui.show`、`ui.open` 和视图更新都会忽略普通对象中值为 `undefined` 的属性。例如 `id: selectable ? "files1" : undefined` 在 `selectable` 为 `false` 时等同于省略 `id`。缺少必填属性或数组元素为 `undefined` 仍会报错。局部更新会保留省略的属性。要清空表单字段，请用 `await view.updateField("note", { value: null })` 或 `await view.setValues({ note: null })`。
 
 **可搜索的报告**
 

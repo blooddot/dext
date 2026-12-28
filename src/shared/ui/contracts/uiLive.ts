@@ -39,6 +39,24 @@ export type UiComponentEvent =
   | { type: "change"; component: Exclude<UiControl["type"], "PasswordInput">; id: string; name: string; value: UiChangeEvent["value"] };
 
 export type UiActionPatch = z.infer<typeof actionPatch>;
+
+/** Local updates bypass JSON transport. Copy only when a missing property would overwrite a value. */
+export function definedUiProps<T>(props: Record<string, T>): Record<string, T> {
+  if (!props || typeof props !== "object" || Array.isArray(props)) return props;
+  let omitted: string[] | undefined;
+  for (const key of Reflect.ownKeys(props)) {
+    const property = Object.getOwnPropertyDescriptor(props, key);
+    if (typeof key !== "string" || !property?.enumerable || !("value" in property)) {
+      throw new Error("UI updates require plain JSON properties.");
+    }
+    if (property.value === undefined) (omitted ??= []).push(key);
+  }
+  if (!omitted) return props;
+  const copy = { ...props };
+  for (const key of omitted) delete copy[key];
+  return copy;
+}
+
 export interface UiView {
   readonly id: string;
   updateComponent(id: string, patch: Record<string, unknown>): void;

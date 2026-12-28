@@ -140,7 +140,6 @@ export function patchComponent(form: UiFormDefinition, id: string, patch: Record
     if (Object.keys(patch).some(key => key !== "value" && key !== "children" && key !== "total") || patch.value === undefined) {
       throw new Error("Update the page value and children together.");
     }
-    if (Object.hasOwn(patch, "total") && patch.total === undefined) throw new Error("Expected a page total.");
     Object.assign(node, patch);
     const footer = form.actions.filter(action => !action.inline).map(action => ({ id: action.componentId }));
     uiTreeLimits.parse({ id: form.componentId, children: path.nodes, footer }, { jitless: true });

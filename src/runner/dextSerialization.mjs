@@ -124,14 +124,17 @@ export function toDextJson(value, label = "value", path = "", { plain = false, i
         seen.add(current);
         const result = plain ? Object.create(null) : {};
         if (plain) {
-          const keys = Reflect.ownKeys(current);
-          chargeBytes(2 + Math.max(0, keys.length - 1));
-          for (const key of keys) {
+          chargeBytes(2);
+          let first = true;
+          for (const key of Reflect.ownKeys(current)) {
             if (typeof key !== "string") throw nonJson(currentPath);
-            chargeString(key);
-            chargeBytes(1);
             const at = currentPath ? `${currentPath}.${key}` : key;
-            result[key] = convert(ownValue(current, key, at), at, depth + 1);
+            const item = ownValue(current, key, at);
+            if (item === undefined) continue;
+            chargeString(key);
+            chargeBytes(first ? 1 : 2); // Colon and, after the first emitted property, a comma.
+            first = false;
+            result[key] = convert(item, at, depth + 1);
           }
         } else {
           for (const [key, item] of Object.entries(current)) {

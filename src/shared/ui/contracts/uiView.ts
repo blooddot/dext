@@ -408,6 +408,8 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
         const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
         if (!descriptor.enumerable || !("value" in descriptor)) return issue(fieldPath, "Expected a JSON value.");
         const value: unknown = descriptor.value;
+        // Local views bypass kernel serialization. Leave missing required fields to the schema.
+        if (value === undefined) continue;
         characters += key.length + (typeof value === "string" ? value.length : 0);
         if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
         if (key === "selectedRowKeys" && type === "Table") {
@@ -436,8 +438,10 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
             if (!plainRecord(entry)) return false;
             return Reflect.ownKeys(entry).every(name => {
               const prop = Object.getOwnPropertyDescriptor(entry, name)!;
-              return typeof name === "string" && (characters += name.length) <= UI_VIEW_MAX_BYTES &&
-                prop.enumerable && "value" in prop && inspect(prop.value, depth + 1);
+              if (typeof name !== "string" || !prop.enumerable || !("value" in prop)) return false;
+              if (prop.value === undefined) return true;
+              characters += name.length;
+              return characters <= UI_VIEW_MAX_BYTES && inspect(prop.value, depth + 1);
             });
           };
           if (!inspect(value, 0)) return issue(fieldPath, "Invalid data configuration.");
@@ -452,8 +456,10 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
               cells = [];
               for (const name of Reflect.ownKeys(row)) {
                 const prop = Object.getOwnPropertyDescriptor(row, name)!;
-                if (typeof name !== "string" || !prop.enumerable || !("value" in prop) || cells.length >= 33)
+                if (typeof name !== "string" || !prop.enumerable || !("value" in prop))
                   return issue(fieldPath, "Invalid table property.");
+                if (prop.value === undefined) continue;
+                if (cells.length >= 33) return issue(fieldPath, "Invalid table property.");
                 cells.push(prop.value);
                 characters += name.length;
               }
@@ -473,8 +479,9 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
             if (!plainRecord(item)) return issue(fieldPath, "Invalid canvas shape.");
             for (const name of Reflect.ownKeys(item)) {
               const property = Object.getOwnPropertyDescriptor(item, name)!;
-              if (typeof name !== "string" || !property.enumerable || !("value" in property)
-                || !["string", "number"].includes(typeof property.value)) return issue(fieldPath, "Invalid canvas property.");
+              if (typeof name !== "string" || !property.enumerable || !("value" in property)) return issue(fieldPath, "Invalid canvas property.");
+              if (property.value === undefined) continue;
+              if (!["string", "number"].includes(typeof property.value)) return issue(fieldPath, "Invalid canvas property.");
               characters += name.length + (typeof property.value === "string" ? property.value.length : 0);
               if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
             }

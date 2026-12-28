@@ -301,6 +301,56 @@ describe("Dext kernel host", () => {
     expect(result.steps?.[1]?.stream?.text).toContain("plain JSON at nodes[0].text");
   });
 
+  it("omits undefined object properties before validating display and form components", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const response = await kernel.runSource(`
+      import { ui } from "dext";
+      const selectable = false;
+      const files = { type: "FileTree", id: selectable ? "files1" : undefined, label: "改动文件", selectable, paths: ["a.ts"] };
+      await ui.render(ui.Stack({ children: [files] }));
+      await ui.show(ui.Form({ title: "Review", description: undefined, children: [files] }));
+      try { await ui.render({ type: "Text", text: undefined }); } catch (error) { console.log(error.message); }
+    `, { execution: { ui: { form: async () => ({ kind: "ui", type: "form", status: "cancelled", answers: {} }) } } });
+
+    const files = { type: "FileTree", label: "改动文件", selectable: false, paths: ["a.ts"] };
+    expect(response.executions[0]?.result).toStrictEqual({ kind: "view", nodes: [{ type: "Stack", children: [files] }] });
+    expect(response.executions[1]?.invocation.arguments.map(arg => arg.name)).not.toContain("description");
+    expect(response.executions[1]?.invocation.arguments.find(arg => arg.name === "children")?.value).toStrictEqual([files]);
+    expect(response.steps?.at(-1)?.stream?.text).toContain("nodes[0].text");
+    expect(response.steps?.at(-1)?.stream?.text).not.toContain("use null instead");
+  });
+
+  it("rejects invalid UI values before dispatch without evaluating accessors", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const execute = vi.fn(async (call: InvocationAst) => askResponse(call));
+    const kernel = host(root, execute);
+    const response = await kernel.runSource(`
+      import { ui } from "dext";
+      const cycle = { type: "Stack" };
+      cycle.children = [cycle];
+      for (const node of [
+        { type: "Stack", children: [undefined] }, cycle,
+        { type: "Text", text: () => "" }, { type: "Progress", value: Infinity },
+        { type: "Text", get id() { throw new Error("getter ran"); } },
+        Object.defineProperty({ type: "Text" }, "id", { value: undefined }),
+        { type: "Text", [Symbol()]: undefined }
+      ]) {
+        try { await ui.render(node); } catch (error) { console.log(error.message); }
+      }
+    `);
+
+    expect(execute).not.toHaveBeenCalled();
+    const errors = response.steps?.map(step => step.stream?.text).join("");
+    expect(errors).toContain("undefined at nodes[0].children[0]");
+    expect(errors).toContain("circular reference at nodes[0].children[0]");
+    expect(errors).toContain("function at nodes[0].text");
+    expect(errors).toContain("Infinity at nodes[0].value");
+    expect(errors?.match(/requires plain JSON at nodes\[0\]\.id/g)).toHaveLength(2);
+    expect(errors).toContain("requires plain JSON at nodes[0].\n");
+  });
+
   it("updates independent output views in place and records only the final snapshots", { timeout: 30000 }, async () => {
     const root = await workspace();
     const runtime = builtinRuntime(root);
@@ -311,10 +361,10 @@ describe("Dext kernel host", () => {
       const a = await ui.render(ui.Text({id:"name", text:"Draft A"}));
       const b = await ui.render({nodes:[ui.Text({id:"name", text:"Draft B"})]});
       await Promise.all([
-        a.updateContent(ui.Stack({children:[ui.Text({id:"summary", text:"Draft C"})]})),
-        b.updateComponent("name", {text:"Final B"})
+        a.updateContent(ui.Stack({gap:undefined, children:[ui.Text({id:"summary", text:"Draft C", tone:"info"})]})),
+        b.updateComponent("name", {text:"Final B", tone:undefined})
       ]);
-      await a.updateComponent("summary", {text:"Final A"});
+      await a.updateComponent("summary", {text:"Final A", tone:undefined});
       try { await a.updateContent(ui.Input({name:"bad",label:"Bad"})); } catch { console.log("invalid tree"); }
       try { await b.updateComponent("name", {text:123}); } catch { console.log("invalid patch"); }
       globalThis.oldDisplay = a;
@@ -322,7 +372,7 @@ describe("Dext kernel host", () => {
     expect(updates).toEqual([0, 1, 0, 1, 0]);
     expect(response.steps?.map(step => step.method)).toEqual(["ui.render", "ui.render", "stdout", "stdout"]);
     expect(response.executions.map(item => item.result)).toEqual([
-      { kind: "view", nodes: [{ type: "Stack", children: [{ type: "Text", id: "summary", text: "Final A" }] }] },
+      { kind: "view", nodes: [{ type: "Stack", children: [{ type: "Text", id: "summary", text: "Final A", tone: "info" }] }] },
       { kind: "view", nodes: [{ type: "Text", id: "name", text: "Final B" }] }
     ]);
     expect(JSON.stringify(response)).not.toContain("Draft");
@@ -565,7 +615,7 @@ describe("Dext kernel host", () => {
     });
     const result = await kernel.runSource([
       'import { ui } from "dext";',
-      'const leaf = { type: "Text", text: "" };',
+      'const leaf = { id: undefined, type: "Text", tone: undefined, text: "" };',
       `const maxNodes = ${UI_VIEW_MAX_NODES};`,
       `const maxBytes = ${UI_VIEW_MAX_BYTES};`,
       'const textLimit = maxBytes - Buffer.byteLength(JSON.stringify([leaf]));',
@@ -573,6 +623,7 @@ describe("Dext kernel host", () => {
       'await ui.render({ nodes: [{ ...leaf, text: "x".repeat(textLimit) }] });',
       'for (const nodes of [',
       '  [{ type: "TraceLine", children: Array(maxNodes).fill(leaf) }],',
+      '  [{ ...leaf, text: "x".repeat(textLimit + 1) }],',
       '  [{ ...leaf, text: "中".repeat(Math.floor(textLimit / 3) + 1) }],',
       '  [{ ...leaf, text: "\\n".repeat(Math.floor(textLimit / 2) + 1) }],',
       '  [{ ...leaf, text: "x".repeat(maxBytes) }, new Date()]',
@@ -583,7 +634,7 @@ describe("Dext kernel host", () => {
     expect(calls).toEqual(["ui.render", "ui.render"]);
     const diagnostics = result.steps?.flatMap((step) => step.stream ? [step.stream.text] : []).join("");
     expect(diagnostics?.match(new RegExp(`UI tree exceeds ${UI_VIEW_MAX_NODES} nodes`, "g"))).toHaveLength(1);
-    expect(diagnostics?.match(new RegExp(`UI tree exceeds ${UI_VIEW_MAX_BYTES} UTF-8 bytes`, "g"))).toHaveLength(3);
+    expect(diagnostics?.match(new RegExp(`UI tree exceeds ${UI_VIEW_MAX_BYTES} UTF-8 bytes`, "g"))).toHaveLength(4);
   });
 
   it("persists displays in script order when the kernel reports a later failure", { timeout: 30000 }, async () => {

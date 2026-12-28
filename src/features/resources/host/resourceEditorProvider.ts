@@ -264,6 +264,14 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
       const reference = await options.reference?.();
       const entry = entries(reference).find(candidate => candidate.id === id);
       if (!entry) return undefined;
+      if (entry.name === "ui.render" || entry.name === "ui.show" || entry.name === "ui.open") {
+        entry.description = [
+          entry.description,
+          "UI trees and updates omit undefined object properties. Required properties and array elements must be defined.",
+          entry.name !== "ui.show" && "Patches keep omitted values unchanged.",
+          entry.name === "ui.open" && "Use null in updateField or setValues to clear a field."
+        ].filter(Boolean).join(" ");
+      }
       if (entry.name === "ui.open") {
         const apiTypes = reference?.dext?.filter(({ name }) => name.startsWith("Ui")) ?? [];
         return { entry: { ...entry, apiTypes }, content: "" };
