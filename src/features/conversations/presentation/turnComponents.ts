@@ -1,4 +1,6 @@
 import { renderProcessProgress } from "./processComponents.js";
+import { contextReferenceIcon, contextReferenceLabel, inputReferenceDisplayParts } from "../../workspace/domain/fileReference.js";
+import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/ui/components/content/fileReferenceChip.js";
 import type { TurnChange } from "../domain/turnDiff.js";
 import type { ApplyResult, DextResult, RuntimeResponse, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import { turnTimestamp, TURN_ADD_TO_INPUT_ACTION, patchApplicationText, resultCopyText, type TurnModePresentation, type TurnRenderModel } from "./turnPresentation.js";
@@ -15,6 +17,18 @@ import {
   TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   renderTraceNode, TraceDescription, TraceTitle
 } from "../../../shared/ui/components/content/traceComponents.js";
+
+/** Prompts and follow-up instructions display the same chips while copy keeps the raw source. */
+export function renderInputSource<E>(adapter: UiRenderAdapter<E>, source: string): Children<E> {
+  return inputReferenceDisplayParts(source).map((part) => {
+    if (part.kind === "text") return part.value;
+    const reference = part.reference;
+    return FileReferenceChip(adapter, fileReferenceChipDescriptor(contextReferenceLabel(reference), reference.payload), {
+      modifierClass: "turn-prompt-reference", icon: contextReferenceIcon(reference),
+      ...(reference.kind === "file" && { reference: reference.payload })
+    }).chip;
+  });
+}
 
 interface TurnHeader<E> {
   name: string;
@@ -59,14 +73,23 @@ export function renderTurnHeader<E>(adapter: UiRenderAdapter<E>, row: TurnHeader
   return { summary, name, prompt, runningIcon, planStatus };
 }
 
-/** Live turns mount an empty table before the change list arrives. */
-export function renderTurnChanges<E>({ element }: UiRenderAdapter<E>, rows: readonly E[]): E {
+/** Live turns fill the count and table together when the change list arrives. */
+export function renderTurnChanges<E>(adapter: UiRenderAdapter<E>, rows: readonly E[]) {
+  const { element } = adapter;
+  const count = element("span", {}, [String(rows.length)]);
+  const summary = DisclosureTrigger(adapter, [
+    TraceChevron(adapter), element("span", { class: "turn-section-meta" }, ["Changed files · ", count])
+  ]);
   const headings = ["File", "Change", "Diff"].map(label => element("th", {}, [label]));
   headings.push(element("th", { "aria-label": "Add to Input" }, []));
+  const body = element("tbody", {}, rows);
   const table = element("table", { class: "output-turn-changes" }, [
-    element("thead", {}, [element("tr", {}, headings)]), element("tbody", {}, rows)
+    element("thead", {}, [element("tr", {}, headings)]), body
   ]);
-  return element("div", { class: "markdown-body", hidden: !rows.length }, [table]);
+  const disclosure = Disclosure(adapter, summary, [element("div", { class: "turn-section-body markdown-body" }, [table])], {
+    class: "turn-section", "data-turn-section": "changes", hidden: !rows.length
+  });
+  return { disclosure, count, body };
 }
 
 export function renderTurnChangeLink<E>(

@@ -9,10 +9,11 @@ import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
 import { captureBrowsing } from "../../../platform/browser/ui/dataComponents.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import type { CreateReferenceField } from "../../../platform/browser/ui/interactionControls.js";
-import { InteractionDialog, interactionFullscreen } from "../../../platform/browser/ui/interactionDialog.js";
+import { InteractionDialog, mountInteractionControls } from "../../../platform/browser/ui/interactionDialog.js";
 import { interactionMarkdown } from "../../../platform/browser/ui/interactionMarkdown.js";
 
 export interface InteractionDraftStore {
+  collapsed?: Set<string>;
   get(key: string): UiFormAnswers | undefined;
   set(key: string, draft: UiFormAnswers): void;
 }
@@ -143,6 +144,15 @@ export class AgentInputView {
         };
         form.syncLive(card.live, draft);
       }
+      const toggle = form.element.querySelector<HTMLButtonElement>(".interaction-toggle");
+      const collapsed = this.store?.collapsed;
+      if (toggle && collapsed) {
+        if (collapsed.has(key)) toggle.click();
+        toggle.addEventListener("click", () => {
+          if (form.element.hasAttribute("data-collapsed")) collapsed.add(key);
+          else collapsed.delete(key);
+        });
+      }
       card.control = form;
       if (card.form.presentation === "dialog") {
         const dialog = new InteractionDialog(form); card.dialog = dialog;
@@ -150,10 +160,7 @@ export class AgentInputView {
         reopen.addEventListener("click", () => dialog.open());
         card.element.append(reopen, dialog.element); queueMicrotask(() => dialog.open());
       } else {
-        const close = renderUiButton(adapter, ui.Button({ action: "cancel", label: "×" }), { class: "interaction-close", "aria-label": "Close interaction" });
-        close.addEventListener("click", () => form.cancel());
-        const fullscreen = interactionFullscreen(card.element);
-        card.element.append(fullscreen, close, form.element);
+        const { fullscreen } = mountInteractionControls(card.element, form);
         card.element.onkeydown = (event) => {
           if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || card.element.querySelector(":popover-open")) return;
           event.preventDefault();
@@ -176,7 +183,7 @@ export class AgentInputView {
     const next = cards.slice(cards.indexOf(card) + 1).find(item => item.element.parentElement === body);
     body.insertBefore(card.element, next?.element ?? null);
     this.updateHistoryCount();
-    if (card.status !== "waiting") { this.drafts.delete(key); this.store?.set(key, {}); }
+    if (card.status !== "waiting") { this.store?.collapsed?.delete(key); this.drafts.delete(key); this.store?.set(key, {}); }
   }
   private updateHistoryCount(): void {
     if (!this.history) return;

@@ -56,7 +56,7 @@ await agent({ input: "实现这次修改", cli: "codex" });
 - `auto` 跟随操作系统首选语言。系统语言不受支持时，由 Agent 决定。
 - `zh-CN`、`zh-TW`、`en`、`ja`、`ko` 分别指定简体中文、繁体中文、英语、日语和韩语。
 
-自动生成的 `.dext/HANDBOOK.md` 提供简体中文和英文两版。`zh-CN` 和 `zh-TW` 使用简体中文版，其他语言使用英文版。`native` 和 `auto` 下，手册跟随操作系统首选语言。切换版本时会立即刷新生成的手册。命令行生成器读取 `.vscode/settings.json` 中的 `dext.outputLanguage`，未指定时使用系统语言。
+自动生成的 `.dext/HANDBOOK.md` 和 `.dext/UI-GUIDE.md` 提供简体中文和英文两版。`zh-CN` 和 `zh-TW` 使用简体中文版，其他语言使用英文版。`native` 和 `auto` 下，两份文档跟随操作系统首选语言。切换版本时会立即刷新。命令行生成器读取 `.vscode/settings.json` 中的 `dext.outputLanguage`，未指定时使用系统语言。
 
 Dext 确定了具体语言后，普通对话优先使用 Agent 的原生指令通道，不修改全局配置。Codex 新会话在没有自定义开发者指令时使用 `developerInstructions`，旧会话、语言变更或已有开发者指令时优先使用 `additionalContext`。Claude Code 和 Pi 使用 `--append-system-prompt`，DeepSeek Harness 使用确认生效的 persona 后缀。原生通道不可用时，Dext 只在消息前加一句语言提示。
 

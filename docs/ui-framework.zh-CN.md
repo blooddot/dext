@@ -8,7 +8,11 @@ Dext 的只读输出、单次交互和持续交互共用组件契约。Dext 内�
 
 执行命令 `dext.viewResources`，在顶部导航选择 **UI Kit**。Project、Global 和 Dext 只在 **Resources** 页切换资源范围。切回 Resources 会回到离开前的列表或详情。在同一个窗口内切回 UI Kit，当前示例的编辑内容仍会保留。
 
-点击左侧分类名或聚焦后按 Enter 可以展开、折叠分类。输入组件名（如 `ui.Progress`）或类别（如 `Layout`）可以筛选 8 组共 61 个组件。搜索时自动展开匹配的分类，清空搜索后恢复原来的折叠状态。
+选择 **UI Guide** 打开 [.dext/UI-GUIDE.md](../.dext/UI-GUIDE.md)。工作区无法生成指南时，此入口提供扩展内置的只读版本。
+
+在预览区用 **320 px** 切换窄屏与可用宽度。选择 Steps 查看独立步骤条，Form 查看控件变体。Compositions 分组提供 Workflow progress、Review changes 和 Confirm action 三个可复制的完整示例。参见[视觉规范](./design-system.zh-CN.md)、[实时进度](./examples/ui-workflow-progress.ts)和[审核确认](./examples/ui-review-confirmation.ts)。
+
+点击左侧分类名或聚焦后按 Enter 可以展开、折叠分类。输入组件名（如 `ui.Progress`）或类别（如 `Layout`）可以筛选 8 组共 62 个组件。搜索时自动展开匹配的分类，清空搜索后恢复原来的折叠状态。
 
 1. 选中 `Progress`，在 **TypeScript** 编辑区把 `value: 64` 改为 `value: 82`，观察进度条变化。也可以直接修改 `Grid` 的列数、卡片标题或增删子组件。输入有误时保留上次有效预览，暂停复制与插入。点击 **Reset** 恢复当前组件的默认代码和预览。
 2. 切换到 `Button`、`Table` 或 `Dialog` 体验交互。预览区显示最近一次事件或操作，输入的答案不会写入示例。切换组件会清除当前修改。
@@ -89,7 +93,7 @@ const answer = await ui.confirm({
 
 ## 组件目录
 
-`ui` 提供 61 个组件构建器和 10 个方法。下表列出全部构建器。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
+`ui` 提供 62 个组件构建器和 10 个方法。下表列出全部构建器。所有属性均使用 camelCase。子节点通过 `children` 声明，字段使用 `name`，操作使用 `action`。各组件仅接受自身定义的属性。
 
 | 组件 | 可用位置和约束 |
 | --- | --- |
@@ -105,9 +109,10 @@ const answer = await ui.confirm({
 | NumberInput、SearchInput | 数字输入返回 number，支持 min、max、step 和 defaultValue，省略 step 时允许小数，指定时以 min 或 0 为基准。搜索框返回字符串，业务可在 onChange 里筛选。setValues 传 null 可清空 |
 | PasswordInput | 原生密码框，提交时脚本得到字符串。禁止预填和程序回写，省略于草稿、onChange、执行记录及历史答案。脚本应避免将密码写到输出或日志 |
 | Flex、FlexItem | 用 Flex 设置排列、对齐、间距和换行，用 FlexItem 控制单个子项的伸缩和初始尺寸 |
-| Toolbar、Disclosure | Toolbar 用 label 命名，内容可折行。Disclosure 用 title 作为摘要，可用 meta 补充状态文本，open 默认 false。可通过 updateComponent 更新 title、meta 和 open |
+| Toolbar、Disclosure | Toolbar 用 label 命名，内容可折行。compact 让字段与标签同行，trailing 将最后一个子项靠右。Disclosure 用 title 作为摘要，可用 meta 补充状态文本，open 默认 false。可通过 updateComponent 更新 title、meta 和 open |
 | Tabs、Tab | Tabs 需要 label，children 仅接受 1 至 32 个带 title 和 children 的 Tab。selected 是从 0 开始的初始索引，默认 0 |
 | Table | 支持字符串列名与 rows，或结构化列与 dataSource、rowKey。单元格为字符串、数字或布尔值。最多 32 列、500 行和 4096 个数据单元格 |
+| Steps | items 含 1 到 128 个 { title, status? }。orientation 支持 auto（默认）、horizontal、vertical。单独展示时只需 items。组合面板在 Form 或 Dialog 中用 metaId 指定标题旁的 Text，summaryId 指定折叠保留的 Inline（直接子元素为 Text 或 Badge）。help 提供标题帮助。旧 task 和 statusLabel 仍可用 |
 | Progress、Tooltip | Progress 需要 label，max 默认 100，value 在 0 与 max 之间，省略时为不定进度。Tooltip 用 label 作触发文字，悬停或聚焦显示 text，Esc 收起 |
 | Text、Markdown、Code、CodeBlock、Separator | 展示文字、只读 Markdown、行内代码、代码块及分隔线。Separator 可直接无参调用 |
 | Badge、Alert、Spinner、Empty | 状态、提示、加载和空状态。Spinner 需要 label，Empty 需要可见 text |
@@ -120,7 +125,7 @@ const answer = await ui.confirm({
 | Menu | 单选字段用 name、label、options 和可选的 defaultValue。操作菜单用 id、label、items 和 ui.open 的 onEvent |
 | Switch、Slider | 开关返回 boolean，默认 false。滑块返回 number，min、max、step 默认分别为 0、100、1，defaultValue 默认取 min |
 | RadioGroup、CheckboxGroup | 单选组返回 string，复选组返回 string[] |
-| Button | 支持正文和 footer。action 决定返回的业务动作，variant 支持 primary、secondary、outline、ghost，requires 声明该动作额外要求填写的字段 |
+| Button | 支持正文和 footer。action 决定返回的业务动作，variant 支持 primary、secondary、outline、ghost、danger，requires 声明该动作额外要求填写的字段 |
 | Dialog、Form | 唯一的交互根节点。必填 title 和 children，可传 description、footer。不可嵌套 |
 
 以下是后续组件目录。已有内部部件的覆盖面见[基础组件目录](./ui-foundation-components.zh-CN.md)和[页面索引](./ui-foundation-coverage.zh-CN.md)。表内名称用于规划，在生成的声明中出现前均不可通过脚本构建。
@@ -233,14 +238,14 @@ await ui.show(ui.Dialog({
 ## 交互规则
 
 1. 字段和按钮各自要求名称唯一。字段需要 label，默认必填。选项可用字符串或带 value、label、description 的对象。单选默认值为一个选项值，多选为不重复的值数组。可选字段留空时从 values 省略，读取时要考虑 undefined。
-2. 未提供 footer 时显示取消，若正文也没有提交按钮则补上默认提交。显式 footer 可省略取消。正文和页脚合计至少提供一个提交动作，最多一个提交动作标为 primary。没有主动作时首个提交动作承接 Enter。取消动作保留名称 cancel，使用 ghost 外观，不参与校验。显示顺序为取消、普通动作、主动作。按动作增加的 requires 只能引用已声明字段。
+2. 未提供 footer 时显示取消，若正文也没有提交按钮则补上默认提交。显式 footer 可省略取消。订阅 onEvent 的 ui.open 可用显式 `footer: []` 创建无提交动作的面板。其他表单的正文和页脚合计至少提供一个提交动作，最多一个提交动作标为 primary。没有主动作时首个提交动作承接 Enter。取消动作保留名称 cancel，默认使用 ghost 外观，也可显式选择 danger，不参与校验。显示顺序为取消、普通动作、主动作。按动作增加的 requires 只能引用已声明字段。
 3. 提交返回 kind 为 ui、type 为 show 的结果。先检查 status 为 submitted，再使用 action 和 values。取消返回 cancelled、cancel 和空对象。关闭窗口和取消按钮语义一致，终止运行会中断等待。必填约束始终生效，草稿可跳过的字段应设为可选，再通过最终提交按钮的 requires 限制。
 4. 内核拒绝函数、循环引用和非 JSON 对象。宿主再次校验树结构与选项。交互请求限制为 32 层、1000 个组件、200000 字节、32 个字段、每字段 200 个选项、8 个提交动作。只读输出沿用 32 层、1000 节点、256 KiB 的限制。
 5. 宿主用 sessionId、turnId、requestId 区分交互。等待期间保留草稿，验证失败继续等待。提交、取消或中断只结算一次，迟到的消息不能重开界面。实时卡片和历史回放在相同位置展示答案，保留只读内容。重放不分发业务动作，不恢复可编辑控件。内部敏感输入沿用原有脱敏路径。
 
 ## 主题与交互规范
 
-配色来自 VS Code 主题和 Dext 外观设置，经 [ui.css](../media/ui.css) 中的颜色、间距、圆角和焦点变量落到组件。展示 tone 沿用 normal、muted、info、warning、error，任务 status 沿用 pending、in_progress、completed。深色、浅色、高对比度与减少动画都沿用共享规则。
+配色来自 VS Code 主题和 Dext 外观设置，经 [ui.css](../media/ui.css) 中的颜色、间距、圆角和焦点变量落到组件。展示 tone 有 normal、muted、info、success、warning、error。任务 status 有 pending、in_progress、completed、skipped、paused、waiting、blocked 和 failed。深色、浅色、高对比度与减少动画都沿用共享规则。
 
 选中行使用背景和选中标记，悬停与按压使用状态色。键盘焦点有独立轮廓，高对比度保留清晰边界。弹窗打开时优先聚焦首个可编辑控件，没有字段时聚焦弹窗。Esc 先关闭子浮层，再退出全屏或取消弹窗。关闭后恢复先前焦点。校验错误关联具体控件，提交等待期间禁止重复发送。窄栏允许折行，组件复用标签和原生键盘语义。
 

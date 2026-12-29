@@ -156,6 +156,8 @@ console.log(answer.text);
 
 ## Interactive UI
 
+Before designing a workflow interface, read the [Dext UI Guide](./UI-GUIDE.md) for component selection, narrow layouts, status and action conventions, and runnable progress, review and confirmation examples. You can also open it from **UI Kit → UI Guide**. **Compositions** lists examples built from the components in the table below.
+
 Run **Dext: View Resources** and open **UI Kit**. Find a component by name and edit the TypeScript example to preview it. Click **Copy** or **Insert in Input** and run it in Code. The preview renders supported examples only.
 
 | Goal | Call | Reading the result |

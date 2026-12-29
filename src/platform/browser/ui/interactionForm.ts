@@ -9,6 +9,9 @@ import { scalarControl, createEditor, interactionField, interactionTextInput, ty
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { renderInteractionSummary } from "../../../shared/ui/components/content/interactionSummary.js";
 import { renderUiFields } from "../../../shared/ui/rendering/uiViewPresentation.js";
+import { Tooltip } from "../../../shared/ui/components/content/contentComponents.js";
+import { TraceIcon } from "../../../shared/ui/components/content/traceComponents.js";
+import { legacyStepHeader } from "../../../shared/ui/components/feedback/steps.js";
 import { Alert } from "../../../shared/ui/components/feedback/feedbackComponents.js";
 import { Button } from "../../../shared/ui/components/input/nativeControls.js";
 import { Form } from "../../../shared/ui/components/input/formComponents.js";
@@ -33,6 +36,7 @@ function fieldIssue(answer: UiFieldAnswer, field: UiField): { message: string; m
 
 export class InteractionForm {
   readonly element: HTMLFormElement;
+  readonly help?: HTMLElement;
   /** Managed dialogs can handle an action and keep the current controls alive. */
   onAction?: (result: UiFormResult) => void;
   onCancel?: () => void;
@@ -55,6 +59,7 @@ export class InteractionForm {
     this.flushChanges();
     return true;
   }, () => this.cancel());
+  private readonly legacyHeader?: { count: HTMLElement; fallback: HTMLElement; revision: number };
   private cancelButton?: HTMLButtonElement;
   private readonly changes = new Set<string>();
   private readonly updates = new Map<string, UiFieldUpdate>();
@@ -82,6 +87,30 @@ export class InteractionForm {
       title, ...(definition.description ? [interactionMarkdown(definition.description)] : [])
     ]);
     this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true }) as HTMLFormElement;
+    if (definition.collapsible) {
+      const toggle = Button(adapter, { class: "interaction-toggle", "aria-expanded": "true" }, [
+        element("i", { class: "codicon codicon-chevron-right", "aria-hidden": "true" }, []), definition.title
+      ]);
+      title.replaceChildren(toggle);
+      toggle.addEventListener("click", () => {
+        const collapsed = this.element.toggleAttribute("data-collapsed");
+        toggle.setAttribute("aria-expanded", String(!collapsed));
+      });
+    }
+    const legacy = legacyStepHeader(adapter, definition);
+    if (legacy) {
+      const count = element("span", { class: "interaction-meta", role: "status" }, [legacy.count]);
+      const fallback = element("div", { class: "interaction-fallback", "data-script-view": true }, legacy.summary);
+      this.legacyHeader = { count, fallback, revision: 0 };
+      title.append(count);
+      head.append(fallback);
+    }
+    if (definition.help) {
+      this.help = Tooltip(adapter, TraceIcon(adapter, "info"), definition.help);
+      this.help.className = "interaction-help";
+      this.help.setAttribute("aria-label", "Help");
+      title.append(this.help);
+    }
     const review = definition.selectionReview;
     const list = review ? element("div", { class: "interaction-review" }, []) : this.element;
     const count = review ? element("span", { class: "interaction-review-count", role: "status" }, []) : undefined;
@@ -176,7 +205,9 @@ export class InteractionForm {
       catch (cause) { error.textContent = reason(cause); }
     };
     this.mount = (field, answer) => {
-      const fieldset = interactionField(field.label, field.required, field.description);
+      // A boolean switch always has an answer, including when it is off.
+      const toggle = field.type === "input" && field.scalar?.type === "Switch";
+      const fieldset = interactionField(field.label, field.required && !toggle, field.description);
       fieldset.hidden = !!field.hidden;
       fieldset.disabled = !!field.disabled;
       fieldset.inert = !!field.disabled;
@@ -229,6 +260,10 @@ export class InteractionForm {
     registerUiNavigation();
     registerDataViews();
     list.append(...renderUiFields(adapter, definition, fieldsets, (node, element) => this.components.bind(node, element)));
+    if (definition.metaId) {
+      const meta = this.components.elementFor(definition.metaId);
+      title.insertBefore(element("span", { class: "interaction-meta", role: "status" }, [meta]), this.help ?? null);
+    }
     if (review) {
       if (total > REVIEW_FILTER_THRESHOLD) {
         const search = interactionTextInput("Filter options", "", "Filter by name, description or path", { type: "search" });
@@ -251,7 +286,7 @@ export class InteractionForm {
     }
     const actions = element("div", { class: "interaction-actions" }, []);
     if (definition.show_cancel) {
-      const cancel = Button(adapter, { class: "interaction-button interaction-cancel" }, [definition.cancel_label]);
+      const cancel = Button(adapter, { class: "interaction-button interaction-cancel", "data-variant": definition.cancelButton?.variant ?? "ghost" }, [definition.cancel_label]);
       if (cancel instanceof HTMLButtonElement) {
         this.cancelButton = cancel;
         if (definition.cancelButton) syncButton(cancel, definition.cancelButton);
@@ -325,6 +360,15 @@ export class InteractionForm {
     this.componentUpdates = state.componentUpdates;
     this.resetRevision = state.resetRevision ?? 0;
     this.components.sync(state);
+    if (this.legacyHeader && state.layoutRevision && state.layoutRevision > this.legacyHeader.revision) {
+      this.legacyHeader.revision = state.layoutRevision;
+      const legacy = legacyStepHeader(domUiAdapter(document), state.form);
+      if (legacy) {
+        const { count, fallback } = this.legacyHeader;
+        if (count.textContent !== legacy.count) count.textContent = legacy.count;
+        fallback.replaceChildren(...legacy.summary);
+      }
+    }
     this.syncActions(state.form.actions, state.busy, state.fieldErrors);
     const query = state.query;
     if (query && query.id > this.queryId && this.onQuery) {
@@ -440,6 +484,7 @@ export class InteractionForm {
     }
   }
   get firstFieldControl(): HTMLElement | null {
+    if (this.element.hasAttribute("data-collapsed")) return this.element.querySelector(".interaction-toggle");
     return this.element.querySelector<HTMLElement>(":is(input, textarea, select, button[aria-haspopup]):enabled:not([hidden] *)");
   }
   private read(): UiFormAnswers { return Object.fromEntries([...this.controls].map(([id, control]) => [id, control.read()])); }

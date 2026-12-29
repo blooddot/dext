@@ -1,6 +1,6 @@
 # Dext UI 架构图
 
-2026 年 12 月 24 日工作区快照。点击任一张图可打开矢量原图。
+图示为 2026 年 12 月 24 日工作区快照。组件清单以当前注册表为准。参见 [Dext 设计规范与完整用例](./design-system.zh-CN.md)。
 
 ## 1. 从入口到渲染
 
@@ -18,9 +18,15 @@
 
 ## 2. 组件与适配器
 
-[![全部 61 个公开构建器、共享组件和专用能力](./images/dext-ui-components.svg)](./images/dext-ui-components.svg)
+[![公开构建器、共享组件和专用能力](./images/dext-ui-components.svg)](./images/dext-ui-components.svg)
 
-[uiComponents.ts](../src/shared/ui/api/uiComponents.ts) 定义 44 个展示与布局构建器（含 Tabs 专用的 Tab）和 16 个交互构建器。见[自适应网格与检查报告](./examples/ui-grid-dialog.ts)和[弹窗示例](./examples/ui-flex-dialog.ts)。[uiView.ts](../src/shared/ui/contracts/uiView.ts) 定义只读展示树，[uiComposition.ts](../src/shared/ui/contracts/uiComposition.ts) 将表单正文中的具名控件提取为字段，原位置保留插槽。实时控件和历史答案因此能沿用同一份布局。
+[uiComponents.ts](../src/shared/ui/api/uiComponents.ts) 的 `UI_COMPONENTS` 注册了 62 个构建器，含图示之后新增的 `Steps`。见[自适应网格与检查报告](./examples/ui-grid-dialog.ts)和[弹窗示例](./examples/ui-flex-dialog.ts)。[uiView.ts](../src/shared/ui/contracts/uiView.ts) 定义只读展示树，[uiComposition.ts](../src/shared/ui/contracts/uiComposition.ts) 将表单正文中的具名控件提取为字段，原位置保留插槽。实时控件和历史答案因此能沿用同一份布局。
+
+### 进度面板的更新与恢复
+
+[Steps](../src/shared/ui/components/feedback/steps.ts) 从阶段快照生成序号、连接线和有序列表。展示结果、交互表单与历史共用渲染器。[浏览器适配器](../src/platform/browser/ui/navigation.ts) 观察组件的内容宽度，测量阶段标签，并在下一帧修改排列方向。卸载时停止观察。
+
+[InteractionForm](../src/platform/browser/ui/interactionForm.ts) 只在声明 `collapsible` 后把标题变为按钮。表单通过 `metaId` 将直接子项 Text 放入标题，通过 `summaryId` 保留 Inline 摘要。两者沿用布局树中的原始组件和更新绑定，摘要无需依赖步骤条。仅在两项均未指定时兼容旧版首项 Steps 的计数与折叠行为。折叠保留字段 DOM 和订阅。[会话输入视图](../src/features/conversations/browser/agentInputView.ts) 将当前 Webview 的折叠状态与字段草稿分开维护，交互结束时清理。历史展示最终组件树，不回放临时折叠状态。参见[实时更新与暂停示例](./examples/ui-workflow-progress.ts)。
 
 ### 组件契约如何生成声明
 

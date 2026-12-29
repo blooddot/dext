@@ -80,6 +80,10 @@ export type UiField = UiSelectionField | UiInputField;
 export interface UiFormDefinition {
   componentId?: string;
   cancelButton?: UiButton;
+  collapsible?: boolean;
+  metaId?: string;
+  summaryId?: string;
+  help?: string;
   title: string; fields: UiField[]; description: string; submit_label: string;
   cancel_label: string; show_cancel: boolean; presentation: UiPresentation;
   /** Event-only live views can omit all submit actions with an explicit empty footer. */

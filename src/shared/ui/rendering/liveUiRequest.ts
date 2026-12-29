@@ -1,7 +1,7 @@
 import { fieldControls, patchUiFields, resetSelectedFields, resetUiFields, uiChangeEvent } from "./liveFields.js";
 import { checkComponentSize, componentEvent, layoutNodes, patchComponent } from "../components/liveComponents.js";
 import { definedUiProps, uiFieldPatch, type UiChangeEvent, type UiComponentEvent } from "../contracts/uiLive.js";
-import { uiShowResult } from "../contracts/uiComposition.js";
+import { uiFormValues, uiShowResult } from "../contracts/uiComposition.js";
 import { uiQueryResponseSchema, validateUiAnswers, validateUiFormResult, type UiQueryResponse, type UiFormResult, type UiInteractionState } from "../contracts/uiForm.js";
 import { updateUiAction, uiFieldErrors, uiStatusText, type UiOpenView, type UiOpenHandlers, type UiOpenResult } from "../contracts/uiLive.js";
 import { ExecutionCancelledError } from "../../protocol/executionErrors.js";
@@ -93,7 +93,7 @@ export function openLiveRequest(
       if (!answers) throw new Error("Could not read the form draft.");
       const validated = validateUiAnswers(state.form, answers, undefined, true);
       for (const field of state.form.fields) if (field.secret) delete validated[field.id];
-      return uiShowResult(state.form, { kind: "ui", type: "form", status: "submitted", answers: validated }).values;
+      return uiFormValues(state.form.fields, validated);
     },
     validate: async () => (await query("validate")).valid === true,
     validateField: async name => (await query("validate", name)).valid === true,

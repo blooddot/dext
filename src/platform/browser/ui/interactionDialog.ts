@@ -1,23 +1,27 @@
 import type { InteractionForm } from "./interactionForm.js";
-import { Button } from "../../../shared/ui/components/input/nativeControls.js";
+import { Button, IconButton } from "../../../shared/ui/components/input/nativeControls.js";
+import { TraceIcon } from "../../../shared/ui/components/content/traceComponents.js";
 import { Dialog } from "../../../shared/ui/components/overlay/dialog.js";
 import { domUiAdapter } from "./domUiAdapter.js";
 
-/** The dialog and the inline card share the whole-view toggle: the button names
- * the size it switches to, and the surface carries the class. */
-export function interactionFullscreen(target: HTMLElement): HTMLButtonElement {
-  const button = Button(domUiAdapter(target.ownerDocument), {}) as HTMLButtonElement;
+/** Keep these controls together outside the scrolling form in both surfaces. */
+export function mountInteractionControls(target: HTMLElement, form: InteractionForm) {
+  const adapter = domUiAdapter(target.ownerDocument);
+  const fullscreen = Button(adapter, { class: "interaction-close interaction-fullscreen-toggle" });
   const render = (full: boolean): void => {
     const label = full ? "Restore interaction size" : "Fullscreen interaction";
-    button.className = `interaction-close interaction-fullscreen-toggle codicon codicon-chrome-${full ? "restore" : "maximize"}`;
-    button.setAttribute("aria-label", label); button.title = label;
+    fullscreen.replaceChildren(TraceIcon(adapter, full ? "chrome-restore" : "chrome-maximize"));
+    fullscreen.setAttribute("aria-label", label);
+    fullscreen.title = label;
   };
-  button.addEventListener("click", () => {
-    const full = !target.classList.contains("interaction-fullscreen");
-    target.classList.toggle("interaction-fullscreen", full); render(full);
-  });
+  fullscreen.addEventListener("click", () => render(target.classList.toggle("interaction-fullscreen")));
   render(false);
-  return button;
+  const close = IconButton(adapter, "close", "Close interaction", { class: "interaction-close" });
+  close.addEventListener("click", () => form.cancel());
+  target.append(adapter.element("div", { class: "interaction-window-actions" }, [
+    ...(form.help ? [form.help] : []), fullscreen, close
+  ]), form.element);
+  return { fullscreen, close };
 }
 
 /** Each request owns its dialog and callback; local confirmations cannot overwrite it. */
@@ -28,10 +32,8 @@ export class InteractionDialog {
   constructor(private readonly form: InteractionForm) {
     const adapter = domUiAdapter(form.element.ownerDocument);
     this.element = Dialog(adapter, { label: form.definition.title }, [], { class: "interaction-dialog" }) as HTMLDialogElement;
-    const close = Button(adapter, { class: "interaction-close", "aria-label": "Close interaction" }, ["×"]);
+    const { fullscreen, close } = mountInteractionControls(this.element, form);
     this.closeButton = close;
-    close.addEventListener("click", () => form.cancel());
-    const fullscreen = interactionFullscreen(this.element);
     // Escape leaves fullscreen first so a maximized form is not cancelled by habit.
     const dismiss = () => {
       if (this.element.classList.contains("interaction-fullscreen")) { fullscreen.click(); return; }
@@ -49,7 +51,6 @@ export class InteractionDialog {
       event.preventDefault();
       dismiss();
     });
-    this.element.append(fullscreen, close, form.element);
   }
   setCloseLabel(label: string): void {
     this.closeButton.setAttribute("aria-label", label);

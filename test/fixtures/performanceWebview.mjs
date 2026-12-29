@@ -36,12 +36,11 @@
       await frame();
       report.switches.push(performance.now() - start);
     }
-    const editor = document.querySelector("#code-editor textarea");
     const send = document.getElementById("run");
     for (let i = 1; i <= 5; i++) {
-      editor.focus();
-      document.execCommand("insertText", false, "Measure response " + i);
-      await until("enabled composer", () => !send.disabled && !send.querySelector(".codicon-debug-stop"));
+      // Prepare the draft through the sidebar protocol even when the test window lacks focus.
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "setInput", source: "Measure response " + i } }));
+      await until("enabled composer for reply " + i, () => !send.disabled && !send.querySelector(".codicon-debug-stop"));
       const start = performance.now();
       send.click();
       const text = "Perf reply " + i;
@@ -71,6 +70,7 @@
       return new File([await new Promise(resolve => canvas.toBlob(resolve, "image/png"))], "paste.png", { type: "image/png" });
     }
     const small = await makePng(160), large = await makePng(1024);
+    const editor = document.querySelector("#code-editor textarea");
     let removed;
     for (const group of ["below", "full"]) {
       for (let i = 0; i < 10; i++) {

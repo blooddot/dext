@@ -72,22 +72,40 @@ describe("resource documents", () => {
     ["ask", false], ["plan", false], ["plan", true]
   ] as const)("omits automatic handbook hints in %s (executePlan: %s) and preserves explicit references", async (mode, executePlan) => {
     const send = vi.fn(async () => ({ method: { id: mode }, result: { kind: mode, text: "OK" } }));
-    Object.assign(application, { workspaceTrusted: true, availableHandbook: workspaceHandbooks.en, runtime: { executeConversation: send } });
+    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableHandbook: workspaceHandbooks.en,
+      availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")), runtime: { executeConversation: send } });
 
     await application.executeConversation(mode, "Inspect the project", { executePlan });
     await application.executeConversation(mode, "Read @.dext/HANDBOOK.md", { executePlan });
 
-    expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringContaining("HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
+    expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringMatching(/HANDBOOK\.md|UI-GUIDE\.md/), expect.anything(), expect.anything(), undefined);
     expect(send).toHaveBeenNthCalledWith(2, mode, expect.stringContaining("Read @.dext/HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
   });
 
   it("directs Agent edits of custom APIs to the available handbook and preserves the user request", async () => {
     const send = vi.fn(async () => ({ method: { id: "agent" }, result: { kind: "agent", text: "OK" } }));
-    Object.assign(application, { workspaceTrusted: true, availableHandbook: workspaceHandbooks.en, runtime: { executeConversation: send } });
+    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableHandbook: workspaceHandbooks.en,
+      availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")), runtime: { executeConversation: send } });
 
     await application.executeConversation("agent", "Edit .dext/api/team/run.ts");
 
+    expect(send).toHaveBeenCalledWith("agent", expect.stringContaining("displays content or requests user input, first read .dext/UI-GUIDE.md"), expect.anything(), expect.anything(), undefined);
     expect(send).toHaveBeenCalledWith("agent", expect.stringMatching(/Before creating or modifying Dext API modules.*HANDBOOK.md.*Custom APIs[\s\S]*Edit .dext/), expect.anything(), expect.anything(), undefined);
+  });
+
+  it("includes the conditional UI guide reference in API drafts without embedding the guide", async () => {
+    const execute = vi.fn(async () => ({ result: { kind: "ask", text: JSON.stringify({
+      name: "example", content: "export function example() { return 1; }"
+    }) } }));
+    Object.assign(application, {
+      workspaceTrusted: true, handbook: workspaceHandbooks.en, availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")),
+      runtime: { executeConversation: execute }
+    });
+
+    await application.draftResource({ type: "api", scope: "global" }, "Create an API");
+
+    expect(execute).toHaveBeenCalledWith("ask", expect.stringContaining(".dext/UI-GUIDE.md"), expect.anything());
+    expect(execute).toHaveBeenCalledWith("ask", expect.not.stringContaining("# Dext UI Guide"), expect.anything());
   });
 
   it("syncs the handbook without project APIs and sends only its path when drafting a Dext resource", async () => {
@@ -96,6 +114,7 @@ describe("resource documents", () => {
     const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
     const directory = join(root, ".dext");
     const handbook = join(directory, "HANDBOOK.md");
+    const guide = join(directory, "UI-GUIDE.md");
     const send = vi.spyOn(app.runtime, "executeConversation").mockImplementation(async mode => ({
       invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] },
       method: app.registry.get(mode)!,
@@ -105,7 +124,10 @@ describe("resource documents", () => {
     try {
       await app.reload({ backgroundTypeFiles: true });
       await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
-      expect(await readdir(directory)).toEqual(["HANDBOOK.md"]);
+      expect((await readdir(directory)).sort()).toEqual(["HANDBOOK.md", "UI-GUIDE.md"]);
+      expect(await readFile(guide, "utf8")).toBe(workspaceHandbooks.zh.guide.content);
+      expect((await app.uiGuide()).uri?.fsPath).toBe(guide);
+      expect(send.mock.calls[0]?.[1]).not.toContain("UI-GUIDE.md");
       const content = await readFile(handbook, "utf8");
       expect(content).toContain("# Dext 使用手册");
       expect(content).not.toContain(root);
@@ -114,6 +136,7 @@ describe("resource documents", () => {
       expect(send.mock.calls[0]?.[1]).not.toContain("# Dext 使用手册");
 
       await writeFile(handbook, content.replaceAll("\n", "\r\n"));
+      await writeFile(guide, workspaceHandbooks.zh.guide.content.replaceAll("\n", "\r\n"));
       const write = vi.spyOn(vscode.workspace.fs, "writeFile");
       await app.reload();
       expect(write).not.toHaveBeenCalled();
@@ -125,7 +148,35 @@ describe("resource documents", () => {
       app.applyOutputLanguageSettings();
       await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
       expect(await readFile(handbook, "utf8")).toBe(workspaceHandbooks.en.content);
+      expect(await readFile(guide, "utf8")).toBe(workspaceHandbooks.en.guide.content);
       expect(send.mock.calls[1]?.[1]).toContain(".dext/HANDBOOK.md (Skills and rules)");
+    } finally {
+      await app.dispose();
+    }
+  });
+
+  it.each([false, true])("preserves a handwritten guide and omits its Agent reference (trusted: %s)", async isTrusted => {
+    Object.assign(vscode.workspace, { isTrusted, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
+    const guide = join(root, ".dext", "UI-GUIDE.md");
+    const send = vi.spyOn(app.runtime, "executeConversation").mockResolvedValue({
+      invocation: { kind: "invocation", method: "agent", source: "chat", arguments: [] },
+      method: app.registry.get("agent")!, result: { kind: "agent", text: "Done" }, durationMs: 0
+    });
+    try {
+      await mkdir(join(root, ".dext"));
+      await writeFile(guide, "# Private notes");
+      const read = vi.spyOn(vscode.workspace.fs, "readFile");
+
+      await app.reload();
+      await app.executeConversation("agent", "Edit an API");
+
+      if (!isTrusted) expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ fsPath: guide }));
+      expect(await readFile(guide, "utf8")).toBe("# Private notes");
+      expect((await app.uiGuide()).uri).toBeUndefined();
+      expect((await app.uiGuide()).content).toContain("# Dext ");
+      expect(send.mock.calls[0]?.[1]).not.toContain("UI-GUIDE.md");
+      expect(send.mock.calls[0]?.[1].includes("HANDBOOK.md")).toBe(isTrusted);
     } finally {
       await app.dispose();
     }
@@ -146,6 +197,7 @@ describe("resource documents", () => {
       await app.reload();
       if (!isTrusted) expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ fsPath: handbook }));
       expect(await readFile(handbook, "utf8")).toBe("# Team notes");
+      expect(!!(await app.uiGuide()).uri).toBe(isTrusted);
       await app.draftResource({ type: "rule", scope: "global" }, "Create a review rule");
       expect(send.mock.calls[0]?.[1]).not.toContain("HANDBOOK.md");
     } finally {

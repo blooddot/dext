@@ -1,7 +1,7 @@
 import { checkComponentSize } from "../components/liveComponents.js";
 import { scalarValue, isMultiField, uiChangeSchema, validateUiAnswers, type UiField, type UiFieldAnswer,
   type UiFieldUpdate, type UiFormDefinition } from "../contracts/uiForm.js";
-import { uiShowResult } from "../contracts/uiComposition.js";
+import { uiFormValues } from "../contracts/uiComposition.js";
 import { definedUiProps, uiFieldPatches, type UiChangeEvent, type UiFieldPatch, type UiOpenControls } from "../contracts/uiLive.js";
 
 export function uiChangeEvent(form: UiFormDefinition, value: unknown): UiChangeEvent {
@@ -10,7 +10,7 @@ export function uiChangeEvent(form: UiFormDefinition, value: unknown): UiChangeE
   if (!field || field.hidden || field.disabled || field.secret) throw new Error("Invalid change target.");
   const answers = validateUiAnswers(form, change.answers, undefined, true);
   for (const item of form.fields) if (item.secret) delete answers[item.id];
-  const { values } = uiShowResult(form, { kind: "ui", type: "form", status: "submitted", answers });
+  const values = uiFormValues(form.fields, answers);
   return { name: field.id, value: Object.hasOwn(values, field.id) ? values[field.id] : undefined, values };
 }
 

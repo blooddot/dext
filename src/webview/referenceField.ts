@@ -17,9 +17,10 @@ export class ReferenceField extends ReferenceEditor implements InteractionRefere
     super({ ...services, parent }, ui.Editor({
       mode: "text", name: "answer", label: field.ariaLabel, placeholder: field.placeholder, wordWrap: field.multiline
     }), {
+      lineHeight: 20,
       lineDecorationsWidth: 10,
       tabFocusMode: true, scrollbar: { vertical: field.multiline ? "auto" : "hidden", horizontal: "hidden" },
-      renderValidationDecorations: "off", overviewRulerLanes: 0, padding: { top: 6, bottom: 6 },
+      renderValidationDecorations: "off", overviewRulerLanes: 0, padding: { top: 5, bottom: 5 },
       autoIndent: "none", quickSuggestions: false
     }, field.value);
     if (field.required) parent.querySelector("textarea")?.setAttribute("aria-required", "true");

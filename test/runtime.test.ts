@@ -237,6 +237,7 @@ describe("Dext runtime", () => {
         { type: "Disclosure", title: "Details", children: [leaf] },
         { type: "Toolbar", label: "Tools", children: [leaf] },
         { type: "Table", label: "Data", columns: ["Key", "Value"], rows: [["Passed", true], ["Count", 10]] },
+        { type: "Steps", items: [{ title: "Test", status: "completed" }] },
         { type: "Progress", label: "Done", value: 20 },
         { type: "Tooltip", label: "Info", text: "Details" },
         { type: "Empty", text: "No pending checks" },

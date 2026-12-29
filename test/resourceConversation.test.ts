@@ -8,6 +8,7 @@ import { conversationTitle } from "../src/features/conversations/presentation/hi
 import type { ResourceDocument, ResourceSession, ResourceTarget } from "../src/features/resources/contracts/resourceSession.js";
 import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
+import { ResourceEditors } from "../src/features/resources/host/resourceEditors.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
 import { conversation, createConversationHarness, HarnessState, seedHistory } from "./conversationHarness.js";
 import * as vscode from "vscode";
@@ -176,6 +177,23 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
 }
 
 describe("resource conversations", () => {
+  it("opens the bundled guide read-only when the workspace copy and Markdown preview are unavailable", async () => {
+    const editors = new ResourceEditors();
+    const guide = { path: "UI-GUIDE.md", content: "# Guide", uri: undefined };
+    vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(new Error("Markdown preview disabled"));
+    try {
+      await editors.showGuide(guide);
+
+      const target = vi.mocked(vscode.window.showTextDocument).mock.calls.at(-1)?.[0];
+      expect(target).toMatchObject({ scheme: "dext-draft" });
+      expect(webviewState.previewProvider?.provideTextDocumentContent(target)).toBe(guide.content);
+    } finally {
+      editors.dispose();
+      vi.mocked(vscode.commands.executeCommand).mockClear();
+      vi.mocked(vscode.window.showTextDocument).mockClear();
+    }
+  });
+
   it("opens and persists a new dedicated tab with read-only generation", async () => {
     const harness = createConversationHarness();
     await harness.seed([storedResourceSession({ type: "rule", scope: "global" })]);

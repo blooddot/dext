@@ -645,6 +645,7 @@ export class DextApplication {
   private typeFilesReady: Promise<void> = Promise.resolve();
   private handbook = workspaceHandbooks.en;
   private availableHandbook: typeof this.handbook | undefined;
+  private availableGuide: vscode.Uri | undefined;
 
   waitForTypeFiles(): Promise<void> { return this.typeFilesReady; }
 
@@ -738,21 +739,37 @@ export class DextApplication {
     }
   }
 
-  /** Conversations can use the handbook even in a project without TypeScript APIs. */
+  /** Sync independently so a handwritten document never blocks the other reference. */
   private async writeWorkspaceHandbook(): Promise<void> {
     this.availableHandbook = undefined;
+    this.availableGuide = undefined;
     if (!this.workspaceTrusted || !this.workspaceUri) return;
-    const directory = vscode.Uri.joinPath(this.workspaceUri, ".dext");
+    const root = this.workspaceUri;
+    const directory = vscode.Uri.joinPath(root, ".dext");
     const handbook = this.handbook;
-    const target = vscode.Uri.joinPath(directory, handbook.path);
-    try {
-      if (!await insideRealRoot(this.workspaceUri.fsPath, target.fsPath, { allowRoot: false })) return;
-      await vscode.workspace.fs.createDirectory(directory);
-      await this.writeIfChanged(target, handbook.content, handbook.marker);
-      this.availableHandbook = handbook;
-    } catch (error) {
-      this.configDiagnostics.push(`Dext handbook: ${error instanceof Error ? error.message : String(error)}`);
+    for (const file of [handbook, handbook.guide]) {
+      const target = vscode.Uri.joinPath(directory, file.path);
+      try {
+        if (!await insideRealRoot(root.fsPath, target.fsPath, { allowRoot: false })) continue;
+        await vscode.workspace.fs.createDirectory(directory);
+        await this.writeIfChanged(target, file.content, file.marker);
+        if (file === handbook) this.availableHandbook = handbook;
+        else this.availableGuide = target;
+      } catch (error) {
+        this.configDiagnostics.push(`Dext ${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
+  }
+
+  async uiGuide() {
+    await this.typeFilesReady;
+    return { ...this.handbook.guide, uri: this.workspaceTrusted ? this.availableGuide : undefined };
+  }
+
+  private uiGuideInstructions(): string[] {
+    return this.workspaceTrusted && this.availableGuide
+      ? [`When creating or modifying a Dext API that displays content or requests user input, first read .dext/${this.handbook.guide.path} and follow its component, layout, status and action guidance.`]
+      : [];
   }
 
   /** Writes only when content differs. A marker protects pre-existing user documents. */
@@ -1699,7 +1716,9 @@ export class DextApplication {
     const references = handbook ? [`.dext/${handbook.path} (${handbook.chapters[type]})`] : [];
     const declaration = type === "api" ? this.workspaceDeclarationPath() : undefined;
     if (declaration && existsSync(declaration)) references.push(`.dext/${DEXT_TYPES_PATH}`);
-    return references.length ? [`Dext references if needed: ${references.join(", ")}`] : [];
+    const instructions = references.length ? [`Dext references if needed: ${references.join(", ")}`] : [];
+    if (type === "api") instructions.push(...this.uiGuideInstructions());
+    return instructions;
   }
 
   private renderDraftText(resource: ResourceSession, draft: ResourceDocument, flowIssues: readonly ApiFlowIssue[] = []): string {
@@ -2332,11 +2351,13 @@ export class DextApplication {
         "", "User message:", prompt
       ].join("\n");
     } else if (mode === "agent") {
+      await this.typeFilesReady;
       prompt = [
         "Dext Agent mode for this turn. Previous Plan and Ask mode instructions have ended. Follow the current request. Do not automatically regenerate or execute an earlier plan.",
         ...(this.availableHandbook && this.workspaceTrusted
           ? [`Before creating or modifying Dext API modules, read .dext/${this.availableHandbook.path} (${this.availableHandbook.chapters.api}) and follow its API conventions.`]
           : []),
+        ...this.uiGuideInstructions(),
         "", "User message:", prompt
       ].join("\n");
     } else if (metadata.executePlan) {

@@ -37,9 +37,10 @@
 | 布局 · Inline | 补齐；资源元信息、回合状态、脚本摘要 | `gap` 默认 `"sm"`，`wrap` 默认 `true`；接普通内容，复杂块仍保序 | H/D；窄栏换行，以 DOM 顺序朗读，显式不换行时容器允许横向滚动，无绑定 | `UiInline` |
 | 布局 · Section | 补齐；回合片段、资源文档、API 示例、报告 | 必填非空 `title`，可选纯文本 `description`，随后为内容；内部入口可明确指定标题级别 | H/D；原生 section 和 heading，公开报告第一层 h3，嵌套逐级递增至 h6，Stack/Inline 不增加级别 | `UiSection` |
 | 布局 · Flex、FlexItem | 自适应报告和表单 | 方向、主轴分布、交叉轴对齐、换行与间距，子项支持伸缩系数和基准尺寸 | H/D，使用受约束的 CSS Flexbox 属性 | `ui.Flex`、`ui.FlexItem` |
+| 反馈 · [Steps](../src/shared/ui/components/feedback/steps.ts) | 阶段进度、历史结果 | items、orientation。任务摘要由 Form 的 summaryId 指定。使用 updateComponent 替换阶段快照 | H/D，有序列表和 aria-current 标记当前步骤。自动布局由组件宽度和标签长度决定 | `ui.Steps`，见[进度示例](./examples/ui-workflow-progress.ts) |
 | 内容 · Table、Progress、Tooltip | 报告和表单正文 | 支持键控数据、排序、选择与分页的具名表格、确定或不定进度、触发提示的文本 | H/D，表格和进度使用原生语义，提示支持键盘 | `ui.Table`、`ui.Progress`、`ui.Tooltip` |
 | 输入 · Switch、Slider | 工作流交互表单 | 布尔开关和数值范围，默认值与更新值由宿主校验 | D，原生输入控件，历史保留答案 | `ui.Switch`、`ui.Slider` |
-| 布局 · Toolbar | 合并；Composer、History、资源、媒体工具栏 | `label`、`children`；沿用宿主当前顺序和换行，接按钮、菜单触发器、搜索等 | H/D；具名区域，已有工具栏角色和按键按宿主合同保留，无统一焦点接管 | `ui.Toolbar`，仅公开具名内容分组 |
+| 布局 · Toolbar | 合并；Composer、History、资源、媒体工具栏 | `label`、`children`；沿用宿主当前顺序和换行，接按钮、菜单触发器、搜索等 | H/D；具名区域，已有工具栏角色和按键按宿主合同保留，无统一焦点接管 | `ui.Toolbar`，可用 compact 排列紧凑字段，用 trailing 让末项靠右 |
 | 导航 · Tabs | 补齐；会话标签、资源分段、编辑器页导览 | `label`、`selected`、`disabled=false`；TabList、Tab、可选 Panel，关闭/固定动作为 Tab 同级 | H/D 标记、D 绑定；维护 role、可访问名和 aria-selected，关联实际受控区域。真实链接保留导航语义；业务决定选中和拖拽 | `ui.Tabs`、`ui.Tab`，公开页签与面板，不开放关闭和固定 |
 | 导航 · Menu | 合并；Composer 的模式、模型、技能、权限、预设和更多菜单 | 触发器默认收起；项含 label、icon、description、checked、disabled、可选分组和子菜单；Empty 只显示说明 | H/D 标记、D 绑定；现有 ↑↓、Home/End、左右层级、Escape、选中和回焦；宿主保有裁切容器及动作 | `ui.Menu`，单选字段及分组操作菜单 |
 | 输入 · Form | 合并；现有工作流、Agent 表单和 MCP 助手 | `title`、可选 description、Field／组、Error、Actions；表单语义一次提交，沿用隐式动作与默认必填规则 | H/D 标记、D 交互；共享名称、提示、错误和动作状态；宿主验证、收集并提交结果 | `ui.form` 的参数与答案 |
@@ -50,7 +51,7 @@
 | 输入 · Input、Textarea | 合并；Form、History 与资源搜索、MCP、图像／视频备注 | `value` 默认空字符串、可选 placeholder/disabled；Input 选择 text/search/password，Textarea 保留多行；均为叶 | H/D 标记、D 可编辑；原生 label、焦点与选择。草稿、验证、secret、引用、拖放由各入口处理 | `ui.input` 和表单 input 字段 |
 | 输入 · Select | 复用并上移；交互表单，MCP 原生 scope 使用同语义的原生变体 | `options`、`selected`、`multiple=false`、label、placeholder；Trigger 加 listbox/Option，原生变体用 select/option | D 行为；具名、`aria-expanded`、`aria-selected`，保留 manual popover 及失焦/Escape 顺序；宿主验证所选值 | `ui.select` 和表单 select 字段 |
 | 输入 · Radio、Checkbox | 复用；表单选择组、Plan 验收、资源三态按钮按既有角色呈现 | `checked=false`、`disabled=false`、id、组名与 Label；历史显示值随状态，资源三态由页面给出 | H/D 标记、D 操作；原生 Radio 组、Checkbox Space 与 label 点击；宿主保存并回焦 | `ui.radio`、`ui.checkbox` 和表单字段 |
-| 输入 · Button | 复用；全部页面工具栏、菜单、标签和表单 | `type="button"`、`disabled=false`、label/具名图标，内部变体可作提交；接文本和图标 | H/D；禁用用原生属性，图标须有名称，宿主注入动作 | ui.Button 支持正文和页脚，可通过 updateComponent 更新 icon、label、disabled、loading |
+| 输入 · Button | 复用；全部页面工具栏、菜单、标签和表单 | `type="button"`、`disabled=false`、label/具名图标，内部变体可作提交；接文本和图标 | H/D；禁用用原生属性，图标须有名称，宿主注入动作 | ui.Button 支持正文和页脚，显式 variant 指定 primary、secondary、outline、ghost 或 danger，可通过 updateComponent 更新 icon、label、disabled、loading |
 | 覆盖层 · Dialog | 合并；工作流 Dialog、旧权限提示、MCP Assistant | `open=false`、必需可访问标题。可选 Description、关闭/全屏动作、内容、页脚；可放一个 Form | H/D 壳、D 原生 `showModal`；背景 inert、模态焦点范围、分层 Escape 与焦点恢复，业务取消由宿主映射 | 由现有 `presentation` 调用 |
 | 布局 · Grid、Box、Card、ScrollArea | 自适应表单和内容分区 | 等宽或自适应网格、容器内边距、标题和滚动高度 | H/D，共享主题间距，滚动区域可聚焦 | 公开 |
 | 输入 · NumberInput、SearchInput、PasswordInput | 工作流表单 | 数值范围、搜索关键词、仅提交时返回的密码 | D，原生输入，宿主复验和脱敏 | 公开 |

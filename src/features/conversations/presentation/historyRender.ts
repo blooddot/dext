@@ -4,7 +4,7 @@ import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
 import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/ui/components/content/fileReferenceChip.js";
 import { renderUiButton, renderToolbar } from "../../../shared/ui/components/pageControls.js";
-import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderInputSource, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/ui/rendering/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
@@ -20,13 +20,10 @@ import {
   TURN_FORK_ACTION, TURN_COPY_ACTION, TURN_COPY_INPUT_ACTION, TURN_ADD_TO_INPUT_ACTION, TURN_DELETE_ACTION, presentTurn,
   turnTimestamp, turnSteps, turnUsage, presentTurnMode, turnOutputCopyText, type TurnRenderModel
 } from "./turnPresentation.js";
-import { processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
+import { isUserInstruction, processCopyText, presentAgentMessage } from "./agentMessagePresentation.js";
 import { prepareHistoryTrace, type HistoryTraceEvent } from "../domain/agentTraceReplay.js";
 import { truncateMiddle, TRUNCATION_MARKER } from "../domain/truncation.js";
 import {
-  contextReferenceIcon,
-  contextReferenceLabel,
-  inputReferenceDisplayParts,
   inputReferenceDisplayText,
   normalizeInputReferenceSource
 } from "../../workspace/domain/fileReference.js";
@@ -91,7 +88,7 @@ function changedFiles(changes: readonly TurnChange[], sessionId: string | undefi
       "data-history-command": kind === "diff" ? "dext.history.openTurnDiff" : "dext.history.addTurnChangeToDext",
       "data-session-id": sessionId, "data-turn-id": turnId, "data-turn-path": file.path
     })));
-  return renderTurnChanges(adapter, rows).html;
+  return renderTurnChanges(adapter, rows).disclosure.html;
 }
 
 /** Link inline file mentions, including paths abbreviated to a unique suffix. */
@@ -123,20 +120,6 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
     historyActionButton(archiveIcon, archiveCommand, archiveLabel),
     historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation")
   ], session.id);
-}
-
-/** The prompt keeps readable @path tokens as chips; everything around them is
- * escaped text. The raw source is preserved for copy and history replay. */
-function renderedInputSource(source: string): (HtmlFragment | string)[] {
-  return inputReferenceDisplayParts(source).map((part) => {
-    if (part.kind === "text") return part.value;
-    const reference = part.reference;
-    const label = contextReferenceLabel(reference);
-    return FileReferenceChip(htmlUiAdapter, fileReferenceChipDescriptor(label, reference.payload), {
-      modifierClass: "turn-prompt-reference", icon: contextReferenceIcon(reference),
-      ...(reference.kind === "file" && { reference: reference.payload })
-    }).chip;
-  });
 }
 
 // History opens the plan document; building it belongs to the live composer.
@@ -224,7 +207,8 @@ function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHis
     if (event.phase === "tool") {
       const group = toolGroupFor(event, named, trailing, createGroup);
       trailing = event.groupId ? undefined : group;
-      const command = renderToolCommand(adapter, event, renderTerminalText(adapter, event.text), actions);
+      const output = isUserInstruction(event) ? renderInputSource(adapter, event.text) : renderTerminalText(adapter, event.text);
+      const command = renderToolCommand(adapter, event, output, actions);
       if (group) {
         if (event.groupLabel) group.title = event.groupLabel;
         group.commands.push(command.disclosure);
@@ -324,7 +308,7 @@ export function renderHistoryRecord(
   const name = record.title || turnLabel(record, planPath).split(/\r?\n/, 1)[0]!.slice(0, 140);
   const { summary } = renderTurnHeader(htmlUiAdapter, {
     name, renamed: !!record.title, mode: presentTurnMode(record.mode),
-    prompt: executePlan ? undefined : renderedInputSource(record.input),
+    prompt: executePlan ? undefined : renderInputSource(htmlUiAdapter, record.input),
     createdAt: record.createdAt, startedAt: record.timing?.startedAt,
     planStatus: executePlan ? planExecutionLabel(record.process, record.error, planOutcome, acceptance) : undefined,
     spill: { html: historySpillButton(record, sessionId, "Open full input", lines?.input) },

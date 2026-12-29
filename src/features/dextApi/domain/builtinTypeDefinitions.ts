@@ -11,7 +11,7 @@ import { modelOptionTypes } from "../../agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
-  dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
+  stepItem, dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
   UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_MAX_DEPTH,
   UI_VIEW_MAX_NODES, UI_VIEW_MAX_BYTES
 } from "../../../shared/ui/contracts/uiView.js";
@@ -41,7 +41,7 @@ const { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab } = u
 const references = new Map<z.core.$ZodType, string>([
   [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
   [dataFilter, "ui.DataFilter"], [dataSort, "ui.DataSort"], [filterOption, "ui.FilterOption"], [templateSchema, "ui.ItemTemplate"],
-  [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
+  [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
   [lineChildren, "list[ui.TraceLineChild]"], [drawing, "ui.CanvasShape"], [tab, "ui.Tab"], [uiRuleSchema, "ui.Rule"], [uiOptionSchema, "ui.Option"]
 ]);
 
@@ -83,6 +83,9 @@ const fieldHelp: Record<string, string> = {
   "Flex.gap": "Theme gap or 0–128 pixels.",
   "Section.title": "A non-empty visible heading.",
   "Section.description": "Plain text below the heading. Omitted by default.",
+  "Steps.orientation": "Auto uses available width, label lengths and stage count. Force horizontal or vertical if needed.",
+  "Steps.statusLabel": "Optional caption next to task, for example a localized status.",
+  "Steps.items": "The first running, paused, waiting, blocked or failed stage marks the current step.",
   "Empty.text": "A non-empty visible message.",
   "Trace.ordered": "Defaults to false.",
   "Trace.children": "Only TraceLine nodes are allowed directly inside a Trace.",
@@ -177,6 +180,7 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
     { name: "line", type: "number" }, { name: "character", type: "number" }
   ] },
   { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: uiFields(uiActionMenu, "ActionMenu") },
+  { name: "ui.StepItem", description: "One stage. Omit status when progress is unknown.", fields: uiFields(stepItem, "StepItem") },
   { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: uiFields(menuItem, "MenuItem") },
   { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: uiFields(dataList, "DataList") },
   { name: "ui.FilterOption", description: "A labelled scalar value.", fields: uiFields(filterOption, "FilterOption") },

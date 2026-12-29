@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
+import { categories, galleryExample } from "../src/features/resources/presentation/uiGallery.js";
+import { UI_COMPONENTS } from "../src/shared/ui/api/uiComponents.js";
 import { workspaceHandbooks } from "../src/app/handbook.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/dextApi/domain/dextApiTypes.js";
@@ -373,7 +375,10 @@ describe("generated Dext TypeScript surface", () => {
       '    await view.updateComponent(event.id, { value: event.value, children: [ui.Text({ text: "Next" })] });',
       '  }',
       '} });',
-      'const interactive = await ui.open(ui.Form({ title: "Run", children: [',
+      'const interactive = await ui.open(ui.Form({ title: "Run", collapsible: true, help: "Help", summaryId: "summary", metaId: "count", children: [',
+      '  ui.Text({id:"count",text:"1 / 1"}),',
+      '  ui.Inline({id:"summary",children:[ui.Text({id:"task",text:"Build"}),ui.Badge({id:"state",text:"Running"})]}),',
+      '  ui.Steps({id:"stages",items:[{title:"Build"}]}),',
       '  ui.Toolbar({label: "Tools", children: [ui.Button({ id: "run", label: "Run", action: "start" })]}),',
       '  ui.Progress({id: "progress", label: "Progress", value: 0}),',
       '  ui.Tabs({id: "mode", label: "Mode", children:[ui.Tab({title:"Main", children:[ui.Switch({name:"ok",id:"flag",label:"OK"})]})]}),',
@@ -382,6 +387,11 @@ describe("generated Dext TypeScript surface", () => {
       '  if (event.id === "flag") { const checked: boolean | undefined = event.value; }',
       '  if (event.id === "run") { const action: "start" = event.action; }',
       '  if (event.id === "mode") { const key: string = event.value; }',
+      '  await view.updateComponent("task", {text:"Review"});',
+      '  await view.updateComponent("state", {text:"Waiting",status:"waiting"});',
+      '  await view.updateComponent("stages", {task:"Review", items:[{title:"Review",status:"waiting"}]});',
+      '  // @ts-expect-error Unknown step state',
+      '  await view.updateComponent("stages", {items:[{title:"Review",status:"unregistered"}]});',
       '  await view.updateComponent("progress", {value: 50});',
       '  await view.updateComponent("flag", {value: false});',
       '  await view.updateComponent("run", {loading: true});',
@@ -700,7 +710,22 @@ describe("generated Dext TypeScript surface", () => {
     });
     const directory = join(root, ".dext");
     const content = await readFile(join(directory, "HANDBOOK.md"), "utf8");
+    const guide = await readFile(join(directory, "UI-GUIDE.md"), "utf8");
     expect(content).toBe(workspaceHandbooks[edition].content);
+    expect(content).toContain("](./UI-GUIDE.md)");
+    expect(guide).toBe(workspaceHandbooks[edition].guide.content);
+    expect(guide).toContain(edition === "zh" ? "# Dext 界面设计指南" : "# Dext UI Guide");
+    expect(guide).not.toContain("{{");
+    if (edition === "en") expect(guide).not.toMatch(/[\u4e00-\u9fff、]/);
+    for (const name of categories.Compositions) {
+      expect(guide).toContain(galleryExample(name));
+      expect(content + guide).not.toContain("ui." + name);
+    }
+    for (const text of [content, guide]) {
+      const rows = text.split("\n").filter(line => /^\| \w+ \| `ui\.[A-Z]/.test(line));
+      const builders = [...rows.join("\n").matchAll(/`ui\.(\w+)`/g)].map(match => match[1]);
+      expect(builders.sort()).toEqual(Object.keys(UI_COMPONENTS).sort());
+    }
     expect(content).toContain(heading);
     if (edition === "en") expect(content).not.toMatch(/[\u4e00-\u9fff、]/);
     for (const chapters of Object.values(workspaceHandbooks[edition].chapters)) {
@@ -711,7 +736,7 @@ describe("generated Dext TypeScript surface", () => {
     expect(content).toContain("`ui.Dialog`");
     for (const method of BUILTIN_METHODS) expect(content).toContain(`| \`${method.id}\` |`);
 
-    const samples = Array.from(content.matchAll(/```ts\n([\s\S]*?)\n```/g), match => match[1]!);
+    const samples = Array.from((content + "\n" + guide).matchAll(/```ts\n([\s\S]*?)\n```/g), match => match[1]!);
     expect(samples.length).toBeGreaterThanOrEqual(5);
     await mkdir(join(directory, "api", "team"));
     for (const [index, source] of samples.entries()) {
@@ -729,9 +754,9 @@ describe("generated Dext TypeScript surface", () => {
     expect(result.stdout).toContain("up to date");
   });
 
-  it("refuses to replace a handwritten handbook when generating workspace files from the CLI", async () => {
+  it.each(["HANDBOOK.md", "UI-GUIDE.md"])("preserves a handwritten %s during CLI generation", async name => {
     const root = await tempWorkspace();
-    const target = join(root, ".dext", "HANDBOOK.md");
+    const target = join(root, ".dext", name);
     await mkdir(dirname(target));
     await writeFile(target, "# Team notes");
 
@@ -840,10 +865,12 @@ describe("generated Dext TypeScript surface", () => {
     // reason to call the project out of date — or to rewrite it on every reload.
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
-    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json", "HANDBOOK.md"]) {
+    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json", "HANDBOOK.md", "UI-GUIDE.md"]) {
       const file = join(root, ".dext", path);
       await writeFile(file, (await readFile(file, "utf8")).replace(/\n/g, "\r\n"), "utf8");
     }
+    const regenerated = await run(process.execPath, [script, "--workspace", root]);
+    expect(regenerated.stdout).not.toContain("wrote");
     const result = await run(process.execPath, [script, "--workspace", root, "--check"]);
     expect(result.stdout).toContain("up to date");
   });
@@ -945,7 +972,7 @@ describe("generated Dext TypeScript surface", () => {
     expect(result.stdout).toContain("up to date");
   }, 60_000);
 
-  it.each(["api/dext.d.ts", "HANDBOOK.md"])("reports a mismatch after a manual edit to %s", async path => {
+  it.each(["api/dext.d.ts", "HANDBOOK.md", "UI-GUIDE.md"])("reports a mismatch after a manual edit to %s", async path => {
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
     const target = join(root, ".dext", path);

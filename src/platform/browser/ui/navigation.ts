@@ -4,6 +4,33 @@ let nextTabGroup = 0;
  * references when a group joins this document, including restored fragments. */
 export function registerUiNavigation(): void {
   if (customElements.get("dext-ui-tabs")) return;
+  customElements.define("dext-ui-steps", class extends HTMLElement {
+    private frame = 0;
+    private readonly observer = new ResizeObserver(([entry]) => {
+      cancelAnimationFrame(this.frame);
+      if (!entry?.contentRect.width) return;
+      // A Range measures the actual font, including mixed CJK/Latin and wrapped lines.
+      const labels = this.querySelectorAll(".step-label");
+      const range = this.ownerDocument.createRange();
+      let widest = 0;
+      for (const label of labels) {
+        range.selectNodeContents(label);
+        const width = Array.from(range.getClientRects()).reduce((sum, rect) => sum + rect.width, 0);
+        widest = Math.max(widest, width);
+      }
+      // Permit balanced two-line labels before switching the entire sequence.
+      const needed = Math.max(72, Math.min(176, Math.ceil(widest * 0.85) + 8)) * labels.length;
+      const vertical = entry.contentRect.width < needed;
+      // Changing direction changes the height of this same observed box.
+      if (vertical !== this.hasAttribute("data-vertical")) {
+        this.frame = requestAnimationFrame(() => this.toggleAttribute("data-vertical", vertical));
+      }
+    });
+    connectedCallback(): void {
+      if (this.dataset.orientation === "auto") this.observer.observe(this);
+    }
+    disconnectedCallback(): void { cancelAnimationFrame(this.frame); this.observer.disconnect(); }
+  });
   customElements.define("dext-ui-toast", class extends HTMLElement {
     connectedCallback(): void {
       const close = this.querySelector("button");
@@ -141,6 +168,7 @@ export function registerUiNavigation(): void {
 }
 
 export function revealUiField(field: HTMLElement): void {
+  field.closest("form")?.querySelector<HTMLButtonElement>(".interaction-toggle[aria-expanded=false]")?.click();
   const ancestors: HTMLElement[] = [];
   for (let parent = field.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
   for (const parent of ancestors.reverse()) {

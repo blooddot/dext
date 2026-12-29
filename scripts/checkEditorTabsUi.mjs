@@ -366,7 +366,9 @@ try {
   }
   const reference = JSON.parse(await readFile('dist/api-reference.json', 'utf8'));
   let copied;
+  let guideOpened = false;
   const provider = new ui.ResourceBrowserProvider({
+    openUiGuide: () => { guideOpened = true; },
     copyText: code => { copied = code; },
     manager, restorer: new ui.EditorTabRestorer(manager), scope: 'project',
     dataSource: { list: async () => [], definition: async () => undefined },
@@ -401,12 +403,12 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 64);
+  assert.equal(new Set(typeLinks).size, 66);
   assert.match(await evaluate(`document.getElementById('ui-type-UiRenderView').textContent`), /updateContent/);
   assert.match(await evaluate(`document.getElementById('ui-type-UiView').textContent`), /updateComponent/);
   for (const name of ['UiView', 'UiRenderView', 'UiDataList', 'UiItemTemplate', 'UiFieldReference', 'UiDataFilter', 'UiFilterOption', 'UiDataSort',
     'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
-    'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiTooltip',
+    'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiSteps', 'UiStepItem', 'UiTooltip',
     'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
   }
@@ -462,7 +464,8 @@ try {
   await evaluate(`window.pick=name=>Array.from(document.querySelectorAll('.gallery-list button')).find(b=>b.textContent===name).click();
     window.edit=(selector,value)=>{const field=document.querySelector(selector);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
     window.act=action=>document.querySelector('[data-gallery-action='+action+']').click();`);
-  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button').length`), 61);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button:not([data-surface])').length`), 62);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button[data-surface]').length`), 4);
   const focusEditor = () => evaluate(`document.querySelector('.gallery-code textarea.inputarea').focus()`);
   const ctrl = process.platform === 'darwin' ? 4 : 2;
   async function editExample(text) {
@@ -477,6 +480,16 @@ try {
   const edited = original.replace('64', '82');
   await editExample(edited);
   assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /82/);
+  await evaluate("act('tokens');document.body.dataset.dextTheme='dark'");
+  const swatch = `getComputedStyle(document.querySelector('.gallery-tokens [data-samples=Colors] span')).backgroundColor`;
+  const dark = await evaluate(swatch);
+  assert.equal(await evaluate(`!document.querySelector('.gallery-preview').checkVisibility()
+    && [...document.querySelectorAll('.gallery-tokens dt')].every(dt => getComputedStyle(dt).getPropertyValue(dt.textContent).trim())`), true);
+  await writeFile(join(artifacts, 'gallery-tokens.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate("document.body.dataset.dextTheme='light'");
+  assert.notEqual(await evaluate(swatch), dark, 'swatches follow a theme change while open');
+  await evaluate("act('tokens');delete document.body.dataset.dextTheme");
+  assert.equal(await evaluate(`document.querySelector('.gallery-preview').checkVisibility()`), true);
   const copyRequest = await evaluate(`act('copy');messages.at(-1)`);
   await provider.handleMessage(provider.listTabKey, copyRequest);
   assert.equal(copied, edited);
@@ -495,12 +508,81 @@ try {
       document.querySelector('[data-gallery-action=copy]').disabled && document.querySelector('[data-gallery-action=insert]').disabled`), true);
     assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /82/);
   }
+  const guideRequest = await evaluate("act('guide');messages.at(-1)");
+  assert.equal(guideRequest.action, 'guide');
+  assert.equal('code' in guideRequest, false);
+  await provider.handleMessage(provider.listTabKey, guideRequest);
+  assert.equal(guideOpened, true, 'guide works with invalid editor content');
+  await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:` + JSON.stringify(updates.pop()) + '}))');
+  assert.equal(await evaluate("document.querySelector('[data-gallery-action=copy]').disabled"), true);
   assert.equal(await evaluate(`act('reset'); act('copy'); messages.at(-1).code`), original);
   assert.equal(await evaluate(`document.querySelector('.gallery-error').textContent`), '');
   assert.match(await evaluate(`document.querySelector('.gallery-preview').textContent`), /64/);
+  await evaluate("document.body.dataset.dextTheme='dark';pick('Form');document.querySelector('.gallery-list [aria-pressed=true]').scrollIntoView({block:'center'});window.scrollTo(0,0)");
+  await waitFor("document.querySelector('.gallery-preview input[role=switch]')?.checkVisibility()", "Form controls");
+  await writeFile(join(artifacts, 'gallery-form.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  const preview = '.gallery-preview';
+  await evaluate(`pick("Input");edit('.gallery-preview input', 'a')`);
+  assert.equal(await evaluate(`document.querySelector('.gallery-preview input').ariaInvalid`), 'true');
+  assert.equal(await evaluate(`document.querySelector('.gallery-preview .interaction-field-error').textContent`), 'Use three or more characters.');
+  await writeFile(join(artifacts, 'gallery-validation.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`edit('.gallery-preview input', 'valid')`);
+  assert.equal(await evaluate(`document.querySelector('.gallery-preview input').ariaInvalid`), null);
+  await evaluate("pick('Field states')");
+  await waitFor(`document.querySelector('.gallery-preview .interaction-code-editor[data-readonly] .view-lines')?.textContent.includes('npm')`, "Read-only command");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.gallery-preview .interaction-code-editor')).borderStyle"), "dashed");
+  await writeFile(join(artifacts, 'gallery-field-states.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  for (const [name, selector] of [['Input','input'],['SearchInput','input'],['NumberInput','input'],['PasswordInput','input'],
+    ['Select','[aria-haspopup]'],['MultiSelect','[aria-haspopup]'],['RadioGroup','.interaction-option'],
+    ['CheckboxGroup','.interaction-option'],['Slider','[data-ui=scalar]'],['Switch','[data-ui=scalar]'],['Textarea','textarea']]) {
+    await evaluate(`pick("${name}")`);
+    const fields = await evaluate(`Array.from(document.querySelectorAll('${preview} fieldset'), field => {
+      const el = field.querySelector('${selector}'), s = getComputedStyle(el);
+      return { height: el.offsetHeight, radius: s.borderRadius, opacity: Number(s.opacity), disabled: field.disabled };
+    })`);
+    assert.deepEqual(fields.map(f => [f.disabled, f.opacity]), [[false,1],[true,0.55]], name);
+    assert.equal(fields[0].height, fields[1].height, name);
+    if (!['RadioGroup','CheckboxGroup','Textarea'].includes(name)) assert.equal(fields[0].height, 32, name);
+    if (!['Slider','Switch'].includes(name)) assert.equal(fields[0].radius, '6px', name);
+  }
+  await evaluate(`pick('Table')`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.gallery-preview .data-tools input, [data-ui-gallery] > aside input'),
+    el => [el.offsetHeight, getComputedStyle(el).borderRadius])`), [[32,'6px'], [32,'6px']]);
+  await evaluate(`pick('Alert')`);
+  await writeFile(join(artifacts, 'gallery-feedback.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  for (const narrow of [false, true]) {
+    await evaluate("pick('FlexItem')");
+    assert.equal(await evaluate(`{
+      const row = document.querySelector('.gallery-preview [data-ui=flex]');
+      const box = row.querySelector('[data-ui=flex-item]').getBoundingClientRect();
+      const badge = row.querySelector('[data-ui=badge]').getBoundingClientRect();
+      Math.abs((box.top + box.bottom - badge.top - badge.bottom) / 2) <= 0.5
+    }`), true, 'Ready is vertically centered in the ' + (narrow ? 'narrow' : 'wide') + ' preview');
+    await evaluate("act('narrow')");
+  }
+  await evaluate("pick('Steps')");
+  assert.equal(await evaluate("document.querySelector('.gallery-preview').dataset.mode"), "render");
+  assert.equal(await evaluate("document.querySelector('.gallery-preview dext-ui-steps').childElementCount"), 1);
+  await waitFor("document.querySelector('.gallery-preview dext-ui-steps:not([data-vertical])')?.checkVisibility()", "Wide steps");
+  await evaluate("act('narrow')");
+  await waitFor("document.querySelector('.gallery-preview dext-ui-steps[data-vertical]')?.checkVisibility()", "Narrow steps");
+  assert.equal(await evaluate(`{
+    pick('Workflow progress');
+    const head = document.querySelector('.gallery-preview h3');
+    const help = head.querySelector('.interaction-help').getBoundingClientRect();
+    help.right === head.getBoundingClientRect().right && help.top === head.getBoundingClientRect().top
+  }`), true, 'standalone help fits the title row without reserving space for window controls');
+  await evaluate("pick('Separator')");
+  assert.equal(await evaluate(`{
+    const rule = document.querySelector('.gallery-preview hr');
+    rule.offsetWidth > 0 && rule.offsetWidth === rule.parentElement.clientWidth
+  }`), true, 'the separator spans its content column');
+  await evaluate("act('narrow');delete document.body.dataset.dextTheme");
   await evaluate("pick('Loading')");
   assert.equal(await evaluate(`document.querySelector('.gallery-preview [data-ui="loading"][role="status"]').textContent`), 'Loading conversations…');
-  for (const [example, labels] of [['Button', ['Run build']], ['Toolbar', ['Refresh', 'Save']]]) {
+  const variants = ['primary', 'secondary', 'outline', 'danger', 'ghost'];
+  const actions = ['Run build', 'Save', 'Retry', 'Stop', 'Details'];
+  for (const [example, labels] of [['Button', [...actions, ...actions]], ['Toolbar', ['Refresh', 'Save']]]) {
     await evaluate(`pick(${JSON.stringify(example)})`);
     const buttons = await evaluate(`Array.from(document.querySelectorAll('.gallery-preview [data-ui-body] button'), button => {
       const box = button.getBoundingClientRect();
@@ -508,15 +590,22 @@ try {
       const range = document.createRange();
       range.selectNodeContents(button.lastChild);
       const label = range.getBoundingClientRect();
-      return { text: button.textContent, gap: label.left - icon.right,
+      return { text: button.textContent, variant: button.dataset.variant, disabled: button.disabled,
+        height: box.height, iconSize: [icon.width, icon.height], gap: label.left - icon.right,
         offsetY: icon.top + icon.height / 2 - (box.top + box.height / 2),
         offsetX: (icon.left + label.right - box.left - box.right) / 2 };
     })`);
     assert.deepEqual(buttons.map(button => button.text), labels);
+    if (example === 'Button') {
+      assert.deepEqual(buttons.map(b => b.variant), [...variants, ...variants]);
+      assert.deepEqual(buttons.map(b => b.disabled), labels.map((_, i) => i >= variants.length));
+    }
     for (const button of buttons) {
+      assert.equal(button.height, 32);
+      assert.deepEqual(button.iconSize, [16, 16]);
       assert.ok(Math.abs(button.offsetY) <= 1, `${button.text} icon vertical offset: ${button.offsetY}px`);
       assert.ok(Math.abs(button.offsetX) <= 1, `${button.text} content horizontal offset: ${button.offsetX}px`);
-      assert.ok(button.gap > 0, `${button.text} icon and label need a gap`);
+      assert.equal(button.gap, 4, `${button.text} icon and label gap`);
     }
   }
   await evaluate(`pick('Diff')`);
@@ -593,6 +682,14 @@ try {
   assert.doesNotMatch(await evaluate(`JSON.stringify(messages.at(-1))`), /dummy-secret/);
   await evaluate(`edit('[data-ui-gallery] aside input',''); pick('Dialog');act('open')`);
   assert.equal(await evaluate(`!!document.querySelector('.gallery-preview dialog:modal')`), true);
+  assert.equal(await evaluate(`{
+    const dialog = document.querySelector('.gallery-preview dialog:modal');
+    const title = dialog.querySelector('h3').getBoundingClientRect();
+    [...dialog.querySelectorAll('.interaction-close')].every(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.height === 24 && rect.top === title.top;
+    })
+  }`), true, 'the editor toolbar button height does not affect dialog controls');
   await key('Escape', 27);
   await waitFor(`!document.querySelector('dialog:modal')`, 'dialog dismissal');
   await evaluate(`{
@@ -609,6 +706,9 @@ try {
   await key('Escape', 27);
   await waitFor(`!document.querySelector('dialog:modal')`,'image dismissal');
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate("act('tokens')");
+  assert.equal(await evaluate("document.querySelector('.gallery-tokens').checkVisibility() && document.documentElement.scrollWidth <= innerWidth"), true);
+  await writeFile(join(artifacts, 'gallery-tokens-narrow.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`pick('Progress');document.querySelector('.gallery-list').scrollLeft=0;window.scrollTo(0,0)`);
   await waitFor(`document.querySelector('.gallery-code .monaco-editor').offsetWidth < 320`, 'narrow editor');
   await focusEditor();
@@ -619,12 +719,17 @@ try {
   assert.deepEqual(await evaluate(numbers), [1, 2, 3]);
   await key('Home', 36, ctrl);
   await waitFor(`${lineX} === ${startX}`, 'horizontal scroll reset');
+  assert.equal(await evaluate(`{
+    const guide = document.querySelector('[data-gallery-action=guide]').getBoundingClientRect();
+    const heading = document.querySelector('.gallery-detail h1').getBoundingClientRect();
+    guide.left >= heading.right && guide.top < heading.bottom && guide.right <= innerWidth
+  }`), true, 'the UI Guide stays beside the heading at 320px');
   await writeFile(join(artifacts, 'gallery-narrow.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.gallery-list button')).flatMap(button=>{
     button.click();act('copy');
     const error=document.querySelector('.gallery-error').textContent;
     const overflow=document.documentElement.scrollWidth > innerWidth;
-    return error || overflow || !messages.at(-1).code.includes("ui."+button.textContent+"(")
+    return error || overflow || !messages.at(-1).code.includes("ui."+(button.dataset.surface ?? button.textContent)+"(")
       ? [[button.textContent,error,overflow]] : [];
   })`), []);
   await evaluate(`pick('Button');document.querySelector('.gallery-preview [data-ui-body] button').click()`);

@@ -259,10 +259,14 @@ describe("sidebar input notifications", () => {
     expect(h.messages.some((message) => message.type === "activeConversation" && message.activeId === "background")).toBe(true);
     // The buffered events are restored before the focus hand-off, so the
     // revealed question is on screen when the Webview tries to focus it.
-    const executing = h.messages.findIndex((message) => message.type === "executing" && message.sessionId === "background" && message.value);
+    const history = h.messages.findIndex((message) => message.type === "outputSession" && message.session.id === "background"
+      && message.liveTurnId === turnId);
+    const executing = h.messages.findIndex((message, index) => index > history && message.type === "executing"
+      && message.turnId === turnId && message.value);
     const restored = h.messages.findIndex((message) => message.type === "agentEvents" && message.sessionId === "background");
     const focus = h.messages.findIndex((message) => message.type === "focusAgentInput" && message.sessionId === "background");
-    expect(executing).toBeGreaterThanOrEqual(0);
+    expect(history).toBeGreaterThanOrEqual(0);
+    expect(executing).toBeGreaterThan(history);
     expect(restored).toBeGreaterThan(executing);
     expect(focus).toBeGreaterThan(restored);
 

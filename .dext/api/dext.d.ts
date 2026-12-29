@@ -192,7 +192,7 @@ declare module "dext" {
     type: "Alert";
     id?: string;
     text: string;
-    tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "info".
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "info".
   }
 
   /** Result returned by ui.alert. */
@@ -207,8 +207,8 @@ declare module "dext" {
     type: "Badge";
     id?: string;
     text: string;
-    status?: "pending" | "in_progress" | "completed"; // Task status. Omitted by default.
-    tone?: "normal" | "muted" | "info" | "warning" | "error"; // When omitted, the task status keeps its original appearance.
+    status?: "pending" | "in_progress" | "completed" | "skipped" | "failed" | "paused" | "waiting" | "blocked"; // Task status. Omitted by default.
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // When omitted, the task status keeps its original appearance.
   }
 
   /** Group children with themed padding, optional border and vertical spacing. */
@@ -221,7 +221,7 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. */
+  /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
   export interface UiButton {
     type: "Button";
     id?: string;
@@ -233,7 +233,7 @@ declare module "dext" {
     loading?: boolean;
     iconOnly?: boolean;
     icon?: string;
-    variant?: "primary" | "secondary" | "ghost" | "outline";
+    variant?: "primary" | "secondary" | "ghost" | "outline" | "danger";
     requires?: string[];
   }
 
@@ -566,7 +566,7 @@ declare module "dext" {
   }
 
   /** A display node allowed inside a layout container. */
-  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiDataList;
+  export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiSteps | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiDataList;
 
   /** Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
   export interface UiList {
@@ -638,7 +638,7 @@ declare module "dext" {
   }
 
   /** A read-only display node accepted by ui.render. A tree accepts up to 32 levels, 1000 nodes and 262144 UTF-8 bytes. Validation reports the location of an invalid node, such as nodes[0].children[1]. */
-  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiDataList;
+  export type UiNode = UiTrace | UiTraceLine | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiSteps | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiDataList;
 
   /** A numeric field with optional bounds and step. */
   export interface UiNumberInput {
@@ -854,6 +854,22 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
+  /** One stage. Omit status when progress is unknown. */
+  export interface UiStepItem {
+    title: string;
+    status?: "pending" | "in_progress" | "completed" | "skipped" | "failed" | "paused" | "waiting" | "blocked";
+  }
+
+  /** Responsive sequence of 1–128 stages. Update items to change progress. See Workflow progress for a complete panel. */
+  export interface UiSteps {
+    type: "Steps";
+    id?: string;
+    task?: string;
+    statusLabel?: string; // Optional caption next to task, for example a localized status.
+    orientation?: "auto" | "horizontal" | "vertical"; // Auto uses available width, label lengths and stage count. Force horizontal or vertical if needed.
+    items: UiStepItem[]; // The first running, paused, waiting, blocked or failed stage marks the current step.
+  }
+
   /** A dialog or inline form. */
   export interface UiSurface {
     type: "Dialog" | "Form";
@@ -861,6 +877,10 @@ declare module "dext" {
     title: string;
     description?: string;
     children: UiBody[];
+    collapsible?: boolean;
+    help?: string;
+    metaId?: string;
+    summaryId?: string;
     footer?: UiButton[];
   }
 
@@ -942,7 +962,7 @@ declare module "dext" {
     type: "Text";
     id?: string;
     text: string;
-    tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "normal".
   }
 
   /** A multiline text field. */
@@ -965,14 +985,16 @@ declare module "dext" {
     type: "Toast";
     id?: string;
     text: string;
-    tone?: "normal" | "muted" | "info" | "warning" | "error";
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success";
   }
 
-  /** A named wrapping row of content or form controls. */
+  /** A wrapping row. Use compact for inline fields and trailing to align the last child to the end. */
   export interface UiToolbar {
     type: "Toolbar";
     id?: string;
     label: string;
+    compact?: boolean;
+    trailing?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
@@ -997,7 +1019,7 @@ declare module "dext" {
     type: "TraceDescription";
     id?: string;
     text: string;
-    tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "normal".
   }
 
   /** A decorative icon for a process row. */
@@ -1011,13 +1033,13 @@ declare module "dext" {
   export interface UiTraceLine {
     type: "TraceLine";
     id?: string;
-    status?: "pending" | "in_progress" | "completed"; // Omitted by default.
-    tone?: "normal" | "muted" | "info" | "warning" | "error"; // Defaults to "normal".
+    status?: "pending" | "in_progress" | "completed" | "skipped" | "failed" | "paused" | "waiting" | "blocked"; // Omitted by default.
+    tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "normal".
     children: UiTraceLineChild[];
   }
 
   /** A read-only node that can appear inside a trace line. */
-  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
+  export type UiTraceLineChild = UiTrace | UiTraceIcon | UiTraceTitle | UiTraceDescription | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiSteps | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert;
 
   /** The title of a process row. */
   export interface UiTraceTitle {
@@ -1317,7 +1339,7 @@ declare module "dext" {
     Flex<const C extends UiBody[], const I extends string = never>(props: Omit<UiFlex, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiFlex, "children"> & { children: C; id?: NoInfer<I> };
     /** Size one group of children inside Flex. Basis is auto, pixels or an integer percentage. */
     FlexItem<const C extends UiBody[], const I extends string = never>(props: Omit<UiFlexItem, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiFlexItem, "children"> & { children: C; id?: NoInfer<I> };
-    /** A named wrapping row of content or form controls. */
+    /** A wrapping row. Use compact for inline fields and trailing to align the last child to the end. */
     Toolbar<const C extends UiBody[], const I extends string = never>(props: Omit<UiToolbar, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiToolbar, "children"> & { children: C; id?: NoInfer<I> };
     /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
     Tabs<const C extends UiPanel[], const I extends string = never>(props: Omit<UiTabs, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTabs, "children"> & { children: C; id?: NoInfer<I> };
@@ -1327,6 +1349,8 @@ declare module "dext" {
     Disclosure<const C extends UiBody[], const I extends string = never>(props: Omit<UiDisclosure, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDisclosure, "children"> & { children: C; id?: NoInfer<I> };
     /** Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
     Table<const I extends string = never>(props: Omit<UiTable, "type" | "id"> & { id?: I }): UiTable & { id?: NoInfer<I> };
+    /** Responsive sequence of 1–128 stages. Update items to change progress. See Workflow progress for a complete panel. */
+    Steps<const I extends string = never>(props: Omit<UiSteps, "type" | "id"> & { id?: I }): UiSteps & { id?: NoInfer<I> };
     /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
     Progress<const I extends string = never>(props: Omit<UiProgress, "type" | "id"> & { id?: I }): UiProgress & { id?: NoInfer<I> };
     /** A text label with additional help on focus or hover. */
@@ -1392,11 +1416,11 @@ declare module "dext" {
     RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiRadioGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Choose multiple options. */
     CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiCheckboxGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. */
+    /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
     Button<const A extends string, const I extends string = never>(props: Omit<UiButton, "type" | "action" | "id"> & { action: A; id?: I }): UiButton & { action: A; id?: NoInfer<I> };
-    /** A modal form for ui.show or ui.open. */
+    /** A modal form for ui.show or ui.open. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge). */
     Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
-    /** An inline form for ui.show or ui.open. */
+    /** An inline form for ui.show or ui.open. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed. */
     Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
     List<const I extends string = never>(props: Omit<UiDataList, "type" | "id"> & { id?: I }): UiDataList & { id?: NoInfer<I> };
     Text(props: Omit<UiTemplateNode<UiText>, "type">): UiTemplateNode<UiText>;

@@ -25,8 +25,9 @@ const response = { kind: 'workflow', executions: [execution({ kind: 'ask', text:
   execution({ kind: 'ask', text: '{invalid JSON}' })] };
 const usageEvents = [{ phase: 'status', text: '', usage: { totalTokens: 900 } },
   { phase: 'status', text: '', usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 234 } }];
+const instructionImage = '.dext-global/attachments/0123456789abcdef01234567.png';
 const instruction = { phase: 'tool', toolKind: 'step', solo: true, title: 'User instruction',
-  text: 'verify(input): Promise<string>\n保留这三种签名', done: true };
+  text: `@${instructionImage} verify(input): Promise<string>\n保留这三种签名`, done: true };
 const commandEvent = { phase: 'tool', id: 'three', solo: true, toolKind: 'command',
   title: 'pwsh -NoProfile -Command "rg -n ' + 'long-pattern'.repeat(20) + ' src\ngit status --short"',
   text: '223:- matching text\n M src/error.ts\n' + command };
@@ -122,9 +123,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     }
     assert.equal(await evaluate('richCopies.length'), 1, 'code copy stays text only');
   };
-  const checkChangedFileActions = async (turn, sessionId, turnId, diffMessage) => {
+  const checkChangedFileActions = async (turn, sessionId, turnId, diffMessage, addMessage) => {
     // Let the turn's pending scroll and layout run before the click helper measures its targets.
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const summary = `${turn} [data-turn-section="changes"] > summary`;
+    const tableVisible = () => evaluate(`document.querySelector('${turn} .output-turn-changes').getBoundingClientRect().height > 0`);
+    assert.equal(await evaluate(`document.querySelector('${summary}').innerText.trim()`), 'Changed files · 1');
+    assert.equal(await tableVisible(), false, 'the file table starts collapsed');
+    await click(summary);
+    assert.equal(await tableVisible(), true);
     const headers = await evaluate(`[...document.querySelectorAll('${turn} .output-turn-changes th')].map(cell=>cell.textContent)`);
     assert.deepEqual(headers, ['File', 'Change', 'Diff', '']);
     assert.equal(await evaluate(`document.querySelectorAll('${turn} .output-turn-changes thead button').length`), 0);
@@ -145,6 +152,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     await evaluate(`messages.length = 0; document.querySelector('${diff}').focus()`);
     await key('Enter', 13);
     assert.deepEqual(await evaluate('messages'), [diffMessage]);
+    await evaluate('messages.length = 0');
+    await click(`${turn} .output-turn-change-add`);
+    assert.deepEqual(await evaluate('messages'), [addMessage]);
+    await evaluate(`document.querySelector('${summary}').focus()`);
+    await key('Enter', 13);
+    assert.equal(await tableVisible(), false, 'Enter collapses the file table');
   };
   await evaluate(`window.selection={profileId:'codex',permission:'full-access',model:'test-model',reasoningEffort:'',speed:'',serviceTier:''};
     window.sidebarFixture={methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'codex',provider:'codex',label:'Codex CLI',command:'codex',models:['test-model']}],agentSelection:selection};
@@ -338,9 +351,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`[...document.querySelectorAll('.agent-stream-panel > details')].every(row=>!row.offsetHeight)`), true);
   await evaluate(`host({type:'agentEvent',sessionId:'active',event:${JSON.stringify(instruction)}})`);
   await settle();
-  const visibleInstructions = `[...document.querySelectorAll('.agent-stream-panel > details code')]
-    .filter(code=>code.offsetHeight).map(code=>code.textContent)`;
-  assert.deepEqual(await evaluate(visibleInstructions), [instruction.text]);
+  const checkInstruction = async context => {
+    const visibleInstructions = `[...document.querySelectorAll('.agent-stream-panel > details code')]
+      .filter(code=>code.offsetHeight).map(code=>code.textContent)`;
+    assert.deepEqual(await evaluate(visibleInstructions), [instruction.text.replace('@.dext-global/attachments/', '')]);
+    await click('[data-user-instruction] .attachment-chip .attachment-open');
+    assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='openFileReference')"),
+      { type: 'openFileReference', ...context, reference: instructionImage });
+  };
+  await checkInstruction({ sessionId: 'active', turnId: record.id });
   await click('.process-toolbar > [title="Copy process"]');
   const proseCopy = await evaluate(`messages.findLast(m=>m.type==='clipboardWrite').text`);
   assert.match(proseCopy, /Following the group[\s\S]*Reviewing results/);
@@ -650,6 +669,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await spinnerMotion(), 'none');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-script-view] button:disabled').getClientRects().length`), 0);
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-turn-section=changes] > summary').getClientRects().length`), 0);
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'display-view',
     changes:[{path:'src/view.ts',reason:'fixture change'}]});`);
   assert.equal(await spinnerMotion(), 'none', 'recorded progress must stop moving once the turn settles');
@@ -664,6 +684,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   console.log('PASS two read-only displays stay ordered and their code stays inert after Changes arrive');
   await checkChangedFileActions('[data-turn-id="display-view"]', 'active', 'display-view', {
     type: 'openTurnDiff', sessionId: 'active', turnId: 'display-view', path: 'src/view.ts'
+  }, {
+    type: 'addTurnChangeToInput', sessionId: 'active', turnId: 'display-view', path: 'src/view.ts'
   });
   console.log('PASS Conversation file links and Diff buttons send distinct requests');
 
@@ -965,7 +987,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     document.querySelector('.history-record').open=true;
     document.querySelector('[data-turn-section="process"]').open=true;`);
   await click(textView);
-  assert.deepEqual(await evaluate(visibleInstructions), [instruction.text]);
+  await checkInstruction({});
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.agent-stream-panel'),'::before').content`), 'none');
   await click('[data-turn-section="process"] > summary [data-copy]');
   assert.equal(await evaluate("messages.findLast(m=>m.type==='copy').text"), 'User instruction\n' + instruction.text);
@@ -989,6 +1011,8 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   })`), { trees: 2, inert: 0, disabled: true, path: 'src/view.ts' });
   await checkChangedFileActions('[data-turn-id="saved-view"]', 's1', 'saved-view', {
     type: 'historyCommand', command: 'dext.history.openTurnDiff', sessionId: 's1', turnId: 'saved-view', path: 'src/view.ts'
+  }, {
+    type: 'historyCommand', command: 'dext.history.addTurnChangeToDext', sessionId: 's1', turnId: 'saved-view', path: 'src/view.ts'
   });
   console.log('PASS History file links and Diff buttons send distinct requests');
 

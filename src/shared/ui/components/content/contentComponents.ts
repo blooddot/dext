@@ -79,7 +79,7 @@ export function Table<E>({ element }: UiRenderAdapter<E>, table: UiTable,
   ]);
 }
 
-export function Tooltip<E>({ element }: UiRenderAdapter<E>, label: string, text: string): E {
+export function Tooltip<E>({ element }: UiRenderAdapter<E>, label: string | E, text: string): E {
   return element("dext-ui-tooltip", { tabindex: "0", "aria-description": text }, [
     label, element("span", { role: "tooltip", popover: "manual", "aria-hidden": "true" }, [text])
   ]);

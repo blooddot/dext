@@ -17,9 +17,11 @@ export function setEditorTokenTheme(theme: EditorTokenTheme | undefined): void {
 }
 
 function applyEditorFont(editor: monaco.editor.ICodeEditor, css: CSSStyleDeclaration): void {
+  const field = editor.getContainerDomNode().classList.contains("interaction-reference-field");
   editor.updateOptions({
-    fontFamily: css.getPropertyValue("--vscode-editor-font-family").trim() || "Consolas, monospace",
-    fontSize: parseFloat(css.getPropertyValue("--vscode-editor-font-size")) || 13
+    fontFamily: field ? css.getPropertyValue("--vscode-font-family").trim() || "sans-serif"
+      : css.getPropertyValue("--vscode-editor-font-family").trim() || "Consolas, monospace",
+    fontSize: parseFloat(css.getPropertyValue(field ? "--dext-font-control" : "--vscode-editor-font-size")) || 13
   });
 }
 

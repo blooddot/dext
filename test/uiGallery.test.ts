@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { categories, galleryExample, isGalleryName, parseGalleryCode } from "../src/features/resources/presentation/uiGallery.js";
+import { categories, compositions, galleryExample, isGalleryName, parseGalleryCode } from "../src/features/resources/presentation/uiGallery.js";
 import { UI_COMPONENTS } from "../src/shared/ui/api/uiComponents.js";
 
 describe("UI Kit workflow examples", () => {
-  const names = Object.values(categories).flat();
+  const names = Object.values(categories).flat().filter(isGalleryName);
 
   it("lists each public builder exactly once and rejects inherited names", () => {
     expect([...names].sort()).toEqual(Object.keys(UI_COMPONENTS).sort());
@@ -19,6 +19,43 @@ describe("UI Kit workflow examples", () => {
     expect(snippet).toContain("ui." + name + "(");
     expect(snippet).toContain("ui." + mode + "(");
     expect(code).toBe('import { ui } from "dext";\n\n' + snippet);
+  });
+
+  it.each(categories.Compositions)("previews %s as a composition without registering a builder", name => {
+    const { code, mode } = parseGalleryCode(galleryExample(name));
+
+    expect(isGalleryName(name)).toBe(false);
+    expect(code).toContain("ui." + compositions[name].surface.type + "(");
+    expect(mode).toBe(name === "Workflow progress" ? "open" : "show");
+  });
+
+  it.each(["Input", "SearchInput", "Textarea", "NumberInput", "PasswordInput", "Select", "MultiSelect",
+    "RadioGroup", "CheckboxGroup", "Switch", "Slider"] as const)("previews %s with a separate disabled field", name => {
+    const { definition } = parseGalleryCode(galleryExample(name));
+    const [enabled, disabled] = definition.fields;
+
+    expect(definition.fields).toHaveLength(2);
+    expect(enabled?.disabled).toBeFalsy();
+    expect(disabled).toMatchObject({ id: enabled!.id + "Disabled", type: enabled!.type, disabled: true });
+    expect(disabled?.required).toBeFalsy();
+  });
+
+  it.each(["Alert", "Toast"] as const)("renders four semantic tones for %s", name => {
+    const { definition, mode } = parseGalleryCode(galleryExample(name));
+
+    expect(mode).toBe("render");
+    expect(definition.layout).toMatchObject([{ type: "Stack", children:
+      ["info", "success", "warning", "error"].map(tone => ({ type: name, tone })) }]);
+  });
+
+  it("shows the sequence alone and composes its controls separately", () => {
+    const steps = parseGalleryCode(galleryExample("Steps"));
+    const panel = parseGalleryCode(galleryExample("Workflow progress"));
+
+    expect(steps.mode).toBe("render");
+    expect(steps.definition.layout).toEqual([{ type: "Steps", items: expect.any(Array) }]);
+    expect(panel.definition).toMatchObject({ metaId: "count", summaryId: "task", collapsible: true });
+    expect(panel.definition.layout?.map(node => node.type)).toEqual(["Text", "Inline", "Steps", "Toolbar"]);
   });
 
   it("accepts edits to nested builders, preserves formatting and leaves the original intact", () => {

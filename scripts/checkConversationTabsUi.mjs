@@ -235,5 +235,31 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.ok(draft.includes('keep draft'), draft);
   assert.equal(draft.split('import').length, 2, draft);
   assert.equal(draft.split('ui.Separator').length, 3, draft);
+  // Let history paint before delivering the live replay, as on a slow tab switch.
+  await evaluate(`tabs(true)`);
+  await click('[data-session-id="pinned"] .conversation-tab-label');
+  await click('[data-session-id="active"] .conversation-tab-label');
+  const switchId = await evaluate("sent.findLast(m=>m.type==='selectConversation').switchId");
+  const snapshot = { type: 'outputSession', switchId, liveTurnId: 'live', session: {
+    id: 'active', createdAt: 1, updatedAt: 2, turns: [
+      { id: 'saved', createdAt: 1, input: 'Previous task', process: [], output: 'Previous result' }
+    ]
+  } };
+  const openTurns = () => evaluate(`[...document.querySelectorAll('details.output-turn[open]')].map(row=>row.dataset.turnId)`);
+  await evaluate(`host(${JSON.stringify(snapshot)})`);
+  assert.deepEqual(await openTurns(), [], 'the first render does not open a stored turn');
+  for (let attempt = 0; attempt < 20 && await evaluate("document.querySelector('#result-body').dataset.loading"); attempt++) {
+    await settle();
+  }
+  assert.equal(await evaluate("document.querySelector('#result-body').getAttribute('aria-busy')"), 'false');
+  assert.deepEqual(await openTurns(), [], 'the previous turn stays closed while the running turn is in transit');
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id="saved"]').textContent.includes('Previous result')`), false,
+    'the collapsed result is not rendered in the background');
+  await evaluate(`host({type:'executing',sessionId:'active',turnId:'live',source:'Current task',value:true,switchId:${switchId}})`);
+  assert.deepEqual(await openTurns(), ['live'], 'only the running turn opens on replay');
+  await click('details.output-turn[data-turn-id="saved"] > summary');
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id="saved"]').textContent.includes('Previous result')`), true,
+    'the previous result still loads on demand');
+  console.log('PASS switching to a running tab opens only the live turn');
   console.log('PASS rounded tab background, aligned and scrollable tabs, roles, focus, running state, close/pin, drafts and dragging');
 });

@@ -544,8 +544,8 @@ try {
     await evaluate(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))`);
     await evaluate(`window.sizeSurface=${surface};window.sizeToggle=sizeSurface.querySelector('.interaction-fullscreen-toggle');sizeToggle.focus();`);
     const box = async () => JSON.parse(await evaluate(`{const r=sizeSurface.getBoundingClientRect();JSON.stringify({width:Math.round(r.width),height:Math.round(r.height),left:Math.round(r.left),top:Math.round(r.top)})}`));
-    assert.equal(await evaluate(`sizeToggle.classList.contains('codicon-chrome-maximize')`), true, `${presentation}: starts maximizable`);
-    assert.equal(await evaluate(`getComputedStyle(sizeToggle,'::before').content`), '"\ueab9"', `${presentation}: maximize glyph comes from the linked codicon stylesheet`);
+    assert.equal(await evaluate(`sizeToggle.querySelector('.codicon').classList.contains('codicon-chrome-maximize')`), true, `${presentation}: starts maximizable`);
+    assert.equal(await evaluate(`getComputedStyle(sizeToggle.querySelector('.codicon'),'::before').content`), '"\ueab9"', `${presentation}: maximize glyph comes from the linked codicon stylesheet`);
     assert.equal(await evaluate(`sizeToggle.getAttribute('aria-label')`), "Fullscreen interaction");
     const small = await box(); assert.ok(small.width < 320 && small.height < 640, `${presentation}: starts at its own size`);
     await evaluate(`sizeToggle.click()`);
@@ -557,8 +557,8 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
     await evaluate(`new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))`);
     assert.equal(await evaluate(`sizeSurface.classList.contains('interaction-fullscreen')`), true);
-    assert.equal(await evaluate(`sizeToggle.classList.contains('codicon-chrome-restore')`), true);
-    assert.equal(await evaluate(`getComputedStyle(sizeToggle,'::before').content`), '"\ueabb"', `${presentation}: the restore glyph replaces the maximize glyph`);
+    assert.equal(await evaluate(`sizeToggle.querySelector('.codicon').classList.contains('codicon-chrome-restore')`), true);
+    assert.equal(await evaluate(`getComputedStyle(sizeToggle.querySelector('.codicon'),'::before').content`), '"\ueabb"', `${presentation}: the restore glyph replaces the maximize glyph`);
     assert.equal(await evaluate(`sizeToggle.getAttribute('aria-label')`), "Restore interaction size");
     assert.equal(await evaluate(`{const close=sizeSurface.querySelector('.interaction-close:not(.interaction-fullscreen-toggle)').getBoundingClientRect();const toggle=sizeToggle.getBoundingClientRect();close.left>=toggle.right && close.right<=innerWidth}`), true, `${presentation}: close stays beside the toggle`);
     // The answers sit on the bottom edge and the request's text scrolls in the height
@@ -573,7 +573,7 @@ try {
     assert.equal(await evaluate(`replies.length`), count, `${presentation}: Escape in fullscreen does not cancel`);
     await evaluate(`sizeToggle.click();sizeToggle.click()`);
     assert.equal(await evaluate(`sizeSurface.classList.contains('interaction-fullscreen')`), false, `${presentation}: the second press restores`);
-    assert.equal(await evaluate(`sizeToggle.classList.contains('codicon-chrome-maximize')`), true);
+    assert.equal(await evaluate(`sizeToggle.querySelector('.codicon').classList.contains('codicon-chrome-maximize')`), true);
     await evaluate(`view.updateUi({...sizeState,status:'cancelled'});`);
   }
   await evaluate(`window.notice=state('notice',InteractionUI.uiCallForm('alert',{message:'Read this'}));view.updateUi(notice);`);
@@ -1206,12 +1206,12 @@ try {
         const label = `${type} ${layout} ${height}px`;
         assert.deepEqual(restored, normal, label + " restores the original layout");
         assert.equal(full.head, normal.head, label + " keeps the title at its natural height");
-        if (layout !== "title") assert.equal(full.gap, 14, label + " keeps the natural title gap");
+        if (layout !== "title") assert.equal(full.gap, 16, label + " keeps the natural title gap");
         assert.ok(full.bottom >= 0 && full.bottom <= 40, label + " keeps the actions in reach");
         assert.deepEqual(full.controls, normal.controls, label + " preserves control heights");
         if (layout === "tabs") {
           assert.equal(full.editor, 160);
-          assert.equal(alternate.gap, 14);
+          assert.equal(alternate.gap, 16);
           assert.ok(alternate.reports.length === 1 && alternate.scrolls, label + " scrolls the active panel");
           assert.ok(!full.wrapperScrolls && !alternate.wrapperScrolls, label + " avoids extra scrollbars around reports");
         }

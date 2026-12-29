@@ -1,5 +1,5 @@
 /**
- * Generates the Dext TypeScript declaration and workspace handbook.
+ * Generates the Dext TypeScript declaration, workspace handbook and UI guide.
  *
  *   node scripts/generateDextTypes.mjs [--check]                  # dist/dext.d.ts — the copy the extension ships
  *   node scripts/generateDextTypes.mjs [--check] --workspace <dir> # <dir>/.dext/ — the project the workspace commits
@@ -170,7 +170,8 @@ export async function buildWorkspaceLayout(workspace) {
     projectApiDirectories(settings)
   );
   const { handbook } = generator.resolveOutputLanguages(settings["dext.outputLanguage"]);
-  return [...files, generator.workspaceHandbooks[handbook]];
+  const manual = generator.workspaceHandbooks[handbook];
+  return [...files, manual, manual.guide];
 }
 
 /** Whether `current` is the generated text, ignoring the line endings the checkout
@@ -269,11 +270,11 @@ async function runCli(argv) {
   for (const file of files) {
     const target = path.join(directory, file.path);
     await mkdir(path.dirname(target), { recursive: true });
-    if (file.marker) {
+    if (!file.createOnly) {
       const current = await readFile(target, "utf8").catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
-      if (current !== undefined && !current.startsWith(file.marker)) throw new Error(`Preserved existing user file ${target}.`);
+      if (current !== undefined && file.marker && !current.startsWith(file.marker)) throw new Error(`Preserved existing user file ${target}.`);
       if (current !== undefined && sameText(current, file.content)) continue;
     }
     try {

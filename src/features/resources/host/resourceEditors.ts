@@ -39,6 +39,16 @@ export class ResourceEditors implements vscode.Disposable {
     this.documents.clear();
   }
 
+  async showGuide(guide: { path: string; content: string; uri: vscode.Uri | undefined }): Promise<void> {
+    const uri = guide.uri ?? this.document(guide.path, guide.content);
+    try {
+      await vscode.commands.executeCommand("markdown.showPreview", uri);
+    } catch {
+      // Markdown preview can be disabled in VS Code.
+      await vscode.window.showTextDocument(uri, { preview: true });
+    }
+  }
+
   async showDraft(resource: ResourceSession): Promise<void> {
     const { draft, target } = resource;
     if (!draft) throw new Error("No resource changes to review.");

@@ -9,7 +9,7 @@ export function renderFeedback<E>({ element }: UiRenderAdapter<E>, node: Extract
     // This can be the only visible content before the Webview receives CSS or icon fonts.
     return element("div", {
       "data-ui": "loading", role: "status",
-      style: "display:flex;align-items:center;justify-content:center;gap:10px;padding:24px;color:var(--vscode-descriptionForeground,currentColor)",
+      style: "display:flex;align-items:center;justify-content:center;gap:var(--dext-space-sm,8px);padding:var(--dext-space-xl,24px);color:var(--dext-ui-muted,var(--vscode-descriptionForeground,currentColor))",
       ...attributes
     }, [
       element("span", {

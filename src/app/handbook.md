@@ -156,6 +156,8 @@ console.log(answer.text);
 
 ## 交互与展示
 
+设计工作流界面前，先看 [Dext 界面设计指南](./UI-GUIDE.md)。指南包含组件选型、窄屏布局、状态与操作规则，以及可以直接运行的进度、审核和确认示例。也可在 **UI Kit → UI Guide** 打开。**Compositions** 中的名称是组合示例，使用下表中的构建器实现。
+
 执行 **Dext: View Resources**，进入 **UI Kit**。按名称搜索组件，修改 TypeScript 示例看预览，点击 **Copy** 或 **Insert in Input**，再到 Code 运行。预览只渲染支持的示例。
 
 | 目标 | 写法 | 读取结果 |

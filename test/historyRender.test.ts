@@ -436,15 +436,19 @@ describe("Dext history rendering", () => {
       expect(rows[index]).toMatch(/<td class="output-turn-change-diff"><button[^>]*data-history-command="dext.history.openTurnDiff"/);
       expect(rows[index]).toContain(`data-session-id="session-1" data-turn-id="turn-2" data-turn-path="${path}"`);
     });
-    // The table closes the body, after the turn's timeline and output.
+    expect(html).toContain('<details class="turn-section" data-turn-section="changes"><summary>');
+    expect(html).toContain('Changed files · <span>2</span>');
     expect(html).toContain('<table class="output-turn-changes"><thead><tr><th>File</th><th>Change</th><th>Diff</th><th aria-label="Add to Input"></th></tr></thead><tbody>');
     // Each row offers its changed lines as an Input reference.
     expect(html).toMatch(/<td class="output-turn-change-actions"><button[^>]*title="Add this file&#39;s lines to Input"[^>]*class="output-turn-change-add icon-button compact"/);
     expect(html).toContain('data-history-command="dext.history.addTurnChangeToDext"');
     expect(html.indexOf('class="output-turn-changes"')).toBeGreaterThan(html.indexOf('data-turn-section="process"'));
+    expect(html.indexOf('data-turn-section="changes"')).toBeGreaterThan(html.indexOf('data-turn-section="output"'));
     // No table for a turn without changed files, and no reason leaks into the copied text.
     const withoutFiles: DextHistoryRecord = { id: turn.id, createdAt: turn.createdAt, input: turn.input, output: turn.output, process: turn.process };
-    expect(renderHistoryRecord(withoutFiles, "session-1")).not.toContain("output-turn-changes");
+    const empty = renderHistoryRecord(withoutFiles, "session-1");
+    expect(empty).not.toContain('data-turn-section="changes"');
+    expect(empty).not.toContain("output-turn-changes");
     expect(historyTurnMarkdown(turn)).not.toContain("no stated reason");
   });
 
@@ -854,6 +858,27 @@ describe("Dext history rendering", () => {
     const text = historyProcessCopyText(turn, true);
 
     expect(text).toBe("Adding four signatures\n\nUser instruction\nKeep three\n\nRemoved the fourth");
+  });
+
+  it("renders references only in user instructions and copies the original tokens", () => {
+    const attachment = ".dext-global/attachments/0123456789abcdef01234567.png";
+    const text = `@${attachment} 参考 <示例>\n@src/view.ts#L4,1-L8,2`;
+    const turn: DextHistoryRecord = {
+      id: "steered", createdAt: 1, input: "Check", output: "",
+      process: [
+        { phase: "tool", toolKind: "step", solo: true, title: "User instruction", text },
+        { phase: "tool", toolKind: "command", solo: true, title: "User instruction", text }
+      ]
+    };
+
+    const body = processBody(renderHistoryRecord(turn));
+
+    expect(body.match(/class="attachment-chip turn-prompt-reference"/g)).toHaveLength(2);
+    expect(body).toContain(`data-open-file-reference="${attachment}"`);
+    expect(body).toContain('data-open-file-reference="src/view.ts#L4,1-L8,2"');
+    expect(body).toContain("</span> 参考 &lt;示例&gt;\n");
+    expect(body).toContain(`<code>@${attachment} 参考 &lt;示例&gt;\n@src/view.ts#L4,1-L8,2</code>`);
+    expect(historyProcessCopyText(turn, true)).toBe(`User instruction\n${text}`);
   });
 
   it("copies command titles with their output and keeps commands with no output", () => {

@@ -441,6 +441,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (page !== "builtin" && command === "dext.reloadMethods") return;
       return await resourceCommandFor(page === "project" ? "project" : "global", page === "builtin" ? apiDataSource : resourceDataSource)(command, payload);
     },
+    openUiGuide: () => sidebar.openUiGuide(),
     insertExample: async (code, snippet) => {
       await vscode.commands.executeCommand("dext.sidebar.focus");
       sidebar.insertUiExample(code, snippet);

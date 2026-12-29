@@ -529,6 +529,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "focusInput" });
   }
 
+  async openUiGuide(): Promise<void> {
+    await this.resourceEditors.showGuide(await this.application.uiGuide());
+  }
+
   insertUiExample(code: string, snippet: string): void {
     this.postWhenReady({ type: "insertUiExample", code, snippet });
   }
@@ -1490,8 +1494,15 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (!this.messageQueue.isReady || !view) {
       return;
     }
-    if (message.type === "outputSession" && message.session.turns.length > TRANSCRIPT_PAGE_SIZE) {
-      const { session } = message;
+    let payload = message;
+    if (message.type === "outputSession") {
+      // History reaches the Webview before the live replay. Identify the newest
+      // turn now so the first paint doesn't expand the previous result.
+      const liveTurnId = this.conversation.coordinator.turnOf(message.session.id);
+      if (liveTurnId) payload = { ...message, liveTurnId };
+    }
+    if (payload.type === "outputSession" && payload.session.turns.length > TRANSCRIPT_PAGE_SIZE) {
+      const { session } = payload;
       const previewCount = session.turns.length - 1;
       const turns = session.turns.map((record, i) => {
         if (i >= previewCount || record.executePlan) return record;
@@ -1499,10 +1510,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         return { id, input, createdAt, process: [], output: "", ...(title && { title }), ...(mode && { mode }),
           ...(timing && { timing }), ...(spillPath && { spillPath }), ...(spillLines && { spillLines }) };
       });
-      if (await view.webview.postMessage({ ...message, session: { ...session, turns, previewCount } }) !== false) return;
-    } else if (await view.webview.postMessage(message) !== false) {
-      return;
+      payload = { ...payload, session: { ...session, turns, previewCount } };
     }
+    if (await view.webview.postMessage(payload) !== false) return;
     this.messageQueue.markNotReady();
     if (message.type !== "agentEvent" && message.type !== "agentEvents") this.messageQueue.enqueue(message);
   }

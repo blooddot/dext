@@ -21,7 +21,7 @@ function session(ids: string[]): DextHistorySession {
 }
 
 function harness(stored: DextHistorySession, visibleIds: string[]) {
-  const row = () => ({ disclosure: {}, hydrate: vi.fn() });
+  const row = (open = false) => ({ disclosure: { open }, hydrate: vi.fn() });
   const outputTurns = new Map(visibleIds.map((id) => [id, row()]));
   const browser: {
     renderedId: string | undefined;
@@ -61,7 +61,12 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
     get: (id: string) => outputTurns.get(id),
     set: (id: string, value: ReturnType<typeof row>) => { outputTurns.set(id, value); },
     clear: () => { outputTurns.clear(); transcript.active = undefined; },
-    create: (id: string) => { const turn = row(); outputTurns.set(id, turn); transcript.active = turn; return turn; }
+    create: vi.fn((id: string, _input: string, options: { open: boolean }) => {
+      const turn = row(options.open);
+      outputTurns.set(id, turn);
+      transcript.active = turn;
+      return turn;
+    })
   };
   const context = {
     session: stored, browser, conversationViewCache, earlierTurns: undefined, TRANSCRIPT_PAGE_SIZE: 48, editor: {},
@@ -79,6 +84,32 @@ function harness(stored: DextHistorySession, visibleIds: string[]) {
   runInNewContext(`${renderer}\nbrowser.renderedSignature = conversationSignature(session);`, context);
   return context;
 }
+
+describe("restoring a running conversation", () => {
+  it.each([
+    { ids: ["saved"], open: [] },
+    { ids: ["saved", "live"], open: ["live"] }
+  ])("opens only the live turn if it is already in history $ids", ({ ids, open }) => {
+    const context = harness(session(ids), []);
+    runInNewContext("receiveSnapshot({type:'outputSession',session,liveTurnId:'live'})", context);
+    expect([...context.outputTurns].filter(([, turn]) => turn.disclosure.open).map(([id]) => id)).toEqual(open);
+    expect(context.hydrateStoredTurn).toHaveBeenCalledTimes(open.length);
+  });
+
+  it("keeps the existing live row when delayed history already contains that turn", () => {
+    const context = harness(session(["saved", "live"]), ["live"]);
+    const live = context.outputTurns.get("live")!;
+    live.disclosure.open = true;
+    Object.assign(context, { executing: true, activeExecutionSessionId: "session", activeTurnId: "live" });
+
+    runInNewContext("renderOutputSession(session, 'live')", context);
+
+    expect(context.transcript.create.mock.calls.map(([id]) => id)).toEqual(["saved"]);
+    expect(context.transcript.active).toBe(live);
+    expect(context.outputTurns.get("saved")?.disclosure.open).toBe(false);
+    expect(context.hydrateStoredTurn).not.toHaveBeenCalled();
+  });
+});
 
 describe("refreshing a conversation after deletion", () => {
   it("removes a newly streamed failed turn even when deletion restores the previous historical signature", () => {

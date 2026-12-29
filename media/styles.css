@@ -298,12 +298,12 @@ button.primary.plan-build.conflict:hover:not(:disabled) {
 /* Upstream sizes code at 85%, which is 11.9px on the todo row's 14px. */
 .agent-todo-text.markdown-body code { font-size: 12px; }
 .agent-todo-item.active {
-  --todo-accent: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+  --todo-accent: var(--dext-ui-info);
 }
 .agent-todo-item.active > .codicon { color: var(--todo-accent); }
 .agent-todo-item.active .agent-todo-status { color: color-mix(in srgb, var(--todo-accent) 65%, var(--vscode-foreground)); }
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.active .agent-todo-status { color: var(--vscode-foreground); }
-.agent-todo-item[data-status="completed"] > .codicon { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+.agent-todo-item[data-status="completed"] > .codicon { color: var(--dext-ui-success); }
 .agent-todo-item[data-status="completed"] .agent-todo-text { color: var(--vscode-descriptionForeground); }
 .agent-todo-verify { margin-top: 2px; font-size: 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; white-space: normal; }
 .agent-todo-group > details > summary { list-style: none; cursor: pointer; }
@@ -534,7 +534,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
-  border-radius: var(--dext-ui-surface);
+  border-radius: var(--dext-ui-radius-card);
   color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
   box-shadow: var(--dext-ui-shadow);
@@ -592,7 +592,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
 .ui-dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--dext-space-sm);
   padding: 0 12px 12px;
 }
 
@@ -3386,6 +3387,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .output-turn-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-mode,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section.agent-input-history > summary,
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="changes"] > summary,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="process"] > summary {
   color: var(--vscode-foreground);
 }
@@ -3468,19 +3470,19 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   font-family: var(--vscode-editor-font-family);
 }
 
-/* Read-only @path chips fit the prompt's prose, not the composer's controls. */
-.output-turn-prompt .attachment-chip {
+/* Read-only chips in prompts and follow-up instructions fit the surrounding text. */
+.attachment-chip.turn-prompt-reference {
   height: 20px;
   margin-block: 1px;
   vertical-align: bottom;
 }
 
-.output-turn-prompt .attachment-open {
+.turn-prompt-reference .attachment-open {
   height: 18px;
   font: inherit;
 }
 
-.output-turn-prompt .attachment-open .codicon {
+.turn-prompt-reference .attachment-open .codicon {
   font-size: 13px;
 }
 
@@ -3613,7 +3615,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   margin: 2px 0 0;
 }
 
+.turn-section[data-turn-section="changes"] {
+  margin-top: var(--dext-space-sm);
+}
+
 .turn-section.agent-input-history > summary,
+.turn-section[data-turn-section="changes"] > summary,
 .turn-section[data-turn-section="process"] > summary {
   min-height: 26px;
   padding: 0;
@@ -3625,6 +3632,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 }
 
 .turn-section.agent-input-history > summary > .disclosure-chevron,
+.turn-section[data-turn-section="changes"] > summary > .disclosure-chevron,
 .agent-input-disclosure > summary > .disclosure-chevron,
 .turn-section[data-turn-section="process"] > summary > .disclosure-chevron {
   flex: 0 0 12px;
@@ -3634,6 +3642,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 }
 
 .turn-section.agent-input-history[open] > summary,
+.turn-section[data-turn-section="changes"][open] > summary,
 .turn-section[data-turn-section="process"][open] > summary {
   color: color-mix(in srgb, var(--vscode-foreground) 70%, transparent);
 }
@@ -3842,19 +3851,6 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-messag
   }
 }
 
-.turn-output .markdown-body :is(h2, h3, h4) { position: relative; }
-.turn-output .markdown-body :is(h2, h3, h4)::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  /* Align with the visible glyphs on the first line of a wrapped heading. */
-  top: calc(.5lh + .07em);
-  transform: translateY(-50%);
-  width: 3px;
-  height: .95em;
-  border-radius: 2px;
-  background: var(--turn-markdown-accent, currentColor);
-}
 :is(.turn-output, [data-turn-section="process"]) .markdown-body li::marker { color: var(--turn-markdown-accent, currentColor); }
 :is(.turn-output, [data-turn-section="process"]) .markdown-body code:not(pre code, a code) {
   color: var(--turn-code-color, inherit);
@@ -3871,13 +3867,13 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-trace-messag
 .history-record-body .markdown-body:not(.agent-todo-text) {
   max-width: 100%;
   margin-inline: 0;
-  font-size: 15px;
-  line-height: 1.8;
+  font-size: var(--dext-font-body);
+  line-height: var(--dext-leading);
 }
 
 #result-body .agent-trace-message .markdown-body,
 .history-record-body .agent-trace-message .markdown-body {
-  font-size: 14px;
+  font-size: var(--dext-font-body);
 }
 
 /* 1.7 leading leaves upstream's .25em between list items looking cramped. */
@@ -4170,10 +4166,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output > :is(.
   min-height: 22px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground);
+  gap: var(--dext-space-xs);
+  padding: 2px var(--dext-space-xs);
+  border-radius: var(--dext-ui-radius-small);
+  color: var(--dext-ui-muted);
   cursor: pointer;
   list-style: none;
   font-family: var(--vscode-font-family);
@@ -4187,7 +4183,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output > :is(.
 
 .agent-stream-item.agent-trace-tool > summary:hover,
 .agent-trace-command > summary:hover {
-  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
+  background: var(--dext-ui-surface-hover);
 }
 
 /* Keep collapsed commands compact and leave room for the chevron. */
@@ -4582,10 +4578,10 @@ button.method-row:hover {
 .json-output { min-width: 0; max-width: 100%; }
 .json-output-text { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 /* Reports and code blocks must not set the grid's intrinsic column width. */
-.agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
-.agent-inputs:has(> .agent-input-card) { margin: 10px 0; }
-:where(.agent-inputs > .agent-input-card) { position: relative; min-width: 0; padding: 14px; border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-surface); background: var(--vscode-editor-background); }
-.agent-input-disclosure > summary { display: flex; align-items: center; gap: 6px; min-height: 26px; cursor: pointer; list-style: none; }
+.agent-inputs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--dext-space-md); }
+.agent-inputs:has(> .agent-input-card) { margin: var(--dext-space-md) 0; }
+:where(.agent-inputs > .agent-input-card) { position: relative; min-width: 0; padding: var(--dext-ui-panel-padding); border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-radius-card); background: var(--dext-ui-surface); }
+.agent-input-disclosure > summary { display: flex; align-items: center; gap: var(--dext-space-xs); min-height: var(--dext-ui-compact); cursor: pointer; list-style: none; }
 .agent-input-disclosure > summary::-webkit-details-marker { display: none; }
 .agent-input-disclosure > summary:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
 .agent-input-disclosure > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
@@ -4593,8 +4589,8 @@ button.method-row:hover {
 .agent-input-disclosure:not([open]) > summary > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .agent-input-disclosure[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 .agent-input-disclosure-body { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px 18px; min-width: 0; color: var(--vscode-foreground); }
-.agent-input-field { min-width: 0; padding-top: 8px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
-.agent-input-field > strong { display: block; overflow-wrap: anywhere; }
+.agent-input-field { min-width: 0; padding-top: var(--dext-space-xs); }
+.agent-input-field > strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
 .agent-input-field p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A settled card lists the whole set of choices with the picked ones marked, so
    the answer is readable against the alternatives it was chosen from. */
@@ -4633,12 +4629,11 @@ button.method-row:hover {
 }
 .agent-input-disclosure-body .interaction-description { margin: 0; }
 .agent-input-answer { margin: 4px 0 0; color: var(--vscode-descriptionForeground); white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-inputs > .agent-input-card.command-approval { padding: 8px 10px; }
-.command-approval .interaction-head > h3 { font-size: 13px; line-height: 22px; }
-.command-approval .interaction-close { top: 7px; }
-.command-approval .interaction-form { margin: 0; gap: 8px; }
+.agent-inputs > .agent-input-card.command-approval { padding: var(--dext-space-sm) var(--dext-space-md); }
+.command-approval .interaction-head > h3 { font-size: var(--dext-font-control); line-height: var(--dext-ui-icon-control); }
+.command-approval .interaction-window-actions { top: var(--dext-space-sm); right: var(--dext-space-md); }
+.command-approval .interaction-form { margin: 0; gap: var(--dext-space-sm); }
 .command-approval .interaction-actions { padding-top: 0; border: 0; }
-.command-approval .interaction-actions .interaction-button { min-height: 26px; padding: 3px 10px; }
 .command-approval .agent-input-disclosure-body { margin-top: 6px; }
 /* Approval Markdown has a warning followed by label/value pairs. History
    wraps each literal in a copyable block, while live cards use bare pre. */
@@ -4689,7 +4684,12 @@ button.method-row:hover {
 /* A multiline answer shows `@path` as the Composer's chip; resizing follows the
    textarea it replaces. */
 .interaction-reference-field { height: 96px; resize: vertical; overflow: hidden; }
-.interaction-reference-line { height: 34px; resize: none; }
+/* Monaco sets theme variables on the editor itself. Only form answers use the input palette. */
+.interaction-reference-field > .monaco-editor {
+  --vscode-editor-background: var(--dext-ui-input) !important;
+  --vscode-editorGutter-background: var(--dext-ui-input) !important;
+}
+.interaction-reference-line { height: var(--dext-ui-control); resize: none; }
 
 .resource-toolbar { flex-wrap: wrap; }
 .resource-toolbar .plan-target-group { flex: 1; min-width: 100px; }
@@ -4966,7 +4966,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
 .dext-projected-composition .monaco-editor .inputarea.ime-input,
 .interaction-reference-field .monaco-editor .inputarea.ime-input { opacity: 0; }
 .dext-projected-composition .monaco-editor .cursors-layer > .cursor,
-.interaction-reference-field .monaco-editor .cursors-layer > .cursor { visibility: visible !important; }
+.interaction-reference-field:focus-within .monaco-editor .cursors-layer > .cursor { visibility: visible !important; }
 .monaco-editor .view-line .dext-ref-chip {
   color: var(--vscode-textLink-foreground, #173e67);
   background: var(--vscode-textCodeBlock-background, #e3effb);

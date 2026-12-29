@@ -89,6 +89,79 @@ it("omits submit and cancel only for an explicit empty footer on an event-driven
     .toMatchObject({ actions: [{ id: "submit" }], show_cancel: true });
 });
 
+function openEventOnlyForm() {
+  const form = composeUiForm(ui.Form({ title, footer: [], children: [
+    ui.Switch({ name: "run", label: "Run" }), scope, ui.PasswordInput({ name: "key", label: "Key" })
+  ] }), true);
+  const onEvent = vi.fn();
+  const onChange = vi.fn();
+  const publish = vi.fn();
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent, onChange }, undefined, publish, () => {});
+  request.start();
+  return { ...request, onEvent, onChange, publish };
+}
+
+it("delivers successive boolean Switch and Select changes without a footer until the view is closed", async () => {
+  const { handle, respond, onEvent, onChange, publish } = openEventOnlyForm();
+  const change = { kind: "ui", type: "form", status: "changed", name: "run" };
+  const enable = { ...change, answers: { run: { type: "input", value: "true" } } };
+  const disable = { ...change, answers: { run: { type: "input", value: "false" } } };
+
+  expect(respond(enable, 0)).toBe(true);
+  expect(respond(disable, 1)).toBe(false);
+  await Promise.resolve();
+  expect(respond(disable, 0)).toBe(false);
+  expect(respond(disable, 2)).toBe(true);
+  await Promise.resolve();
+  expect(respond({ ...change, name: "scope", answers: {
+    ...disable.answers, scope: { type: "select", selected: ["Global"] }, key: { type: "input", value: "secret" }
+  } }, 4)).toBe(true);
+  await Promise.resolve();
+
+  const toggle = { type: "change", component: "Switch", id: "run", name: "run" };
+  expect(onEvent).toHaveBeenCalledTimes(3);
+  expect(onEvent).toHaveBeenNthCalledWith(1, { ...toggle, value: true }, handle);
+  expect(onEvent).toHaveBeenNthCalledWith(2, { ...toggle, value: false }, handle);
+  expect(onEvent).toHaveBeenNthCalledWith(3, { type: "change", component: "Select", id: "scope", name: "scope", value: "Global" }, handle);
+  expect(onChange).toHaveBeenLastCalledWith({ name: "scope", value: "Global", values: { run: false, scope: "Global" } }, handle);
+  expect(publish.mock.lastCall?.[0]).toMatchObject({ status: "waiting", busy: false, form: { actions: [], show_cancel: false } });
+  handle.close();
+  await expect(handle.closed).resolves.toBeUndefined();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({ status: "closed" });
+});
+
+it("reads typed draft values without a footer and excludes passwords", async () => {
+  const { handle, respond } = openEventOnlyForm();
+  const values = handle.getValues();
+  await Promise.resolve();
+  expect(respond({ kind: "ui", type: "form", status: "query", id: 1, answers: {
+    run: { type: "input", value: "false" }, scope: { type: "select", selected: ["Global"] },
+    key: { type: "input", value: "secret" }
+  } }, 1)).toBe(true);
+  await expect(values).resolves.toEqual({ run: false, scope: "Global" });
+  handle.close();
+});
+
+it("rejects implicit and forged submissions when the view has no submit actions", () => {
+  const { handle, respond, onEvent } = openEventOnlyForm();
+  const submit = { kind: "ui", type: "form", status: "submitted", answers: {} };
+  expect(() => respond(submit, 0)).toThrow("Choose a form action.");
+  expect(() => respond({ ...submit, action: "submit" }, 0)).toThrow("Unknown form action: submit");
+  expect(onEvent).not.toHaveBeenCalled();
+  handle.close();
+});
+
+it.each([
+  { status: "submitted", answers: { scope: { type: "select", selected: ["Global"] } }, action: "submit", values: { scope: "Global" } },
+  { status: "cancelled", answers: {}, action: "cancel", values: {} }
+])("keeps the default form result when $status without an explicit action", async ({ status, answers, action, values }) => {
+  const form = composeUiForm(ui.Form({ title, children: [scope] }), true);
+  const request = openLiveRequest({ form, status: "waiting" }, { onEvent: vi.fn() }, undefined, () => {}, () => {});
+  request.start();
+  expect(request.respond({ kind: "ui", type: "form", status, answers }, 0)).toBe(true);
+  await expect(request.handle.closed).resolves.toEqual({ kind: "ui", type: "show", status, action, values });
+});
+
 it("validates an inline submit and replays the last button label without a live control or DOM id", async () => {
   const form = composeUiForm(ui.Form({ title, children: [
     ui.Input({ name: "note", label: "Note" }),

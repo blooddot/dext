@@ -1,4 +1,4 @@
-import type { TabPanel, UiBody, UiButton, UiControl, UiSurface } from "../contracts/uiComposition.js";
+import type { TabPanel, UiActionMenu, UiBody, UiButton, UiControl, UiSurface } from "../contracts/uiComposition.js";
 import type { UiDataList, UiFieldReference, UiItemTemplate, UiNode } from "../contracts/uiView.js";
 
 type Component = UiBody | UiButton | TabPanel<UiControl> | Exclude<UiNode, { type: UiBody["type"] }>;
@@ -27,11 +27,12 @@ export const UI_COMPONENTS = {
   TerminalOutput: "Read-only terminal transcript. Does not run commands.",
   Flex: "Flexbox container. Defaults to row, stretch, start, no wrap and md spacing.",
   FlexItem: "Size one group of children inside Flex. Basis is auto, pixels or an integer percentage.",
-  Toolbar: "A named wrapping row of content or form controls.",
+  Toolbar: "A wrapping row. Use compact for inline fields and trailing to align the last child to the end.",
   Tabs: "A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index.",
   Tab: "One titled panel inside Tabs.",
   Disclosure: "A collapsible group. Collapsed by default.",
   Table: "Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys.",
+  Steps: "Responsive sequence of 1–128 stages. Update items to change progress. See Workflow progress for a complete panel.",
   Progress: "Progress from zero to max (default 100). Omit value for indeterminate progress.",
   Tooltip: "A text label with additional help on focus or hover.",
   Menu: "A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed).",
@@ -64,14 +65,14 @@ export const UI_COMPONENTS = {
   MultiSelect: "Choose multiple options from a dropdown.",
   RadioGroup: "Choose one radio option.",
   CheckboxGroup: "Choose multiple options.",
-  Button: "A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss.",
-  Dialog: "A modal form for ui.show or ui.open.",
-  Form: "An inline form for ui.show or ui.open."
+  Button: "A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only.",
+  Dialog: "A modal form for ui.show or ui.open. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge).",
+  Form: "An inline form for ui.show or ui.open. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed."
 } satisfies Record<ComponentName, string>;
 
 type Props<K extends ComponentName> = Omit<K extends UiSurface["type"] ? UiSurface :
   K extends "Menu" ? Extract<UiControl, { type: K }> : Extract<Component, { type: K }>, "type">;
-type ActionMenuBuilder = (props: Omit<Extract<UiBody, { items: unknown }>, "type">) => Extract<UiBody, { items: unknown }>;
+type ActionMenuBuilder = (props: Omit<UiActionMenu, "type">) => UiActionMenu;
 type Builder<K extends ComponentName> = K extends "Separator" ? (props?: Props<K>) => { type: K; id?: string | undefined }
   : <const P extends Props<K>>(props: P & Record<Exclude<keyof P, keyof Props<K>>, never>) => P & { type: K };
 

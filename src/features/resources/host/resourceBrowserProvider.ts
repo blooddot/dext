@@ -53,10 +53,14 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       if (current.id !== UI_GALLERY_ID || typeof requestId !== "string" || requestId.length > 64) return;
       let ok = false;
       try {
-        const { code, snippet } = parseGalleryCode(payload.code);
-        if (action === "copy" && this.options.copyText) await this.options.copyText(code);
-        else if (action === "insert" && this.options.insertExample) await this.options.insertExample(code, snippet);
-        else return;
+        if (action === "guide" && this.options.openUiGuide) {
+          await this.options.openUiGuide();
+        } else {
+          const { code, snippet } = parseGalleryCode(payload.code);
+          if (action === "copy" && this.options.copyText) await this.options.copyText(code);
+          else if (action === "insert" && this.options.insertExample) await this.options.insertExample(code, snippet);
+          else return;
+        }
         ok = true;
       } catch {
         // Do not echo edited properties or host errors back into the page.

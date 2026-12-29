@@ -71,6 +71,21 @@ describe("Resources editor tab", () => {
     expect(panel.html).toContain("resource-scope-switch");
   });
 
+  it("opens the guide only from UI Kit and ignores any supplied path or editor content", async () => {
+    const { manager, restorer } = setup();
+    const openUiGuide = vi.fn();
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: dataSource(), scope: "project", openUiGuide });
+    const { key } = await provider.showList();
+    const request = { type: "resourceGalleryAction", requestId: "1", action: "guide", path: "other.md", code: "invalid" };
+
+    await provider.handleMessage(key, request);
+    expect(openUiGuide).not.toHaveBeenCalled();
+    await provider.handleMessage(key, { type: "resourceOpen", id: "ui:gallery" });
+    await provider.handleMessage(key, request);
+
+    expect(openUiGuide).toHaveBeenCalledExactlyOnceWith();
+  });
+
   it("validates edited UI Kit code before copying or inserting and ignores stale actions", async () => {
     const { host, manager, restorer } = setup();
     const copyText = vi.fn(), insertExample = vi.fn(), postMessage = vi.fn();

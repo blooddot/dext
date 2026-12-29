@@ -1,7 +1,7 @@
 import type { UiFieldAnswer, UiSelectionField } from "../../../shared/ui/contracts/uiForm.js";
 import { Input } from "../../../shared/ui/components/input/formComponents.js";
 import { Menu, MenuItem, MenuTrigger } from "../../../shared/ui/components/navigation/navigationComponents.js";
-import { Button } from "../../../shared/ui/components/input/nativeControls.js";
+import { Button, IconButton } from "../../../shared/ui/components/input/nativeControls.js";
 import { interactionOptionDescription, type FieldControl } from "./interactionControls.js";
 import { domUiAdapter } from "./domUiAdapter.js";
 
@@ -61,8 +61,9 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
   function position(): void {
     const rect = trigger.getBoundingClientRect();
     if (!trigger.isConnected || rect.bottom < 0 || rect.top > window.innerHeight) { close(false); return; }
-    popup.style.width = `${Math.min(rect.width, window.innerWidth - 16)}px`;
-    popup.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8))}px`;
+    popup.style.minWidth = String(Math.min(rect.width, window.innerWidth - 16)) + "px";
+    const width = popup.offsetWidth || rect.width;
+    popup.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
     const below = window.innerHeight - rect.bottom - 8;
     const above = rect.top - 8;
     popup.style.maxHeight = `${Math.max(50, Math.min(280, Math.max(below, above)))}px`;
@@ -80,7 +81,7 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
     if (form) observer.observe(form);
     window.addEventListener("resize", position);
     document.addEventListener("scroll", onScroll, true);
-    popup.showPopover(); trigger.setAttribute("aria-expanded", "true");
+    popup.showPopover(); position(); trigger.setAttribute("aria-expanded", "true");
     (options.find((option) => selected.has(option.value)) ?? options[0])?.focus();
   };
   function populate(): void {
@@ -129,8 +130,13 @@ export function selectField(field: UiSelectionField, draft: UiFieldAnswer | unde
   trigger.addEventListener("mousedown", (event) => { if (opened && event.button === 0) event.preventDefault(); });
   trigger.addEventListener("click", () => opened ? close() : open());
   trigger.addEventListener("keydown", (event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); open(); } });
-  const clear = Button(adapter, { "aria-label": `Clear ${field.label}` }, ["Clear"]);
-  clear.addEventListener("click", () => { selected.clear(); refresh(); change(); trigger.focus(); });
-  element.append(trigger, clear, popup); refresh();
+  element.append(trigger);
+  if (!field.required || field.multiple) {
+    const clear = IconButton(adapter, "close", "Clear " + field.label);
+    clear.addEventListener("click", () => { selected.clear(); refresh(); change(); trigger.focus(); });
+    element.append(clear);
+  }
+  element.append(popup);
+  refresh();
   return { element, read: () => ({ type: "select", selected: [...selected] }), clearSecret: () => close(false) };
 }

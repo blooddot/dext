@@ -171,7 +171,7 @@ export type ConversationWebviewResponse =
   | { type: "steerResult"; sessionId: string; turnId: string; error?: string }
   | { type: "queueRejected"; sessionId: string; message: string }
   | { type: "storedTurn"; sessionId: string; turn: DextHistorySession["turns"][number] }
-  | { type: "outputSession"; session: SidebarHistorySession; switchId?: number; hostInitiated?: true }
+  | { type: "outputSession"; session: SidebarHistorySession; liveTurnId?: string; switchId?: number; hostInitiated?: true }
   | { type: "outputSessionRef"; sessionId: string; signature: string; switchId?: number; hostInitiated?: true }
   | {
     type: "activeConversation";

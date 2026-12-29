@@ -4,6 +4,7 @@ import { listItem, tableRows, tableTitles, uiViewResultSchema, type UiNode } fro
 import { renderActionMenu, renderUiButton, renderToolbar } from "../components/pageControls.js";
 import { Overlay, Pagination, Tabs } from "../components/navigation/navigationComponents.js";
 import { Disclosure, DisclosureTrigger } from "../components/content/disclosure.js";
+import { Steps } from "../components/feedback/steps.js";
 import { Skeleton, Toast, Progress, Alert, renderFeedback, Spinner } from "../components/feedback/feedbackComponents.js";
 import { Button } from "../components/input/nativeControls.js";
 import { Box, Grid, ScrollArea, Flex, FlexItem, Inline, Section, Stack } from "../components/layout/layoutComponents.js";
@@ -19,6 +20,7 @@ type Observe<E> = (node: UiSlot | UiNode, element: E) => void;
 
 interface RenderContext<E> {
   fields?: Map<string, E>;
+  summaryId?: string | undefined;
   labels?: Map<string, string> | undefined;
   bind?: Observe<E> | undefined;
   observe?: Observe<E> | undefined;
@@ -37,12 +39,15 @@ export function renderUiFields<E>(adapter: MarkupAdapter<E>, form: UiFormDefinit
   const slots = new Map(form.fields.map((field, index) => [field.id, fields[index]!]));
   const labels = !bind && form.actions.some(action => action.inline)
     ? new Map(form.actions.map(action => [action.id, action.label])) : undefined;
-  return [renderTree(adapter, form.layout, { fields: slots, bind, labels })];
+  return [renderTree(adapter, form.layout, { fields: slots, bind, labels, summaryId: form.summaryId })];
 }
 
 function renderTree<E>(adapter: MarkupAdapter<E>, nodes: (UiNode | UiSlot)[], context: RenderContext<E>): E {
   return adapter.element("div", { "data-script-view": true, "data-ui-body": !!context.fields }, nodes.map(node => {
     const element = renderUiNode(adapter, node, context);
+    if (context.summaryId && node.type === "Inline" && node.id === context.summaryId) {
+      return adapter.element("div", { class: "interaction-summary" }, [element]);
+    }
     return node.type === "TraceLine" ? Trace(adapter, [element]) : element;
   }));
 }
@@ -85,7 +90,9 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "Field": return fields!.get(node.name)!;
       case "Flex": return Flex(adapter, node.children.map(child => render(child, sectionLevel)), node);
       case "FlexItem": return FlexItem(adapter, node.children.map(child => render(child, sectionLevel)), node);
-      case "Toolbar": return renderToolbar(adapter, node, { "data-ui": "toolbar" }, child => render(child, sectionLevel));
+      case "Toolbar": return renderToolbar(adapter, node, {
+        "data-ui": "toolbar", "data-compact": !!node.compact, "data-trailing": !!node.trailing
+      }, child => render(child, sectionLevel));
       case "Tabs": return Tabs(adapter, node.label, node.children.map(tab => ({
         title: tab.title, children: tab.children.map(child => render(child, sectionLevel))
       })), node.selected ?? Math.max(0, node.children.findIndex((tab, index) =>
@@ -104,6 +111,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
         return browse ? adapter.element("dext-ui-data", { "data-model": JSON.stringify(node) }, [table]) : table;
       }
       case "Tooltip": return Tooltip(adapter, node.label, node.text);
+      case "Steps": return Steps(adapter, node);
       case "Progress": return Progress(adapter, node.label, node.value, node.max);
       case "Stack":
         return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap });
@@ -153,7 +161,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
         return adapter.element("span", { "data-ui": "spinner" }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
       case "Alert": {
         const tone = node.tone ?? "info";
-        const icon = tone === "error" || tone === "warning" ? tone : "info";
+        const icon = tone === "success" ? "check" : tone === "error" || tone === "warning" ? tone : "info";
         return Alert(adapter, [TraceIcon(adapter, icon), node.text], { role: false, "data-ui": "alert", "data-ui-tone": tone });
       }
     }
@@ -170,6 +178,8 @@ export function uiViewText(payload: unknown): string {
       case "Table": {
         return [node.label, tableTitles(node).join("\t"), ...tableRows(node).map(row => row.join("\t"))].join("\n");
       }
+      case "Steps": return [node.task, node.statusLabel, ...node.items.map(item =>
+        item.title + (item.status ? " (" + item.status + ")" : ""))].filter(Boolean).join("\n");
       case "Progress": return node.value === undefined ? node.label : `${node.label} ${node.value} / ${node.max ?? 100}`;
       case "Tooltip": return node.label + ": " + node.text;
       case "FileTree": return [node.label, ...node.paths].join("\n");

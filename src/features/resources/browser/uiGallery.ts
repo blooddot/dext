@@ -9,12 +9,12 @@ import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/con
 import { Input } from "../../../shared/ui/components/input/formComponents.js";
 import { renderTextControl, renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
-import { categories, galleryExample, parseGalleryCode, type GalleryName } from "../presentation/uiGallery.js";
+import { categories, compositions, galleryExample, isGalleryName, parseGalleryCode, type ExampleName } from "../presentation/uiGallery.js";
 
 registerUiCanvas();
 const adapter = domUiAdapter(document);
 const { element } = adapter;
-let selected: GalleryName = "Progress";
+let selected: ExampleName = "Progress";
 let query = "";
 const collapsed = new Set<string>();
 // Keep only the current example's source in this Webview, never preview answers or files.
@@ -24,6 +24,37 @@ function button(action: string, label: string, run: () => void): HTMLButtonEleme
   const control = renderUiButton(adapter, ui.Button({ action, label }), { "data-gallery-action": action }) as HTMLButtonElement;
   control.onclick = run;
   return control;
+}
+
+/** Swatches inherit the active palette, even when the host changes theme mid-preview. */
+function designTokens(): HTMLElement {
+  const groups = [
+    ["Colors", "ui", ["background", "surface", "surface-raised", "input", "border-default", "focus", "fg", "muted",
+      "accent", "info", "success", "warning", "danger", "disabled", "selection"]],
+    ["Typography", "font", ["task", "title", "section", "body", "control", "caption", "status"]],
+    ["Spacing", "space", ["xs", "sm", "md", "lg", "xl", "2xl"]],
+    ["Corners", "ui", ["radius-small", "radius", "radius-card", "radius-dialog"]],
+    ["Controls", "ui", ["control", "compact", "icon-control", "icon"]]
+  ] as const;
+  const styles = getComputedStyle(document.body);
+  return element("div", { class: "gallery-detail gallery-tokens" }, [
+    element("h1", {}, ["Design Tokens"]),
+    element("p", {}, ["Shared values for the active Dext theme. Use the matching component in your workflow."]),
+    ...groups.map(([heading, prefix, names]) => element("section", {}, [
+      element("div", { class: "gallery-row" }, [element("h2", {}, [heading])]),
+      element("dl", { "data-samples": heading }, names.map(name => {
+        const token = "--dext-" + prefix + "-" + name;
+        const sample = element("span", { "aria-hidden": "true" }, [prefix === "font" ? "Aa" : ""]);
+        sample.style.setProperty("--sample", "var(" + token + ")");
+        if (name === "icon") sample.className = "codicon codicon-settings-gear";
+        const size = heading === "Colors" ? "" : styles.getPropertyValue(token).trim();
+        return element("div", {}, [
+          element("dt", {}, [element("code", {}, [token])]),
+          element("dd", {}, [sample, size])
+        ]);
+      }))
+    ]))
+  ]);
 }
 
 // Local files are never put into example properties, host messages or saved view state.
@@ -78,19 +109,41 @@ export function mountUiGallery(
   const mode = element("span", { class: "gallery-mode" }, []);
   const description = element("p", {}, []);
   const stage = element("div", { class: "gallery-preview" }, []);
+  const narrow = button("narrow", "320 px", () => {
+    narrow.ariaPressed = String(stage.toggleAttribute("data-narrow"));
+  });
+  narrow.title = "Constrain preview width to 320 px";
+  narrow.ariaPressed = "false";
   const error = element("div", { role: "alert", id: "gallery-error", class: "gallery-error" }, []);
   const feedback = element("span", { role: "status" }, []);
   const container = element("div", { class: "code-editor gallery-code", role: "group", "aria-describedby": "gallery-error" }, []);
+  let guideRequest: string | undefined;
+  const guide = button("guide", "UI Guide", () => {
+    guideRequest = crypto.randomUUID();
+    post({ type: "resourceGalleryAction", requestId: guideRequest, action: "guide" });
+  });
+  guide.title = "Open the Dext UI Guide";
   const reset = button("reset", "Reset", () => show(selected));
   const copy = button("copy", "Copy", () => send("copy"));
   const insert = button("insert", "Insert in Input", () => send("insert"));
   const row = (...controls: HTMLElement[]) => element("div", { class: "gallery-row" }, controls);
   const section = (heading: string, controls: HTMLElement[], ...body: HTMLElement[]) =>
     element("section", {}, [row(element("h2", {}, [heading]), ...controls), ...body]);
-  root.replaceChildren(element("aside", {}, [search, list]), element("div", { class: "gallery-detail" }, [
-    row(title, mode), description, section("Live preview", [], stage),
+  const detail = element("div", { class: "gallery-detail" }, [
+    row(title, mode, guide), description, section("Live preview", [narrow], stage),
     section("TypeScript", [feedback, reset, copy, insert], container, error)
-  ]));
+  ]);
+  const tokens = button("tokens", "Design Tokens", () => toggleTokens(!detail.hidden));
+  tokens.ariaPressed = "false";
+  root.replaceChildren(element("aside", {}, [search, tokens, list]), detail);
+
+  function toggleTokens(open: boolean): void {
+    detail.hidden = open;
+    tokens.ariaPressed = String(open);
+    if (open) root.append(designTokens());
+    else root.querySelector(".gallery-tokens")?.remove();
+    for (const item of list.querySelectorAll("button")) item.ariaPressed = String(!open && item.textContent === selected);
+  }
 
   const code = createEditor(container);
   code.onDidChangeModelContent(({ isFlush, versionId }) => {
@@ -110,7 +163,13 @@ export function mountUiGallery(
     post({ type: "resourceGalleryAction", ...pending, code: code.getValue() });
   }
   function result({ data }: MessageEvent<{ type: string; requestId: string; ok: boolean }>): void {
-    if (!pending || data?.type !== "resourceGalleryResult" || data.requestId !== pending.requestId) return;
+    if (data?.type !== "resourceGalleryResult") return;
+    if (guideRequest && data.requestId === guideRequest) {
+      guideRequest = undefined;
+      if (!data.ok) feedback.textContent = "Could not open the UI Guide.";
+      return;
+    }
+    if (!pending || data.requestId !== pending.requestId) return;
     feedback.textContent = data.ok ? (pending.action === "copy" ? "Copied" : "Sent to Input") : "Failed. Try again.";
     pending = undefined;
     copy.disabled = insert.disabled = false;
@@ -134,11 +193,11 @@ export function mountUiGallery(
       error.textContent = issue ? issue.path.join(".") + " · " + issue.message : String(cause).slice(0, 240);
     }
   }
-  function show(name: GalleryName): void {
+  function show(name: ExampleName): void {
     selected = name;
-    for (const item of list.querySelectorAll("button")) item.ariaPressed = String(item.textContent === name);
-    title.textContent = "ui." + name;
-    description.textContent = UI_COMPONENTS[name];
+    toggleTokens(false);
+    title.textContent = isGalleryName(name) ? "ui." + name : name;
+    description.textContent = isGalleryName(name) ? UI_COMPONENTS[name] : compositions[name].description;
     code.setValue(galleryExample(name));
     code.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
   }
@@ -159,8 +218,12 @@ export function mountUiGallery(
       const matches = names.filter(name => (group + " ui." + name).toLowerCase().includes(term));
       if (!matches.length) continue;
       const items = matches.map(name => {
-        const item = button("select", name, () => { if (selected !== name) show(name); });
-        item.ariaPressed = String(name === selected);
+        const item = button("select", name, () => {
+          if (selected !== name) show(name);
+          else if (detail.hidden) toggleTokens(false);
+        });
+        if (!isGalleryName(name)) item.dataset.surface = compositions[name].surface.type;
+        item.ariaPressed = String(!detail.hidden && name === selected);
         return item;
       });
       list.append(Disclosure(adapter, DisclosureTrigger(adapter, [group]), items, { open: !!term || !collapsed.has(group) }));

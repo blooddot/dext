@@ -1,8 +1,8 @@
 import type { AgentStreamEvent, WorkflowStepResponse } from "../../../shared/contracts/types.js";
 import type { LiveAgentEvent } from "../contracts/protocol.js";
 import { TRUNCATION_MARKER, truncateMiddle } from "../domain/truncation.js";
-import { processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
-import { renderCompaction, renderTurnMessage } from "../presentation/turnComponents.js";
+import { isUserInstruction, processCopyText, presentAgentMessage } from "../presentation/agentMessagePresentation.js";
+import { renderCompaction, renderInputSource, renderTurnMessage } from "../presentation/turnComponents.js";
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import {
@@ -24,6 +24,7 @@ interface MessageBody {
 
 interface CommandBody {
   kind: "command";
+  instruction: boolean;
   raw: string;
   ansi: boolean;
   completeLength: number;
@@ -355,7 +356,9 @@ export class AgentTraceView {
   private createToolCommand(event: AgentStreamEvent, container: HTMLElement, group?: AgentToolGroup): AgentToolCommand {
     // Streamed output stays deferred until its disclosure is visible.
     const { disclosure, body, code, summaryLabel } = renderToolCommand(domUiAdapter(this.host.document), event, []);
-    this.bodies.set(code, { kind: "command", raw: "", ansi: false, completeLength: 0, lastCompleteNode: null });
+    this.bodies.set(code, {
+      kind: "command", instruction: isUserInstruction(event), raw: "", ansi: false, completeLength: 0, lastCompleteNode: null
+    });
     container.append(disclosure);
     const item = { body, code, summaryLabel, ...(group ? { group } : {}) };
     group?.commands.push(item);
@@ -394,6 +397,10 @@ export class AgentTraceView {
   }
 
   private renderCommandBody(code: HTMLElement, state: CommandBody): void {
+    if (state.instruction) {
+      code.replaceChildren(...renderInputSource(domUiAdapter(this.host.document), state.raw));
+      return;
+    }
     if (state.ansi) {
       // SGR state can cross newlines and an escape sequence can span chunks.
       code.replaceChildren(this.terminalFragment(state.raw));

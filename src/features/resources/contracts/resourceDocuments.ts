@@ -137,6 +137,7 @@ export interface ResourceEditorProviderOptions {
   commandPrefix?: string;
   /** Runs a toolbar command. Return true after removing a resource to refresh its list. */
   onCommand?(command: string, payload: { id?: string; line?: number; kind?: string; path?: string; pack?: string; query?: string; scope?: ResourcePage }): Promise<void | boolean> | void | boolean;
+  openUiGuide?(): Promise<void> | void;
   /** Copies text the page offers, such as a module specifier; the host owns the clipboard. */
   insertExample?(code: string, snippet: string): Promise<void> | void;
   copyText?(text: string): Promise<void> | void;

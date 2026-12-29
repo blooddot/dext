@@ -4,8 +4,8 @@ import serializationLimits from "../../contracts/dextSerializationLimits.json";
 export const UI_VIEW_MAX_DEPTH = 32;
 export const UI_VIEW_MAX_NODES = serializationLimits.uiRenderMaxNodes;
 export const UI_VIEW_MAX_BYTES = serializationLimits.uiRenderMaxBytes;
-export const UI_VIEW_STATUSES = ["pending", "in_progress", "completed"] as const;
-export const UI_VIEW_TONES = ["normal", "muted", "info", "warning", "error"] as const;
+export const UI_VIEW_STATUSES = ["pending", "in_progress", "completed", "skipped", "failed", "paused", "waiting", "blocked"] as const;
+export const UI_VIEW_TONES = ["normal", "muted", "info", "warning", "error", "success"] as const;
 export const UI_VIEW_GAPS = ["sm", "md", "lg"] as const;
 export const UI_VIEW_LAYOUT_DEFAULTS = { Stack: { gap: "md" }, Inline: { gap: "sm", wrap: true } } as const;
 export const UI_VIEW_ICONS = [
@@ -130,6 +130,12 @@ export function tableRows(table: UiTable) {
 export function tableTitles(table: UiTable) {
   return table.columns.map(column => typeof column === "string" ? column : column.title);
 }
+export const stepItem = z.strictObject({ title: caption, status });
+const steps = z.strictObject({
+  type: z.literal("Steps"), id: uiId, task: caption.optional(), statusLabel: caption.optional(),
+  orientation: z.enum(["auto", "horizontal", "vertical"]).optional(),
+  items: z.array(stepItem).min(1).max(128)
+});
 const progress = z.strictObject({
   type: z.literal("Progress"), id: uiId, label: caption, value: z.number().nonnegative().optional(), max: z.number().positive().optional()
 }).refine(p => p.value === undefined || p.value <= (p.max ?? 100), "Progress exceeds max.");
@@ -153,7 +159,7 @@ const contentLeaves = [
   z.strictObject({ type: z.literal("Diff"), id: uiId, label: caption, mode: z.enum(["inline", "side-by-side"]).optional(),
     patch: text.refine(patch => patch.split("\n").length <= 4096) }),
   z.strictObject({ type: z.literal("TerminalOutput"), id: uiId, label: caption, text }),
-  table, progress, z.strictObject({ type: z.literal("Tooltip"), id: uiId, label: caption, text: caption }),
+  table, progress, steps, z.strictObject({ type: z.literal("Tooltip"), id: uiId, label: caption, text: caption }),
   z.strictObject({ type: z.literal("Image"), id: uiId, src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption, preview: z.boolean().optional() }),
   z.strictObject({ type: z.literal("Video"), id: uiId, src: mediaPath(/\.(mp4|webm|ogv)$/i), label: caption }),
   canvasSchema,
@@ -221,7 +227,8 @@ export function groupSchemas<T extends z.ZodType>(children: T, live = false) {
     }),
     flexSettings.extend({ type: z.literal("Flex"), id: uiId, children }),
     itemSettings.extend({ type: z.literal("FlexItem"), id: uiId, children }),
-    z.strictObject({ type: z.literal("Toolbar"), id: uiId, label: caption, children }),
+    z.strictObject({ type: z.literal("Toolbar"), id: uiId, label: caption,
+      compact: z.boolean().optional(), trailing: z.boolean().optional(), children }),
     z.strictObject({ type: z.literal("Disclosure"), id: uiId, title: caption, meta: text.max(2000).optional(), open: z.boolean().optional(), children })
   ] as const;
 }
@@ -428,8 +435,8 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
             characters += path.length;
             if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
           }
-        } else if ((type === "Table" || type === "List") &&
-            ["filters", "searchFields", "sortOptions", "itemTemplate"].includes(key)) {
+        } else if ((type === "Steps" && key === "items") || ((type === "Table" || type === "List") &&
+            ["filters", "searchFields", "sortOptions", "itemTemplate"].includes(key))) {
           const inspect = (entry: unknown, depth: number): boolean => {
             if (depth > 28 || ++characters > UI_VIEW_MAX_BYTES) return false;
             if (typeof entry === "string") return (characters += entry.length) <= UI_VIEW_MAX_BYTES;

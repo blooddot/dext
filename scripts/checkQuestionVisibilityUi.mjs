@@ -300,19 +300,16 @@ async function checkSelectForm({ evaluate, click, key, settle, send }, presentat
   assert.deepEqual(await state(), { label: 'Item 3', open: false, disabled: false });
   assert.equal(await evaluate(`document.activeElement.matches('${trigger}')`), true);
 
-  await click(trigger);
-  await click(`${root} [aria-label="Clear Pick"]`);
-  assert.deepEqual(await state(), empty, 'clicking Clear outside the popup closes it and resets validation');
+  assert.equal(await evaluate(`document.querySelector('${root} [aria-label="Clear Pick"]') === null`), true);
   for (const [name, code] of [['Escape', 27], ['Tab', 9]]) {
     await click(trigger);
     await key(name, code);
-    assert.deepEqual(await state(), empty, name);
+    assert.deepEqual(await state(), { label: 'Item 3', open: false, disabled: false }, name);
   }
   await click(trigger);
-  await key('ArrowDown', 40);
+  await key('ArrowUp', 38);
   await key('Enter', 13);
   assert.deepEqual(await state(), { label: 'Item 2', open: false, disabled: false });
-  await click(`${root} [aria-label="Clear Pick"]`);
   for (const n of [1, 26, 51]) {
     await click(trigger);
     await pick(n);
@@ -344,6 +341,10 @@ async function checkSelectForm({ evaluate, click, key, settle, send }, presentat
   await pick(51);
 
   const extra = `${root} [aria-haspopup=listbox][aria-label=Extra]`;
+  await click(extra);
+  await pick(2);
+  await click(`${root} [aria-label="Clear Extra"]`);
+  assert.equal(await evaluate(`document.querySelector('${extra}').textContent`), 'Select…');
   await click(extra);
   const height = await evaluate(`document.querySelector('${extra}').offsetHeight`);
   for (const [n, selected] of [[3, ['v3']], [26, ['v3', 'v26']], [3, ['v26']]]) {

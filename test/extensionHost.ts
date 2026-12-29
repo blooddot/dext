@@ -15,7 +15,7 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type * as Esbuild from "esbuild";
 import { moduleDraft } from "../src/features/resources/contracts/moduleDraft.js";
-import { formatApiFiles } from "../src/features/resources/host/resourceEditors.js";
+import { formatApiFiles, ResourceEditors } from "../src/features/resources/host/resourceEditors.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
@@ -472,6 +472,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const directory = vscode.Uri.joinPath(folder.uri, ".dext");
   const declaration = vscode.Uri.joinPath(directory, "api", "dext.d.ts");
   const handbook = vscode.Uri.joinPath(directory, "HANDBOOK.md");
+  const guide = vscode.Uri.joinPath(directory, "UI-GUIDE.md");
   const tsconfig = vscode.Uri.joinPath(directory, "tsconfig.json");
   const marker = vscode.Uri.joinPath(directory, "package.json");
   const read = async (uri: vscode.Uri): Promise<string> => new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
@@ -483,19 +484,34 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   await vscode.workspace.fs.stat(tsconfig);
   await vscode.workspace.fs.stat(marker);
   const manual = await read(handbook);
+  const guideText = await read(guide);
+  assert.equal((await app.uiGuide()).uri?.toString(), guide.toString());
+  assert.ok(manual.includes("](./UI-GUIDE.md)") && !manual.includes("ui.Workflow progress"));
   assert.match(manual, /# Dext (使用手册|Handbook)/);
   const dextConfig = vscode.workspace.getConfiguration("dext");
   const original = dextConfig.inspect<string>("outputLanguage")?.workspaceValue;
   const chinese = manual.includes("# Dext 使用手册");
+  assert.ok(guideText.includes(chinese ? "# Dext 界面设计指南" : "# Dext UI Guide"));
   try {
     await dextConfig.update("outputLanguage", chinese ? "en" : "zh-CN", vscode.ConfigurationTarget.Workspace);
     const heading = chinese ? "# Dext Handbook" : "# Dext 使用手册";
     await eventually(async () => (await read(handbook)).includes(heading), "the handbook to follow the workspace language");
+    const nextTitle = chinese ? "# Dext UI Guide" : "# Dext 界面设计指南";
+    await eventually(async () => (await read(guide)).includes(nextTitle), "the UI guide to follow the workspace language");
   } finally {
     await dextConfig.update("outputLanguage", original, vscode.ConfigurationTarget.Workspace);
-    await eventually(async () => (await read(handbook)) === manual, "the original handbook language");
+    await eventually(async () => (await read(handbook)) === manual && (await read(guide)) === guideText, "the original handbook and guide language");
   }
   assert.ok(manual.includes("Dext: Focus Input") && manual.includes("ui.Dialog"));
+  const editors = new ResourceEditors();
+  try {
+    await editors.showGuide(await app.uiGuide());
+    await eventually(async () => !!vscode.window.tabGroups.activeTabGroup.activeTab?.label.includes("UI-GUIDE"), "the UI guide editor");
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    console.log("UI Guide opened and followed the handbook language.");
+  } finally {
+    editors.dispose();
+  }
 
   const text = await read(declaration);
   assert.equal(text, app.dextDeclaration(), "The workspace declaration is the one the extension describes.");
@@ -692,9 +708,11 @@ async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
     console.log("Resources Webview first paint and selection transition passed.");
 
     // Exercise the lazy bundle and its sibling CSS through real asWebviewUri URLs.
+    let guideRequested = false;
     const copied = new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("UI Kit did not show a numbered TypeScript editor")), 15000);
       webview.onDidReceiveMessage((message: { type: string; action?: string; code?: string }) => {
+        if (message.type === "resourceGalleryAction" && message.action === "guide") guideRequested = message.code === undefined;
         if (message.type !== "resourceGalleryAction" || message.action !== "copy" || typeof message.code !== "string") return;
         clearTimeout(timer);
         resolve(message.code);
@@ -704,6 +722,7 @@ async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
       function copyExample() {
         const first = document.querySelector('.gallery-code .margin-view-overlays .line-numbers');
         if (first?.textContent !== "1" || first.offsetHeight !== 24) { requestAnimationFrame(copyExample); return; }
+        document.querySelector('[data-gallery-action="guide"]').click();
         document.querySelector('[data-gallery-action="copy"]').click();
       }
       requestAnimationFrame(copyExample);
@@ -713,6 +732,7 @@ async function resourcePaintHostTest(extensionUri: vscode.Uri): Promise<void> {
       codiconStylesheetUri: asset("dist", "codicons", "codicon.css")
     });
     assert.match(await copied, /ui\.Progress\(/);
+    assert.ok(guideRequested, "The guide button sends no editor text.");
     console.log("UI Kit Webview loaded Monaco with line numbers and copied the Progress example.");
   } finally {
     panel.dispose();

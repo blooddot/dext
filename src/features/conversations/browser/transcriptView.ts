@@ -1,14 +1,6 @@
 import type { DextHistoryRecord } from "../contracts/history.js";
 import { type TurnChange } from "../domain/turnDiff.js";
-import {
-  contextReferenceIcon,
-  contextReferenceLabel,
-  inputReferenceDisplayParts,
-  inputReferenceDisplayText,
-  normalizeInputReferenceSource,
-  type ContextReferenceOccurrence
-} from "../../workspace/domain/fileReference.js";
-import { createFileReferenceChip, fileReferenceChipDescriptor } from "../../../platform/browser/fileReferenceChip.js";
+import { inputReferenceDisplayText, normalizeInputReferenceSource } from "../../workspace/domain/fileReference.js";
 import type { AgentInputView } from "./agentInputView.js";
 import type { AgentTodoView } from "./agentTodoView.js";
 import {
@@ -26,7 +18,7 @@ import {
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import type { UiButton } from "../../../shared/ui/contracts/uiComposition.js";
 import { renderToolbar, renderUiButton } from "../../../shared/ui/components/pageControls.js";
-import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderInputSource, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
 import { openForkMenu } from "./forkMenu.js";
 import type { CompactForkRequest } from "../contracts/protocol.js";
 import { turnMetrics } from "../presentation/turnMetrics.js";
@@ -62,8 +54,7 @@ interface OutputTurnBody {
   todos: AgentTodoView;
   questions: AgentInputView;
   output: HTMLElement;
-  /** The changed-file table; filled when the turn's changed files are known. */
-  changes: HTMLElement;
+  changes: ReturnType<typeof renderTurnChanges<HTMLElement>>;
   /** Read at click time: a long timeline must not be joined per event. */
   setProcessCopy: (read: ((textOnly: boolean) => string) | undefined, tool: boolean) => void;
   setMetrics: (usage?: AgentTokenUsage, timing?: TurnTiming) => void;
@@ -231,8 +222,7 @@ export class TranscriptView {
     const header = renderTurnHeader(adapter, {
       name: options.title || defaultTitle, renamed: !!options.title, mode: presentTurnMode(options.mode),
       startedAt: options.startedAt, createdAt: options.createdAt, planStatus: options.executePlan ? "Running" : undefined,
-      prompt: options.executePlan || !sourceLabel ? undefined : inputReferenceDisplayParts(source).map(part =>
-        part.kind === "ref" ? this.referenceChip(part.reference, turnId, options.sessionId) : part.value)
+      prompt: options.executePlan || !sourceLabel ? undefined : renderInputSource(adapter, source)
     });
     const { summary, prompt, planStatus: planExecutionStatus } = header;
     if (prompt && options.mode === "code" && !lazy) this.host.colorizeSource?.(prompt);
@@ -271,6 +261,16 @@ export class TranscriptView {
     const disclosure = Disclosure(adapter, summary, [], {
       class: "output-turn", open: options.open ?? !lazy, "data-turn-id": turnId
     }) as HTMLDetailsElement;
+    // Follow-up instructions can mount long after the turn header.
+    disclosure.addEventListener("click", event => {
+      const reference = event.target instanceof Element
+        ? event.target.closest<HTMLElement>(".turn-prompt-reference > [data-open-file-reference]")?.dataset.openFileReference
+        : undefined;
+      if (!reference) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.host.openFileReference(reference, turnId, sessionId);
+    });
     let mounted: OutputTurnBody | undefined;
     const ensureBody = () => mounted ??= this.createBody(disclosure, header.runningIcon!, turnId, sessionId, source, lines, spillButton);
     if (!lazy) ensureBody();
@@ -338,7 +338,7 @@ export class TranscriptView {
     let latestTiming: TurnTiming | undefined;
     const footer = adapter.element("div", { class: "turn-footer" }, [this.footerActions(sessionId, turnId, outputCopy), metrics]);
     const body = adapter.element("div", { class: "output-turn-body" },
-      [todos.element, questions.element, process.disclosure, output.section, changes, footer]);
+      [todos.element, questions.element, process.disclosure, output.section, changes.disclosure, footer]);
     disclosure.append(body);
     return {
       setRunning: (running: boolean) => {
@@ -432,22 +432,9 @@ export class TranscriptView {
     return { ...view, disclosure: view.disclosure as HTMLDetailsElement };
   }
 
-  /** The prompt's @path tokens stay readable chips, at prose size. */
-  private referenceChip(reference: ContextReferenceOccurrence, turnId: string, sessionId?: string): HTMLElement {
-    const descriptor = fileReferenceChipDescriptor(contextReferenceLabel(reference), reference.payload);
-    return createFileReferenceChip({
-      document: this.host.document,
-      ...descriptor,
-      modifierClass: "turn-prompt-reference",
-      icon: contextReferenceIcon(reference),
-      ...(reference.kind === "file" ? { onOpen: () => this.host.openFileReference(reference.payload, turnId, sessionId) } : {})
-    });
-  }
-
   /** Show the changes and link matching file mentions in the answer. */
   setChanges(turn: OutputTurnElements, sessionId: string | undefined, turnId: string, files: readonly TurnChange[]): void {
     const { output, changes } = turn.ensureBody();
-    changes.hidden = files.length === 0;
     const adapter = domUiAdapter(this.host.document);
     const rows = files.map(file => renderTurnChangeRow(adapter, file, this.changedFileLink(file, turnId, sessionId), (kind, icon, label) => {
       if (kind === "diff") return this.actionButton(ui.Button({ action: kind, icon, label, iconOnly: true }), () => {
@@ -459,7 +446,9 @@ export class TranscriptView {
       add.classList.add("output-turn-change-add");
       return add;
     }));
-    changes.querySelector("tbody")?.replaceChildren(...rows);
+    changes.body.replaceChildren(...rows);
+    changes.count.textContent = String(rows.length);
+    changes.disclosure.hidden = rows.length === 0;
     for (const code of output.querySelectorAll("code")) {
       if (code.closest("[data-script-view], a")) continue;
       const path = code.textContent ?? "";

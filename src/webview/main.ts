@@ -183,6 +183,7 @@ const elements = {
 const browser = new ConversationBrowser();
 const drafts = new ComposerDraftStore();
 const pendingComposerDrafts = new Set<string>();
+const collapsedInteractions = new Set<string>();
 const pendingInteractionDrafts = new Map<string, UiFormAnswers>();
 const DRAFT_SAVE_INTERVAL_MS = 500;
 let draftSaveTimer: number | undefined;
@@ -367,6 +368,7 @@ function createTurnQuestions(turnId: string, sessionId: string | undefined): Age
   }, (state, response) => vscode.postMessage({ type: "uiResponse", sessionId: state.sessionId, turnId: state.turnId, requestId: state.requestId, response,
     ...(state.revision === undefined ? {} : { revision: state.revision }) }),
   `${sessionId}:${turnId}`, {
+    collapsed: collapsedInteractions,
     get: (key) => pendingInteractionDrafts.get(key) ?? vscode.getState()?.interactionDrafts?.[key],
     set: (key, draft) => {
       pendingInteractionDrafts.delete(key);
@@ -1575,7 +1577,7 @@ function selectConversation(sessionId: string): void {
   renderQueuedTurn();
   clearVisibleConversation();
   const cached = conversationViewCache.get(sessionId);
-  if (cached) renderOutputSessionRef(sessionId, cached.signature, switchId);
+  if (cached && !runningConversationIds.has(sessionId)) renderOutputSessionRef(sessionId, cached.signature, switchId);
   vscode.postMessage({ type: "selectConversation", sessionId, switchId });
 }
 
@@ -2203,14 +2205,13 @@ function bindStoredTurn(turn: OutputTurnElements, sessionId: string, record: Dex
   turn.hydrateProcess = () => hydrateStoredProcess(record, turn);
 }
 
-function createStoredTurn(session: SidebarHistorySession, index: number, parent?: DocumentFragment): OutputTurnElements {
+function createStoredTurn(session: SidebarHistorySession, index: number, open: boolean, parent?: DocumentFragment): OutputTurnElements {
   const record = session.turns[index]!;
-  const latest = index === session.turns.length - 1;
   const turn = transcript.create(record.id, record.input, {
     startedAt: record.timing?.startedAt,
     createdAt: record.createdAt,
     lazy: true,
-    open: latest,
+    open,
     sessionId: session.id,
     mode: record.mode,
     ...(record.executePlan ? { executePlan: true, ...(record.planPath ? { planPath: record.planPath } : {}) } : {}),
@@ -2240,7 +2241,7 @@ function revealEarlierTurns(count = TRANSCRIPT_PAGE_SIZE): void {
   const planRows: OutputTurnElements[] = [];
   transcript.prependPage(rows => {
     for (let index = start; index < remaining; index++) {
-      const turn = createStoredTurn(session, index, rows);
+      const turn = createStoredTurn(session, index, false, rows);
       if (turn.planExecutionStatus) planRows.push(turn);
     }
   });
@@ -2249,7 +2250,7 @@ function revealEarlierTurns(count = TRANSCRIPT_PAGE_SIZE): void {
   if (first && before !== undefined) elements.resultBody.scrollTop += first.getBoundingClientRect().top - before;
 }
 
-function renderOutputSession(session: SidebarHistorySession): void {
+function renderOutputSession(session: SidebarHistorySession, replayTurnId?: string): void {
   const signature = conversationSignature(session);
   // The session payload is the authority for acceptance; the toggles below only
   // ever mirror what it said.
@@ -2259,7 +2260,7 @@ function renderOutputSession(session: SidebarHistorySession): void {
   // that row can return to the same signature while the DOM still contains it.
   const visibleTurnsMatch = transcript.size + (earlierTurns?.remaining ?? 0) === sessionTurnIds.size
     && [...transcript.keys()].every((turnId) => sessionTurnIds.has(turnId));
-  if (browser.renderedId === session.id && browser.renderedSignature === signature && visibleTurnsMatch) {
+  if (!replayTurnId && browser.renderedId === session.id && browser.renderedSignature === signature && visibleTurnsMatch) {
     return;
   }
   if (browser.renderedId && browser.renderedId !== session.id) cacheRenderedConversation();
@@ -2280,7 +2281,7 @@ function renderOutputSession(session: SidebarHistorySession): void {
   const cacheMatchesSession = cached
     && cached.turns.size + (cached.earlier?.remaining ?? 0) === sessionTurnIds.size
     && [...cached.turns.keys()].every((turnId) => sessionTurnIds.has(turnId));
-  if (!liveTurn && cached && cached.signature === signature && cacheMatchesSession) {
+  if (!replayTurnId && !liveTurn && cached && cached.signature === signature && cacheMatchesSession) {
     elements.result.replaceChildren(...cached.nodes);
     for (const turn of cached.turns.values()) turn.mountedBody?.questions.resume();
     restoreCachedAgentRenders(cached);
@@ -2306,12 +2307,15 @@ function renderOutputSession(session: SidebarHistorySession): void {
   transcript.active = undefined;
   turnAnchorId = undefined;
   const renderGeneration = browser.beginRender();
-  let latestTurn: OutputTurnElements | undefined;
+  // A running turn may already be saved, or may arrive separately after history.
+  const latestTurnId = liveTurnId ?? replayTurnId ?? session.turns.at(-1)?.id;
   const start = Math.max(0, session.turns.length - TRANSCRIPT_PAGE_SIZE);
   earlierTurns = start ? { session, remaining: start } : undefined;
   for (let index = start; index < session.turns.length; index++) {
-    latestTurn = createStoredTurn(session, index);
+    const turnId = session.turns[index]!.id;
+    if (turnId !== liveTurnId) createStoredTurn(session, index, turnId === latestTurnId);
   }
+  const latestTurn = latestTurnId ? transcript.get(latestTurnId) : undefined;
   if (liveTurn && liveTurnId) {
     elements.result.append(liveTurn.disclosure);
     transcript.set(liveTurnId, liveTurn);
@@ -2327,9 +2331,7 @@ function renderOutputSession(session: SidebarHistorySession): void {
   requestAnimationFrame(() => {
     setTimeout(() => {
       if (!browser.isCurrentRender(renderGeneration, session.id)) return;
-      // The live row may have arrived during the deferred paint. Historical
-      // hydration has its own trace state, so both can remain visible.
-      latestTurn?.hydrate?.();
+      if (latestTurn?.disclosure.open) latestTurn.hydrate?.();
       finishConversationLoading();
       scrollResultToBottom();
     }, 0);
@@ -2868,7 +2870,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     // turn from the pane.
     if (executing && transcript.active && activeTurnId && message.session.id === browser.activeId
       && elements.resultBody.dataset.loading !== "true") return;
-    renderOutputSession(message.session);
+    renderOutputSession(message.session, message.liveTurnId);
     if (!editor) requestAnimationFrame(() => setTimeout(composer, 0));
   }
   if (message.type === "storedTurn" && message.sessionId === browser.renderedId) {

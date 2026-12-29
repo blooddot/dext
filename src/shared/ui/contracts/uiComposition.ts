@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
+import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
 import { dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
 
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
@@ -46,7 +46,7 @@ export const uiButton = z.strictObject({
   type: z.literal("Button"), id: uiId, label, action: name, description: text.optional(),
   intent: z.enum(["action", "submit"]).optional(), disabled: z.boolean().optional(), loading: z.boolean().optional(),
   iconOnly: z.boolean().optional(), icon: uiButtonIcon.optional(),
-  variant: z.enum(["primary", "secondary", "ghost", "outline"]).optional(),
+  variant: z.enum(["primary", "secondary", "ghost", "outline", "danger"]).optional(),
   requires: z.array(name).max(UI_LIMITS.fields).optional()
 }).refine(button => !button.iconOnly || button.icon, "An icon-only button requires an icon.");
 
@@ -65,7 +65,19 @@ const child = z.discriminatedUnion("type", [
 ]);
 export const uiSurfaceSchema = z.strictObject({
   type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
+  collapsible: z.boolean().optional(), help: label.optional(), metaId: uiId, summaryId: uiId,
   footer: z.array(uiButton).max(UI_LIMITS.actions + 1).optional()
+}).superRefine(({ children, metaId, summaryId }, context) => {
+  if (metaId && !children.some(node => node.type === "Text" && node.id === metaId)) {
+    context.addIssue({ code: "custom", path: ["metaId"], message: "metaId must reference a direct Text child." });
+  }
+  if (summaryId) {
+    const summary = children.find(node => "id" in node && node.id === summaryId);
+    if (summary?.type !== "Inline" || !summary.children.length ||
+        !summary.children.every(node => node.type === "Text" || node.type === "Badge")) {
+      context.addIssue({ code: "custom", path: ["summaryId"], message: "summaryId must reference a direct Inline child containing Text or Badge." });
+    }
+  }
 });
 export type UiSurface = z.infer<typeof uiSurfaceSchema>;
 
@@ -167,8 +179,8 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
     throw new Error("Footer buttons submit or cancel.");
   }
   const submit = root.footer || inline.length ? [...footer, ...inline] : undefined;
-  if (cancel.length > 1 || cancel[0]?.requires?.length || (cancel[0]?.variant && cancel[0].variant !== "ghost")) {
-    throw new Error("Use at most one ghost cancel button without requirements.");
+  if (cancel.length > 1 || cancel[0]?.requires?.length || (cancel[0]?.variant && !["ghost", "danger"].includes(cancel[0].variant))) {
+    throw new Error("Use at most one ghost cancel button or danger cancel button without requirements.");
   }
   const eventOnly = watchEvents && root.footer?.length === 0 && inline.length === 0;
   if (submit && !eventOnly && (!submit.length || submit.filter(button => button.variant === "primary").length > 1)) {
@@ -183,6 +195,10 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
   });
   // An event-only view stays open until the script closes it or the user dismisses it.
   if (eventOnly) form.actions = [];
+  if (root.collapsible) form.collapsible = true;
+  if (root.help) form.help = root.help;
+  if (root.metaId) form.metaId = root.metaId;
+  if (root.summaryId) form.summaryId = root.summaryId;
   if (root.id) form.componentId = root.id;
   if (cancel[0]) form.cancelButton = cancel[0];
   for (const field of form.fields) {
@@ -244,19 +260,24 @@ export interface UiShowResult {
   values: Record<string, string | string[] | boolean | number>;
 }
 
-/** Only validated answers reach this projection. Cancel never exports drafts. */
-export function uiShowResult(form: UiFormDefinition, result: UiFormResult): UiShowResult {
+/** Convert validated answers to component values for both drafts and submissions. */
+export function uiFormValues(fields: UiFormDefinition["fields"], answers: UiFormAnswers): UiShowResult["values"] {
   const values: UiShowResult["values"] = {};
-  if (result.status === "submitted") {
-    for (const field of form.fields) {
-      const answer = uiFieldAnswer(result.answers, field.id);
-      if (!answer) continue;
-      if (answer.type === "input") {
-        values[field.id] = field.type === "input" && field.scalar ? scalarValue(field.scalar, answer.value) : answer.value;
-      }
-      else if (field.type !== "input" && isMultiField(field)) values[field.id] = answer.selected;
-      else if (answer.selected[0] !== undefined) values[field.id] = answer.selected[0];
+  for (const field of fields) {
+    const answer = uiFieldAnswer(answers, field.id);
+    if (!answer) continue;
+    if (answer.type === "input") {
+      values[field.id] = field.type === "input" && field.scalar ? scalarValue(field.scalar, answer.value) : answer.value;
     }
+    else if (field.type !== "input" && isMultiField(field)) values[field.id] = answer.selected;
+    else if (answer.selected[0] !== undefined) values[field.id] = answer.selected[0];
   }
-  return { kind: "ui", type: "show", status: result.status, action: result.status === "cancelled" ? "cancel" : result.action ?? form.actions[0]!.id, values };
+  return values;
+}
+
+/** Only validated results reach this projection. Cancel never exports drafts. */
+export function uiShowResult(form: UiFormDefinition, result: UiFormResult): UiShowResult {
+  if (result.status === "cancelled") return { kind: "ui", type: "show", status: result.status, action: "cancel", values: {} };
+  return { kind: "ui", type: "show", status: result.status, action: result.action ?? form.actions[0]!.id,
+    values: uiFormValues(form.fields, result.answers) };
 }
