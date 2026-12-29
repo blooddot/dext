@@ -26,9 +26,10 @@ export function normalizeHistoryResponse(response: InputExecutionResponse, mode?
 
 /** Everything a History search can match in one turn: its title, question,
  * reply text and error. Reply text only lives in the stored response. */
-export function turnSearchText(record: Pick<DextHistoryRecord, "title" | "input" | "error" | "response" | "output" | "mode">): string {
+export function turnSearchText(record: Pick<DextHistoryRecord, "title" | "input" | "error" | "response" | "output" | "mode">, includePlainOutput = false): string {
   const parts = [record.title ?? "", record.input, record.error ?? ""];
   const response = readHistoryResponse(record);
+  if (!response && includePlainOutput) parts.push(record.output);
   if (record.mode === "code" && response?.steps) {
     return [...parts, turnOutputCopyText(response.steps)].join("\n");
   }

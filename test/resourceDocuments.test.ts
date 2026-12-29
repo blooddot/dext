@@ -104,7 +104,7 @@ describe("resource documents", () => {
 
     await application.draftResource({ type: "api", scope: "global" }, "Create an API");
 
-    expect(execute).toHaveBeenCalledWith("ask", expect.stringContaining(".dext/UI-GUIDE.md"), expect.anything());
+    expect(execute).toHaveBeenCalledWith("ask", expect.stringMatching(/\.dext\/UI-GUIDE\.md.*visual checklist.*narrow and wide/), expect.anything());
     expect(execute).toHaveBeenCalledWith("ask", expect.not.stringContaining("# Dext UI Guide"), expect.anything());
   });
 
@@ -858,7 +858,7 @@ describe("resource documents", () => {
     const { draft } = await application.draftResource(resource, url, { resourceSource: "import", ui: { form }, signal });
     expect(form.mock.calls[0]?.[1]).toBe(signal);
     expect(form.mock.calls[0]?.[0]).toMatchObject({
-      presentation: "inline", submit_label: "Continue import",
+      presentation: "inline", notify: true, submit_label: "Continue import",
       selectionReview: { skipped: [expect.stringContaining("private · Internal Skill")] },
       fields: [{ type: "checkbox", default: ["demo", "extra"], options: [
         { label: "demo", value: "demo", description: "Draw charts.", detail: expect.stringMatching(/repository name[\s\S]*demo\/SKILL.md/) },

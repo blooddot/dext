@@ -3,7 +3,7 @@ import { defaultTreeAdapter, html, parseFragment, serializeOuter } from "parse5"
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { renderTurnSteps, renderTurnHeader, renderTurnResult, renderTurnSection, renderTurnMode, renderTurnOutput, renderTurnMessage, renderTurnJson } from "../src/features/conversations/presentation/turnComponents.js";
 import {
-  renderProcessMessage, renderProcessPanel, renderProcessProgress, renderTerminalText, renderToolCommand, renderToolGroup
+  renderProcessMessage, renderProcessPanel, renderProcessProgress, renderToolCommand, renderToolGroup
 } from "../src/features/conversations/presentation/processComponents.js";
 import { htmlUiAdapter } from "../src/shared/ui/rendering/htmlUiAdapter.js";
 import { domUiAdapter } from "../src/platform/browser/ui/domUiAdapter.js";
@@ -268,10 +268,17 @@ describe("shared turn rendering", () => {
     expect(htmlUiAdapter.element("span", {}, content).html.replace(/<[^>]+>/g, "")).toBe(expected);
   });
 
+  it("renders a terminal log with more segments than a single DOM call can accept", () => {
+    const text = "x\n".repeat(75_000);
+    const view = { kind: "view", nodes: [ui.TerminalOutput({ label: "Log", text })] };
+    const output = renderUiView(domUiAdapter(parsedDocument()), view);
+    expect(serializeOuter(output as unknown as ParsedElement)).toContain(text);
+  });
+
   it("renders identical process rows, tool glyphs and colored output in the sidebar and History", () => {
     const render = <E>(adapter: MarkupAdapter<E>) => {
       const event = { phase: "tool" as const, toolKind: "mcp" as const, title: "<Lookup>", text: "\x1b[31mred & hot\x1b[0m\x1b[38;2;10;20;30mrgb" };
-      const command = renderToolCommand(adapter, event, renderTerminalText(adapter, event.text));
+      const command = renderToolCommand(adapter, event);
       return renderProcessPanel(adapter, [
         renderProcessMessage(adapter, "reasoning", [adapter.element("p", {}, ["Inspect"])]).row,
         renderToolGroup(adapter, [command.disclosure], "Tools & checks").disclosure

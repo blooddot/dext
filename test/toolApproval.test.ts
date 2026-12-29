@@ -20,7 +20,7 @@ it("shows a multiline command and a provider reason as inert text in an Ask appr
   const command = "git status\r\n~~~\n![link](https://example.org/)";
   expect(await approveToolCall(request, "Approve", { Command: command, Reason: { text: "# Title" } })).toBe(true);
   expect(form.mock.calls[0]![0]).toMatchObject({
-    presentation: "inline", title: "Approve", cancel_label: "Deny", submit_label: "Allow once",
+    presentation: "inline", title: "Approve", notify: true, cancel_label: "Deny", submit_label: "Allow once",
     fields: [], actions: [{ id: "submit", label: "Allow once", primary: true }]
   });
   const html = dextMarkdown().render(form.mock.calls[0]![0].description);

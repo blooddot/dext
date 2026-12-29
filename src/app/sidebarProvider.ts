@@ -1071,6 +1071,25 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
         case "newConversation":
           await this.newConversation();
           break;
+        case "reopenClosedConversation":
+          await this.conversation.controller.reopenLastClosed();
+          break;
+        case "openHistory":
+          await vscode.commands.executeCommand("dext.openHistory");
+          break;
+        case "renameConversation": {
+          const tab = this.conversation.controller.summarize(request.sessionId);
+          if (tab && this.conversation.controller.ordered().includes(tab.id)) {
+            await vscode.commands.executeCommand("dext.tab.renameConversation", { sessionId: tab.id, dextTabTitle: tab.title });
+          }
+          break;
+        }
+        case "findConversation":
+          await this.post({
+            type: "conversationMatches", sessionId: request.sessionId, query: request.query,
+            turnIds: this.conversation.controller.matchingTurns(request.sessionId, request.query)
+          });
+          break;
         case "selectConversation": {
           const selection = this.conversation.controller.select(request.sessionId, request.switchId);
           this.selectingTab = selection.catch(() => undefined);

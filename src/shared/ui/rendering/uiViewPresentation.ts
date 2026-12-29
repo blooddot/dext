@@ -9,10 +9,11 @@ import { Skeleton, Toast, Progress, Alert, renderFeedback, Spinner } from "../co
 import { Button } from "../components/input/nativeControls.js";
 import { Box, Grid, ScrollArea, Flex, FlexItem, Inline, Section, Stack } from "../components/layout/layoutComponents.js";
 import {
-  Code, CodeBlock, Markdown, Table, Tooltip, List, Tree, KeyValue, TerminalOutput, FileTree,
+  Code, CodeBlock, Markdown, Table, Tooltip, List, Tree, KeyValue, FileTree,
   Separator, Text, inertMarkdownText
 } from "../components/content/contentComponents.js";
 import { Diff } from "../components/content/diff.js";
+import { TerminalOutput } from "../components/content/terminalOutput.js";
 import { Trace, TraceIcon, renderTraceNode } from "../components/content/traceComponents.js";
 import type { MarkupAdapter } from "./renderAdapter.js";
 
@@ -80,12 +81,12 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       }
       case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue, node.total);
       case "Popover":
-      case "Drawer": return Overlay(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.type === "Drawer");
-      case "Toast": return Toast(adapter, node.text, node.tone);
-      case "Skeleton": return Skeleton(adapter, node.label, node.lines);
-      case "KeyValue": return KeyValue(adapter, node.label, node.value);
+      case "Drawer": return Overlay(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.type === "Drawer", node.motion);
+      case "Toast": return Toast(adapter, node);
+      case "Skeleton": return Skeleton(adapter, node.label, node.lines, node.motion);
+      case "KeyValue": return KeyValue(adapter, node);
       case "Diff": return Diff(adapter, node);
-      case "TerminalOutput": return TerminalOutput(adapter, node.label, node.text);
+      case "TerminalOutput": return TerminalOutput(adapter, node).body;
       case "FileTree": return FileTree(adapter, node.label, node.paths, !!bind && !!node.selectable);
       case "Field": return fields!.get(node.name)!;
       case "Flex": return Flex(adapter, node.children.map(child => render(child, sectionLevel)), node);
@@ -96,14 +97,14 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "Tabs": return Tabs(adapter, node.label, node.children.map(tab => ({
         title: tab.title, children: tab.children.map(child => render(child, sectionLevel))
       })), node.selected ?? Math.max(0, node.children.findIndex((tab, index) =>
-        (tab.value ?? String(index)) === (node.value ?? node.defaultValue))));
+        (tab.value ?? String(index)) === (node.value ?? node.defaultValue))), node.motion);
       case "Disclosure": return Disclosure(adapter, DisclosureTrigger(adapter, [
         adapter.element("span", {}, [node.title]),
         adapter.element("span", { class: "disclosure-meta" }, [node.meta ?? ""])
-      ]),
-        node.children.map(child => render(child, sectionLevel)), { "data-ui": "disclosure", open: !!node.open });
+      ]), [adapter.element("div", { class: "disclosure-body" }, node.children.map(child => render(child, sectionLevel)))],
+        { "data-ui": "disclosure", "data-motion": node.motion ?? false, open: !!node.open });
       case "Table": {
-        const browse = node.searchable || node.searchFields || node.filters?.length || node.pagination ||
+        const browse = node.motion === "auto" && !!node.rowKey || node.searchable || node.searchFields || node.filters?.length || node.pagination ||
           node.columns.some(column => typeof column !== "string" && column.sortable);
         // Bind live rows directly. Only tables with local controls take a browsing slot in both trees.
         if (bind) return adapter.element(browse ? "dext-ui-data" : "div", {}, []);
@@ -112,16 +113,18 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       }
       case "Tooltip": return Tooltip(adapter, node.label, node.text);
       case "Steps": return Steps(adapter, node);
-      case "Progress": return Progress(adapter, node.label, node.value, node.max);
+      case "Progress": return Progress(adapter, node);
       case "Stack":
-        return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap });
+        return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap, motion: node.motion });
       case "Inline":
         return Inline(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap, wrap: node.wrap });
       case "Card":
       case "Section": {
         const next = sectionLevel === 6 ? 6 : (sectionLevel + 1) as 4 | 5 | 6;
         return Section(adapter, node.children.map((child) => render(child, next)), {
-          title: node.title, description: node.description, level: sectionLevel, attributes: { "data-card": node.type === "Card" }
+          title: node.title, description: node.description, level: sectionLevel, attributes: node.type === "Card" ? {
+            "data-card": true, "data-shared": node.motion?.shared ?? false, "data-enter": node.motion?.enter ?? false, "data-update": node.motion?.update ?? false
+          } : {}
         });
       }
       case "Loading":
@@ -136,7 +139,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "TraceDescription":
         return renderTraceNode(adapter, node);
       case "Text":
-        return adapter.element("span", { "data-ui-tone": node.tone ?? false }, [Text(node.text)]);
+        return adapter.element("span", { "data-ui-tone": node.tone ?? false, "data-motion": node.motion ?? false }, [Text(node.text)]);
       case "Markdown":
         return Markdown(adapter, node, { trustedLinks: false });
       case "Image":
@@ -158,11 +161,12 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "Separator":
         return Separator(adapter);
       case "Spinner":
-        return adapter.element("span", { "data-ui": "spinner" }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
+        return adapter.element("span", { "data-ui": "spinner", "data-motion": node.motion ?? false }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
       case "Alert": {
         const tone = node.tone ?? "info";
         const icon = tone === "success" ? "check" : tone === "error" || tone === "warning" ? tone : "info";
-        return Alert(adapter, [TraceIcon(adapter, icon), node.text], { role: false, "data-ui": "alert", "data-ui-tone": tone });
+        return Alert(adapter, [TraceIcon(adapter, icon), adapter.element("span", {}, [node.text])],
+          { role: false, "data-ui": "alert", "data-ui-tone": tone, "data-motion": node.motion ?? false });
       }
     }
   }

@@ -21,12 +21,21 @@ describe("UI Kit workflow examples", () => {
     expect(code).toBe('import { ui } from "dext";\n\n' + snippet);
   });
 
+  it.each(categories.Motion)("round-trips the %s motion preset as an editable surface", name => {
+    const source = galleryExample(name);
+    const { code, mode, definition } = parseGalleryCode(source);
+    expect(code).toBe(source);
+    expect(mode).toBe(name === "Dialog entry" ? "show" : "open");
+    expect(definition.layout).toHaveLength(1);
+  });
+
   it.each(categories.Compositions)("previews %s as a composition without registering a builder", name => {
     const { code, mode } = parseGalleryCode(galleryExample(name));
 
     expect(isGalleryName(name)).toBe(false);
     expect(code).toContain("ui." + compositions[name].surface.type + "(");
-    expect(mode).toBe(name === "Workflow progress" ? "open" : "show");
+    const interactive = ["Dialog", "Form"].includes(compositions[name].surface.type);
+    expect(mode).toBe(name === "Workflow progress" ? "open" : interactive ? "show" : "render");
   });
 
   it.each(["Input", "SearchInput", "Textarea", "NumberInput", "PasswordInput", "Select", "MultiSelect",
@@ -46,6 +55,25 @@ describe("UI Kit workflow examples", () => {
     expect(mode).toBe("render");
     expect(definition.layout).toMatchObject([{ type: "Stack", children:
       ["info", "success", "warning", "error"].map(tone => ({ type: name, tone })) }]);
+  });
+
+  it.each([false, true])("keeps repair evidence accessible in a read-only report (zh=%s)", zh => {
+    const source = galleryExample("Repair report", zh);
+    const { mode, definition } = parseGalleryCode(source);
+
+    expect(mode).toBe("render");
+    expect(definition.layout).toMatchObject([{ type: "Section", children: [
+      { type: "Inline", children: [4, 5, 0].map(value => ({ type: "KeyValue", value })) },
+      { type: "Tabs", children: [
+        { children: [{ type: "List", children: expect.arrayContaining([expect.objectContaining({ meta: "src/next/cli.py:199" })]) }] },
+        { children: [{ type: "Inline", children: [1, 0, 4].map(value => ({ type: "KeyValue", variant: "metric", value })) }] },
+        { children: [{ type: "FileTree", paths: expect.arrayContaining(["src/next/cli.py"]) }] }
+      ] },
+      { type: "Inline" }
+    ] }]);
+    expect(source).not.toMatch(/searchable|pagination|ScrollArea/);
+    expect(source.match(/test_export_keeps_explicit_limit/g)).toHaveLength(3);
+    expect(source).toContain(zh ? "分析依据" : "Why it failed");
   });
 
   it("shows the sequence alone and composes its controls separately", () => {

@@ -187,12 +187,13 @@ declare module "dext" {
     items: UiMenuItem[];
   }
 
-  /** A static feedback message. */
+  /** Feedback message. Use check on success or shake on error for one-shot motion. */
   export interface UiAlert {
     type: "Alert";
     id?: string;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "info".
+    motion?: "check" | "shake" | "none";
   }
 
   /** Result returned by ui.alert. */
@@ -202,13 +203,14 @@ declare module "dext" {
     status: "acknowledged" | "dismissed";
   }
 
-  /** A visible label for a task or general feedback. */
+  /** A visible label. Pulse motion applies only to in_progress. */
   export interface UiBadge {
     type: "Badge";
     id?: string;
     text: string;
     status?: "pending" | "in_progress" | "completed" | "skipped" | "failed" | "paused" | "waiting" | "blocked"; // Task status. Omitted by default.
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // When omitted, the task status keeps its original appearance.
+    motion?: "pulse" | "none"; // Pulse only while status is in_progress.
   }
 
   /** Group children with themed padding, optional border and vertical spacing. */
@@ -221,10 +223,11 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
+  /** A body action or footer submit button. Set motion to ripple for pointer and keyboard feedback. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
   export interface UiButton {
     type: "Button";
     id?: string;
+    motion?: "auto" | "ripple" | "none";
     label: string;
     action: string;
     description?: string;
@@ -290,13 +293,21 @@ declare module "dext" {
     fontSize?: number;
   }
 
-  /** A bordered section with a title and optional description. */
+  /** A bordered section with optional description, entry and child update motion. */
   export interface UiCard {
     type: "Card";
     id?: string;
     title: string;
     description?: string;
+    motion?: UiCardMotion;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Optional live card transitions. History stays static. */
+  export interface UiCardMotion {
+    enter?: "fadeUp"; // Fade in and rise slightly on entry.
+    shared?: string; // Match this card across panels within one shared Tabs group.
+    update?: "highlight"; // Briefly highlight the card when a child component changes.
   }
 
   /** Choose multiple options. */
@@ -355,6 +366,7 @@ declare module "dext" {
   export interface UiDataList {
     type: "List";
     id?: string;
+    motion?: "auto" | "none";
     ordered?: boolean;
     label?: string;
     searchable?: boolean;
@@ -382,20 +394,22 @@ declare module "dext" {
     patch: string;
   }
 
-  /** A collapsible group. Collapsed by default. */
+  /** A collapsible group. Collapsed by default. Use motion: "auto" to animate the height. */
   export interface UiDisclosure {
     type: "Disclosure";
     id?: string;
+    motion?: "auto" | "none";
     title: string;
     meta?: string;
     open?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** Open a side panel from a labelled button. */
+  /** Open a side panel from a labelled button. Set motion to drag to drag its heading right to dismiss. Set motion to none to skip the slide. */
   export interface UiDrawer {
     type: "Drawer";
     id?: string;
+    motion?: "drag" | "auto" | "none";
     label: string;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
@@ -507,14 +521,22 @@ declare module "dext" {
   /** Spacing between layout children. */
   export type UiGap = "sm" | "md" | "lg";
 
-  /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
+  /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. Use motion.enter and motion.order to animate child entry. */
   export interface UiGrid {
     type: "Grid";
     id?: string;
+    motion?: UiGroupMotion;
     columns?: number;
     minColumnWidth?: number;
     gap?: UiGap;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
+  }
+
+  /** Entry choreography for Stack and Grid. */
+  export interface UiGroupMotion {
+    enter: "fade" | "fadeUp" | "scaleIn"; // Entry preset applied to visible direct children.
+    order?: "parallel" | "sequence" | "stagger"; // Stagger by default. Sequence runs one child at a time. Parallel starts all together.
+    from?: "first" | "last" | "center"; // Origin of stagger or sequence. Defaults to first.
   }
 
   /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
@@ -557,18 +579,20 @@ declare module "dext" {
     value?: string;
   }
 
-  /** One labelled value. */
+  /** One labelled value. Use motion: "roll" to roll numeric updates. Use variant: "metric" in a responsive Grid for a few headline numbers. The default keeps the label and value on one row when possible. */
   export interface UiKeyValue {
     type: "KeyValue";
     id?: string;
     label: string;
     value: string | number | boolean;
+    motion?: "roll" | "none";
+    variant?: "default" | "metric";
   }
 
   /** A display node allowed inside a layout container. */
   export type UiLayoutChild = UiGrid | UiBox | UiCard | UiScrollArea | UiList | UiTree | UiPagination | UiPopover | UiDrawer | UiStack | UiInline | UiSection | UiFlex | UiFlexItem | UiToolbar | UiDisclosure | UiTabs | UiEmpty | UiTrace | UiFileTree | UiKeyValue | UiToast | UiLoading | UiSkeleton | UiDiff | UiTerminalOutput | UiTable | UiProgress | UiSteps | UiTooltip | UiImage | UiVideo | UiCanvas | UiText | UiMarkdown | UiCode | UiCodeBlock | UiSeparator | UiBadge | UiSpinner | UiAlert | UiDataList;
 
-  /** Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
+  /** Browse children or dataSource records. Use motion: "auto" with rowKey for insertions, removals and sorting. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
   export interface UiList {
     type: "List";
     id?: string;
@@ -582,6 +606,7 @@ declare module "dext" {
   export interface UiLoading {
     type: "Loading";
     id?: string;
+    motion?: "auto" | "none";
     label: string;
   }
 
@@ -691,18 +716,20 @@ declare module "dext" {
     placeholder?: string;
   }
 
-  /** Open contextual content from a labelled button. */
+  /** Open contextual content from a labelled button. Set motion to none to skip the fade. */
   export interface UiPopover {
     type: "Popover";
     id?: string;
+    motion?: "auto" | "none";
     label: string;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
+  /** Progress from zero to max (default 100). Omit value for indeterminate progress. Set motion to none for a static indicator. */
   export interface UiProgress {
     type: "Progress";
     id?: string;
+    motion?: "auto" | "none";
     label: string;
     value?: number;
     max?: number;
@@ -814,10 +841,11 @@ declare module "dext" {
     | { status: "cancelled"; action: "cancel"; values: {} }
   );
 
-  /** Loading placeholder with 1–12 lines (default 3). */
+  /** Loading placeholder with 1–12 lines (default 3). Set motion to none to stop the sweep. */
   export interface UiSkeleton {
     type: "Skeleton";
     id?: string;
+    motion?: "auto" | "none";
     label: string;
     lines?: number;
   }
@@ -843,13 +871,15 @@ declare module "dext" {
   export interface UiSpinner {
     type: "Spinner";
     id?: string;
+    motion?: "auto" | "none";
     label: string; // A non-empty visible name.
   }
 
-  /** A vertical sequence of display nodes. */
+  /** A vertical sequence. Use motion.enter and motion.order to animate child entry. */
   export interface UiStack {
     type: "Stack";
     id?: string;
+    motion?: UiGroupMotion;
     gap?: UiGap; // Defaults to "md".
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
@@ -864,6 +894,7 @@ declare module "dext" {
   export interface UiSteps {
     type: "Steps";
     id?: string;
+    motion?: "auto" | "none";
     task?: string;
     statusLabel?: string; // Optional caption next to task, for example a localized status.
     orientation?: "auto" | "horizontal" | "vertical"; // Auto uses available width, label lengths and stage count. Force horizontal or vertical if needed.
@@ -877,6 +908,8 @@ declare module "dext" {
     title: string;
     description?: string;
     children: UiBody[];
+    notify?: boolean; // Set true to request a response reminder in Dext or VS Code. Defaults to false.
+    motion?: "auto" | "none";
     collapsible?: boolean;
     help?: string;
     metaId?: string;
@@ -907,10 +940,11 @@ declare module "dext" {
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
+  /** Labelled table (32 columns, 500 rows, 4096 cells). Use motion: "auto" and rowKey for row transitions. Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
   export interface UiTable {
     type: "Table";
     id?: string;
+    motion?: "auto" | "none";
     label: string;
     columns: (string | UiTableColumn)[];
     rows?: (string | number | boolean)[][];
@@ -938,10 +972,11 @@ declare module "dext" {
     value?: number; // Current page (from 1). Required with total. Set value and dataSource together.
   }
 
-  /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
+  /** A group of 1–32 tabs. Set motion to shared to connect cards with matching motion.shared keys. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
   export interface UiTabs {
     type: "Tabs";
     id?: string;
+    motion?: "auto" | "shared" | "none";
     label: string;
     selected?: number;
     value?: string;
@@ -957,12 +992,13 @@ declare module "dext" {
     text: string;
   }
 
-  /** A plain-text node. */
+  /** Plain text. Use motion: "shimmer" during ongoing work. */
   export interface UiText {
     type: "Text";
     id?: string;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "normal".
+    motion?: "shimmer" | "none"; // Use shimmer for ongoing work. Set none when the task stops.
   }
 
   /** A multiline text field. */
@@ -980,12 +1016,15 @@ declare module "dext" {
     defaultValue?: string;
   }
 
-  /** Dismissible status message. */
+  /** Dismissible status message. Inline by default. Use placement: "floating" for a queue in live views. durationMs defaults to 5000 floating or 0 inline. Zero keeps it until dismissed. */
   export interface UiToast {
     type: "Toast";
     id?: string;
+    motion?: "auto" | "none";
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success";
+    placement?: "inline" | "floating";
+    durationMs?: number;
   }
 
   /** A wrapping row. Use compact for inline fields and trailing to align the last child to the end. */
@@ -1297,11 +1336,11 @@ declare module "dext" {
   export const ui: {
     /** Reference a scalar field of the current List record inside itemTemplate. */
     field(name: string): UiFieldReference;
-    /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. */
+    /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. Use motion.enter and motion.order to animate child entry. */
     Grid<const C extends UiBody[], const I extends string = never>(props: Omit<UiGrid, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiGrid, "children"> & { children: C; id?: NoInfer<I> };
     /** Group children with themed padding, optional border and vertical spacing. */
     Box<const C extends UiBody[], const I extends string = never>(props: Omit<UiBox, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiBox, "children"> & { children: C; id?: NoInfer<I> };
-    /** A bordered section with a title and optional description. */
+    /** A bordered section with optional description, entry and child update motion. */
     Card<const C extends UiBody[], const I extends string = never>(props: Omit<UiCard, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiCard, "children"> & { children: C; id?: NoInfer<I> };
     /** A named scrolling region. maxHeight is 32–4096 pixels (default 240). In fullscreen forms, outer report regions adapt to the available height. */
     ScrollArea<const C extends UiBody[], const I extends string = never>(props: Omit<UiScrollArea, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiScrollArea, "children"> & { children: C; id?: NoInfer<I> };
@@ -1311,23 +1350,23 @@ declare module "dext" {
     SearchInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSearchInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSearchInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** A secret field omitted from drafts, change events and history. */
     PasswordInput<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiPasswordInput, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiPasswordInput & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** Browse children or dataSource records. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
+    /** Browse children or dataSource records. Use motion: "auto" with rowKey for insertions, removals and sorting. Use itemTemplate and ui.field(name) for keyed records. In ui.open, pagination.total triggers queryChange for on-demand browsing. */
     List<const C extends UiBody[], const I extends string = never>(props: Omit<UiList, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiList, "children"> & { children: C; id?: NoInfer<I> };
     /** A collapsible branch. Nest Tree children to create a hierarchy. */
     Tree<const C extends UiBody[], const I extends string = never>(props: Omit<UiTree, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTree, "children"> & { children: C; id?: NoInfer<I> };
-    /** One labelled value. */
+    /** One labelled value. Use motion: "roll" to roll numeric updates. Use variant: "metric" in a responsive Grid for a few headline numbers. The default keeps the label and value on one row when possible. */
     KeyValue<const I extends string = never>(props: Omit<UiKeyValue, "type" | "id"> & { id?: I }): UiKeyValue & { id?: NoInfer<I> };
     /** Page through children locally (pageSize 1–500, default 10). For on-demand pages in ui.open, set total, id and value, supply only the current display children and update value and children together in onEvent. */
     Pagination<const C extends UiBody[], const I extends string = never>(props: Omit<UiPagination, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPagination, "children"> & { children: C; id?: NoInfer<I> };
-    /** Dismissible status message. */
+    /** Dismissible status message. Inline by default. Use placement: "floating" for a queue in live views. durationMs defaults to 5000 floating or 0 inline. Zero keeps it until dismissed. */
     Toast<const I extends string = never>(props: Omit<UiToast, "type" | "id"> & { id?: I }): UiToast & { id?: NoInfer<I> };
     /** Centered loading state for a content area. Replace it with the result or an error when ready. */
     Loading<const I extends string = never>(props: Omit<UiLoading, "type" | "id"> & { id?: I }): UiLoading & { id?: NoInfer<I> };
-    /** Open contextual content from a labelled button. */
+    /** Open contextual content from a labelled button. Set motion to none to skip the fade. */
     Popover<const C extends UiBody[], const I extends string = never>(props: Omit<UiPopover, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiPopover, "children"> & { children: C; id?: NoInfer<I> };
-    /** Open a side panel from a labelled button. */
+    /** Open a side panel from a labelled button. Set motion to drag to drag its heading right to dismiss. Set motion to none to skip the slide. */
     Drawer<const C extends UiBody[], const I extends string = never>(props: Omit<UiDrawer, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDrawer, "children"> & { children: C; id?: NoInfer<I> };
-    /** Loading placeholder with 1–12 lines (default 3). */
+    /** Loading placeholder with 1–12 lines (default 3). Set motion to none to stop the sweep. */
     Skeleton<const I extends string = never>(props: Omit<UiSkeleton, "type" | "id"> & { id?: I }): UiSkeleton & { id?: NoInfer<I> };
     /** Read-only unified patch of up to 4096 lines. Use inline (default) for a single view or side-by-side for Before and After columns. */
     Diff<const I extends string = never>(props: Omit<UiDiff, "type" | "id"> & { id?: I }): UiDiff & { id?: NoInfer<I> };
@@ -1341,17 +1380,17 @@ declare module "dext" {
     FlexItem<const C extends UiBody[], const I extends string = never>(props: Omit<UiFlexItem, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiFlexItem, "children"> & { children: C; id?: NoInfer<I> };
     /** A wrapping row. Use compact for inline fields and trailing to align the last child to the end. */
     Toolbar<const C extends UiBody[], const I extends string = never>(props: Omit<UiToolbar, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiToolbar, "children"> & { children: C; id?: NoInfer<I> };
-    /** A group of 1–32 tabs. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
+    /** A group of 1–32 tabs. Set motion to shared to connect cards with matching motion.shared keys. Use value for controlled selection, defaultValue for local selection, or a zero-based selected index. */
     Tabs<const C extends UiPanel[], const I extends string = never>(props: Omit<UiTabs, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTabs, "children"> & { children: C; id?: NoInfer<I> };
     /** One titled panel inside Tabs. */
     Tab<const C extends UiBody[], const I extends string = never>(props: Omit<UiTab, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTab, "children"> & { children: C; id?: NoInfer<I> };
-    /** A collapsible group. Collapsed by default. */
+    /** A collapsible group. Collapsed by default. Use motion: "auto" to animate the height. */
     Disclosure<const C extends UiBody[], const I extends string = never>(props: Omit<UiDisclosure, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiDisclosure, "children"> & { children: C; id?: NoInfer<I> };
-    /** Labelled table (32 columns, 500 rows, 4096 cells). Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
+    /** Labelled table (32 columns, 500 rows, 4096 cells). Use motion: "auto" and rowKey for row transitions. Use rows or keyed dataSource for local browsing. In ui.open, pagination.total enables on-demand queries and cross-page selection by rowKey. Use queryChange to load pages and selectionChange for selected keys. */
     Table<const I extends string = never>(props: Omit<UiTable, "type" | "id"> & { id?: I }): UiTable & { id?: NoInfer<I> };
     /** Responsive sequence of 1–128 stages. Update items to change progress. See Workflow progress for a complete panel. */
     Steps<const I extends string = never>(props: Omit<UiSteps, "type" | "id"> & { id?: I }): UiSteps & { id?: NoInfer<I> };
-    /** Progress from zero to max (default 100). Omit value for indeterminate progress. */
+    /** Progress from zero to max (default 100). Omit value for indeterminate progress. Set motion to none for a static indicator. */
     Progress<const I extends string = never>(props: Omit<UiProgress, "type" | "id"> & { id?: I }): UiProgress & { id?: NoInfer<I> };
     /** A text label with additional help on focus or hover. */
     Tooltip<const I extends string = never>(props: Omit<UiTooltip, "type" | "id"> & { id?: I }): UiTooltip & { id?: NoInfer<I> };
@@ -1362,7 +1401,7 @@ declare module "dext" {
     Switch<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSwitch, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSwitch & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** A numeric range control. */
     Slider<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiSlider, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiSlider & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** A vertical sequence of display nodes. */
+    /** A vertical sequence. Use motion.enter and motion.order to animate child entry. */
     Stack<const C extends UiBody[], const I extends string = never>(props: Omit<UiStack, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiStack, "children"> & { children: C; id?: NoInfer<I> };
     /** A horizontal sequence that wraps by default. */
     Inline<const C extends UiBody[], const I extends string = never>(props: Omit<UiInline, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiInline, "children"> & { children: C; id?: NoInfer<I> };
@@ -1370,7 +1409,7 @@ declare module "dext" {
     Section<const C extends UiBody[], const I extends string = never>(props: Omit<UiSection, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiSection, "children"> & { children: C; id?: NoInfer<I> };
     /** An explicitly empty state. */
     Empty<const I extends string = never>(props: Omit<UiEmpty, "type" | "id"> & { id?: I }): UiEmpty & { id?: NoInfer<I> };
-    /** A plain-text node. */
+    /** Plain text. Use motion: "shimmer" during ongoing work. */
     Text<const I extends string = never>(props: Omit<UiText, "type" | "id"> & { id?: I }): UiText & { id?: NoInfer<I> };
     /** Read-only Markdown with inert links, images and raw HTML. */
     Markdown<const I extends string = never>(props: Omit<UiMarkdown, "type" | "id"> & { id?: I }): UiMarkdown & { id?: NoInfer<I> };
@@ -1388,11 +1427,11 @@ declare module "dext" {
     CodeBlock<const I extends string = never>(props: Omit<UiCodeBlock, "type" | "id"> & { id?: I }): UiCodeBlock & { id?: NoInfer<I> };
     /** A thematic break with no additional fields. */
     Separator(props?: Omit<UiSeparator, "type">): UiSeparator;
-    /** A visible label for a task or general feedback. */
+    /** A visible label. Pulse motion applies only to in_progress. */
     Badge<const I extends string = never>(props: Omit<UiBadge, "type" | "id"> & { id?: I }): UiBadge & { id?: NoInfer<I> };
     /** A read-only busy indicator. */
     Spinner<const I extends string = never>(props: Omit<UiSpinner, "type" | "id"> & { id?: I }): UiSpinner & { id?: NoInfer<I> };
-    /** A static feedback message. */
+    /** Feedback message. Use check on success or shake on error for one-shot motion. */
     Alert<const I extends string = never>(props: Omit<UiAlert, "type" | "id"> & { id?: I }): UiAlert & { id?: NoInfer<I> };
     /** A list of process rows. */
     Trace<const C extends UiTraceLine[], const I extends string = never>(props: Omit<UiTrace, "type" | "children" | "id"> & { children: C; id?: I }): Omit<UiTrace, "children"> & { children: C; id?: NoInfer<I> };
@@ -1416,11 +1455,11 @@ declare module "dext" {
     RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiRadioGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Choose multiple options. */
     CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiCheckboxGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** A body action or footer submit button. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
+    /** A body action or footer submit button. Set motion to ripple for pointer and keyboard feedback. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
     Button<const A extends string, const I extends string = never>(props: Omit<UiButton, "type" | "action" | "id"> & { action: A; id?: I }): UiButton & { action: A; id?: NoInfer<I> };
-    /** A modal form for ui.show or ui.open. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge). */
+    /** A modal form for ui.show or ui.open. Set motion to none to disable entry, exit and content motion. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge). */
     Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
-    /** An inline form for ui.show or ui.open. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed. */
+    /** An inline form for ui.show or ui.open. Set motion to none to disable content motion. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed. */
     Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
     List<const I extends string = never>(props: Omit<UiDataList, "type" | "id"> & { id?: I }): UiDataList & { id?: NoInfer<I> };
     Text(props: Omit<UiTemplateNode<UiText>, "type">): UiTemplateNode<UiText>;
@@ -1439,10 +1478,10 @@ declare module "dext" {
     Flex(props: Omit<UiTemplateNode<UiFlex>, "type">): UiTemplateNode<UiFlex>;
     FlexItem(props: Omit<UiTemplateNode<UiFlexItem>, "type">): UiTemplateNode<UiFlexItem>;
     Grid(props: Omit<UiTemplateNode<UiGrid>, "type">): UiTemplateNode<UiGrid>;
-    /** ui.show — wait for a single action, with values inferred from named controls. */
+    /** ui.show — wait for a single action, with values inferred from named controls. Set notify: true to request a response reminder. */
     show<const T extends UiSurface>(view: T): Promise<UiShowResult<T>>;
     show(view: UiSurface): Promise<UiShowResult>;
-    /** ui.open — open an interactive form or dialog. Await view.closed to keep it active. */
+    /** ui.open — open an interactive form or dialog. Set notify: true to request a response reminder. Await view.closed to keep it active. */
     open<const T extends UiSurface>(view: T, handlers?: UiOpenHandlers<T>): Promise<UiOpenView<T>>;
     /** Append a display. Update the same output until this run ends. */
     render(node: UiNode): Promise<UiRenderView>;

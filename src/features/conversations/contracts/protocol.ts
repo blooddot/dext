@@ -102,6 +102,10 @@ const conversationSchemaList = [
   z.object({ type: z.literal("choosePlan") }),
   z.object({ type: z.literal("detachPlan"), sessionId: z.string().min(1), planPath: z.string().min(1).max(512) }),
   z.object({ type: z.literal("newConversation") }),
+  z.object({ type: z.literal("reopenClosedConversation") }),
+  z.object({ type: z.literal("openHistory") }),
+  z.object({ type: z.literal("renameConversation"), sessionId: z.string().min(1) }),
+  z.object({ type: z.literal("findConversation"), sessionId: z.string().min(1), query: z.string().trim().min(1).max(1024) }),
   z.object({ type: z.literal("selectConversation"), sessionId: z.string().min(1), switchId: z.number().int().positive().optional() }),
   z.object({ type: z.literal("loadStoredTurn"), sessionId: z.string().min(1), turnId: z.string().min(1) }),
   z.object({ type: z.literal("outputSessionRefMiss"), sessionId: z.string().min(1), signature: z.string(), switchId: z.number().int().positive().optional(), hostInitiated: z.literal(true).optional() }),
@@ -163,6 +167,7 @@ export type LiveAgentEvent = AgentStreamEvent & { previewLimit?: number };
 
 /** Responses owned by the conversation feature. */
 export type ConversationWebviewResponse =
+  | { type: "conversationMatches"; sessionId: string; query: string; turnIds: string[] }
   | ForkChoices
   | MarkdownImageResponse
   | { type: "processFilter"; textOnly: boolean }

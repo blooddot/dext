@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { terminalSegments } from "../src/features/conversations/presentation/terminalText.js";
+import { terminalSegments } from "../src/shared/ui/components/content/terminalText.js";
 
 const esc = String.fromCharCode(27);
 const sgr = (codes: string): string => `${esc}[${codes}m`;

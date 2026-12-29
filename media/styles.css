@@ -814,6 +814,18 @@ main {
 
 .history-search:focus { outline: 1px solid var(--vscode-focusBorder); }
 
+.conversation-find:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 4px 12px 6px;
+}
+
+.conversation-find input { flex: 1; min-width: 0; }
+.conversation-find [role="status"] { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+.conversation-find button { flex: none; }
+
 .history-content {
   scrollbar-gutter: stable;
   flex: 1 1 auto;
@@ -3176,10 +3188,6 @@ button.primary.stopping {
   pointer-events: none;
 }
 
-@keyframes dext-loading-spin {
-  to { transform: rotate(360deg); }
-}
-
 #result {
   padding-right: 0;
   /* Nested scroll ports keep their theme independently of the outer thumb. */
@@ -3361,13 +3369,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   position: relative;
   top: 0;
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
-}
-
-/* A recorded Spinner is static on completed turns and in History. */
-@media (prefers-reduced-motion: no-preference) {
-  body:not(.vscode-reduce-motion) .output-turn:has(> summary > .turn-running:not([hidden])) [data-ui="spinner"] > .codicon {
-    animation: dext-loading-spin 900ms linear infinite;
-  }
 }
 
 /* Keep metadata on the same first-line baseline in both disclosure states. */
@@ -3579,20 +3580,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   padding-block: 3px;
 }
 .turn-activity .turn-section-meta > span { display: inline-block; white-space: pre; }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  body:not(.vscode-reduce-motion) .turn-activity > .turn-section > summary > .turn-section-meta {
-    --progress-base: color-mix(in srgb, currentColor 65%, var(--vscode-editor-background, Canvas));
-    background-image: linear-gradient(100deg, var(--progress-base) 34%, currentColor 50%, var(--progress-base) 66%);
-    background-size: 300% 100%;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: dext-progress-shimmer 2.2s linear infinite;
-  }
-}
-@keyframes dext-progress-shimmer {
-  from { background-position: 100% center; }
-  80%, to { background-position: 0% center; }
-}
 .turn-activity .metric-panels { margin-bottom: 6px; }
 .turn-activity + .turn-output:has(> .turn-output-body:empty) { display: none; }
 
@@ -4377,27 +4364,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-output > :is(.
    * and other shells commonly write neutral diagnostic context to stderr. */
   color: var(--vscode-terminal-foreground, var(--vscode-editor-foreground));
 }
-
-.ansi-bold { font-weight: 700; }
-.ansi-dim { opacity: 0.72; }
-.ansi-italic { font-style: italic; }
-.ansi-underline { text-decoration: underline; }
-.ansi-black { color: var(--vscode-terminal-ansiBlack, #000000); }
-.ansi-red { color: var(--vscode-terminal-ansiRed, #cd3131); }
-.ansi-green { color: var(--vscode-terminal-ansiGreen, #0dbc79); }
-.ansi-yellow { color: var(--vscode-terminal-ansiYellow, #e5e510); }
-.ansi-blue { color: var(--vscode-terminal-ansiBlue, #2472c8); }
-.ansi-magenta { color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
-.ansi-cyan { color: var(--vscode-terminal-ansiCyan, #11a8cd); }
-.ansi-white { color: var(--vscode-terminal-ansiWhite, #e5e5e5); }
-.ansi-bright-black { color: var(--vscode-terminal-ansiBrightBlack, #666666); }
-.ansi-bright-red { color: var(--vscode-terminal-ansiBrightRed, #f14c4c); }
-.ansi-bright-green { color: var(--vscode-terminal-ansiBrightGreen, #23d18b); }
-.ansi-bright-yellow { color: var(--vscode-terminal-ansiBrightYellow, #f5f543); }
-.ansi-bright-blue { color: var(--vscode-terminal-ansiBrightBlue, #3b8eea); }
-.ansi-bright-magenta { color: var(--vscode-terminal-ansiBrightMagenta, #d670d6); }
-.ansi-bright-cyan { color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
-.ansi-bright-white { color: var(--vscode-terminal-ansiBrightWhite, #ffffff); }
 
 .patch-file {
   margin-bottom: 10px;

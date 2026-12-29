@@ -319,7 +319,11 @@ try {
   await evaluate(`host({type:'error',mcpRequestId:create.requestId,message:'Please retry'});`);
   assert.equal(await evaluate("mcpDialog.textContent.includes('Please retry') && !mcpSubmit.disabled"), true);
   await evaluate(`mcpSubmit.click();host({type:'mcpCreated',requestId:sent.at(-1).requestId,name:'docs'})`);
-  assert.equal(await evaluate("mcpDialog.isConnected"), false);
+  assert.equal(await evaluate("mcpDialog.open"), false);
+  assert.equal(await evaluate(`Promise.race([
+    Promise.allSettled(mcpDialog.getAnimations().map(animation => animation.finished)).then(() => !mcpDialog.isConnected),
+    new Promise(resolve => setTimeout(() => resolve(false), 3000))
+  ])`), true, "MCP dialog is removed after closing");
   assert.deepEqual(await evaluate(`uiErrors`), []);
   console.log("PASS: resource tab entry, resource types and palettes, save destinations, shared composer, stop, scoped diff/apply, tab isolation, save failure/retry, retained saved tab, synchronized action colors, neutral disabled actions, keyboard focus, pack tree with tri-state skills, selected-only slash completion, Describe/Import URL gating and resourceSource, AI report before Draft, hidden/disabled states, 320 px import layout, narrow dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
 } finally {

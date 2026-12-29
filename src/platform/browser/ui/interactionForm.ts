@@ -1,5 +1,6 @@
-import { InteractionComponents, syncButton } from "./interactionComponents.js";
+import { InteractionComponents, syncButton, syncButtonContent } from "./interactionComponents.js";
 import { registerDataViews } from "./dataComponents.js";
+import { ripple } from "./motion.js";
 import { registerUiNavigation, revealUiField } from "./navigation.js";
 import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
@@ -46,7 +47,7 @@ export class InteractionForm {
   private readonly touched = new Set<string>();
   private readonly invalid = new Set<string>();
   onEvent?: (event: UiComponentResponse) => void;
-  private readonly componentEvents = new Map<string, { event: UiComponentResponse; version: number }>();
+  private readonly changes = new Map<string, { name: string } | { event: UiComponentResponse; version: number }>();
   private componentUpdates: UiInteractionState["componentUpdates"];
   private resetRevision = 0;
   private componentVersion(id: string): number {
@@ -55,13 +56,12 @@ export class InteractionForm {
   }
   private readonly components = new InteractionComponents(event => {
     if (!this.onEvent || this.inactive) return false;
-    this.componentEvents.set(JSON.stringify([event.id, event.event]), { event, version: this.componentVersion(event.id) });
+    this.changes.set(JSON.stringify([event.id, event.event]), { event, version: this.componentVersion(event.id) });
     this.flushChanges();
     return true;
   }, () => this.cancel());
   private readonly legacyHeader?: { count: HTMLElement; fallback: HTMLElement; revision: number };
   private cancelButton?: HTMLButtonElement;
-  private readonly changes = new Set<string>();
   private readonly updates = new Map<string, UiFieldUpdate>();
   private readonly mount: (field: UiField, answer?: UiFieldAnswer) => HTMLFieldSetElement;
   private readonly actionButtons = new Map<string, HTMLButtonElement>();
@@ -69,6 +69,8 @@ export class InteractionForm {
   private errors = new Map<string, string>();
   private errorRevision: number | undefined;
   private editsDuringAction: Set<string> | undefined;
+  private pendingSubmit?: () => void;
+  private composing?: HTMLFieldSetElement;
   private readonly lockedActions = new Set<string>();
   private sent = false;
   private inactive = false;
@@ -86,7 +88,8 @@ export class InteractionForm {
     const head = element("div", { class: "interaction-head" }, [
       title, ...(definition.description ? [interactionMarkdown(definition.description)] : [])
     ]);
-    this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true }) as HTMLFormElement;
+    this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true, "data-ui-active": true, "data-ui-live": definition.motion !== "none" }) as HTMLFormElement;
+    this.element.addEventListener("click", ripple, true);
     if (definition.collapsible) {
       const toggle = Button(adapter, { class: "interaction-toggle", "aria-expanded": "true" }, [
         element("i", { class: "codicon codicon-chevron-right", "aria-hidden": "true" }, []), definition.title
@@ -171,21 +174,22 @@ export class InteractionForm {
       }
       error.textContent = "";
       if (showFieldErrors(answers)) {
-        for (const button of actionButtons.values()) button.disabled = true;
+        for (const button of actionButtons.values()) button.toggleAttribute("disabled", true);
         return;
       }
       let normalized: UiFormAnswers;
       try { normalized = validateUiAnswers(definition, answers); }
       catch (cause) {
-        for (const button of actionButtons.values()) button.disabled = true;
+        for (const button of actionButtons.values()) button.toggleAttribute("disabled", true);
         error.textContent = reason(cause);
         return;
       }
       for (const action of definition.actions) {
         const button = actionButtons.get(action.id)!;
-        button.disabled = this.lockedActions.has(action.id) || action.requires.some(id =>
-          !Object.hasOwn(normalized, id) && definition.fields.some(field => field.id === id && !field.hidden && !field.disabled));
-        if (attempted === action.id && button.disabled && !this.lockedActions.has(action.id)) {
+        const locked = !!this.pendingSubmit || this.lockedActions.has(action.id);
+        button.toggleAttribute("disabled", locked || action.requires.some(id =>
+          !Object.hasOwn(normalized, id) && definition.fields.some(field => field.id === id && !field.hidden && !field.disabled)));
+        if (attempted === action.id && button.disabled && !locked) {
           // Submission owns the detailed field error for an action-specific requirement.
           try { validateUiAnswers(definition, answers, action.id); }
           catch (cause) { error.textContent = reason(cause); }
@@ -193,13 +197,18 @@ export class InteractionForm {
       }
     };
     const submit = (action: string): void => {
-      if (this.sent || this.inactive || this.lockedActions.has(action)) return;
+      if (this.sent || this.inactive || this.pendingSubmit || this.lockedActions.has(action)) return;
       attempted = action;
       const current = this.read();
       if (showFieldErrors(current)) return;
       try {
         const result: UiFormResult = { kind: "ui", type: "form", status: "submitted", action, answers: validateUiAnswers(definition, current, action) };
-        if (this.onAction) this.onAction(result);
+        if (this.editsDuringAction || this.composing) {
+          // Keep only the intent. Re-read and validate against the final host snapshot.
+          this.pendingSubmit = () => submit(action);
+          this.components.setBusy(true);
+          refresh();
+        } else if (this.onAction) this.onAction(result);
         else this.send(result);
       }
       catch (cause) { error.textContent = reason(cause); }
@@ -211,11 +220,18 @@ export class InteractionForm {
       fieldset.hidden = !!field.hidden;
       fieldset.disabled = !!field.disabled;
       fieldset.inert = !!field.disabled;
+      // Native inputs and Monaco can emit several edits before the IME commits.
+      fieldset.addEventListener("compositionstart", () => { this.composing = fieldset; }, true);
+      fieldset.addEventListener("compositionend", () => {
+        if (this.composing !== fieldset) return;
+        delete this.composing;
+        this.flushChanges();
+      });
       const changed = (): void => {
         if (this.inactive || this.controls.get(field.id) !== control) return;
         refresh(field.id);
         if (this.onChange && !field.secret) {
-          this.changes.add(field.id);
+          this.changes.set("field:" + field.id, { name: field.id });
           this.flushChanges();
         }
       };
@@ -305,7 +321,7 @@ export class InteractionForm {
         "data-variant": action.variant ?? false,
         title: action.description || false
       }, [action.label]) as HTMLButtonElement;
-      syncButton(button, action);
+      syncButtonContent(button, action);
       if (action.disabled || action.loading) this.lockedActions.add(action.id);
       if (promoted) button.type = "submit";
       if (!promoted) button.addEventListener("click", () => submit(action.id));
@@ -324,31 +340,38 @@ export class InteractionForm {
     this.refresh = refresh;
     refresh();
   }
-  /** Keep one pending change per edited field. Re-read the current draft after
-   * each callback, including any option changes it made. */
+  /** Keep edits and component events in arrival order, coalescing each key.
+   * Re-read the draft after each callback, including any option changes it made. */
   private flushChanges(): void {
-    if (this.editsDuringAction || this.inactive) return;
-    for (const [id, { event, version }] of this.componentEvents) {
-      this.componentEvents.delete(id);
-      // An old row or menu item may no longer exist, even if the new data reuses its key.
-      if (version !== this.componentVersion(event.id)) {
-        // Keep the last search or filter edit while a previous request publishes its page.
-        // Page-specific actions retain the original revision check.
-        if (event.event !== "queryChange" || version < this.resetRevision) continue;
+    if (this.editsDuringAction || this.inactive || this.composing) return;
+    for (const [key, change] of this.changes) {
+      this.changes.delete(key);
+      if ("event" in change) {
+        const { event, version } = change;
+        // Keep search edits across page updates, but never reuse stale rows or menu items.
+        if (version !== this.componentVersion(event.id) &&
+          (event.event !== "queryChange" || version < this.resetRevision)) continue;
+        this.onEvent?.(event);
+      } else {
+        const { name } = change;
+        const field = this.definition.fields.find(item => item.id === name);
+        if (!field || field.hidden || field.disabled) continue;
+        let answers: UiFormAnswers;
+        try { answers = validateUiAnswers(this.definition, this.publicDraft(this.read()), undefined, true); }
+        catch { continue; } // The regular validation path already shows the error.
+        this.onChange?.({ kind: "ui", type: "form", status: "changed", name, answers });
       }
-      this.onEvent?.(event);
       if (this.editsDuringAction) return;
     }
-    if (!this.onChange) return;
-    for (const name of this.changes) {
-      this.changes.delete(name);
-      const field = this.definition.fields.find(item => item.id === name);
-      if (!field || field.hidden || field.disabled) continue;
-      let answers: UiFormAnswers;
-      try { answers = validateUiAnswers(this.definition, this.publicDraft(this.read()), undefined, true); }
-      catch { continue; } // The regular validation path already shows the error.
-      this.onChange({ kind: "ui", type: "form", status: "changed", name, answers });
-      if (this.editsDuringAction) break;
+    if (this.pendingSubmit) {
+      const submit = this.pendingSubmit;
+      delete this.pendingSubmit;
+      submit();
+      // A rejected intent has no host reply to release the local lock.
+      if (!this.editsDuringAction && !this.inactive) {
+        this.components.setBusy(false);
+        this.refresh();
+      }
     }
   }
 
@@ -416,7 +439,7 @@ export class InteractionForm {
       const explicit = update.value && update.value.revision !== previous?.value?.revision
         && !this.editsDuringAction?.has(field.id) && !uiFieldAnswer(restored, field.id);
       const answer = explicit ? update.value!.answer : control.read();
-      if (explicit) this.changes.delete(field.id);
+      if (explicit) this.changes.delete("field:" + field.id);
       if (update.reset && explicit) this.touched.delete(field.id);
       this.errors.delete(field.id);
       const prior = before[index]!;
@@ -433,6 +456,7 @@ export class InteractionForm {
       }
       control.clearSecret();
       control.disable?.();
+      if (this.composing === old) delete this.composing;
       const replacement = this.mount(field, answer);
       old.replaceWith(replacement);
       if (focused && !field.hidden && !field.disabled) {
@@ -463,15 +487,15 @@ export class InteractionForm {
       }
     }
   }
-  syncActions(actions: UiFormDefinition["actions"], busy = false, errors?: UiInteractionState["fieldErrors"]): void {
+  syncActions(actions: UiFormDefinition["actions"], busy: UiInteractionState["busy"] = false, errors?: UiInteractionState["fieldErrors"]): void {
     if (this.inactive) return;
-    this.components.setBusy(busy);
+    this.components.setBusy(busy === true || !!this.pendingSubmit);
     this.definition.actions = actions;
     this.lockedActions.clear();
     for (const action of actions) {
       const button = this.actionButtons.get(action.id)!;
-      syncButton(button, action);
-      if (busy || action.disabled || action.loading) this.lockedActions.add(action.id);
+      syncButtonContent(button, action);
+      if (busy === true || action.disabled || action.loading) this.lockedActions.add(action.id);
     }
     if (errors && errors.revision !== this.errorRevision) {
       this.errorRevision = errors.revision;
@@ -503,8 +527,13 @@ export class InteractionForm {
   disable(): void {
     if (this.inactive) return;
     this.inactive = true;
+    this.element.removeEventListener("click", ripple, true);
+    this.element.removeAttribute("data-ui-live");
+    this.element.removeAttribute("data-ui-active");
+    this.element.dispatchEvent(new Event("ui-stop"));
     this.components.dispose();
-    this.componentEvents.clear();
+    delete this.pendingSubmit;
+    delete this.composing;
     this.changes.clear();
     for (const control of this.controls.values()) control.disable?.();
     for (const input of this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("input,button,textarea")) input.disabled = true;

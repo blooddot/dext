@@ -14,7 +14,7 @@ export interface UiOption {
   detail?: string;
 }
 /** One submit button. The pressed button's id comes back as the result's `action`. */
-export interface UiFormAction { componentId?: string; inline?: boolean; icon?: string; iconOnly?: boolean; loading?: boolean; disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
+export interface UiFormAction { motion?: UiButton["motion"]; componentId?: string; inline?: boolean; icon?: string; iconOnly?: boolean; loading?: boolean; disabled?: boolean; variant?: UiButton["variant"]; id: string; label: string; description?: string | undefined; primary: boolean; requires: string[] }
 export const uiRuleSchema = z.strictObject({
   required: z.literal(true).optional(),
   minLength: z.int().min(0).max(UI_LIMITS.text).optional(),
@@ -80,6 +80,9 @@ export type UiField = UiSelectionField | UiInputField;
 export interface UiFormDefinition {
   componentId?: string;
   cancelButton?: UiButton;
+  /** Composed surfaces default to false. Shortcut forms keep their usual reminder. */
+  notify?: boolean;
+  motion?: "auto" | "none";
   collapsible?: boolean;
   metaId?: string;
   summaryId?: string;
@@ -121,7 +124,8 @@ export interface UiInteractionState {
   fieldUpdates?: Record<string, UiFieldUpdate>;
   sessionId: string; turnId: string; requestId: string; form: UiFormDefinition;
   revision?: number;
-  busy?: boolean;
+  /** Both phases serialize callbacks. Only true locks actions while the host works. */
+  busy?: boolean | "change";
   feedback?: string;
   /** A new validation replaces the previous messages. Unrelated updates keep its revision. */
   fieldErrors?: { revision: number; messages: Record<string, string> } | undefined;

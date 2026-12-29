@@ -138,7 +138,7 @@ export function openLiveRequest(
   async function dispatch(result: UiFormResult | UiChangeEvent | UiComponentEvent | { type: "open" }): Promise<void> {
     try {
       const updates = state.fieldUpdates;
-      advance({ busy: true, ...("status" in result && { fieldErrors: undefined }) });
+      advance({ busy: "type" in result ? true : "change", ...("status" in result && { fieldErrors: undefined }) });
       if (!active) return;
       if (!("type" in result)) {
         const field = state.form.fields.find(item => item.id === result.name)!;

@@ -28,7 +28,7 @@ import {
   normalizeInputReferenceSource
 } from "../../workspace/domain/fileReference.js";
 import {
-  renderProcessMessage, renderProcessPanel, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
+  renderProcessMessage, renderProcessPanel, renderToolCommand, renderToolGroup, toolGroupFor
 } from "./processComponents.js";
 
 // Process events are also shown in the live conversation, where Markdown owns
@@ -207,7 +207,7 @@ function processRows(replayEvents: readonly HistoryTraceEvent[], record: DextHis
     if (event.phase === "tool") {
       const group = toolGroupFor(event, named, trailing, createGroup);
       trailing = event.groupId ? undefined : group;
-      const output = isUserInstruction(event) ? renderInputSource(adapter, event.text) : renderTerminalText(adapter, event.text);
+      const output = isUserInstruction(event) ? renderInputSource(adapter, event.text) : undefined;
       const command = renderToolCommand(adapter, event, output, actions);
       if (group) {
         if (event.groupLabel) group.title = event.groupLabel;

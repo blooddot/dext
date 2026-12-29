@@ -41,6 +41,10 @@
 
 ## 会话与历史
 
+- Ctrl+Tab / Ctrl+Shift+Tab 按标签顺序循环切换。Alt+← / Alt+→ 按访问顺序后退或前进，可在同一会话内返回之前阅读的位置。关闭标签会移除它的位置记录。
+- Home / End 跳到上一轮或下一轮问答，输入框内保留光标移动。Ctrl+Home / Ctrl+End 跳到会话顶部或最新消息。
+- Ctrl+F 在当前会话中查找问答，Enter / Shift+Enter 切换命中的轮次，Esc 关闭查找。焦点在 Code 编辑器或空会话的输入框时，Ctrl+F 仍查找输入内容。Ctrl+H 打开历史，F2 重命名当前会话。
+- 焦点在 Dext 侧栏内时，按 Ctrl+T 新建会话，Ctrl+W 关闭当前标签，Ctrl+Shift+T 按关闭顺序从近到远重新打开标签。macOS 除 Ctrl+Tab 和 Ctrl+Shift+Tab 外使用 ⌘ 代替 Ctrl。当前窗口最多记住最近关闭的 20 个标签，重载后清空。已确认丢弃的草稿和排队消息不会恢复。
 - 用 **Dext: New Conversation** 隔离任务。切换标签可查看各会话的进度。**Thinking** 可展开查看过程，待回答的问题和审批需要在所属会话处理。**Turn details** 显示该轮耗时及后端提供的用量。
 - **排队** 适合下一项任务。运行时发送的消息会进入当前会话队列，可拖动排序、编辑或撤回。失败或停止后若队列已暂停，检查剩余消息再点 **Resume queue**。
 - **追加指令** 适合修正当前任务。Codex、Claude Code 和 Pi 在支持追加时可用 **Steer the running turn** 或 Ctrl/Cmd+Shift+Enter。确认收到后在过程记录中查找 **User instruction**。DeepSeek Harness 可用排队。
@@ -177,9 +181,11 @@ console.log(answer.text);
 
 ## 交互与展示
 
-设计工作流界面前，先看 [Dext 界面设计指南](./UI-GUIDE.md)。指南包含组件选型、窄屏布局、状态与操作规则，以及可以直接运行的进度、审核和确认示例。也可在 **UI Kit → UI Guide** 打开。**Compositions** 中的名称是组合示例，使用下表中的构建器实现。
+设计工作流界面前，先看 [Dext 界面设计指南](./UI-GUIDE.md)。按任务选择最接近的组合，先设计首屏结论与异常，再安排证据。交付前按指南自检实际渲染。也可在 **UI Kit → UI Guide** 打开。**Compositions** 中的名称是组合示例，使用下表中的构建器实现。
 
 执行 **Dext: View Resources**，进入 **UI Kit**。按名称搜索组件，修改 TypeScript 示例看预览，点击 **Copy** 或 **Insert in Input**，再到 Code 运行。预览只渲染支持的示例。
+
+需要弹框进出、悬浮提示或数据变化反馈时，先看[动效选型与示例](./UI-GUIDE.md#动效)。在 **UI Kit → Motion** 用 **Replay** 重播。多项内容一起出现时，用 `Stack` 或 `Grid` 的 `motion` 配置顺序、交错或并行入场，参见[编排与交互](./UI-GUIDE.md#编排与交互)和[规范与实现依据](./UI-GUIDE.md#规范与实现依据)。数值和列表变化用同一个 `id` 调用 `view.updateComponent`，让界面从上一次状态过渡到新状态。历史记录保留最终结果。
 
 | 目标 | 写法 | 读取结果 |
 | --- | --- | --- |
@@ -190,9 +196,11 @@ console.log(answer.text);
 
 `await ui.render(node)` 返回 `UiRenderView`，`await ui.open(form, handlers)` 返回 `UiOpenView<T>`。两者都有 `view.id` 和 `updateComponent`。用 `await view.updateContent(node)` 替换整份输出，历史只保留最后一次有效内容。用 `await view.closed` 等待交互结束。只需等待一次提交或取消时，`await ui.show(form)` 直接返回 `UiShowResult<T>`。
 
+传给 `ui.open` 或 `ui.show` 的 `ui.Form`、`ui.Dialog` 或对象字面量支持 `notify?: boolean`。省略或传 `false` 时默认静默。需要提醒用户响应时，在面板上设置 `notify: true`，Dext 会在侧栏或 VS Code 中发出提醒。该选项只控制当前面板的提醒，不改变等待和交互行为。`ui.confirm` 等快捷交互仍照常提醒。
+
 `ui.render`、`ui.show`、`ui.open` 和视图更新都会忽略普通对象中值为 `undefined` 的属性。例如 `id: selectable ? "files1" : undefined` 在 `selectable` 为 `false` 时等同于省略 `id`。缺少必填属性或数组元素为 `undefined` 仍会报错。局部更新会保留省略的属性。要清空表单字段，请用 `await view.updateField("note", { value: null })` 或 `await view.setValues({ note: null })`。
 
-浏览本地数据可用 `ui.List({ searchable: true, pagination: { pageSize: 10 }, dataSource: ["Build", "Test"] })`。对象数组要提供唯一 `rowKey` 和 `itemTemplate`，例如 `ui.Markdown({ source: ui.field("content") })`。运行中用 `await view.updateComponent("report", { dataSource: rows })` 替换带有 `id: "report"` 的列表或表格数据。搜索条件留在界面内，不写入表单答案。历史记录只保留最终数据和模板。
+少量数据直接用 `ui.List({ dataSource: ["Build", "Test"] })`。需要定位的大列表再加 `searchable: true` 和 `pagination: { pageSize: 10 }`。对象数组要提供唯一 `rowKey` 和 `itemTemplate`，例如 `ui.Markdown({ source: ui.field("content") })`。运行中用 `await view.updateComponent("report", { dataSource: rows })` 替换带有 `id: "report"` 的列表或表格数据。搜索条件留在界面内，不写入表单答案。历史记录只保留最终数据和模板。
 
 下面的交互只在提交后展示选择。组件构建器同步返回数据，页面通过 `children` 组合。需要处理动态事件时，把处理器交给 `ui.open`。
 

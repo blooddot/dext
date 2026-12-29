@@ -58,7 +58,7 @@ export async function piUi(request: AgentConversationRequest, frame: PiUiRequest
       const field = frame.method === "editor" ? ui.Textarea({ ...input, defaultValue: piText(frame.prefill) }) : ui.Input(input);
       view = ui.Dialog({ title, children: [field] });
     }
-    const result = await ui.show(view);
+    const result = await ui.show({ ...view, notify: true });
     if (controller.signal.aborted || signal.aborted || result.status !== "submitted") return cancelled;
     if (frame.method === "confirm") return { type: "extension_ui_response", id: frame.id, confirmed: true };
     return { type: "extension_ui_response", id: frame.id, value: result.values.answer };

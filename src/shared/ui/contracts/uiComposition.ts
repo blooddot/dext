@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
-import { dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
+import { automaticMotion, dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
 
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
 const label = z.string().regex(/\S/).max(UI_LIMITS.label);
@@ -43,7 +43,7 @@ export const uiActionMenu = z.strictObject({
 }).refine(menu => new Set(menu.items.map(item => item.action)).size === menu.items.length, "Menu actions must be unique.");
 export type UiActionMenu = z.infer<typeof uiActionMenu>;
 export const uiButton = z.strictObject({
-  type: z.literal("Button"), id: uiId, label, action: name, description: text.optional(),
+  type: z.literal("Button"), id: uiId, motion: z.enum(["auto", "ripple", "none"]).optional(), label, action: name, description: text.optional(),
   intent: z.enum(["action", "submit"]).optional(), disabled: z.boolean().optional(), loading: z.boolean().optional(),
   iconOnly: z.boolean().optional(), icon: uiButtonIcon.optional(),
   variant: z.enum(["primary", "secondary", "ghost", "outline", "danger"]).optional(),
@@ -65,6 +65,7 @@ const child = z.discriminatedUnion("type", [
 ]);
 export const uiSurfaceSchema = z.strictObject({
   type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
+  notify: z.boolean().optional(), motion: automaticMotion,
   collapsible: z.boolean().optional(), help: label.optional(), metaId: uiId, summaryId: uiId,
   footer: z.array(uiButton).max(UI_LIMITS.actions + 1).optional()
 }).superRefine(({ children, metaId, summaryId }, context) => {
@@ -195,6 +196,8 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
   });
   // An event-only view stays open until the script closes it or the user dismisses it.
   if (eventOnly) form.actions = [];
+  form.notify = root.notify ?? false;
+  if (root.motion !== undefined) form.motion = root.motion;
   if (root.collapsible) form.collapsible = true;
   if (root.help) form.help = root.help;
   if (root.metaId) form.metaId = root.metaId;
@@ -244,6 +247,7 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
   for (const [index, action] of form.actions.entries()) {
     const button = submit?.[index];
     if (!button) continue;
+    if (button.motion) action.motion = button.motion;
     if (button.variant) action.variant = button.variant;
     if (button.id) action.componentId = button.id;
     if (button.disabled) action.disabled = true;

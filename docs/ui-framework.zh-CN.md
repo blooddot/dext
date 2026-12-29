@@ -10,7 +10,7 @@ Dext 的只读输出、单次交互和持续交互共用组件契约。Dext 内�
 
 选择 **UI Guide** 打开 [.dext/UI-GUIDE.md](../.dext/UI-GUIDE.md)。工作区无法生成指南时，此入口提供扩展内置的只读版本。
 
-在预览区用 **320 px** 切换窄屏与可用宽度。选择 Steps 查看独立步骤条，Form 查看控件变体。Compositions 分组提供 Workflow progress、Review changes 和 Confirm action 三个可复制的完整示例。参见[视觉规范](./design-system.zh-CN.md)、[实时进度](./examples/ui-workflow-progress.ts)和[审核确认](./examples/ui-review-confirmation.ts)。
+在预览区用 **320 px** 切换窄屏与可用宽度。选择 Steps 查看独立步骤条，Form 查看控件变体。Compositions 分组提供可复制的进度、执行摘要、修复与诊断报告、验证、审核、恢复决策、配置和空状态示例。搜索 Repair report，展开首条诊断比较三轮结果，再分别打开原因和回归用例。对照 Run summary 查看成组统计。参见[视觉规范](./design-system.zh-CN.md)、[实时进度](./examples/ui-workflow-progress.ts)和[审核确认](./examples/ui-review-confirmation.ts)。
 
 点击左侧分类名或聚焦后按 Enter 可以展开、折叠分类。输入组件名（如 `ui.Progress`）或类别（如 `Layout`）可以筛选 8 组共 62 个组件。搜索时自动展开匹配的分类，清空搜索后恢复原来的折叠状态。
 
@@ -101,7 +101,7 @@ const answer = await ui.confirm({
 | Grid | columns 指定 1 到 12 个等宽列，或 minColumnWidth 指定 1 到 2048 像素的最小列宽。两者互斥，默认按 180 像素自动换列。gap 默认 md |
 | Box、Card、ScrollArea | Box 支持 padding、gap（默认 md）和 border。Card 需要 title，description 可选。ScrollArea 需要 label，maxHeight 取 32 到 4096 像素，默认 240 |
 | List、Tree | List 每个直接子项占一行，ordered 可开启编号。Tree 用 title 定义分支，可递归嵌套，open 默认 false |
-| KeyValue、Pagination | KeyValue 展示 label 与字符串、数字或布尔值。Pagination 需要 label，按直接子项分页，pageSize 取 1 到 500，默认 10。省略 total 时使用本地分页，翻页保留输入。提供 total 时按需加载当前页 |
+| KeyValue、Pagination | KeyValue 展示 label 与字符串、数字或布尔值。可选 `variant: "metric"` 将核心数字放在标签下方，省略或用 `"default"` 保持普通键值布局。Pagination 需要 label，按直接子项分页，pageSize 取 1 到 500，默认 10。省略 total 时使用本地分页，翻页保留输入。提供 total 时按需加载当前页 |
 | Popover、Drawer | 按 label 创建触发按钮，children 作为浮层或侧边抽屉内容。可点击外部或按 Esc 收起。隐藏页面和收起面板里的字段仍参与表单校验 |
 | Loading | 用 `ui.Loading({ label: "正在加载会话…" })` 在内容区居中显示等待提示。label 必须包含可见文字。数据就绪或加载失败时，由调用方换成完整内容或错误提示。行内提示可用 Spinner |
 | Toast、Skeleton | Toast 在当前输出位置显示可关闭的 text，支持 tone，保留到手动关闭。Skeleton 用 label 说明加载内容，lines 取 1 到 12，默认 3 |
@@ -236,6 +236,8 @@ await ui.show(ui.Dialog({
 - 三个展示组件也可以直接交给 ui.render。编辑器需要表单或弹窗。可运行的[完整示例](./examples/ui-media-dialog.ts)包含四个组件和提交结果处理。
 
 ## 交互规则
+
+`ui.open` 和 `ui.show` 接收的 `UiSurface`（`ui.Form`、`ui.Dialog` 或直接传入的对象）支持 `notify?: boolean`。省略或传 `false` 时，面板打开和更新都保持静默。设为 `true` 时，Dext 会在侧栏或通过 VS Code 原生通知提醒用户响应一次。面板仍处于 `waiting`，事件、提交、取消、关闭和 Promise 的处理不变。页脚和按钮配置不影响提醒。`ui.confirm` 等快捷交互、Agent 提问和工具审批仍照常提醒。
 
 1. 字段和按钮各自要求名称唯一。字段需要 label，默认必填。选项可用字符串或带 value、label、description 的对象。单选默认值为一个选项值，多选为不重复的值数组。可选字段留空时从 values 省略，读取时要考虑 undefined。
 2. 未提供 footer 时显示取消，若正文也没有提交按钮则补上默认提交。显式 footer 可省略取消。订阅 onEvent 的 ui.open 可用显式 `footer: []` 创建无提交动作的面板。其他表单的正文和页脚合计至少提供一个提交动作，最多一个提交动作标为 primary。没有主动作时首个提交动作承接 Enter。取消动作保留名称 cancel，默认使用 ghost 外观，也可显式选择 danger，不参与校验。显示顺序为取消、普通动作、主动作。按动作增加的 requires 只能引用已声明字段。

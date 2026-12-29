@@ -30,8 +30,7 @@ function open(view: UiSurface & { type: "Dialog" }, handlers: UiOpenHandlers = {
     content.syncLive(state);
   }, () => {
     content.disable();
-    dialog.close();
-    dialog.element.remove();
+    dialog.dispose();
   });
   content.onCancel = () => {
     if (!canCancel || canCancel()) request.respond({ kind: "ui", type: "form", status: "cancelled", answers: {} }, revision);

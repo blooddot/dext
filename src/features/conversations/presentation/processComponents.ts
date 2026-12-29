@@ -1,12 +1,11 @@
 import type { AgentStreamEvent, AgentToolKind } from "../../../shared/contracts/types.js";
 import { ui } from "../../../shared/ui/api/uiComponents.js";
-import { CodeBlock } from "../../../shared/ui/components/content/contentComponents.js";
+import { TerminalOutput } from "../../../shared/ui/components/content/terminalOutput.js";
 import {
   renderTraceNode, TraceChevron, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger
 } from "../../../shared/ui/components/content/traceComponents.js";
 import type { Children, UiRenderAdapter } from "../../../shared/ui/rendering/renderAdapter.js";
 import { isUserInstruction } from "./agentMessagePresentation.js";
-import { terminalSegments } from "./terminalText.js";
 
 const TOOL_ICONS = {
   command: "terminal", file: "diff", image: "file-media", mcp: "plug", web: "globe", step: "circle-small-filled"
@@ -71,27 +70,19 @@ export function renderToolGroup<E>(
   return { disclosure, label, body };
 }
 
-/** Render one complete output or the changed tail of a streaming terminal. */
-export function renderTerminalText<E>(adapter: UiRenderAdapter<E>, text: string): Children<E> {
-  return terminalSegments(text).map(segment => {
-    if (!segment.classes.length && segment.color === undefined) return segment.text;
-    return adapter.element("span", {
-      class: segment.classes.join(" "), style: segment.color === undefined ? false : "color:" + segment.color
-    }, [segment.text]);
-  });
-}
-
 export function commandLabel(event: AgentStreamEvent): string {
   // Only the fallback is repeated in the output. The title can be the sole copy of the command.
   return event.title ?? (event.text.split(/\r?\n/, 1)[0] ?? "Command").slice(0, 180);
 }
 
 export function renderToolCommand<E>(
-  adapter: UiRenderAdapter<E>, event: AgentStreamEvent, output: Children<E>, actions: readonly E[] = []
+  adapter: UiRenderAdapter<E>, event: AgentStreamEvent, output?: Children<E>, actions: readonly E[] = []
 ): { disclosure: E; body: E; code: E; summaryLabel: E } {
-  const summaryLabel = renderTraceNode(adapter, ui.TraceTitle({ text: commandLabel(event) }), { class: "agent-trace-command-label" });
-  const code = adapter.element("code", {}, output);
-  const body = CodeBlock(adapter, [code], { class: "terminal-output agent-trace-command-body" });
+  const label = commandLabel(event);
+  const summaryLabel = renderTraceNode(adapter, ui.TraceTitle({ text: label }), { class: "agent-trace-command-label" });
+  const { body, code } = TerminalOutput(adapter, ui.TerminalOutput({ label, text: event.text }), {
+    class: "terminal-output agent-trace-command-body", content: output
+  });
   const content = TraceCollapsibleContent(adapter, [body, ...actions], { class: "agent-trace-command-content" }, "div");
   const instruction = isUserInstruction(event);
   const disclosure = TraceCollapsible(adapter, toolSummary(adapter, summaryLabel, event.toolKind), content,

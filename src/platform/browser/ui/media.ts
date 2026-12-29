@@ -21,7 +21,9 @@ export function enablePreview(target: HTMLElement, image: HTMLImageElement, sign
       zoom.setAttribute("aria-pressed", String(full));
       zoom.textContent = full ? "Fit" : "100%";
     };
+    const form = target.closest(".interaction-form");
     const dismiss = (): void => {
+      form?.removeEventListener("ui-stop", dismiss);
       signal.removeEventListener("abort", dismiss);
       dialog.close();
       dialog.remove();
@@ -29,6 +31,7 @@ export function enablePreview(target: HTMLElement, image: HTMLImageElement, sign
     close.onclick = dismiss;
     dialog.onclose = dismiss;
     dialog.onclick = event => { if (event.target === dialog) dismiss(); };
+    form?.addEventListener("ui-stop", dismiss, { once: true });
     signal.addEventListener("abort", dismiss, { once: true });
     target.ownerDocument.body.append(dialog);
     dialog.showModal();

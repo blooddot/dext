@@ -25,6 +25,7 @@ describe("conversation protocol", () => {
     expect(types).toContain("executeInput");
     expect(types).not.toContain("resolvePatch");
     expect(types).toContain("selectConversation");
+    expect(types).toContain("reopenClosedConversation");
     expect(types).toContain("agentSelection");
     expect(types).not.toContain("conversationSkillLoading");
     expect(types).toContain("correctPlan");
@@ -39,7 +40,7 @@ describe("conversation protocol", () => {
     expect(types).toContain("setProcessFilter");
     expect(types).toContain("compactFork");
     expect(types).toContain("detachPlan");
-    expect(types).toHaveLength(32);
+    expect(types).toHaveLength(36);
     for (const type of types) expect(webviewRequestSchema.options.some((option) => option.shape.type.value === type)).toBe(true);
   });
 
@@ -63,6 +64,10 @@ describe("conversation protocol", () => {
       { type: "correctPlan", planPath: ".dext/plans/a.plan.md" },
       { type: "togglePlanAcceptance", planPath: ".dext/plans/a.plan.md", itemId: "accept-0123abcd", checked: true },
       { type: "selectConversation", sessionId: "session" },
+      { type: "reopenClosedConversation" },
+      { type: "openHistory" },
+      { type: "renameConversation", sessionId: "session" },
+      { type: "findConversation", sessionId: "session", query: "answer" },
       { type: "moveConversation", sessionId: "a", beforeSessionId: null },
       { type: "pinConversation", sessionId: "a", pinned: true },
       { type: "agentSelection", selection },
@@ -76,6 +81,14 @@ describe("conversation protocol", () => {
     for (const request of accepted) expect(webviewRequestSchema.safeParse(request).success, JSON.stringify(request)).toBe(true);
     expect(webviewRequestSchema.safeParse({ type: "agentSelection", selection: { ...selection, skills: Array.from({ length: 65 }, (_, index) => `skill-${index}`) } }).success).toBe(false);
     expect(webviewRequestSchema.safeParse({ type: "agentSelection", selection: { ...selection, skills: [1] } }).success).toBe(false);
+  });
+
+  it.each([
+    { type: "renameConversation", sessionId: "" },
+    { type: "findConversation", sessionId: "session", query: " " },
+    { type: "findConversation", sessionId: "session", query: "x".repeat(1025) }
+  ])("rejects invalid tab requests %o", request => {
+    expect(webviewRequestSchema.safeParse(request).success).toBe(false);
   });
 
   it("keeps the older message behavior intact", () => {

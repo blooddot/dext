@@ -43,8 +43,8 @@ export function MenuItem<E>(adapter: UiRenderAdapter<E>, attributes: ComponentAt
 }
 
 /** IDs are assigned on connection so independently rendered History fragments can coexist. */
-export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { title: string; children: Children<E> }[], selected = 0): E {
-  return adapter.element("dext-ui-tabs", {}, [
+export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { title: string; children: Children<E> }[], selected = 0, motion?: "auto" | "shared" | "none"): E {
+  return adapter.element("dext-ui-tabs", { "data-motion": motion ?? false }, [
     TabList(adapter, label, {}, tabs.map((tab, index) =>
       renderTab(adapter, tab, index === selected, { tabindex: index === selected ? "0" : "-1" }))),
     ...tabs.map((tab, index) => adapter.element("div", {
@@ -71,12 +71,12 @@ export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label:
     ...(total !== undefined && { "data-page-count": String(pageCount), "data-page-current": String(current) }) }, [...pages, navigation]);
 }
 
-export function Overlay<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, drawer: boolean): E {
+export function Overlay<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, drawer: boolean, motion?: "auto" | "drag" | "none"): E {
   const { element } = adapter;
-  return element("dext-ui-overlay", { "data-drawer": drawer }, [
+  return element("dext-ui-overlay", { "data-drawer": drawer, "data-motion": motion ?? false }, [
     Button(adapter, { "aria-expanded": "false", "aria-haspopup": "dialog" }, [label]),
     element("div", { role: "dialog", "aria-label": label, popover: "auto" }, [
-      element("header", {}, [label, Button(adapter, { "aria-label": "Close", title: "Close" }, [TraceIcon(adapter, "close")])]), ...children
+      element("header", {}, [motion === "drag" ? element("span", { "data-drag-handle": true }, [label]) : label, Button(adapter, { "aria-label": "Close", title: "Close" }, [TraceIcon(adapter, "close")])]), ...children
     ])
   ]);
 }

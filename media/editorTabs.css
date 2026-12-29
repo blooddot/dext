@@ -243,6 +243,9 @@ p { overflow-wrap: anywhere; }
     border: 1px solid var(--dext-ui-edge); border-radius: var(--dext-ui-radius-small);
   }
   & [data-samples="Typography"] span { font-size: var(--sample); min-width: var(--dext-space-2xl); }
+  & [data-font]:is([data-font=metric], [data-font=task], [data-font=title], [data-font=section]) { font-weight: 600; }
+  & [data-font=metric] { font-variant-numeric: tabular-nums; }
+  & [data-font=status] { font-weight: 500; }
   & [data-samples="Spacing"] span { width: var(--sample); height: var(--dext-space-sm); background: var(--dext-ui-accent); }
   & [data-samples="Corners"] span, & [data-samples="Controls"] span:not(.codicon) {
     width: 48px; height: var(--dext-ui-control); border-radius: var(--sample);

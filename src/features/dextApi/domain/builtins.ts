@@ -48,7 +48,8 @@ function uiSurfaceFields(): FieldDefinition[] {
     const schema = required ? property : property.unwrap();
     if (schema instanceof z.ZodEnum) return { name, required, type: "enum", values: schema.options.map(String) };
     if (schema instanceof z.ZodString) return { name, required, type: "string" };
-    if (schema instanceof z.ZodBoolean) return { name, required, type: "boolean" };
+    if (schema instanceof z.ZodBoolean) return { name, required, type: "boolean",
+      ...(name === "notify" && { description: "Set true to request a response reminder in Dext or VS Code. Defaults to false." }) };
     if (name === "children" || name === "footer") {
       const items = name === "children" ? { name: "component", shapeType: "UiBody" } : { name: "button", shapeType: "UiButton" };
       return { name, required, type: "list", items: { ...items, type: "object" } };

@@ -101,6 +101,81 @@ try {
     && composed.element.querySelector('[data-ui=alert]').textContent.includes("Choose")
     && !composed.element.querySelector("input,form,dialog")`), true);
   await evaluate(`composed.element.remove();replies.length=0;`);
+  for (const editor of ["native", "monaco"]) {
+    await evaluate(`{
+      const { ui, composeUiForm, openLiveRequest, AgentInputView } = InteractionUI;
+      const form = composeUiForm(ui.Form({ title: "Type", children: [
+        ui.Textarea({ name: "note", label: "Note", required: false }),
+        ui.Button({ action: "preview", label: "Preview" })
+      ], footer: [
+        ui.Button({ action: "save", label: "Save", variant: "primary" }),
+        ui.Button({ action: "send", label: "Send", requires: ["note"] })
+      ] }), true);
+      window.edits = [];
+      window.typing = new AgentInputView(() => {}, (state, response) =>
+        queueMicrotask(() => typingRequest.respond(response, state.revision)), "", undefined,
+        ${editor === "monaco" ? "createField" : "undefined"});
+      document.body.prepend(typing.element);
+      typing.setRunning(true);
+      window.typingRequest = openLiveRequest({ form, status: "waiting" }, {
+        onEvent(event) { if (event.type === "change") edits.push(event.value ?? ""); }
+      }, undefined, update => typing.updateUi(structuredClone({ ...state("typing", form), ...update })), () => {});
+      typingRequest.start();
+      window.typingInput = typing.element.querySelector("textarea");
+      window.mutations = [];
+      window.watcher = new MutationObserver(entries => mutations.push(...entries.map(e => e.target.textContent)));
+      for (const button of typing.element.querySelectorAll("form button")) {
+        watcher.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+      }
+      typingInput.focus();
+    }`);
+    await send("Input.insertText", { text: "a" });
+    await send("Input.insertText", { text: "b" });
+    await send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+    assert.deepEqual(await evaluate("edits"), ["a", "ab"], editor);
+    await send("Input.insertText", { text: "中" });
+    assert.deepEqual(await evaluate("[edits,mutations]"), [["a", "ab", "ab中"], ["Send"]], editor);
+    await key("a", 65, 2);
+    await key("Delete", 46);
+    assert.deepEqual(await evaluate("[edits.at(-1),mutations]"), ["", ["Send", "Send"]], editor);
+    await evaluate("watcher.disconnect();typingRequest.handle.close();typing.dispose();typing.element.remove()");
+  }
+  console.log("PASS native and Monaco IME commit, stable actions and requires transitions");
+  for (const outcome of ["submit", "disabled", "loading", "error", "empty"]) {
+    const result = await evaluate(`(${checkImmediateSubmit.toString()})(${JSON.stringify(outcome)})`);
+    assert.deepEqual(result.changes, ["a", "abc"], outcome);
+    assert.deepEqual(result.locks, [false, true, false, true], outcome);
+    assert.equal(result.lockedAfterClick, true, outcome);
+    assert.deepEqual(result.actions, outcome === "submit" ? [["save", "abc"]] : [], outcome);
+    assert.equal(result.disabled, true, outcome);
+    assert.equal(result.loading, outcome === "loading", outcome);
+    assert.equal(result.invalid, outcome === "error", outcome);
+  }
+  console.log("PASS live changes before immediate submission, validation, requires, loading and duplicate clicks");
+  assert.deepEqual(await evaluate(`(async () => {
+    const ui = InteractionUI.dialogUi;
+    const events = [];
+    const view = ui.open(ui.Dialog({ title: "Draft", children: [
+      ui.Textarea({ name: "note", label: "Note" }),
+      ui.Button({ action: "preview", label: "Preview" })
+    ] }), {
+      onEvent(event) {
+        events.push(event.value ?? event.action);
+        if (event.type === "click") view.close();
+      }
+    });
+    const timeout = setTimeout(() => view.close(), 3000);
+    try {
+      const input = view.element.querySelector("textarea");
+      for (const value of ["a", "ab"]) {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      Array.from(input.form.querySelectorAll("button")).find(button => button.textContent === "Preview").click();
+      await view.closed;
+      return events;
+    } finally { clearTimeout(timeout); view.close(); }
+  })()`), ["a", "ab", "preview"], "local action buttons follow queued field edits");
   for (const presentation of ["inline", "dialog"]) {
     await evaluate(`{
       window.liveReplies=[];
@@ -191,20 +266,20 @@ try {
     }`);
     for (const type of ["mousePressed","mouseReleased"]) await send("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
     assert.deepEqual(await evaluate("linkedEvents.map(e=>[e.revision,e.response.status,e.response.name])"),[[0,"changed","mode"]]);
-    assert.equal(await evaluate("confirmLinked.disabled"),true);
-    await evaluate(`publish({busy:true});publish(InteractionUI.patchUiFields(currentSnapshot,{
+    assert.equal(await evaluate("confirmLinked.disabled"),false);
+    await evaluate(`publish({busy:"change"});publish(InteractionUI.patchUiFields(currentSnapshot,{
         target:{options:["测试环境","预发布环境"],value:"测试环境"},branch:{hidden:false,value:"main"},checks:{disabled:true}
       },2));publish({busy:false})`);
     assert.deepEqual(await evaluate("[targetButton().textContent,branchInput.value,fieldAt(2).hidden,fieldAt(3).disabled,linkedEvents.length]"),
       ["测试环境","main",false,true,1]);
     if (presentation==="dialog") await writeFile(join(artifacts,"linked-fields.png"),Buffer.from((await send("Page.captureScreenshot")).data,"base64"));
     await evaluate(`branchInput.focus();window.editBranch=value=>{branchInput.value=value;branchInput.dispatchEvent(new Event("input",{bubbles:true}));};
-      editBranch("f");publish({busy:true});editBranch("fo");editBranch("foo");
+      editBranch("f");publish({busy:"change"});editBranch("fo");editBranch("foo");
       publish(InteractionUI.patchUiFields(currentSnapshot,{branch:{value:"stale"},target:{options:["其他环境"]}},5));
       publish({busy:false});`);
     assert.deepEqual(await evaluate("linkedEvents.slice(1).map(e=>[e.revision,e.response.answers.branch.value])"),[[3,"f"],[6,"foo"]]);
     assert.equal(await evaluate("document.activeElement===branchInput && branchInput.value==='foo' && !targetButton().textContent.includes('测试环境')"),true);
-    await evaluate(`publish({busy:true});publish({busy:false});`);
+    await evaluate(`publish({busy:"change"});publish({busy:false});`);
     assert.equal(await evaluate("confirmLinked.disabled"),true,"a removed required option must be selected again");
     await evaluate(`publish(InteractionUI.resetUiFields(original,9));confirmLinked.click()`);
     assert.deepEqual(await evaluate("[fieldAt(2).hidden,fieldAt(3).disabled,targetButton().textContent,linkedEvents.length]"),[true,false,"当前项目",4]);
@@ -479,7 +554,7 @@ try {
   await evaluate("view.element.lastElementChild.remove()");
   const report = '## 根因\n\n**升级请求重复**\n\n- TouchStart\n- TouchEnd\n\n```js\nconst pending = true;\n```\n\n| 项目 | 结果 |\n| --- | --- |\n| 请求 | 重复 |\n\n![截图](' + signedImage + ')\n\n![已过期](https://attachments.test/expired.png)\n\n<script>window.markdownInjected=true</script>\n\n[unsafe](javascript:alert(1))';
   for (const presentation of ["inline", "dialog"]) {
-    await evaluate(`window.markdownState=state('markdown-${presentation}',InteractionUI.parseUiForm({title:'任务详情',presentation:'${presentation}',description:${JSON.stringify(report)},fields:[]}));view.updateUi(markdownState);window.description=[...document.querySelectorAll('.interaction-description')].filter(description=>!description.closest('.agent-input-disclosure-body')).at(-1);`);
+    await evaluate(`window.markdownState=state('markdown-${presentation}',InteractionUI.parseUiForm({title:'任务详情',presentation:'${presentation}',description:${JSON.stringify(report)},fields:[]}));view.updateUi(markdownState);window.description=view.element.lastElementChild.querySelector('.interaction-description');`);
     assert.equal(await evaluate(`description.querySelector('h2').textContent`), "根因");
     assert.equal(await evaluate(`description.querySelector('strong').textContent`), "升级请求重复");
     assert.equal(await evaluate(`description.querySelectorAll('li').length`), 2);
@@ -514,7 +589,7 @@ try {
   ].join('\n\n');
   for (const [presentation, themeClass] of [["inline", "vscode-dark"], ["dialog", "vscode-light"]]) {
     await theme(themeClass === 'vscode-light' ? '#ffffff' : '#181818', themeClass === 'vscode-light' ? '#222222' : '#dddddd', '#4488cc');
-    await evaluate(`document.body.className='${themeClass}';window.diagramState=state('diagrams-${presentation}',InteractionUI.parseUiForm({title:'流程图与类图',presentation:'${presentation}',description:${JSON.stringify(diagrams)},fields:[]}));view.updateUi(diagramState);window.description=[...document.querySelectorAll('.interaction-description')].filter(description=>!description.closest('.agent-input-disclosure-body')).at(-1);`);
+    await evaluate(`document.body.className='${themeClass}';window.diagramState=state('diagrams-${presentation}',InteractionUI.parseUiForm({title:'流程图与类图',presentation:'${presentation}',description:${JSON.stringify(diagrams)},fields:[]}));view.updateUi(diagramState);window.description=view.element.lastElementChild.querySelector('.interaction-description');`);
     assert.equal(await evaluate(`new Promise(resolve=>{const deadline=Date.now()+15000;const check=()=>{if(description.querySelectorAll('[data-diagram-state]').length===3)resolve(true);else if(Date.now()>deadline)resolve(false);else setTimeout(check,50);};check();})`), true, `${presentation}: all diagrams finish under Webview CSP`);
     assert.equal(await evaluate(`description.querySelectorAll('[data-diagram-state=ready] svg').length`), 2, `${presentation}: flowchart and class diagram render despite invalid sibling`);
     assert.equal(await evaluate(`description.querySelector('[data-diagram-state=ready] svg').textContent.includes('刷新属性')`), true);
@@ -626,7 +701,15 @@ try {
     kind: "ui", type: "show", status: "submitted", action: "submit", values: { reason: "reviewed" }
   });
   assert.equal(await evaluate("document.activeElement.id"), "previous");
-  assert.equal(await evaluate("!document.querySelector('dialog.interaction-dialog') && replies.length === localReplies"), true);
+  const waitForDialogExit = async () => {
+    assert.equal(await evaluate(`Promise.race([
+      Promise.allSettled([...document.querySelectorAll('dialog.interaction-dialog:not([open])')]
+        .flatMap(el => el.getAnimations().map(a => a.finished))).then(() => !document.querySelector('dialog.interaction-dialog:not([open])')),
+      new Promise(resolve => setTimeout(() => resolve(false), 3000))
+    ])`), true, "closing dialog releases its DOM");
+  };
+  await waitForDialogExit();
+  assert.equal(await evaluate("replies.length === localReplies"), true);
   // Exercise nested fields through the same local form and real keyboard handlers.
   await evaluate(`{
     const ui = InteractionUI.dialogUi;
@@ -677,6 +760,11 @@ try {
 
   await evaluate(`{
     const ui=InteractionUI.dialogUi;
+    const quiet=ui.open(ui.Dialog({title:"No motion",motion:"none",children:[
+      ui.Toast({text:"Saved"}),ui.Text({text:"Busy",motion:"shimmer"})
+    ]}));
+    window.quietMotion=quiet.element.getAnimations({subtree:true}).map(a=>a.transitionProperty||a.animationName);
+    quiet.close();
     window.edits=[];
     window.grouped=ui.open(ui.Dialog({title:"Grid",children:[
       ui.Grid({minColumnWidth:185,children:[
@@ -695,6 +783,7 @@ try {
     window.drawer=group.querySelector('[data-drawer] > button');
     window.nextPage=group.querySelector('[aria-label="Next page"]');
   }`);
+  assert.deepEqual(await evaluate("quietMotion"),[], "surface preference disables dialog and child motion");
   assert.equal(await evaluate("grid.children[1].offsetTop>grid.children[0].offsetTop && grid.scrollWidth<=grid.clientWidth"),true);
   await send("Emulation.setDeviceMetricsOverride", { width: 880, height: 640, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate("grid.children[1].offsetTop===grid.children[0].offsetTop"),true);
@@ -775,14 +864,23 @@ try {
         children: [ui.Text({ text: "First" })] })
     ] }), { onEvent(event, view) {
       if (event.component === "Pagination") {
-        view.updateComponent(event.id, { value: event.value, children: [ui.Text({ text: "Page " + event.value })] });
+        window.deliverReviewPage = () => view.updateComponent(event.id, {
+          value: event.value, children: [ui.Text({ text: "Page " + event.value })]
+        });
       }
     } });
     window.reviewPage = review.element.querySelector("[data-ui-page]");
     window.reviewNav = review.element.querySelector("nav");
   }`);
   for (const [button, page] of [[1, 2], [1, 3], [0, 2]]) {
-    await evaluate(`reviewNav.querySelectorAll("button")[${button}].click()`);
+    const waiting = await evaluate(`{
+      for (const a of reviewPage.getAnimations()) a.finish();
+      const previous=reviewPage.textContent;
+      reviewNav.querySelectorAll("button")[${button}].click();
+      [reviewPage.textContent===previous,reviewPage.getAnimations().some(a=>a.id==='dext-page' && a.playState==='running')];
+    }`);
+    assert.deepEqual(waiting,[true,false],'the current page stays readable while waiting for data');
+    assert.equal(await evaluate("deliverReviewPage();reviewPage.getAnimations().some(a=>a.id==='dext-page')"),true);
     assert.deepEqual(await evaluate("[reviewPage.textContent,reviewNav.querySelector('span').textContent]"),
       ["Page " + page, page + " / 3"]);
   }
@@ -1025,6 +1123,7 @@ try {
   await evaluate(`window.saveId=mcpPosts.at(-1).requestId;mcp.fail(saveId,'Write failed');act();mcp.created(saveId)`);
   assert.equal(await evaluate("assistant.open && mcpPosts.at(-1).requestId!==saveId"), true);
   await evaluate(`mcp.created(mcpPosts.at(-1).requestId);mcp.open()`);
+  await waitForDialogExit();
   assert.equal(await evaluate(`!assistant.isConnected && document.querySelector('.mcp-assistant-dialog textarea').value===''`), true);
   await evaluate(`{
     const next=document.querySelector('.mcp-assistant-dialog');
@@ -1041,6 +1140,7 @@ try {
   }`);
   assert.equal(await evaluate(`document.querySelectorAll('.mcp-assistant-tools input:checked').length`),1000);
   await key("Escape", 27);
+  await waitForDialogExit();
   assert.equal(await evaluate(`!document.querySelector('.mcp-assistant-dialog')`), true);
   // A field answer is text, so dropped files and pasted images both arrive as
   // `@path` at the caret the reader left behind.
@@ -1354,6 +1454,76 @@ async function checkReset(identified) {
     view.reset();
     return { initial, edited, explicit, afterTitle, restored };
   } finally { view.close(); await view.closed; }
+}
+
+async function checkImmediateSubmit(outcome) {
+  const { ui, composeUiForm, openLiveRequest, AgentInputView } = InteractionUI;
+  const form = composeUiForm(ui.Form({ title: "Edit", children: [
+    ui.Textarea({ name: "note", label: "Note", required: false })
+  ], footer: [
+    ui.Button({ action: "other", label: "Other" }),
+    ui.Button({ action: "save", label: "Save", requires: ["note"], variant: "primary" })
+  ] }), true);
+  const changes = [], actions = [];
+  const gate = Promise.withResolvers(), complete = Promise.withResolvers();
+  const cards = new AgentInputView(() => {}, (state, response) => queueMicrotask(() => {
+    try {
+      if (!request.respond(response, state.revision)) complete.reject(new Error("Stale " + response.status));
+    } catch (error) { complete.reject(error); }
+  }));
+  cards.setRunning(true);
+  document.body.append(cards.element);
+  const request = openLiveRequest({ form, status: "waiting" }, {
+    async onEvent(event, view) {
+      if (event.type !== "change") return;
+      changes.push(event.value);
+      if (event.value === "a") {
+        await gate.promise;
+        view.setErrors({ note: "Stale" });
+        view.setValues({ note: "stale" });
+      } else if (outcome === "error") view.setErrors({ note: "Rejected" });
+      else if (outcome === "empty") view.setValues({ note: "" });
+      else if (outcome !== "submit") view.update("save", { [outcome]: true });
+    },
+    onAction(result) {
+      actions.push([result.action, result.values.note]);
+      complete.resolve();
+      return gate.promise;
+    }
+  }, undefined, state => {
+    cards.updateUi(structuredClone({ ...state, requestId: "request", turnId: "turn", sessionId: "session" }));
+    if (state.busy === false && changes.length === 2 && outcome !== "submit") complete.resolve();
+  }, () => {});
+  const timeout = setTimeout(() => complete.reject(new Error("Submit did not settle: " + outcome)), 3000);
+  try {
+    request.start();
+    const input = cards.element.querySelector("textarea");
+    const save = cards.element.querySelector("button[type=submit]");
+    const other = cards.element.querySelector(".interaction-actions button");
+    const locks = [other.disabled, save.disabled];
+    for (const value of ["a", "ab", "abc"]) {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    locks.push(other.disabled || save.disabled);
+    save.click();
+    save.click();
+    other.click();
+    input.form.requestSubmit();
+    locks.push(other.disabled);
+    const lockedAfterClick = save.disabled;
+    gate.resolve();
+    await complete.promise;
+    return { changes, locks, lockedAfterClick, actions, disabled: save.disabled,
+      loading: save.getAttribute("aria-busy") === "true", invalid: input.getAttribute("aria-invalid") === "true" };
+  } finally {
+    clearTimeout(timeout);
+    gate.resolve();
+    request.handle.close();
+    await request.handle.closed;
+    cards.dispose();
+    cards.element.remove();
+  }
 }
 
 async function checkQueuedRows(action) {

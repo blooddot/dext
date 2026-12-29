@@ -2,7 +2,7 @@ import { API_GUIDANCE } from "../features/resources/contracts/resourceSession.js
 import { contributes, engines, version } from "../../package.json";
 import { BUILTIN_METHODS } from "../features/dextApi/domain/builtins.js";
 import { methodReturnType } from "../features/dextApi/domain/methodSignature.js";
-import { componentCategories, galleryExample } from "../features/resources/presentation/uiGallery.js";
+import { categories, componentCategories, galleryExample } from "../features/resources/presentation/uiGallery.js";
 import chinese from "./handbook.md?raw";
 import english from "./handbook.en.md?raw";
 import chineseGuide from "./uiGuide.md?raw";
@@ -79,12 +79,11 @@ function documentText(template: string, separator: string): string {
     ).join("\n"));
 }
 
-function uiGuide(template: string, separator: string) {
-  const content = documentText(template, separator)
-    .replace("{{fields}}", () => galleryExample("Field states"))
-    .replace("{{progress}}", () => galleryExample("Workflow progress"))
-    .replace("{{review}}", () => galleryExample("Review changes"))
-    .replace("{{confirm}}", () => galleryExample("Confirm action"));
+function uiGuide(template: string, separator: string, zh: boolean) {
+  let content = documentText(template, separator);
+  for (const name of categories.Compositions) {
+    content = content.replace("{{" + name + "}}", () => galleryExample(name, zh));
+  }
   return { path: "UI-GUIDE.md", marker, content };
 }
 
@@ -106,13 +105,13 @@ const file = { path: "HANDBOOK.md", marker };
 export const workspaceHandbooks = {
   zh: {
     ...file,
-    guide: uiGuide(chineseGuide, "、"),
+    guide: uiGuide(chineseGuide, "、", true),
     content: render(chinese, chineseHelp, "、", API_GUIDANCE.zh),
     chapters: { api: "Code 工作流, 自定义 API, 交互与展示", mcp: "MCP 工具", rule: "Skills 与规则", skill: "Skills 与规则" }
   },
   en: {
     ...file,
-    guide: uiGuide(englishGuide, ", "),
+    guide: uiGuide(englishGuide, ", ", false),
     content: render(english, englishHelp, ", ", API_GUIDANCE.en),
     chapters: { api: "Code workflows, Custom APIs, Interactive UI", mcp: "MCP tools", rule: "Skills and rules", skill: "Skills and rules" }
   }

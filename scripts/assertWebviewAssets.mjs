@@ -14,7 +14,7 @@ const fileNames = files.filter((file) => file.size > 0).map((file) => file.entry
 
 // `ts.worker.js` is what gives the composer its TypeScript completion, hover and
 // diagnostics; without it the editor silently loses every language feature.
-for (const required of ["main.js", "apiFlow.js", "uiGallery.js", "uiGallery.css", "mermaid.js", "history.js", "appearance.js", "main.css", "editor.worker.js", "ts.worker.js"]) {
+for (const required of ["main.js", "motion.js", "apiFlow.js", "uiGallery.js", "uiGallery.css", "mermaid.js", "history.js", "appearance.js", "main.css", "editor.worker.js", "ts.worker.js"]) {
   assert.ok(fileNames.includes(required), `Missing Webview build asset '${required}'.`);
 }
 assert.ok((await stat(resolve("dist", "codicons", "codicon.ttf"))).size > 0, "Missing VS Code codicon font.");
@@ -47,6 +47,7 @@ for (const required of [
   "dist/webview/uiGallery.js",
   "dist/webview/uiGallery.css",
   "dist/webview/mermaid.js",
+  "dist/webview/motion.js",
   "dist/webview/appearance.js",
   "dist/webview/editor.worker.js",
   "dist/webview/ts.worker.js",
@@ -122,6 +123,9 @@ for (const style of ['.monaco-editor', '.squiggly-error', '.squiggly-warning', '
   assert.ok(mainStyles.includes(style), 'Missing Monaco style '+style);
 }
 for (const font of fileNames.filter(name=>name.endsWith('.ttf'))) assert.ok(packagedFiles.has('dist/webview/'+font), 'Missing Monaco font '+font);
+for (const notice of fileNames.filter(name => name.endsWith(".LEGAL.txt"))) {
+  assert.ok(packagedFiles.has("dist/webview/" + notice), "Missing Webview license notices for " + notice);
+}
 assert.ok(!mainBundle.includes('@codemirror/'), 'Old editor code must not be bundled');
 assert.ok(!mainStyles.includes('.cm-editor'), 'Old editor styles must not be bundled');
 

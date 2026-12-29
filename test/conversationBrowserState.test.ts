@@ -3,6 +3,7 @@ import type { DextHistorySession } from "../src/features/conversations/contracts
 import { ComposerDraftStore } from "../src/features/conversations/browser/composerController.js";
 import {
   ConversationBrowser,
+  ConversationNavigation,
   MAX_CONVERSATION_VIEW_CACHE,
   conversationSignature,
   putConversationView
@@ -17,6 +18,37 @@ function session(id: string, updatedAt = 1, turns: number = 1): DextHistorySessi
 }
 
 describe("ConversationBrowser", () => {
+  it("cycles in displayed order and ignores missing or single tabs", () => {
+    const browser = new ConversationBrowser();
+    browser.setTabs(["pinned", "c", "a"]);
+    expect(browser.adjacentTab(1)).toBeUndefined();
+    browser.setActiveId("pinned");
+    expect(browser.adjacentTab(-1)).toBe("a");
+    browser.beginSelection("a");
+    expect(browser.adjacentTab(1)).toBe("pinned");
+    browser.setTabs(["a"]);
+    expect(browser.adjacentTab(-1)).toBeUndefined();
+  });
+
+  it("traverses positions in the same tab, skips closed tabs and drops forward history after a new jump", () => {
+    const history = new ConversationNavigation();
+    const first = { sessionId: "a", rowId: "row", offset: 12, expandedId: "row" };
+    const second = { ...first, offset: 300 };
+    const third = { ...first, sessionId: "c" };
+    history.record(first);
+    history.record({ ...first, offset: 13 });
+    history.record(second);
+    history.record({ ...first, sessionId: "b" });
+    history.retain(["a", "c"]);
+
+    expect(history.navigate(-1, third)).toEqual(second);
+    expect(history.navigate(-1, second)).toEqual(first);
+    expect(history.navigate(-1, first)).toBeUndefined();
+    expect(history.navigate(1, first)).toEqual(second);
+    history.record(second);
+    expect(history.navigate(1, first)).toBeUndefined();
+  });
+
   it("invalidates stale switch ids and deferred renders", () => {
     const browser = new ConversationBrowser();
     const first = browser.beginSelection("a");

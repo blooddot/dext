@@ -23,7 +23,7 @@ export class InputNotifications {
     return this.requests.get(this.key(target))?.lifetime.signal.aborted === false;
   }
 
-  observe(target: InputNotificationTarget, waiting: boolean): void {
+  observe(target: InputNotificationTarget, waiting: boolean, notify = true): void {
     if (this.disposed) return;
     const key = this.key(target);
     const previous = this.requests.get(key);
@@ -37,6 +37,8 @@ export class InputNotifications {
       request.lifetime.abort();
       return;
     }
+    // Silent requests still wait for a response and retain their identity across updates.
+    if (!notify) return;
     // A toast must never block execution or propagate notification errors.
     void (async () => {
       if (await this.notify(request.lifetime.signal) && !request.lifetime.signal.aborted) {

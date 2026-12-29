@@ -43,7 +43,7 @@ export class InteractionDialog {
     // cancel event. Managed requests must be able to stop work and stay open.
     this.element.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
-          this.element.querySelector(":popover-open")) return;
+          this.element.querySelector(":popover-open:not(dext-ui-toast)")) return;
       event.preventDefault();
       if (!event.repeat) dismiss();
     });
@@ -60,9 +60,23 @@ export class InteractionDialog {
     if (this.element.open || !this.element.isConnected) return;
     const active = this.element.ownerDocument.activeElement;
     this.previousFocus = active instanceof HTMLElement ? active : undefined;
+    this.element.toggleAttribute("data-dialog-motion", this.form.definition.motion !== "none");
     this.element.showModal();
     // Notices and confirmations start on the dialog, away from window and submit buttons.
     (this.form.firstFieldControl ?? this.element).focus({ preventScroll: true });
+  }
+  /** Keep only the closing surface mounted while the host replaces its card. */
+  dispose(): void {
+    const element = this.element;
+    const body: HTMLElement & { moveBefore?(child: Node, before: Node | null): void } = element.ownerDocument.body;
+    if (element.open && element.isConnected && element.parentElement !== body && element.hasAttribute("data-dialog-motion")) {
+      body.moveBefore?.(element, null);
+    }
+    this.close();
+    element.inert = true;
+    const exit = element.getAnimations();
+    if (!exit.length) element.remove();
+    else void Promise.allSettled(exit.map(animation => animation.finished)).then(() => element.remove());
   }
   close(): void {
     if (!this.element.open) return;

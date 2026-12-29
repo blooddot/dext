@@ -12,7 +12,7 @@ export function renderUiButton<E>(adapter: UiRenderAdapter<E>, node: UiButton, a
   content?: Children<E>): E {
   const icon = node.loading ? "loading" : node.icon;
   return Button(adapter, {
-    "aria-label": node.iconOnly ? node.label : false, "data-variant": node.variant ?? false,
+    "data-motion": node.motion ?? false, "aria-label": node.iconOnly ? node.label : false, "data-variant": node.variant ?? false,
     title: node.description ?? (node.iconOnly ? node.label : false),
     disabled: !!(node.loading || node.disabled), "aria-busy": node.loading ? "true" : false, ...attributes
   }, content ?? [...(icon ? [TraceIcon(adapter, icon, node.loading ? { class: "codicon codicon-loading codicon-modifier-spin" } : {})] : []),

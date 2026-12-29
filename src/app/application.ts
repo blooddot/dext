@@ -768,7 +768,7 @@ export class DextApplication {
 
   private uiGuideInstructions(): string[] {
     return this.workspaceTrusted && this.availableGuide
-      ? [`When creating or modifying a Dext API that displays content or requests user input, first read .dext/${this.handbook.guide.path} and follow its component, layout, status and action guidance.`]
+      ? [`When creating or modifying a Dext API that displays content or requests user input, first read .dext/${this.handbook.guide.path} and follow its component, layout, status and action guidance. Start with the closest composition. Keep related values and locations near their labels. Use columns only for independent reading tasks. Apply the visual checklist to rendered narrow and wide views, including expanded content and exceptions. Report any checks you could not run. Do not run a business workflow solely for a preview.`]
       : [];
   }
 
@@ -1818,7 +1818,7 @@ export class DextApplication {
     }
     const preview = !!host.open && choices.length > REVIEW_FILTER_THRESHOLD;
     const form = ui.Form({
-      title: "Choose Skills to import", children,
+      title: "Choose Skills to import", notify: true, children,
       footer: [ui.Button({ action: "cancel", label: "Cancel" }),
         ...(preview ? [ui.Button({ action: "preview", label: "Preview selection" })] : []),
         ui.Button({ action: "submit", label: "Continue import", variant: "primary" })]

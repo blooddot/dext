@@ -11,7 +11,7 @@ import { modelOptionTypes } from "../../agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
-  stepItem, dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
+  cardMotion, groupMotion, stepItem, dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
   UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_MAX_DEPTH,
   UI_VIEW_MAX_NODES, UI_VIEW_MAX_BYTES
 } from "../../../shared/ui/contracts/uiView.js";
@@ -41,7 +41,7 @@ const { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab } = u
 const references = new Map<z.core.$ZodType, string>([
   [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
   [dataFilter, "ui.DataFilter"], [dataSort, "ui.DataSort"], [filterOption, "ui.FilterOption"], [templateSchema, "ui.ItemTemplate"],
-  [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
+  [groupMotion, "ui.GroupMotion"], [cardMotion, "ui.CardMotion"], [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
   [lineChildren, "list[ui.TraceLineChild]"], [drawing, "ui.CanvasShape"], [tab, "ui.Tab"], [uiRuleSchema, "ui.Rule"], [uiOptionSchema, "ui.Option"]
 ]);
 
@@ -93,6 +93,14 @@ const fieldHelp: Record<string, string> = {
   "TraceLine.tone": 'Defaults to "normal".',
   "TraceDescription.tone": 'Defaults to "normal".',
   "Text.tone": 'Defaults to "normal".',
+  "GroupMotion.enter": "Entry preset applied to visible direct children.",
+  "GroupMotion.order": "Stagger by default. Sequence runs one child at a time. Parallel starts all together.",
+  "GroupMotion.from": "Origin of stagger or sequence. Defaults to first.",
+  "CardMotion.shared": "Match this card across panels within one shared Tabs group.",
+  "CardMotion.enter": "Fade in and rise slightly on entry.",
+  "CardMotion.update": "Briefly highlight the card when a child component changes.",
+  "Text.motion": "Use shimmer for ongoing work. Set none when the task stops.",
+  "Badge.motion": "Pulse only while status is in_progress.",
   "Badge.status": "Task status. Omitted by default.",
   "Badge.tone": "When omitted, the task status keeps its original appearance.",
   "Spinner.label": "A non-empty visible name.",
@@ -131,7 +139,8 @@ const customFields: BuiltinTypeField[] = ["allow_custom", "custom_placeholder"].
 const staticTypes: readonly BuiltinTypeDefinition[] = [
   ...uiComponentTypes,
   { name: "ui.Surface", description: "A dialog or inline form.", fields: BUILTIN_METHODS.find(method => method.id === "ui.show")!.input.map(field => ({
-    name: field.name, type: formatFieldType(field), ...(!field.required && { optional: true })
+    name: field.name, type: formatFieldType(field), ...(!field.required && { optional: true }),
+    ...(field.description && { description: field.description })
   })) },
   { name: "ui.CanvasShape", description: "Declarative shape in canvas coordinates.", fields: [],
     alias: drawingTypes.map(shape => shape.name).join(" | ") },
@@ -180,6 +189,8 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
     { name: "line", type: "number" }, { name: "character", type: "number" }
   ] },
   { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: uiFields(uiActionMenu, "ActionMenu") },
+  { name: "ui.GroupMotion", description: "Entry choreography for Stack and Grid.", fields: uiFields(groupMotion, "GroupMotion") },
+  { name: "ui.CardMotion", description: "Optional live card transitions. History stays static.", fields: uiFields(cardMotion, "CardMotion") },
   { name: "ui.StepItem", description: "One stage. Omit status when progress is unknown.", fields: uiFields(stepItem, "StepItem") },
   { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: uiFields(menuItem, "MenuItem") },
   { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: uiFields(dataList, "DataList") },

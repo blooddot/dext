@@ -1073,7 +1073,8 @@ async function monacoWebviewHostTest(extensionUri: vscode.Uri, realTypes: unknow
         field.setValue("中文@src/a.ts");
         find(".interaction-primary").click();
         const answer = await dialog.closed;
-        check(answer?.values.snippet==="中文@src/a.ts" && !dialog.element.isConnected,"Literal code submitted");
+        check(answer?.values.snippet==="中文@src/a.ts" && !dialog.element.open,"Literal code submitted");
+        await until(()=>!dialog.element.isConnected,"Closed dialog was not removed");
         check(video.paused && monaco.editor.getModels().length===models,"Media and editor released");
         editor.destroy();vscode.postMessage({passed:true,workerReplies,clipboardUsable});
       })().catch(error=>vscode.postMessage({error:String(error.stack||error)}));

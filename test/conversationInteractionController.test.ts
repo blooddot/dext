@@ -116,7 +116,95 @@ function liveForm(handlers: UiOpenHandlers, signal?: AbortSignal) {
   return { h, events, current, respond, view };
 }
 
+function observedInteractions() {
+  const notify = vi.fn<(signal: AbortSignal) => Promise<boolean>>(async () => false);
+  const controller = new InteractionController({
+    notify, open: async () => {}, turnOf: () => "turn", activeSessionId: () => "session", disposed: () => false
+  });
+  const events: AgentStreamEvent[] = [];
+  const host = controller.uiInteraction("session", "turn", event => {
+    events.push(event);
+    controller.observeEvent("session", event);
+  });
+  return { controller, notify, host, ui: interactionUi(host), current: () => events.at(-1)!.uiInteraction! };
+}
+
 describe("live UI", () => {
+  it.each([
+    { mode: "omitted", options: {}, reminders: 0 },
+    { mode: "enabled", options: { notify: true }, reminders: 1 },
+    { mode: "disabled", options: { notify: false }, reminders: 0 }
+  ])("keeps a footerless panel interactive across updates with notify $mode", async ({ options, reminders }) => {
+    const { controller, notify, ui, current } = observedInteractions();
+    const onEvent = vi.fn();
+    try {
+      const view = ui.open(ui.Form({ title: "Run", ...options, footer: [], children: [
+        ui.Text({ id: "task", text: "Start" }), ui.Switch({ name: "pause", label: "Pause" })
+      ] }), { onEvent });
+      const { requestId, revision } = current();
+      const target = { sessionId: "session", turnId: "turn", kind: "ui" as const, requestId };
+      expect(controller.respondUi("session", "turn", requestId, {
+        kind: "ui", type: "form", status: "changed", name: "pause", answers: { pause: { type: "input", value: "true" } }
+      }, revision)).toBe(true);
+      await Promise.resolve();
+      view.updateComponent("task", { text: "Next" });
+      view.setStatus("Running");
+
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ name: "pause", value: true }), view);
+      expect(current()).toMatchObject({ status: "waiting", feedback: "Running", form: options });
+      expect(controller.isWaiting(target)).toBe(true);
+      expect(notify).toHaveBeenCalledTimes(reminders);
+      view.close();
+      await expect(view.closed).resolves.toBeUndefined();
+      expect(controller.isWaiting(target)).toBe(false);
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it.each([
+    { mode: "omitted", options: {} },
+    { mode: "disabled", options: { notify: false } }
+  ])("only reminds for the confirmation while a dialog with notify $mode accepts a submission", async ({ options }) => {
+    const { controller, notify, host, ui, current } = observedInteractions();
+    try {
+      const dialog = ui.show(ui.Dialog({ title: "Review", ...options, children: [ui.Text({ text: "Ready" })] }));
+      const { requestId, revision } = current();
+      expect(notify).not.toHaveBeenCalled();
+      const confirmation = host.form(uiCallForm("confirm", { message: "Continue?" }));
+      const confirmId = current().requestId;
+      expect(notify).toHaveBeenCalledOnce();
+      const signal = notify.mock.calls[0]![0];
+      const reply = { kind: "ui", type: "form", status: "submitted", answers: {} };
+      expect(controller.respondUi("session", "turn", requestId, reply, revision)).toBe(true);
+      await expect(dialog).resolves.toMatchObject({ status: "submitted" });
+      expect(signal.aborted).toBe(false);
+      expect(controller.respondUi("session", "turn", confirmId, reply)).toBe(true);
+      await expect(confirmation).resolves.toMatchObject({ status: "submitted" });
+      expect(signal.aborted).toBe(true);
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it("reminds once for ui.show with notify enabled and dismisses the reminder on cancellation", async () => {
+    const { controller, notify, ui, current } = observedInteractions();
+    try {
+      const answer = ui.show({ type: "Dialog", title: "Review", notify: true, children: [] });
+      const { requestId, revision } = current();
+      expect(notify).toHaveBeenCalledOnce();
+      const signal = notify.mock.calls[0]![0];
+      expect(signal.aborted).toBe(false);
+      expect(controller.respondUi("session", "turn", requestId, {
+        kind: "ui", type: "form", status: "cancelled", answers: {}
+      }, revision)).toBe(true);
+      await expect(answer).resolves.toMatchObject({ status: "cancelled" });
+      expect(signal.aborted).toBe(true);
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it.each(["submitted", "cancelled"] as const)("ui.show waits for a single %s result on the live protocol", async status => {
     const h = createConversationHarness();
     try {

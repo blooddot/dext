@@ -70,7 +70,7 @@ export class AgentInputView {
     if (previous && previous.status !== "waiting") return false;
     if (previous?.status === card.status) { previous.dialog?.open(); return false; }
     const restore = previous && captureBrowsing(previous.element);
-    previous?.dialog?.close(); previous?.control?.disable();
+    previous?.dialog?.dispose(); previous?.control?.disable();
     previous?.element.remove();
     this.cards.set(card.id, card); this.element.hidden = false; this.render(card, restore);
     return card.status === "waiting";
@@ -135,7 +135,7 @@ export class AgentInputView {
           card.send(result);
         };
         if (card.live.watchChanges) form.onChange = change => {
-          form.syncActions(card.form.actions, true);
+          form.syncActions(card.form.actions, "change");
           this.respondUi(card.live!, change);
         };
         if (card.live.watchEvents) form.onEvent = event => {
@@ -162,7 +162,7 @@ export class AgentInputView {
       } else {
         const { fullscreen } = mountInteractionControls(card.element, form);
         card.element.onkeydown = (event) => {
-          if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || card.element.querySelector(":popover-open")) return;
+          if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || card.element.querySelector(":popover-open:not(dext-ui-toast)")) return;
           event.preventDefault();
           // Escape leaves fullscreen first so a maximized form is not cancelled by habit.
           if (card.element.classList.contains("interaction-fullscreen")) { fullscreen.click(); return; }

@@ -1,11 +1,54 @@
 import type { DextHistorySession } from "../contracts/history.js";
 import type { ConversationSummary } from "../contracts/protocol.js";
 
+const MAX_VISITS = 100;
+
+export interface ConversationLocation {
+  sessionId: string;
+  /** Anchor to a row so prepending earlier history cannot shift the destination. */
+  rowId: string | undefined;
+  offset: number;
+  expandedId: string | undefined;
+}
+
+function sameLocation(a: ConversationLocation | undefined, b: ConversationLocation): boolean {
+  return a?.sessionId === b.sessionId && a.rowId === b.rowId && a.expandedId === b.expandedId
+    && Math.abs(a.offset - b.offset) < 2;
+}
+
+export class ConversationNavigation {
+  private back: ConversationLocation[] = [];
+  private forward: ConversationLocation[] = [];
+
+  retain(openIds: readonly string[]): void {
+    const open = new Set(openIds);
+    this.back = this.back.filter(location => open.has(location.sessionId));
+    this.forward = this.forward.filter(location => open.has(location.sessionId));
+  }
+
+  /** A normal jump starts a new branch, unlike a back/forward traversal. */
+  record(location: ConversationLocation): void {
+    this.forward.length = 0;
+    if (sameLocation(this.back.at(-1), location)) return;
+    this.back.push(location);
+    if (this.back.length > MAX_VISITS) this.back.shift();
+  }
+
+  navigate(direction: -1 | 1, current: ConversationLocation): ConversationLocation | undefined {
+    const [from, to] = direction === -1 ? [this.back, this.forward] : [this.forward, this.back];
+    while (sameLocation(from.at(-1), current)) from.pop();
+    const destination = from.pop();
+    if (destination) to.push(current);
+    return destination;
+  }
+}
+
 /** Identity and render generation for the browser conversation view. The
  * Webview can receive a delayed IPC payload after the reader selected another
  * tab, so every asynchronous render callsite compares its generation and the
  * switch id it was created for. */
 export class ConversationBrowser {
+  private tabs: readonly string[] = [];
   /** The tab the reader selected locally. */
   activeId: string | undefined;
   /** Monotonically identifies the latest tab click. */
@@ -20,7 +63,7 @@ export class ConversationBrowser {
 
   /** Commits a tab press locally and returns the id its responses must carry. */
   beginSelection(sessionId: string): number {
-    this.activeId = sessionId;
+    this.setActiveId(sessionId);
     return ++this.switchId;
   }
 
@@ -31,9 +74,19 @@ export class ConversationBrowser {
   }
 
   setActiveId(activeId: string): boolean {
-    const changed = this.activeId !== activeId;
+    if (this.activeId === activeId) return false;
     this.activeId = activeId;
-    return changed;
+    return true;
+  }
+
+  setTabs(ids: readonly string[]): void {
+    this.tabs = ids;
+  }
+
+  adjacentTab(direction: -1 | 1): string | undefined {
+    const index = this.activeId ? this.tabs.indexOf(this.activeId) : -1;
+    if (index < 0 || this.tabs.length < 2) return undefined;
+    return this.tabs[(index + direction + this.tabs.length) % this.tabs.length];
   }
 
   /** Starts a render and returns the generation a deferred callback checks. */

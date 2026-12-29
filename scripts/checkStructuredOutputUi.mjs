@@ -703,7 +703,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
       columns:[{key:'title',title:'Title',sortable:true}], pagination:{pageSize:1} }
   ]});
   const browseResponse = {kind:'workflow',executions:[browse],steps:[{method:'ui.render',state:'success',response:browse}]};
-  const loading = { ...browseResponse.steps[0], response: execution({kind:'view', nodes:[{type:'Text', text:'Loading'}]}) };
+  const single = structuredClone(browseResponse.steps[0]);
+  for (const node of single.response.result.nodes) node.pagination.pageSize = data.length;
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'single',mode:'code',startedAt:Date.now()});
+    host({type:'display',sessionId:'active',turnId:'single',index:0,step:${JSON.stringify(single)}})`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-turn-id=single] dext-ui-data')]
+    .map(el=>[el.querySelector('input[type=search]').checkVisibility(),el.querySelector('nav').checkVisibility()])`),
+    [[true,false],[true,false]], 'explicit search remains available without a redundant single-page footer');
+  await evaluate("host({type:'executing',value:false,sessionId:'active',turnId:'single'})");
+  const loading = { ...browseResponse.steps[0], response: execution({kind:'view', nodes:[{type:'Text', id:'task', text:'Loading', motion:'shimmer'}]}) };
   const partial = structuredClone(browseResponse.steps[0]);
   partial.response.result.nodes[0].dataSource = data.slice(0,2);
   const reportRoot = '[data-turn-id="browse"] dext-ui-data';
@@ -714,10 +722,19 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'browse',mode:'code',startedAt:Date.now()});
     host({type:'display',sessionId:'active',turnId:'browse',index:0,step:${JSON.stringify(loading)}}) `);
   assert.equal(await evaluate(`document.querySelector('[data-turn-id="browse"] [data-script-view]').innerText.trim()`),'Loading');
+  const changing = structuredClone(loading);
+  changing.response.result.nodes[0].text = 'Reading items';
+  assert.deepEqual(await evaluate(`{
+    const label = document.querySelector('[data-turn-id=browse] [data-motion=shimmer]');
+    const [running] = label.getAnimations();
+    host({type:'display',sessionId:'active',turnId:'browse',index:0,componentId:'task',step:${JSON.stringify(changing)}});
+    [running?.animationName, running === label.getAnimations()[0], label.textContent];
+  }`), ['dext-progress-shimmer',true,'Reading items'], 'updating a label preserves the running animation');
   await evaluate(`host({type:'display',sessionId:'active',turnId:'browse',index:0,step:${JSON.stringify(partial)}})`);
   await click(search);
   await send('Input.insertText', {text:'timeout'});
-  assert.equal(await evaluate(`document.querySelector('${reportRoot} nav span').textContent`),'1 of 2 · 1 / 1');
+  assert.equal(await evaluate(`document.querySelector('${reportRoot} nav span').textContent`),'1 of 2');
+  assert.equal(await evaluate(`document.querySelector('${nextPage}').checkVisibility()`), false);
   assert.deepEqual(await visibleHints(), [null, null], 'the filtered List and populated Table both hide their empty hints');
   await evaluate(`window.browseInput=document.activeElement;
     host({type:'display',sessionId:'active',turnId:'browse',index:0,componentId:'items',step:${JSON.stringify(browseResponse.steps[0])}})`);

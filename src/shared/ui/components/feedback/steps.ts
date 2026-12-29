@@ -37,7 +37,7 @@ function legacyTask<E>({ element }: UiRenderAdapter<E>, node: Sequence, current:
 export function Steps<E>(adapter: UiRenderAdapter<E>, node: Sequence): E {
   const { element } = adapter;
   const { current } = stepSummary(node);
-  return element("dext-ui-steps", { "data-orientation": node.orientation ?? "auto" }, [
+  return element("dext-ui-steps", { "data-orientation": node.orientation ?? "auto", "data-motion": node.motion ?? false }, [
     ...(node.task ? [legacyTask(adapter, node, current, node.task)] : []),
     element("ol", { role: "list" }, node.items.map(({ title, status }, index) => {
       const icon = status && icons[status];

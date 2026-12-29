@@ -62,6 +62,8 @@ import {
   appendPackRows, composerMenuCategory, composerMenuChoice, composerMenuEmpty, composerMenuItem
 } from "../features/conversations/browser/composerMenu.js";
 import { ConversationBrowser, ConversationViewStore, conversationSignature } from "../features/conversations/browser/conversationController.js";
+import { createConversationFind } from "../features/conversations/browser/conversationFind.js";
+import { ConversationPositions } from "../features/conversations/browser/conversationPositions.js";
 import { enableConversationTabDrag } from "../features/conversations/browser/conversationTabDrag.js";
 import { renderConversationTabs, selectRenderedConversationTab } from "../features/conversations/browser/conversationTabs.js";
 import { bindMenuKeys, focusMenuItem, focusMenuSelection, setTabSelected } from "../platform/browser/navigationBindings.js";
@@ -189,7 +191,7 @@ const DRAFT_SAVE_INTERVAL_MS = 500;
 let draftSaveTimer: number | undefined;
 const queuedTurns = new QueuedTurns();
 const steerableTurns = new Set<string>();
-const steerOnMac = navigator.platform.startsWith("Mac");
+const isMac = navigator.platform.startsWith("Mac");
 const sendingInstructions = new Map<string, string>();
 const queueErrors = new Map<string, string>();
 /** The user-owned acceptance list each conversation has stored. The host owns it:
@@ -429,6 +431,25 @@ const trace = new AgentTraceView({
 // diff, which made an ordinary tab switch scale with conversation size.
 type EarlierTurns = { session: SidebarHistorySession; remaining: number };
 let earlierTurns: EarlierTurns | undefined;
+const positions = new ConversationPositions({
+  viewport: elements.resultBody, rows: elements.result,
+  sessionId: () => browser.activeId, expanded: navigationTurn,
+  reveal: revealTurn, expand: expandTurn, hold: () => scroll.holdPosition()
+});
+const conversationFind = createConversationFind({
+  panel: elements.resultSection,
+  search: (sessionId, query) => vscode.postMessage({ type: "findConversation", sessionId, query }),
+  reveal: id => {
+    positions.record();
+    const row = revealTurn(id);
+    if (row) {
+      scroll.holdPosition();
+      expandTurn(row);
+      row.scrollIntoView({ block: "start" });
+    }
+    return row;
+  }
+});
 
 type CachedConversationViewState = {
   earlier?: EarlierTurns;
@@ -708,8 +729,8 @@ function composerPlaceholder(resource: ResourceSession | undefined): string {
   // next message waits rather than looking ready to send.
   if (executing) {
     if (stopping) return "Stopping…";
-    const queueKey = sidebarState?.settings?.submitOnEnter === false ? (steerOnMac ? "⌘Enter" : "Ctrl+Enter") : "Enter";
-    const steerKey = steerOnMac ? "⌘⇧Enter" : "Ctrl+Shift+Enter";
+    const queueKey = sidebarState?.settings?.submitOnEnter === false ? (isMac ? "⌘Enter" : "Ctrl+Enter") : "Enter";
+    const steerKey = isMac ? "⌘⇧Enter" : "Ctrl+Shift+Enter";
     return canSteer() && inputMode !== "code"
       ? queueKey + " to queue · " + steerKey + " to steer"
       : "Working… " + queueKey + " queues next, Stop cancels";
@@ -1556,9 +1577,15 @@ function submitAgentSelection(change: Partial<SidebarState["agentSelection"]>, k
   });
 }
 
-function selectConversation(sessionId: string): void {
-  if (sessionId === browser.activeId) return;
+function leaveConversation(traversing = false): void {
+  if (!traversing) positions.record();
+  conversationFind.close();
   flushDrafts();
+}
+
+function selectConversation(sessionId: string, traversing = false): void {
+  if (sessionId === browser.activeId) return;
+  leaveConversation(traversing);
   const switchId = browser.beginSelection(sessionId);
   activePlanPath = undefined;
   planStatus = "new";
@@ -1601,6 +1628,73 @@ function pinConversation(sessionId: string, pinned: boolean): void {
   vscode.postMessage({ type: "pinConversation", sessionId, pinned });
 }
 
+function hasCommandModifier(event: KeyboardEvent): boolean {
+  return !event.altKey && (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+}
+
+function switchTab(id: string | undefined, traversing = false): void {
+  if (!id) return;
+  if (id === browser.activeId) {
+    if (traversing) positions.restore();
+    return;
+  }
+  const focusTab = elements.conversationTabs.contains(document.activeElement);
+  selectConversation(id, traversing);
+  const label = elements.conversationTabs.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (focusTab) label?.focus({ preventScroll: true });
+  label?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function conversationShortcut(event: KeyboardEvent): (() => void) | undefined {
+  const id = browser.activeId;
+  const key = event.key.toLowerCase();
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && key !== "home" && key !== "end" && key !== "f2") return;
+  const target = event.target instanceof Element ? event.target : undefined;
+  const editing = target?.closest("input, textarea, select, [contenteditable=true], .monaco-editor");
+  const inComposer = target && elements.codeEditor.contains(target);
+  if (event.ctrlKey && !event.metaKey && !event.altKey && key === "tab") {
+    return () => switchTab(browser.adjacentTab(event.shiftKey ? -1 : 1));
+  }
+  if (hasCommandModifier(event)) {
+    if (key === "t") return () => vscode.postMessage(event.shiftKey ? { type: "reopenClosedConversation" } : { type: "newConversation" });
+    if (event.shiftKey || !id) return;
+    if (key === "w") return () => closeConversation(id);
+    if (key === "h") return () => vscode.postMessage({ type: "openHistory" });
+    if (editing && !inComposer && !target?.closest(".conversation-find")) return;
+    if (key === "f") {
+      // Keep Monaco's own Find in Code mode and when there is no transcript.
+      if (inComposer && (inputMode === "code" || !transcript.size)) return;
+      return () => conversationFind.open(id);
+    }
+    if (key === "home") return jumpToFirstMessage;
+    if (key === "end") return jumpToLastMessage;
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.shiftKey || !id) return;
+  if (event.altKey) {
+    if (isMac && editing) return;
+    if (key === "arrowleft" || key === "arrowright") {
+      return () => switchTab(positions.navigate(key === "arrowleft" ? -1 : 1), true);
+    }
+    return;
+  }
+  if (target?.closest('[role="menu"], [role="listbox"], [role="grid"], .composer-menu, .interaction-form')) return;
+  if (key === "f2" && (!editing || inComposer)) return () => vscode.postMessage({ type: "renameConversation", sessionId: id });
+  if (!editing && (key === "home" || key === "end")) return () => jumpByTurn(key === "home" ? -1 : 1);
+}
+
+// Capture inside the sidebar before Monaco or the Webview forwards the key
+// to VS Code, where Ctrl+W would close the active file.
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented) return;
+  const action = conversationShortcut(event);
+  if (!action) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat || event.isComposing || document.querySelector("dialog[open]")) return;
+  action();
+}, true);
+
 // Match editor tab strips: double-clicking unused space creates a fresh tab,
 // while double-clicking an existing tab keeps the browser's normal behaviour.
 elements.conversationTabs.addEventListener("dblclick", (event) => {
@@ -1613,7 +1707,7 @@ const conversationTabDrag = enableConversationTabDrag(elements.conversationTabs,
 });
 
 function renderConversations(sessions: readonly ConversationSummary[], activeId: string): void {
-  if (browser.activeId !== activeId) flushDrafts();
+  if (browser.activeId !== activeId) leaveConversation();
   const firstInput = !browser.activeId && editor?.source;
   const activeChanged = browser.setActiveId(activeId);
   if (firstInput) persistComposerDraft(firstInput);
@@ -1623,6 +1717,8 @@ function renderConversations(sessions: readonly ConversationSummary[], activeId:
     if (conversation.running) runningConversationIds.add(conversation.id);
   }
   const openIds = sessions.map(conversation => conversation.id);
+  browser.setTabs(openIds);
+  positions.retain(openIds);
   if (browser.renderedId && !openIds.includes(browser.renderedId)) clearVisibleConversation(false);
   conversationViewCache.retain(openIds);
   for (const id of resourceSessions.keys()) if (!openIds.includes(id)) resourceSessions.delete(id);
@@ -1877,6 +1973,34 @@ function navigationTurn(): HTMLElement | undefined {
   return anchored ?? transcript.active?.disclosure;
 }
 
+function revealTurn(id: string): HTMLDetailsElement | undefined {
+  if (!transcript.get(id) && earlierTurns) {
+    const index = earlierTurns.session.turns.findIndex(turn => turn.id === id);
+    if (index >= 0 && index < earlierTurns.remaining) revealEarlierTurns(earlierTurns.remaining - index);
+  }
+  return transcript.get(id)?.disclosure;
+}
+
+function expandTurn(row: HTMLDetailsElement): void {
+  activateNavigationTurn(row);
+  if (row.dataset.turnId) transcript.get(row.dataset.turnId)?.hydrate?.();
+}
+
+function jumpByTurn(direction: -1 | 1): void {
+  const row = neighboringTurn(direction);
+  // At the boundary keep Home/End usable inside a long first or last answer.
+  if (!(row instanceof HTMLDetailsElement)) {
+    if (direction === -1) jumpToFirstMessage();
+    else jumpToLastMessage();
+    return;
+  }
+  positions.record();
+  scroll.holdPosition();
+  expandTurn(row);
+  row.scrollIntoView({ block: "start" });
+  elements.resultBody.focus({ preventScroll: true });
+}
+
 /** The visible row before or after the current turn, in transcript order. */
 function neighboringTurn(offset: -1 | 1): HTMLElement | undefined {
   const direction = offset < 0 ? "previousElementSibling" : "nextElementSibling";
@@ -1923,7 +2047,7 @@ function pinResultToBottom(): void {
 }
 
 function scrollResultToBottom(): void {
-  scroll.scrollToBottom();
+  if (!positions.restore()) scroll.scrollToBottom();
 }
 
 function agentStreamPanel(): HTMLElement {
@@ -2223,6 +2347,7 @@ function createStoredTurn(session: SidebarHistorySession, index: number, open: b
   const cleanCopy = session.forkSource?.mode === "clean" && record.sourceTurnId;
   if (cleanCopy || (index < (session.previewCount ?? 0) && !record.executePlan)) {
     turn.hydrate = () => {
+      if (turn.disclosure.dataset.awaitingStoredTurn) return;
       turn.disclosure.dataset.awaitingStoredTurn = "true";
       vscode.postMessage({ type: "loadStoredTurn", sessionId: session.id, turnId: record.id });
     };
@@ -2440,8 +2565,7 @@ function clearSubmittedInput(): void {
 elements.run.addEventListener("click", () => (executing ? stopExecution() : run()));
 // Leave Monaco's insert-line-before shortcut intact outside a steerable draft.
 elements.codeEditor.addEventListener("keydown", event => {
-  if (event.key !== "Enter" || !event.shiftKey || event.altKey || event.isComposing || !canSteer() || inputMode === "code" || !composerSource().trim()) return;
-  if (steerOnMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
+  if (event.key !== "Enter" || !event.shiftKey || !hasCommandModifier(event) || event.isComposing || !canSteer() || inputMode === "code" || !composerSource().trim()) return;
   event.preventDefault();
   event.stopPropagation();
   if (!event.repeat) steerDraft();
@@ -2511,9 +2635,13 @@ elements.result.addEventListener("click", (event) => {
     transcript.setProcessFilter(textOnly);
     vscode.postMessage({ type: "setProcessFilter", textOnly });
   }
-  if (target?.closest("summary") && !target.closest("button")) scroll.holdPosition();
+  if (target?.closest("summary") && !target.closest("button")) {
+    if (target.closest(".output-turn > summary")) positions.record();
+    scroll.holdPosition();
+  }
 }, true);
 elements.resultBody.addEventListener("scroll", () => {
+  positions.scrolled();
   if (earlierTurns && elements.resultBody.scrollTop < elements.resultBody.clientHeight / 2
     && !elements.resultBody.dataset.loading) revealEarlierTurns();
   scroll.onScroll();
@@ -2538,7 +2666,7 @@ elements.resultBody.addEventListener("pointerdown", (event) => {
   // Overlay scrollbars report no width through offsetWidth/clientWidth, even
   // though their thumb still receives pointer input. The controller keeps a
   // narrow fallback hit strip so releasing that thumb at the track end snaps.
-  scroll.beginPointerGesture(event);
+  if (scroll.beginPointerGesture(event)) positions.beginScroll();
 }, { passive: true });
 const endResultScrollGesture = (event: PointerEvent): void => {
   // A drag whose height was measured before the last batch can stop short of
@@ -2564,9 +2692,11 @@ window.addEventListener("blur", () => {
 elements.resultBody.addEventListener("wheel", (event) => {
   // Wheeling up is a deliberate move into earlier output. Wheeling down is
   // handled by the scroll handler, so returning to the end resumes following.
+  if (event.deltaY) positions.beginScroll(true);
   scroll.onWheel(event.deltaY);
 }, { passive: true });
 elements.resultBody.addEventListener("touchstart", () => {
+  positions.beginScroll();
   scroll.beginTouchGesture();
 }, { passive: true });
 for (const type of ["touchend", "touchcancel"]) {
@@ -2576,29 +2706,42 @@ for (const type of ["touchend", "touchcancel"]) {
 // scroller; these are the keys that move it.
 elements.resultBody.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || (event.target instanceof Element && event.target.closest(".interaction-form"))) return;
+  if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true], .monaco-editor")) return;
+  if (!event.repeat && ["PageDown", "PageUp", "ArrowUp", "ArrowDown"].includes(event.key)) positions.beginScroll();
   scroll.onKeydown(event);
 });
+function jumpToLastMessage(): void {
+  positions.record();
+  scroll.followToBottom();
+  elements.resultBody.focus({ preventScroll: true });
+}
+
+function jumpToFirstMessage(): void {
+  positions.record();
+  if (earlierTurns) revealEarlierTurns(earlierTurns.remaining);
+  scroll.jumpToTop();
+}
+
 jumpToLatest.addEventListener("click", () => {
   if (suppressJumpRailClick) {
     suppressJumpRailClick = false;
     return;
   }
-  scroll.followToBottom();
-  elements.resultBody.focus({ preventScroll: true });
+  jumpToLastMessage();
 });
 jumpToTop.addEventListener("click", () => {
   if (suppressJumpRailClick) {
     suppressJumpRailClick = false;
     return;
   }
-  if (earlierTurns) revealEarlierTurns(earlierTurns.remaining);
-  scroll.jumpToTop();
+  jumpToFirstMessage();
 });
 jumpToPrevTurn.addEventListener("click", () => {
   if (suppressJumpRailClick) {
     suppressJumpRailClick = false;
     return;
   }
+  positions.record();
   scroll.jumpToPreviousTurn();
 });
 jumpToNextTurn.addEventListener("click", () => {
@@ -2606,6 +2749,7 @@ jumpToNextTurn.addEventListener("click", () => {
     suppressJumpRailClick = false;
     return;
   }
+  positions.record();
   scroll.jumpToNextTurn();
 });
 elements.problems.addEventListener("click", () => composer().goToFirstDiagnostic());
@@ -2740,6 +2884,17 @@ const showInputNotifications = createInputNotificationView((id, open) => {
 });
 window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
   const message = event.data;
+  if (message.type === "conversationMatches") {
+    if (message.sessionId !== browser.activeId) return;
+    const hits = [...message.turnIds];
+    // The newest exchange may still be streaming and absent from saved history.
+    const latest = transcript.last()?.disclosure;
+    const id = latest?.dataset.turnId;
+    if (id && !hits.includes(id) && [...latest.querySelectorAll(".output-turn-title, .turn-output-body")]
+      .some(node => node.textContent?.toLocaleLowerCase().includes(message.query.toLocaleLowerCase()))) hits.push(id);
+    conversationFind.accept(message.sessionId, message.query, hits);
+    return;
+  }
   if (message.type === "processFilter") {
     transcript.setProcessFilter(message.textOnly);
     return;
@@ -2873,12 +3028,22 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     renderOutputSession(message.session, message.liveTurnId);
     if (!editor) requestAnimationFrame(() => setTimeout(composer, 0));
   }
+  if (message.type === "storedTurn" && message.sessionId !== browser.renderedId) {
+    // A switch can detach a still-loading preview. A cache miss on return
+    // requests a fresh snapshot instead of leaving an unanswered placeholder.
+    const cached = conversationViewCache.get(message.sessionId);
+    if (cached?.turns.get(message.turn.id)?.disclosure.dataset.awaitingStoredTurn) conversationViewCache.delete(message.sessionId);
+  }
   if (message.type === "storedTurn" && message.sessionId === browser.renderedId) {
     const turn = transcript.get(message.turn.id);
     if (turn?.disclosure.dataset.awaitingStoredTurn) {
       delete turn.disclosure.dataset.awaitingStoredTurn;
       bindStoredTurn(turn, message.sessionId, message.turn);
-      if (turn.disclosure.open) turn.hydrate?.();
+      if (turn.disclosure.open) {
+        turn.hydrate?.();
+        positions.restore(message.turn.id);
+        conversationFind.highlight(message.turn.id, turn.disclosure);
+      }
     }
   }
   if (message.type === "outputSessionRef") {
@@ -2899,7 +3064,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     // old live row can be appended to the newly selected conversation.
     const activeChanged = browser.activeId !== message.activeId;
     if (activeChanged) {
-      flushDrafts();
+      leaveConversation();
       executing = false;
       stopping = false;
       activeTurnId = undefined;

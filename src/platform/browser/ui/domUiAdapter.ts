@@ -8,7 +8,8 @@ export function domUiAdapter(document: Document): MarkupAdapter<HTMLElement> {
       for (const [key, value] of Object.entries(attributes)) {
         if (value !== false) element.setAttribute(key, value === true ? "" : value);
       }
-      element.append(...children);
+      // A terminal log can have more styled runs than a single call accepts.
+      for (const child of children) element.append(child);
       return element;
     },
     markup: (tag, attributes, html, children) => {

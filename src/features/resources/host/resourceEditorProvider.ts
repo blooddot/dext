@@ -9,7 +9,7 @@ import { filterResourceEntries, resourceEntryId } from "../presentation/resource
 import { uiDisplaySchemas } from "../../../shared/ui/contracts/uiView.js";
 
 const UI_RENDER_TYPES = new Set(["UiView", "UiRenderView", "UiDataList", "UiItemTemplate", "UiFieldReference", "UiDataFilter", "UiFilterOption", "UiDataSort",
-  "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiStepItem", "UiTableColumn", "UiTablePage",
+  "UiNode", "UiLayoutChild", "UiTraceLineChild", "UiGap", "UiCardMotion", "UiGroupMotion", "UiStepItem", "UiTableColumn", "UiTablePage",
   ...uiDisplaySchemas.map(schema => `Ui${schema.shape.type.value}`)]);
 
 

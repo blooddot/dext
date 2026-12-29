@@ -1,3 +1,4 @@
+import { rollValue } from "./dataMotion.js";
 import { bindData, updateData } from "./dataComponents.js";
 import type { UiButton, UiSlot } from "../../../shared/ui/contracts/uiComposition.js";
 import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
@@ -7,6 +8,14 @@ import { renderUiNode } from "../../../shared/ui/rendering/uiViewPresentation.js
 import { domUiAdapter } from "./domUiAdapter.js";
 
 export function syncButton(button: HTMLButtonElement, props: UiButton | UiFormAction): void {
+  syncButtonContent(button, props);
+  button.toggleAttribute("disabled", !!(props.disabled || props.loading));
+}
+
+/** Submit buttons derive availability from the entire form in a single pass. */
+export function syncButtonContent(button: HTMLButtonElement, props: UiButton | UiFormAction): void {
+  if (props.motion) button.dataset.motion = props.motion;
+  else delete button.dataset.motion;
   const icon = props.loading ? "loading" : props.icon;
   const text = props.iconOnly ? "" : props.label;
   if (props.iconOnly) {
@@ -32,8 +41,6 @@ export function syncButton(button: HTMLButtonElement, props: UiButton | UiFormAc
   }
   if (props.loading) button.setAttribute("aria-busy", "true");
   else if (button.hasAttribute("aria-busy")) button.removeAttribute("aria-busy");
-  const disabled = !!(props.disabled || props.loading);
-  if (button.disabled !== disabled) button.disabled = disabled;
 }
 
 interface Binding {
@@ -43,9 +50,82 @@ interface Binding {
   open?: boolean;
 }
 
+function highlightUpdate(card: HTMLElement): void {
+  if (!card.checkVisibility()) return;
+  const style = getComputedStyle(card);
+  // Only live, motion-enabled cards inherit this duration (in ms).
+  const duration = parseFloat(style.getPropertyValue("--card-highlight"));
+  if (!duration) return;
+  const id = "dext-card-highlight";
+  for (const animation of card.getAnimations()) if (animation.id === id) animation.cancel();
+  card.animate([{ backgroundColor: "var(--dext-ui-selection)" }, {}], {
+    id, duration, easing: style.getPropertyValue("--dext-motion-ease-out")
+  });
+}
+
+function syncAttributes(target: Element, source: Element, names: string[]): void {
+  for (const name of names) {
+    const value = source.getAttribute(name);
+    if (value === target.getAttribute(name)) continue;
+    if (value === null) target.removeAttribute(name);
+    else target.setAttribute(name, value);
+  }
+}
+
+/** Keep the animated elements mounted. Derive attributes from the same renderer as History. */
+function syncFeedback({ element, node }: Binding, previous: Binding["node"]): boolean {
+  if (node.type === "Steps" && previous.type === "Steps") {
+    // Structural changes need fresh measurements from the responsive steps element.
+    if (node.orientation !== previous.orientation || node.items.length !== previous.items.length ||
+        node.items.some((item, i) => item.title !== previous.items[i]!.title)) return false;
+    const next = renderUiNode(domUiAdapter(element.ownerDocument), node);
+    const task = element.querySelector(".step-task");
+    const replacement = next.querySelector(".step-task");
+    if (replacement) element.prepend(replacement);
+    task?.remove();
+    const items = next.querySelectorAll("li");
+    element.querySelectorAll("li").forEach((item, i) => {
+      const updated = items[i]!;
+      syncAttributes(item, updated, ["data-status", "aria-label", "aria-current", "title"]);
+      if (node.items[i]!.status === previous.items[i]!.status) return;
+      item.firstElementChild!.replaceChildren(...updated.firstElementChild!.childNodes);
+    });
+  } else if (node.type === "Progress" && previous.type === "Progress") {
+    const next = renderUiNode(domUiAdapter(element.ownerDocument), node);
+    element.firstElementChild!.textContent = next.firstElementChild!.textContent;
+    syncAttributes(element.querySelector("progress")!, next.querySelector("progress")!, ["aria-label", "max", "value"]);
+    element.toggleAttribute("data-advance", node.value !== undefined && previous.value !== undefined &&
+      node.value > previous.value && (node.max ?? 100) === (previous.max ?? 100));
+    syncAttributes(element.lastElementChild!, next.lastElementChild!, ["style"]);
+  } else if (node.type === "Loading" || node.type === "Spinner") {
+    element.lastChild!.textContent = node.label;
+  } else if (node.type === "Text" || node.type === "Badge") {
+    const next = renderUiNode(domUiAdapter(element.ownerDocument), node);
+    syncAttributes(element, next, ["data-ui-tone", "data-status"]);
+    if (element.textContent !== node.text) element.textContent = node.text;
+  } else return false;
+  if (node.motion) element.dataset.motion = node.motion;
+  else element.removeAttribute("data-motion");
+  return true;
+}
+
 /** Preserve local state when either kind of view patches a component. */
 function syncDisplay(binding: Binding, previous: Binding["node"], reset: boolean, explicitOpen: boolean): boolean {
   const { element, node } = binding;
+  const card = !reset && element.closest<HTMLElement>('[data-update="highlight"]');
+  if (card && JSON.stringify(previous) !== JSON.stringify(node)) highlightUpdate(card);
+  if (syncFeedback(binding, previous)) return true;
+  if (node.type === "KeyValue" && previous.type === "KeyValue") {
+    element.toggleAttribute("data-metric", node.variant === "metric");
+    element.firstElementChild!.textContent = node.label;
+    const value = element.querySelector("dd")!;
+    value.textContent = String(node.value);
+    delete value.dataset.roll;
+    if (!reset && node.motion === "roll" && typeof node.value === "number" && typeof previous.value === "number") {
+      rollValue(value, previous.value, node.value);
+    }
+    return true;
+  }
   if (node.type === "Table" || (node.type === "List" && "dataSource" in node)) {
     return updateData(element, node, reset);
   } else if (node.type === "List" && reset) {
@@ -239,7 +319,7 @@ export class InteractionComponents {
 
   setBusy(busy: boolean): void {
     for (const { node, element } of this.buttons) {
-      if (element instanceof HTMLButtonElement && node.type === "Button") element.disabled = !!(busy || node.disabled || node.loading);
+      if (element instanceof HTMLButtonElement && node.type === "Button") element.toggleAttribute("disabled", !!(busy || node.disabled || node.loading));
     }
   }
 

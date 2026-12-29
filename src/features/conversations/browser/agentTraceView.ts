@@ -6,10 +6,11 @@ import { renderCompaction, renderInputSource, renderTurnMessage } from "../prese
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import { Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import {
-  commandCountLabel, commandLabel, renderProcessMessage, renderTerminalText, renderToolCommand, renderToolGroup, toolGroupFor
+  commandCountLabel, commandLabel, renderProcessMessage, renderToolCommand, renderToolGroup, toolGroupFor
 } from "../presentation/processComponents.js";
 import { renderMarkdownDiagrams } from "../../../platform/browser/markdownDiagrams.js";
 import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { TerminalOutputStream } from "../../../platform/browser/ui/terminalOutput.js";
 
 const LONG_MESSAGE_LENGTH = 4096;
 const LONG_MESSAGE_INTERVAL_MS = 100;
@@ -24,11 +25,8 @@ interface MessageBody {
 
 interface CommandBody {
   kind: "command";
-  instruction: boolean;
+  terminal?: TerminalOutputStream;
   raw: string;
-  ansi: boolean;
-  completeLength: number;
-  lastCompleteNode: ChildNode | null;
   previewLimit?: number;
 }
 
@@ -271,13 +269,10 @@ export class AgentTraceView {
       if (body?.kind === "command") {
         body.raw = raw;
         if (event.replace || (event.previewLimit !== undefined && event.previewLimit !== body.previewLimit)) {
-          body.completeLength = 0;
-          body.lastCompleteNode = null;
-          body.ansi = raw.includes("\x1b");
+          body.terminal?.reset();
           if (event.previewLimit !== undefined) body.previewLimit = event.previewLimit;
           else delete body.previewLimit;
         }
-        body.ansi ||= event.text.includes("\x1b");
         this.markPending(command.code);
       }
       if (spillButton) command.body.after(spillButton);
@@ -357,7 +352,7 @@ export class AgentTraceView {
     // Streamed output stays deferred until its disclosure is visible.
     const { disclosure, body, code, summaryLabel } = renderToolCommand(domUiAdapter(this.host.document), event, []);
     this.bodies.set(code, {
-      kind: "command", instruction: isUserInstruction(event), raw: "", ansi: false, completeLength: 0, lastCompleteNode: null
+      kind: "command", raw: "", ...(!isUserInstruction(event) && { terminal: new TerminalOutputStream(code) })
     });
     container.append(disclosure);
     const item = { body, code, summaryLabel, ...(group ? { group } : {}) };
@@ -388,38 +383,15 @@ export class AgentTraceView {
     }
   }
 
-  private terminalFragment(text: string): DocumentFragment {
-    const { document } = this.host;
-    const fragment = document.createDocumentFragment();
-    // Large logs can exceed the argument limit of append(...nodes).
-    for (const part of renderTerminalText(domUiAdapter(document), text)) fragment.append(part);
-    return fragment;
-  }
-
   private renderCommandBody(code: HTMLElement, state: CommandBody): void {
-    if (state.instruction) {
+    if (!state.terminal) {
       code.replaceChildren(...renderInputSource(domUiAdapter(this.host.document), state.raw));
       return;
     }
-    if (state.ansi) {
-      // SGR state can cross newlines and an escape sequence can span chunks.
-      code.replaceChildren(this.terminalFragment(state.raw));
-      return;
-    }
-    // A bare CR can redraw the unfinished line; complete plain lines are stable.
-    while (code.lastChild && code.lastChild !== state.lastCompleteNode) code.lastChild.remove();
-    const tail = state.raw.slice(state.completeLength);
-    // Once the preview rolls, only complete lines in its fixed head survive
-    // the next update. Keep those DOM nodes and repaint the moving tail.
-    const marker = state.previewLimit === undefined ? -1 : state.raw.indexOf(TRUNCATION_MARKER);
-    const end = state.previewLimit === undefined ? tail.lastIndexOf("\n") + 1
-      : marker < 0 ? 0 : Math.max(0, marker + TRUNCATION_MARKER.length - state.completeLength);
-    if (end) {
-      code.append(this.terminalFragment(tail.slice(0, end)));
-      state.completeLength += end;
-      state.lastCompleteNode = code.lastChild;
-    }
-    if (end < tail.length) code.append(this.terminalFragment(tail.slice(end)));
+    if (state.previewLimit === undefined) return state.terminal.render(state.raw);
+    // Only the fixed head of a rolling preview survives the next update.
+    const marker = state.raw.indexOf(TRUNCATION_MARKER);
+    state.terminal.render(state.raw, marker < 0 ? 0 : marker + TRUNCATION_MARKER.length);
   }
 
   private markPending(item: HTMLElement, final = false): void {

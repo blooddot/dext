@@ -32,7 +32,7 @@ export async function requestToolApproval(host: UiInteraction, presentation: "in
   const ui = interactionUi(host, signal);
   const surface = presentation === "inline" ? ui.Form : ui.Dialog;
   const answer = await ui.show(surface({
-    title, description, children: [],
+    title, description, notify: true, children: [],
     footer: [
       ui.Button({ action: "cancel", label: "Deny" }),
       ui.Button({ action: "submit", label: "Allow once", variant: "primary" })

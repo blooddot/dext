@@ -51,7 +51,7 @@ try {
     export { BUILTIN_METHODS } from "./src/features/dextApi/domain/builtins.ts";
     export { buildResourceList, renderResourceDefinition, buildResourceDefinition } from "./src/features/resources/presentation/resourceDocuments.ts";
     export { renderApiList } from "./src/features/resources/presentation/apiPanel.ts";
-    export { galleryExample } from "./src/features/resources/presentation/uiGallery.ts";
+    export { galleryExample, galleryGroups } from "./src/features/resources/presentation/uiGallery.ts";
     export { renderUiView } from "./src/shared/ui/rendering/uiViewPresentation.ts";
     export { htmlUiAdapter } from "./src/shared/ui/rendering/htmlUiAdapter.ts";
     export { renderGlobalResources } from "./src/features/resources/presentation/globalResourcesPanel.ts";
@@ -64,6 +64,7 @@ try {
     build({ entryPoints: ["src/features/resources/browser/apiFlow.ts"], bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", minify: true, logLevel: "silent" }),
     build({ entryPoints: ["src/webview/mermaid.ts"], bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", minify: true, logLevel: "silent" })
   ]);
+  const motionScript = await readFile("dist/webview/motion.js", "utf8");
   const galleryScript = await readFile("dist/webview/uiGallery.js", "utf8");
   const historyScript = await readFile("dist/webview/history.js", "utf8");
   const galleryCss = await readFile("dist/webview/uiGallery.css", "utf8");
@@ -79,6 +80,7 @@ try {
   let pageHtml = '', themeCss = '', themeClass = '';
   server = createServer((request, response) => {
     const url = request.url ?? '';
+    if (url === '/motion.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(motionScript);
     if (url === '/history.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(historyScript);
     if (url === '/uiGallery.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(galleryCss);
     if (url === '/editor.worker.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(editorWorker);
@@ -403,11 +405,11 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 66);
+  assert.equal(new Set(typeLinks).size, 68);
   assert.match(await evaluate(`document.getElementById('ui-type-UiRenderView').textContent`), /updateContent/);
   assert.match(await evaluate(`document.getElementById('ui-type-UiView').textContent`), /updateComponent/);
   for (const name of ['UiView', 'UiRenderView', 'UiDataList', 'UiItemTemplate', 'UiFieldReference', 'UiDataFilter', 'UiFilterOption', 'UiDataSort',
-    'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
+    'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiCardMotion', 'UiGroupMotion', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
     'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiSteps', 'UiStepItem', 'UiTooltip',
     'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
@@ -465,7 +467,7 @@ try {
     window.edit=(selector,value)=>{const field=document.querySelector(selector);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
     window.act=action=>document.querySelector('[data-gallery-action='+action+']').click();`);
   assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button:not([data-surface])').length`), 62);
-  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button[data-surface]').length`), 4);
+  assert.equal(await evaluate(`document.querySelectorAll('.gallery-list button[data-surface]').length`), Object.keys(ui.galleryGroups).length);
   const focusEditor = () => evaluate(`document.querySelector('.gallery-code textarea.inputarea').focus()`);
   const ctrl = process.platform === 'darwin' ? 4 : 2;
   async function editExample(text) {
@@ -522,6 +524,38 @@ try {
   await waitFor("document.querySelector('.gallery-preview input[role=switch]')?.checkVisibility()", "Form controls");
   await writeFile(join(artifacts, 'gallery-form.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   const preview = '.gallery-preview';
+  // Sample the actual effects at the interaction, before a short transition can finish.
+  const feedback = async (name, selector, trigger) => evaluate(`{
+    pick('${name}');
+    const root=document.querySelector('.gallery-preview');
+    const target=root.querySelector('${selector}');
+    getComputedStyle(target).opacity;
+    ${trigger};
+    target.getAnimations({subtree:true}).map(a=>a.transitionProperty || a.id);
+  }`);
+  for (const reduce of [false,true]) {
+    await evaluate(`document.body.classList.toggle('vscode-reduce-motion',${reduce})`);
+    for (const [name,selector,trigger,effect] of [
+      ['Select','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'opacity'],
+      ['MultiSelect','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'opacity'],
+      ['Tooltip','[role=tooltip]',"target.parentElement.focus()", 'opacity'],
+      ['Input','.interaction-field-error',"edit('.gallery-preview input','a')", 'opacity'],
+      ['Pagination','dext-ui-pages',"target.querySelector('[aria-label=\"Next page\"]').click()", 'dext-page']
+    ]) {
+      const effects = await feedback(name,selector,trigger);
+      assert.equal(effects.includes(effect), !reduce, name + ' ' + effect + ' reduced=' + reduce + ' ' + effects);
+    }
+    for (const [name, selector] of [['Tree', 'details'], ['FileTree', 'details details']]) {
+      await evaluate(`pick('${name}');window.branch=document.querySelector('.gallery-preview ${selector}')`);
+      const branchStyle = "getComputedStyle(branch,'::details-content')";
+      assert.equal(await evaluate(`parseFloat(${branchStyle}.transitionDuration)>0`), !reduce, name);
+      await evaluate("branch.querySelector('summary').click()");
+      await waitFor("!branch.open && !branch.querySelector('[data-ui=branches]').checkVisibility({visibilityProperty:true})", name + ' closed');
+      await evaluate("branch.querySelector('summary').click()");
+      await waitFor("branch.open && branch.querySelector('[data-ui=branches]').checkVisibility({visibilityProperty:true})", name + ' opened');
+    }
+  }
+  await evaluate("document.body.classList.remove('vscode-reduce-motion')");
   await evaluate(`pick("Input");edit('.gallery-preview input', 'a')`);
   assert.equal(await evaluate(`document.querySelector('.gallery-preview input').ariaInvalid`), 'true');
   assert.equal(await evaluate(`document.querySelector('.gallery-preview .interaction-field-error').textContent`), 'Use three or more characters.');
@@ -560,6 +594,30 @@ try {
     }`), true, 'Ready is vertically centered in the ' + (narrow ? 'narrow' : 'wide') + ' preview');
     await evaluate("act('narrow')");
   }
+  for (const narrow of [false, true]) {
+    await evaluate("pick('Repair report')");
+    const dimensions = await evaluate(`{
+      const root = document.querySelector('.gallery-preview [data-script-view]');
+      const row = root.querySelector('li');
+      row.querySelector('summary').click();
+      const [analysis, cases] = row.querySelectorAll('details details');
+      analysis.querySelector('summary').click();
+      const separate = analysis.open && !cases.open && !row.innerText.includes('test_export_keeps_explicit_limit');
+      cases.querySelector('summary').click();
+      const values = [...root.querySelectorAll('[data-ui=section] > [data-ui=inline] dd')];
+      const columns = analysis.querySelector('[data-ui=flex]');
+      const [title, meta] = row.querySelector('summary').children;
+      const targets = [root, row, columns, ...row.querySelectorAll('.disclosure-body')];
+      [values.map(el => el.innerText), new Set(values.map(el => el.offsetTop)).size,
+        getComputedStyle(row).listStyleType, separate, row.querySelectorAll('details[open]').length,
+        columns.children[0].offsetTop === columns.children[1].offsetTop,
+        meta.getBoundingClientRect().left <= title.getBoundingClientRect().right + 12,
+        targets.every(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),
+        !!root.querySelector('input[type=search],nav'), root.innerText.includes('test_export_keeps_explicit_limit')];
+    }`);
+    assert.deepEqual(dimensions, [['4','5','0'],1,'none',true,3,!narrow,true,true,false,true], 'expanded repair report at ' + (narrow ? '320px' : 'full width'));
+    await evaluate("pick('List');act('narrow')");
+  }
   await evaluate("pick('Steps')");
   assert.equal(await evaluate("document.querySelector('.gallery-preview').dataset.mode"), "render");
   assert.equal(await evaluate("document.querySelector('.gallery-preview dext-ui-steps').childElementCount"), 1);
@@ -578,6 +636,204 @@ try {
     rule.offsetWidth > 0 && rule.offsetWidth === rule.parentElement.clientWidth
   }`), true, 'the separator spans its content column');
   await evaluate("act('narrow');delete document.body.dataset.dextTheme");
+  const motion = selector => evaluate(`document.querySelector('.gallery-preview ${selector}').getAnimations({subtree:true})
+    .map(animation => animation.animationName || animation.transitionProperty || animation.id)`);
+  for (const [name, selector, animation] of [
+    ['Shimmer', '[data-motion=shimmer]', 'dext-progress-shimmer'],
+    ['Pulse', '[data-motion=pulse]', 'dext-badge-pulse'],
+    ['Sweep', '[data-ui=progress]', 'dext-progress-sweep'],
+    ['Spin', '[data-ui=spinner]', 'dext-loading-spin']
+  ]) {
+    await evaluate(`pick('${name}')`);
+    assert.deepEqual(await motion(selector), [animation], name);
+    await evaluate("document.body.classList.add('vscode-reduce-motion')");
+    assert.deepEqual(await motion(selector), [], name);
+    await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+    if (name !== 'Spin') {
+      await evaluate("act('advance')");
+      assert.deepEqual(await motion('form'), [], name + ' stops on update');
+    }
+    await evaluate("act('replay')");
+    assert.deepEqual(await motion(selector), [animation], name + ' replay');
+  }
+  for (const [name, selector] of [
+    ['Dialog entry', 'dialog'], ['Toast message', 'dext-ui-toast'],
+    ['Popover reveal', 'dext-ui-overlay > [popover]'], ['Drawer slide', 'dext-ui-overlay > [popover]']
+  ]) {
+    const replayMotion = `{
+      act('replay');
+      const surface = document.querySelector('.gallery-preview ${selector}');
+      surface.getAnimations().map(a => a.animationName || a.transitionProperty);
+    }`;
+    await evaluate(`pick('${name}')`);
+    const enter = await evaluate(replayMotion);
+    if (selector === 'dialog') assert.ok(enter.includes('dext-dialog-enter'), name + ' entry: ' + enter);
+    else assert.ok(enter.includes('opacity') && enter.includes('translate'), name + ' entry: ' + enter);
+    await waitFor(`!document.querySelector('.gallery-preview ${selector}').getAnimations().length`, name + ' entered');
+    if (selector === 'dialog') {
+      assert.equal(await evaluate(`{
+        const dialog = document.querySelector('.gallery-preview dialog:modal');
+        dialog.querySelector('[aria-label="Close interaction"]').click();
+        !dialog.open && getComputedStyle(dialog).pointerEvents === 'none' &&
+          dialog.getAnimations().some(a => a.transitionProperty === 'opacity');
+      }`), true, 'dialog releases focus scope before exit');
+      await waitFor("!document.querySelector('.gallery-preview dialog').checkVisibility()", 'dialog exit');
+    } else {
+      const exit = await evaluate(`{
+        const surface = document.querySelector('.gallery-preview ${selector}');
+        surface.querySelector('button').click();
+        if (getComputedStyle(surface).pointerEvents !== 'none') throw new Error('Closing surface intercepts clicks');
+        surface.getAnimations().map(a => a.transitionProperty);
+      }`);
+      assert.ok(exit.includes('opacity') && exit.includes('translate'), name + ' exit: ' + exit);
+      await waitFor(`!document.querySelector('.gallery-preview ${selector}').checkVisibility()`, name + ' dismissed');
+    }
+    await evaluate("document.body.classList.add('vscode-reduce-motion')");
+    assert.deepEqual(await evaluate(replayMotion), [], name + ' reduced motion');
+    if (selector === 'dialog') await key('Escape', 27);
+    await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  }
+  for (const [name, effect, trigger = ''] of [
+    ['Success check', 'dext-check'], ['Error shake', 'dext-shake'], ['Skeleton sweep', 'dext-skeleton'],
+    ['Ripple button', 'dext-ripple', "preview.querySelector('[data-motion=ripple]').click()"],
+    ['Tab switch', 'dext-tab', "preview.querySelectorAll('[role=tab]')[1].click()"]
+  ]) {
+    const sample = `(()=>{pick('${name}');const preview=document.querySelector('.gallery-preview');${trigger};
+      return preview.getAnimations({subtree:true}).some(a=>(a.animationName||a.id)==='${effect}')})()`;
+    assert.equal(await evaluate(sample), true, name);
+    await evaluate("document.body.classList.add('vscode-reduce-motion')");
+    assert.equal(await evaluate(sample), false, name + ' reduced motion');
+    await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  }
+  assert.equal(await evaluate("!!window.dextMotion"), false, 'CSS and native effects keep the library deferred');
+  const [rx,ry] = await evaluate(`pick('Ripple button');window.rippleTarget=document.querySelector('.gallery-preview [data-motion=ripple]');
+    rippleTarget.scrollIntoView({block:'center'});(r=>[r.x+12,r.y+12])(rippleTarget.getBoundingClientRect())`);
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:rx,y:ry});
+  await waitFor("rippleTarget.matches(':hover')", 'button hover');
+  await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',x:rx,y:ry,buttons:1,clickCount:1});
+  await waitFor("getComputedStyle(rippleTarget).scale==='0.97'", 'button pressed');
+  await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',x:rx,y:ry,buttons:0,clickCount:1});
+  await key('Tab',9);
+  await key('Tab',9,8);
+  assert.equal(await evaluate("rippleTarget.matches(':focus-visible') && getComputedStyle(rippleTarget).outlineStyle!=='none'"), true, "keyboard focus remains visible");
+  await send('Network.enable');
+  await send('Network.setBlockedURLs', { urls: ['*/motion.js'] });
+  await evaluate("pick('Stagger in');window.coldGroup=document.querySelector('.gallery-preview dext-ui-motion');void 0");
+  await waitFor(`document.querySelector('script[src$="/motion.js"]') && !coldGroup.querySelector('[data-entering]')`, 'motion loading failure');
+  assert.equal(await evaluate("!window.dextMotion && Array.from(coldGroup.children).every(x=>getComputedStyle(x).opacity==='1')"), true, 'unavailable library leaves items visible');
+  await evaluate("pick('Drag drawer');act('replay')");
+  await waitFor("document.querySelector('.gallery-preview [popover]:popover-open')?.checkVisibility()", 'drawer without drag support');
+  await key('Escape', 27);
+  await waitFor("!document.querySelector('.gallery-preview :popover-open')", 'native dismissal without a library');
+  await send('Network.setBlockedURLs', { urls: [] });
+  await send('Network.disable');
+  for (const name of ['Timeline', 'Stagger in', 'Parallel entry']) {
+    const group = `pick('${name}');window.entryGroup=document.querySelector('.gallery-preview dext-ui-motion');
+      new Promise(done=>requestAnimationFrame(()=>done(Array.from(entryGroup.children, x=>getComputedStyle(x).opacity))))`;
+    const start = await evaluate(group);
+    if (name === 'Timeline') await waitFor("!!window.dextMotion", 'local motion library under CSP');
+    assert.ok(start.length >= 2 && start.every(value => value === '0'), name + ' hides waiting items');
+    await waitFor("!entryGroup.querySelector('[data-entering]') && Array.from(entryGroup.children).every(x=>getComputedStyle(x).opacity==='1' && !x.style.transform)", name + ' restores contents');
+    await evaluate("document.body.classList.add('vscode-reduce-motion')");
+    assert.ok((await evaluate(group)).every(value => value === '1'), name + ' reduced motion');
+    await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  }
+  const shared = `pick('Shared card');window.sharedTabs=document.querySelector('.gallery-preview dext-ui-tabs');
+    window.selectTab=i=>sharedTabs.querySelectorAll('[role=tab]')[i].click();selectTab(1);
+    sharedTabs.classList.contains('is-animated')`;
+  assert.equal(await evaluate(shared), true, 'matching cards share the layout transition');
+  const settled = `!sharedTabs.classList.contains('is-animated') && !sharedTabs.querySelector('[data-layout-id]')
+    && [...sharedTabs.querySelectorAll('[data-shared]')].every(el=>!el.style.visibility&&!el.style.transition)`;
+  await waitFor(settled + " && sharedTabs.innerText.includes('All passed')", 'shared card in details');
+  await evaluate("selectTab(0);selectTab(1);selectTab(0)");
+  await waitFor(settled + " && !sharedTabs.innerText.includes('All passed') && sharedTabs.innerText.includes('128 tests')", 'interrupted layout returns to overview');
+  await evaluate("document.body.classList.add('vscode-reduce-motion')");
+  assert.equal(await evaluate(shared), false, 'shared layout disabled');
+  await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  await evaluate("pick('Drag drawer');act('replay'); window.drawer=document.querySelector('.gallery-preview dext-ui-overlay > [popover]'); window.handleGrip=drawer.querySelector('[data-drag-handle]');void 0");
+  await waitFor("drawer.matches(':popover-open') && !drawer.getAnimations().length && handleGrip.style.touchAction", "draggable drawer");
+  const dragBy = async fraction => {
+    const [left,x,y,width] = await evaluate("(()=>{const p=drawer.getBoundingClientRect(),g=handleGrip.getBoundingClientRect();return [p.left,g.left+10,g.top+g.height/2,p.width]})()");
+    const pointer = (type, offset, buttons) => send("Input.dispatchMouseEvent", {type, x:x+offset, y, button:"left", buttons, clickCount:1});
+    await pointer("mousePressed",0,1);
+    await pointer("mouseMoved",10,1);
+    await pointer("mouseMoved",width*fraction,1);
+    await waitFor(`drawer.getBoundingClientRect().left > ${left+width*fraction*.7}`, 'drawer follows pointer');
+    await pointer("mouseReleased",width*fraction,0);
+  };
+  const drawerLeft = await evaluate("drawer.getBoundingClientRect().left");
+  await dragBy(.15);
+  await waitFor(`drawer.matches(':popover-open') && Math.abs(drawer.getBoundingClientRect().left-${drawerLeft})<1`, "drawer snapped back");
+  await dragBy(.6);
+  await waitFor("!drawer.matches(':popover-open')", "drag dismissal");
+  await evaluate("pick('Toast queue')");
+  const floating = ".gallery-preview dext-ui-toast:popover-open";
+  await waitFor(`document.querySelectorAll('${floating}').length === 3`, 'toast limit');
+  assert.equal(await evaluate(`{
+    const messages = [...document.querySelectorAll('${floating}')];
+    messages.every((m,i) => !i || m.getBoundingClientRect().top >= messages[i-1].getBoundingClientRect().bottom);
+  }`), true, 'floating toasts do not overlap');
+  await evaluate(`document.querySelector('${floating} button').click()`);
+  await waitFor(`[...document.querySelectorAll('${floating}')].at(-1)?.textContent.includes("Link copied")`, 'queue advances');
+  for (const [name, action, effect] of [
+    ['Number roll', "act('advance')", 'dext-roll-in'],
+    ['List changes', "act('advance')", 'dext-row-exit'],
+    ['Table sort', "document.querySelector('.gallery-preview th button').click()", 'dext-row']
+  ]) {
+    await evaluate(`pick('${name}')`);
+    const update = `{
+      const form = document.querySelector('.gallery-preview form');
+      form.getBoundingClientRect();
+      ${action};
+      form.getAnimations({subtree:true}).map(a => a.id || a.transitionProperty);
+    }`;
+    const effects = await evaluate(update);
+    assert.ok(effects.includes(effect), name + ' effect: ' + effects);
+    await waitFor("!document.querySelector('.gallery-preview form').getAnimations({subtree:true}).length", name + " finished");
+    if (name === 'Number roll') assert.equal(await evaluate("document.querySelector('.gallery-preview dd').textContent"), '122');
+    if (name === 'List changes') assert.deepEqual(await evaluate("[...document.querySelectorAll('.gallery-preview li')].map(e=>e.textContent)"), ['macOS', 'Linux', 'Web']);
+    await evaluate("document.body.classList.add('vscode-reduce-motion');act('replay')");
+    assert.ok(!(await evaluate(update)).includes(effect), name + ' reduced motion');
+    await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  }
+  // Chromium animates ::details-content but omits its transitions from getAnimations().
+  await evaluate("pick('Expand details');window.fold=document.querySelector('.gallery-preview details')");
+  const foldStyle = "getComputedStyle(fold,'::details-content')";
+  assert.equal(await evaluate(`${foldStyle}.blockSize`), '0px');
+  assert.equal(await evaluate(`${foldStyle}.transitionProperty.includes('block-size') && parseFloat(${foldStyle}.transitionDuration)>0`), true);
+  await evaluate("fold.querySelector('summary').click()");
+  await waitFor(`${foldStyle}.opacity === '1' && parseFloat(${foldStyle}.blockSize)>0`, 'expanded details');
+  await evaluate("fold.querySelector('summary').click()");
+  await waitFor(`${foldStyle}.blockSize === '0px'`, 'collapsed details');
+  await evaluate("document.body.classList.add('vscode-reduce-motion')");
+  assert.equal(await evaluate(`parseFloat(${foldStyle}.transitionDuration)`), 0);
+  await evaluate("document.body.classList.remove('vscode-reduce-motion')");
+  await evaluate("pick('Fade up & highlight')");
+  await evaluate("document.querySelector('.gallery-list [aria-pressed=true]').scrollIntoView({block:'center'});window.scrollTo(0,0)");
+  await waitFor("!document.querySelector('.gallery-preview [data-card]').getAnimations().length", "Motion preview entry");
+  await writeFile(join(artifacts, 'gallery-motion.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  const transition = await evaluate(`{
+    act('replay');
+    const card = document.querySelector('.gallery-preview [data-card]');
+    const progress = card.querySelector('progress');
+    const enter = card.getAnimations().map(a=>a.transitionProperty);
+    act('advance');
+    [enter.includes('translate'), progress === card.querySelector('progress'), progress.value,
+      card.getAnimations({subtree:true}).some(a => a.id === 'dext-card-highlight'),
+      card.getAnimations({subtree:true}).some(a => a.transitionProperty === 'transform')];
+  }`);
+  assert.deepEqual(transition, [true,true,8,true,true], 'entry, one child patch and native bar transition');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await evaluate("act('replay');act('advance')");
+  assert.deepEqual(await motion('[data-card]'), [], 'no entry, highlight or progress transition');
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  assert.deepEqual(await evaluate(`{
+    pick('Step transition');
+    const stages = document.querySelector('.gallery-preview dext-ui-steps');
+    const marker = stages.querySelector('[aria-current] .step-marker');
+    act('advance');
+    [marker.isConnected, stages.querySelector('[aria-current] .step-label').textContent];
+  }`), [true, 'Ship']);
   await evaluate("pick('Loading')");
   assert.equal(await evaluate(`document.querySelector('.gallery-preview [data-ui="loading"][role="status"]').textContent`), 'Loading conversations…');
   const variants = ['primary', 'secondary', 'outline', 'danger', 'ghost'];
@@ -608,6 +864,12 @@ try {
       assert.equal(button.gap, 4, `${button.text} icon and label gap`);
     }
   }
+  await evaluate(`pick('TerminalOutput')`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.gallery-preview [data-ui="transcript"] pre span'),
+    part => [part.textContent, getComputedStyle(part).color])`), [
+    ['$ npm test', 'rgb(17, 168, 205)'], ['✓ 12 tests passed', 'rgb(13, 188, 121)']
+  ]);
+  await writeFile(join(artifacts, 'gallery-terminal.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`pick('Diff')`);
   const diff = "document.querySelector('.gallery-preview dext-ui-diff')";
   await evaluate(`${diff}.scrollIntoView({block:"center"})`);
@@ -757,11 +1019,18 @@ try {
     '--- a/a.ts', '+++ b/a.ts', '@@ -1,26 +1,26 @@', '-const a = 1;', '+const a = 2;', ...context, '-a', '+b',
     '--- /dev/null', '+++ b/new.py', '@@ -0,0 +1 @@', '+print(123)',
     '--- a/removed.js', '+++ /dev/null', '@@ -1 +0,0 @@', '-gone'
-  ].join('\n') }] }).html;
+  ].join('\n') },
+    { type: "Text", text: "Stopped", motion: "shimmer" },
+    { type: "Badge", text: "Last status", status: "in_progress", motion: "pulse" },
+    { type: "Progress", label: "Unknown total" },
+    { type: "Toast", text: "Saved" }, { type: "Loading", label: "Recorded" }
+  ] }).html;
   await load(saved, { scriptUri: origin + '/history.js', galleryUri: origin + '/uiGallery.js' },
     `window.violations=[];window.MonacoEnvironment={globalAPI:true};
      addEventListener('error', e => violations.push(e.message));
      addEventListener('securitypolicyviolation', e => violations.push(e.violatedDirective));`);
+  assert.equal(await evaluate(`document.querySelector('[data-script-view]').getAnimations({subtree:true}).length`), 0,
+    'history cannot replay live motion');
   assert.equal(await evaluate(`!!customElements.get('dext-ui-diff')`), false);
   await evaluate(`dextRegisterMarkdownImages(acquireVsCodeApi());dextLoadDiffEditors(document.body)`);
   await waitFor(`document.querySelector('.diff-hunk .fold-unchanged') || document.querySelector('.diff-hunk .diff-hidden-lines')`, 'folded context in History');

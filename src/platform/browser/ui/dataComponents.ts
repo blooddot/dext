@@ -1,3 +1,4 @@
+import { measureRows } from "./dataMotion.js";
 import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
 import { listItem, uiViewResultSchema, type UiDataView, type UiTable } from "../../../shared/ui/contracts/uiView.js";
 import { dataRows, initialBrowseState, visibleRows, type BrowseState, type DataRow, type RowKey } from "../../../shared/ui/rendering/dataRows.js";
@@ -115,7 +116,7 @@ class DataViewController {
       this.selected.clear();
       for (const key of node.selectedRowKeys) if (keys.has(key)) this.selected.add(key);
     }
-    this.refresh();
+    this.refresh(!initial && !reset && !changed);
     for (const key of this.state.expanded.keys()) if (!keys.has(key)) this.state.expanded.delete(key);
   }
 
@@ -231,16 +232,21 @@ class DataViewController {
     this.requestPage(1);
   }
 
-  private refresh(): void {
+  private refresh(animate = true): void {
     const { node, rows, body, state } = this;
     const remote = node.pagination?.total !== undefined;
     const { items, page, pages, count, start } = visibleRows(rows, state, node.pagination?.pageSize ?? Math.max(1, rows.length), node.pagination);
+    const motion = node.motion === "auto" && !!node.rowKey;
+    this.root.toggleAttribute("data-row-motion", motion);
+    const play = motion && animate ? measureRows(this.root, this.results, items.length) : undefined;
     state.page = page;
     this.previous.disabled = page <= 1;
     this.next.disabled = page >= pages;
     this.previous.hidden = this.next.hidden = pages <= 1;
-    this.nav.hidden = !node.filters?.length && !node.searchable && !node.searchFields && !node.pagination;
-    this.status.textContent = (remote ? String(count) : count + " of " + rows.length) + (pages ? " · " + page + " / " + pages : "");
+    // Keep the match count when filtering, including an empty result. A single page needs no navigation.
+    const filtered = state.query.trim() !== "" || [...state.filters.values()].some(values => values.size);
+    this.nav.hidden = pages <= 1 && !filtered;
+    this.status.textContent = (remote ? String(count) : count + " of " + rows.length) + (pages > 1 ? " · " + page + " / " + pages : "");
     this.empty.hidden = !!count;
     this.empty.textContent = rows.length ? "No matching results" : "No results";
     body.hidden = !count;
@@ -269,6 +275,7 @@ class DataViewController {
       const current = body.children[index];
       if (current !== element) body.insertBefore(element, current ?? null);
     });
+    play?.();
     if (node.type === "Table" && node.selectable) {
       for (const [key, row] of this.results) {
         const box = row.element.querySelector<HTMLInputElement>('input[type="checkbox"]');

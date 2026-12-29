@@ -4,6 +4,17 @@
 
 工作流作者可从 **Resources → UI Kit → UI Guide** 打开[界面设计指南](../.dext/UI-GUIDE.md)。维护面向用户的指南时，编辑[中文模板](../src/app/uiGuide.md)和[英文模板](../src/app/uiGuide.en.md)。组件目录和组合示例沿用 UI Kit 数据，由[手册生成器](../src/app/handbook.ts)填入。
 
+## 设计依据与取舍
+
+| 层次 | 参考 | Dext 的落点 |
+| --- | --- | --- |
+| 设计变量 | [VS Code Webview](https://code.visualstudio.com/api/ux-guidelines/webviews) 的主题与无障碍要求、[Fluent 2 布局](https://fluent2.microsoft.design/layout) 的 4px 间距基准 | 使用宿主语义色，保留可见焦点和文字状态。字号、间距档位和紧凑控件尺寸由 Dext 定义 |
+| 共享组件 | [Primer ActionList](https://primer.style/product/components/action-list/) 的行内说明、[Carbon Accordion](https://carbondesignsystem.com/components/accordion/usage/) 的摘要与展开内容 | 位置跟随标题，窄栏整组换行。展开前能辨认问题，展开后先看到影响 |
+| 界面模式 | [GitHub 代码扫描](https://docs.github.com/en/code-security/code-scanning/managing-code-scanning-alerts/assessing-code-scanning-alerts-for-your-repository)、[Actions 日志](https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs)、[VS Code 测试](https://code.visualstudio.com/docs/debugtest/testing) | 先扫结果、位置和异常，再选读解释或复现材料。只有同构数据才用[可比较的数据表](https://carbondesignsystem.com/components/data-table/usage/) |
+| 标准组合 | [组合目录](../src/features/resources/presentation/uiGallery.ts) 和[双语修复报告](../src/features/resources/presentation/reportExamples.ts) | 使用公开 API 生成预览和指南。列宽、分页阈值、证据分组是本地选择，需结合实际截图验证 |
+
+优先保证宿主主题和键盘行为。外部产品提供布局参考，组件实现保持 Dext 自身契约。审查新规则时写明要帮助用户完成的操作，在窄栏和宽屏用同一份数据对照。
+
 ## 阅读顺序与职责
 
 让用户先看到当前任务或必须回答的问题，再看到证据、配置和下一步操作。每个面板保留一个主要决策。任务状态写在摘要旁，阶段列表用图标和序号表达进展。长证据按需展开。正文保持正常字重。
@@ -35,7 +46,7 @@
 | paused、waiting、blocked | 暂停、等待人工确认、阻塞分别用暂停、时钟、警告图标与警示色 |
 | failed | 错误色和叉号 |
 
-用 Badge 标识短结论，用 Alert 解释需要用户注意的原因。正文提示优先用 muted。避免给每一行重复添加状态标签。
+用 Badge 标识短结论，用 Alert 解释影响与恢复方式。Alert 图标、边框与底色传达语义，正文使用主题前景色。辅助说明用 muted。避免给每一行重复添加状态标签。
 
 ### 字体与间距
 
@@ -43,6 +54,7 @@
 
 | 层级 | 字号 | 字重 |
 | --- | --- | --- |
+| metric | 24px，关键统计用等宽数字 | 600 |
 | task | 19px，紧凑表单内 16px | 600 |
 | title | 16px | 600 |
 | section | 14px | 500–600 |
@@ -67,6 +79,16 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 | field-padding | 5px 10px | 单行文本框与选择器，箭头额外预留空间 |
 | panel-padding | 16px | 表单卡片、弹窗和浮层内边距 |
 | disabled-opacity | 55% | 常规主题不可用控件，容器与子项只应用一次 |
+
+## 动效编排
+
+- Webview 按需加载本地打包的 Anime.js，使用 [Anime.js 时间轴](https://animejs.com/documentation/timeline/)、[交错](https://animejs.com/documentation/utilities/stagger/)、[拖拽](https://animejs.com/documentation/draggable/) 和[布局转场](https://animejs.com/documentation/layout/)。Code 只传组件属性。
+- 顺序与节奏参考 [Fluent 2 Motion](https://fluent2.microsoft.design/motion)。减少动态效果、拖拽替代操作和页签键盘行为分别参考 [WCAG 2.3.3](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html)、[WCAG 2.5.7](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html) 和 [WAI-ARIA Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)。
+- 提示的堆叠和暂停参考 [Fluent 2 Toast](https://fluent2.microsoft.design/components/web/react/core/toast/usage) 与 [Radix Toast](https://www.radix-ui.com/primitives/docs/components/toast)。列表和数字参考 [AutoAnimate](https://auto-animate.formkit.com/) 与 [NumberFlow](https://number-flow.barvian.me/vanilla)。这些是设计参考。时长、队列容量、行数和拖动阈值由 Dext 设定。
+
+- 同级内容优先交错，相关指标同时出现，有因果顺序的步骤才依次入场。限制首尾启动间隔，交互与数据提交不等待动画结束。
+- 仅在当前活动视图播放。减少动态效果、强制配色和历史回放保留最终状态。按键、关闭和错误文字在无动画时仍可用。
+- 在 [UI Guide 的动效表](../.dext/UI-GUIDE.md#动效)查组件属性和 UI Kit 示例。浏览器适配集中在 [motion.ts](../src/platform/browser/ui/motion.ts)，样式和时长在 [ui.css](../media/ui.css)。
 
 ## 控件状态
 
@@ -93,7 +115,7 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 - 用 Card 表示独立内容，Section 通过标题和间距分组，Box 负责布局。普通表单用 Stack，有相关的短字段用 Grid 的 minColumnWidth 自动分栏。Inline 适合结论和计数，Flex 可用 wrap 配合 FlexItem 设置伸缩边界。
 - Label 与输入框在普通表单中纵向排列。Toolbar 设置 compact 后标签和控件同行，末项可通过 trailing 靠右。表单正文宽度不超过 540px 时，紧凑工具栏改为逐行排布。隐藏字段使用 updateFields，更新值使用 setValues。
 - 必填单选不提供清空入口。可选单选和多选保留具名清空按钮。选项较长时弹层能宽于触发器，受可视区域限制。Switch 表示独立布尔设置，互斥和多选使用 RadioGroup、CheckboxGroup。选项描述使用次级文字，校验错误靠近字段。
-- Tabs 分隔并列内容，活动项用底线指示。Disclosure 用 meta 表达数量，Tree 表达层级。优先让长报告的细节在 ScrollArea 内滚动。表格、代码和 Diff 在各自区域滚动，普通 URL 与连续文本允许换行。
+- 两个以上独立视角可用 Tabs，活动项用底线指示。Disclosure 用 meta 表达位置、数量或状态，Tree 表达层级。长报告随页面滚动，只有需要固定操作区的长日志才单独使用 ScrollArea。表格、代码和 Diff 在各自区域滚动，普通 URL 与连续文本允许换行。
 - 短说明用 Tooltip，局部操作用 Popover，附加设置用 Drawer，需要集中决策时用 Dialog。保留宿主的焦点、Escape 和关闭逻辑。历史记录展示最终快照，不提供可执行的提交按钮。
 
 ### 操作按钮
@@ -115,6 +137,17 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 - 用 `variant` 表达视觉层级。保留 `action`、`intent` 及校验规则。普通取消用 `action: "cancel"` 配合 ghost，中止流程可配合 danger。丢弃等需要确认的提交使用独立 action 和 danger，正文说明后果。禁止按按钮名称覆盖样式或推断行为。
 
 ## 组合示例
+
+### 报告与诊断
+
+在 **Compositions → Repair report** 依次核对下列阅读任务。用 **Diagnostic review** 检查异常排序和未验证状态，用 **Run summary** 观察数字比较。
+
+- **扫结果**　顶层 Section 写结果，Inline 内相邻 KeyValue 形成紧凑计数。默认值与标签相邻，单独看数量级时才用 `variant: "metric"`。避免三列被容器平均拉开。
+- **找问题**　无序列表直接放 Disclosure。标题与位置相邻，行头可用宽度不超过 22rem 时元信息单独一行。已展开行有背景和方向提示，正文沿左侧线阅读。
+- **判断效果**　首层把问题、修复和各阶段结果放在一起。验证三个简短结果用键值组即可。不应为了利用宽度把短说明与长表格分居两侧。
+- **查证据**　解释与回归用例是两个并列入口。核实过程与依据各自可独立阅读，示例以两栏各 336px、间距 24px 为起点。空间不足就按文档顺序排列。长段落使用 76ch 上限，实际中文字符数随字体变化。测试名可完整选择和换行。
+- 明确启用的搜索和筛选始终可用。List、Table 只有多页时才显示翻页控件，过滤为单页时保留匹配数。少量数据直接列出，搜索、筛选与每页数量按[指南](../.dext/UI-GUIDE.md)选择。
+- 用相同数据对照 UI Kit 预览、Output 和 History。至少在 320px、中等宽度和约 1000px 查看三种主题的截图，确认展开后长名称、键盘焦点、操作和证据都能读到。
 
 ### 实时进度与设置
 

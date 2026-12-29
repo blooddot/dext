@@ -72,6 +72,7 @@ const contexts = await Promise.all([
       // copy of Mermaid in the VSIX; both pages lazy-load it only when a diagram
       // is present, instead of each bundle inlining its own ~3 MB copy.
       mermaid: "src/webview/mermaid.ts",
+      motion: "src/webview/motion.ts",
       // The Auto/Paper/Dim control is shared by the sidebar, History and every
       // editor tab. Keeping one bundle means one menu implementation and one
       // acquireVsCodeApi owner across all four webview documents.
@@ -100,6 +101,9 @@ const contexts = await Promise.all([
     target: "es2022",
     loader: { ".ttf": "file" },
     assetNames: "assets/[name]-[hash]",
+    // Webviews use UTF-8. Keep localized text compact and ship notices alongside the bundles.
+    charset: "utf8",
+    legalComments: "linked",
     minify: true,
     metafile: true,
     logLevel: "info"

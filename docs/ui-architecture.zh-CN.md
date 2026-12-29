@@ -97,6 +97,14 @@
 
 用浏览器的 `checkVisibility()` 验证搜索命中、无匹配和清空查询后的显示结果。只读取 `hidden` 或 `innerText` 无法发现布局样式覆盖隐藏状态的问题。
 
+### 动效如何跟随组件状态
+
+参考 [Fluent 2 的动效原则](https://fluent2.microsoft.design/motion) 和 [Carbon 的日常交互动效](https://carbondesignsystem.com/elements/motion/overview/)，短反馈采用统一的时长和缓动，长任务每个区域保留一个循环提示。[ui.css](../media/ui.css) 的 `--dext-motion-*` 同时供组件和 UI Kit 的 Design Tokens 使用。工作流只提交 [共享契约](../src/shared/ui/contracts/uiView.ts) 接受的预设名。旧脚本省略 `motion` 时，进度、步骤和加载提示采用默认行为，文字、徽标和卡片保持静态。
+
+- CSS 根据活动表单或执行中的回合控制循环播放。历史、已关闭的表单、减少动态效果和强制颜色模式下，状态由文本和静态标记表达。
+- [局部更新](../src/platform/browser/ui/interactionComponents.ts) 保留正在播放的节点。步骤标题、顺序或方向变化会重新测量。卡片只对真实的子组件变更调用浏览器的 Web Animations API，同一卡片的新反馈取代上一次反馈。
+- 预览使用相同的表单和补丁校验。播放时间、动画对象和逐帧数据只存在于 Webview。若将来需要跨组件时间线或弹簧动画，再评估 [Motion](https://motion.dev/docs/animate) 等库的编排能力。
+
 ### 内部页面和脚本如何共用组件
 
 | 入口 | 共享组件和交互 | 业务层保留的职责 |

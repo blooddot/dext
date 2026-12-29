@@ -194,7 +194,7 @@ describe("generated Dext TypeScript surface", () => {
     expect(declaration).toContain("children: UiTraceLineChild[];");
     expect(declaration).not.toContain("ViewResult");
     await writeFile(join(directory, "api", "view.ts"), [
-      'import { ui, type UiGap, type UiNode, type UiSection } from "dext";',
+      'import { ui, type UiGap, type UiGroupMotion, type UiNode, type UiSection } from "dext";',
       'import type { UiRenderView, UiOpenView, UiOpenHandlers, UiOpenControls, UiOpenResult, UiOpenAction, UiShowResult } from "dext";',
       'import type { UiDisplayView, UiInteractiveView, UiLiveHandle, UiLiveHandlers, UiLiveControls, UiLiveSubmission, UiLiveAction, UiSubmission } from "dext";',
       'await ui.confirm({message:"Continue?", confirmLabel:"Go", cancelLabel:"Back", onCancel:"return"});',
@@ -264,7 +264,21 @@ describe("generated Dext TypeScript surface", () => {
       'ui.Editor({ mode: "markdown", name: "source", label: "Code" });',
       '// @ts-expect-error The old builder has been removed',
       'ui.CodeEditor({ name: "source", label: "Code" });',
-      'const media = ui.Dialog({ title: "Preview", children: [ui.Image({ src: "demo.png", alt: "Demo" }), ui.Video({ src: "clip.mp4", label: "Clip" }), snippet] });',
+      'const media = ui.Dialog({ title: "Preview", notify: true, children: [ui.Image({ src: "demo.png", alt: "Demo" }), ui.Video({ src: "clip.mp4", label: "Clip" }), snippet] });',
+      '// @ts-expect-error notify is a boolean',
+      'ui.Form({ title: "Run", notify: "false", children: [snippet] });',
+      'await ui.show(ui.Dialog({ title: "Saved", motion: "none", children: [ui.Toast({ text: "Saved", motion: "auto" })] }));',
+      'ui.Toast({ text: "Exported", placement: "floating", durationMs: 5000 });',
+      'ui.KeyValue({ label: "Files", value: 120, motion: "roll" });',
+      '// @ts-expect-error a toast cannot run a number transition',
+      'ui.Toast({ text: "Exported", motion: "roll" });',
+      'const entrance: UiGroupMotion = { enter: "fade", order: "sequence", from: "last" };',
+      'ui.Stack({ motion: entrance, children: [ui.Alert({ text: "Done", tone: "success", motion: "check" })] });',
+      'ui.Drawer({ label: "Files", motion: "drag", children: [ui.Card({ title: "File", motion: { shared: "file" }, children: [] })] });',
+      '// @ts-expect-error timelines accept only the built-in ordering modes',
+      'ui.Grid({ motion: { enter: "scaleIn", order: "random" }, children: [] });',
+      '// @ts-expect-error arbitrary animation names are not surface presets',
+      'ui.Dialog({ title: "Save", motion: "bounce", children: [] });',
       'const edited = await ui.show(media); if (edited.status === "submitted") edited.values.source.toUpperCase();',
       'await ui.render(ui.Canvas({ label: "Plot", width: 200, height: 50, shapes: [{ type: "rect", x: 0, y: 0, width: 1, height: 1, color: "#112233" }] }));',
       '// @ts-expect-error Editor requires an interactive surface',
@@ -375,7 +389,7 @@ describe("generated Dext TypeScript surface", () => {
       '    await view.updateComponent(event.id, { value: event.value, children: [ui.Text({ text: "Next" })] });',
       '  }',
       '} });',
-      'const interactive = await ui.open(ui.Form({ title: "Run", collapsible: true, help: "Help", summaryId: "summary", metaId: "count", children: [',
+      'const interactive = await ui.open(ui.Form({ title: "Run", notify: false, collapsible: true, help: "Help", summaryId: "summary", metaId: "count", children: [',
       '  ui.Text({id:"count",text:"1 / 1"}),',
       '  ui.Inline({id:"summary",children:[ui.Text({id:"task",text:"Build"}),ui.Badge({id:"state",text:"Running"})]}),',
       '  ui.Steps({id:"stages",items:[{title:"Build"}]}),',
@@ -716,9 +730,13 @@ describe("generated Dext TypeScript surface", () => {
     expect(guide).toBe(workspaceHandbooks[edition].guide.content);
     expect(guide).toContain(edition === "zh" ? "# Dext 界面设计指南" : "# Dext UI Guide");
     expect(guide).not.toContain("{{");
+    const motion = edition === "zh" ? "动效" : "Motion";
+    expect(content).toContain("](./UI-GUIDE.md#" + motion.toLowerCase() + ")");
+    const motionSection = guide.split("## " + motion + "\n")[1]?.split("\n## ")[0];
+    for (const name of categories.Motion) expect(motionSection).toContain("**" + name + "**");
     if (edition === "en") expect(guide).not.toMatch(/[\u4e00-\u9fff、]/);
     for (const name of categories.Compositions) {
-      expect(guide).toContain(galleryExample(name));
+      expect(guide).toContain(galleryExample(name, edition === "zh"));
       expect(content + guide).not.toContain("ui." + name);
     }
     for (const text of [content, guide]) {

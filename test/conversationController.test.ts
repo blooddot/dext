@@ -188,6 +188,87 @@ describe("ConversationController", () => {
     expect(h.controller.active()).toBe(saved);
   });
 
+  it("reopens saved and unsaved tabs most recent first, including consecutive requests", async ({ onTestFinished }) => {
+    const h = createConversationHarness();
+    onTestFinished(h.dispose);
+    const turn = { id: "turn", createdAt: 1, input: "saved", process: [], output: "" };
+    await h.seed([conversation("a", [turn]), conversation("b")], false);
+    const empty = await h.controller.start();
+    await h.controller.close("a");
+    await h.controller.close(empty.id);
+
+    await Promise.all([h.controller.reopenLastClosed(), h.controller.reopenLastClosed()]);
+
+    expect(h.controller.ordered()).toEqual(["b", empty.id, "a"]);
+    expect(h.controller.session(empty.id)).toEqual(empty);
+    expect(h.controller.active()).toMatchObject({ id: "a", turns: [expect.objectContaining({ input: "saved" })] });
+    expect(h.messages).toContainEqual(expect.objectContaining({ type: "activeConversation", activeId: "a", hostInitiated: true }));
+    await h.controller.reopenLastClosed();
+    expect(h.controller.ordered()).toEqual(["b", empty.id, "a"]);
+  });
+
+  it("skips missing, forgotten and manually reopened tabs without reviving deleted history", async ({ onTestFinished }) => {
+    const h = createConversationHarness();
+    onTestFinished(h.dispose);
+    await h.seed(["keep", "missing", "forgotten", "manual", "deleted", "active"].map(id => conversation(id)));
+    for (const id of ["keep", "missing", "forgotten", "manual"]) await h.controller.close(id);
+    await h.history.remove("missing");
+    await h.controller.forget("forgotten");
+    await h.controller.open(conversation("manual"));
+    await h.controller.forget("deleted");
+
+    await h.controller.reopenLastClosed();
+
+    expect(h.controller.ordered()).toEqual(["active", "manual", "keep"]);
+    expect(h.controller.active().id).toBe("keep");
+  });
+
+  it("keeps the last closed tab available when a newer selection wins a pending read", async ({ onTestFinished }) => {
+    const h = createConversationHarness();
+    onTestFinished(h.dispose);
+    await h.seed(["a", "b", "c"].map(id => conversation(id)));
+    await h.controller.close("c");
+    const read = vi.spyOn(h.history, "session").mockImplementationOnce(async () => {
+      await h.controller.select("a");
+      return conversation("c");
+    });
+    onTestFinished(() => read.mockRestore());
+
+    await h.controller.reopenLastClosed();
+    expect(h.controller.active().id).toBe("a");
+    expect(h.controller.ordered()).toEqual(["a", "b"]);
+    await h.controller.reopenLastClosed();
+    expect(h.controller.active().id).toBe("c");
+  });
+
+  it("can retry reopening the only closed tab after a history read fails", async ({ onTestFinished }) => {
+    const h = createConversationHarness();
+    onTestFinished(h.dispose);
+    await h.seed([conversation("only")]);
+    await h.controller.close("only");
+    const replacement = h.controller.active();
+    const read = vi.spyOn(h.history, "session").mockRejectedValueOnce(new Error("History unavailable"));
+    onTestFinished(() => read.mockRestore());
+
+    await expect(h.controller.reopenLastClosed()).rejects.toThrow("History unavailable");
+    expect(h.controller.active()).toBe(replacement);
+    await h.controller.reopenLastClosed();
+    expect(h.controller.ordered()).toEqual([replacement.id, "only"]);
+    expect(h.controller.active().id).toBe("only");
+  });
+
+  it("limits reopening to the last 20 closures", async ({ onTestFinished }) => {
+    const h = createConversationHarness();
+    onTestFinished(h.dispose);
+    const ids = Array.from({ length: 21 }, (_, i) => String(i));
+    await h.seed([...ids, "active"].map(id => conversation(id)));
+    for (const id of ids) await h.controller.close(id);
+
+    for (let i = 0; i < ids.length; i++) await h.controller.reopenLastClosed();
+
+    expect(h.controller.ordered()).toEqual(["active", ...ids.slice(1).reverse()]);
+  });
+
   it("republishes the tab strip when an already open tab is activated", async () => {
     const h = createConversationHarness();
     await h.seed([conversation("a"), conversation("b")]);

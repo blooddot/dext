@@ -19,11 +19,11 @@ const items = index => titles.map((title, i) => ({ title, status: i < index ? "c
 const progress = ui.Form({
   title: "修复进度", metaId: "count", summaryId: "task", collapsible: true, help: "设置立即生效，收起面板不会停止执行。", footer: [],
   children: [
-    ui.Text({ id: "count", text: "3 / 6" }),
+    ui.Text({ id: "count", text: "1 / 6" }),
     ui.Inline({ id: "task", gap: "lg", children: [
-      ui.Text({ id: "description", text: "记录基线并实施修复" }), ui.Badge({ id: "status", text: "进行中", status: "in_progress" })
+      ui.Text({ id: "description", text: "定位并确认根因" }), ui.Badge({ id: "status", text: "进行中", status: "in_progress" })
     ] }),
-    ui.Steps({ id: "phases", items: items(2) }),
+    ui.Steps({ id: "phases", items: items(0) }),
     ui.Toolbar({ label: "执行设置", compact: true, trailing: true, children: [
       ui.Select({ name: "mode", label: "执行方式", defaultValue: "逐步确认", options: ["逐步确认", "自动执行，遇到需要授权的操作时暂停"] }),
       ui.Switch({ name: "pause", label: "下一步暂停" }),
@@ -143,6 +143,13 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   const live = openLiveRequest({ form: composeUiForm(progress, true), status: "waiting" }, {}, undefined, state => { latest = state; }, () => {});
   live.start();
   await show("p", latest);
+  const pulses = () => evaluate(`Array.from(q('dext-ui-steps').querySelectorAll('li'))
+    .filter(item => getComputedStyle(item.querySelector('.step-marker'), '::after').animationName === 'dext-step-pulse')
+    .map(item => item.querySelector('.step-label').textContent)`);
+  const updateSteps = async patch => {
+    live.handle.updateComponent("phases", patch);
+    await show("p", latest);
+  };
   const widths = [320,360,480,720,1080,1440];
   const themes = ["dark","light","high-contrast","high-contrast-light"];
   for (const theme of themes) for (const width of widths) {
@@ -153,6 +160,33 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
     assert.equal(vertical, width <= 480, String(width));
     if ([360,720,1080].includes(width)) await capture("progress-" + theme + "-" + width, card);
   }
+  // Real component updates should fill one new link and transfer the halo to the next marker.
+  for (const [width, pseudo] of [[1080, "::before"], [360, "::after"]]) {
+    await resize(width, "dark");
+    assert.deepEqual(await pulses(), [titles[0]]);
+    await evaluate(`window.filling = []; window.phaseEvents = new AbortController();
+      q('dext-ui-steps').addEventListener('transitionrun', e => {
+        if (e.propertyName === 'background-size') filling.push([e.pseudoElement, e.target.querySelector('.step-label').textContent]);
+      }, { signal: phaseEvents.signal })`);
+    await updateSteps({ items: items(1) });
+    await paint();
+    assert.deepEqual(await pulses(), [titles[1]]);
+    assert.deepEqual(await evaluate("phaseEvents.abort(); filling"), [[pseudo, titles[width === 1080 ? 1 : 0]]]);
+    await updateSteps({ items: items(0) });
+  }
+  for (const status of ["paused", "waiting", "failed", "blocked", "completed"]) {
+    await updateSteps({ items: items(0).map((item, i) => i === 0 ? { ...item, status } : item) });
+    assert.deepEqual(await pulses(), [], status);
+  }
+  await updateSteps({ items: items(0), motion: "none" });
+  assert.deepEqual(await pulses(), [], "component opt-out");
+  await updateSteps({ motion: "auto" });
+  for (const feature of [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "forced-colors", value: "active" }]) {
+    await send("Emulation.setEmulatedMedia", { features: [feature] });
+    assert.deepEqual(await pulses(), [], feature.name);
+    assert.equal(await evaluate("q('li[aria-current=step] .step-label').innerText"), titles[0]);
+  }
+  await send("Emulation.setEmulatedMedia", { features: [] });
   await resize(1080, "dark");
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await evaluate("q('.interaction-help').focus()");
@@ -174,6 +208,7 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   await click("[role=switch]");
   await click(".interaction-toggle");
   assert.equal(await evaluate("q('dext-ui-steps ol').checkVisibility()"), false);
+  assert.deepEqual(await pulses(), [], "collapsed progress");
   live.handle.updateComponent("count", { text: "4 / 6" });
   live.handle.updateComponent("description", { text: "核对修改范围与回归风险" });
   live.handle.updateComponent("phases", { items: items(3) });
@@ -238,6 +273,10 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   await click(card + " .interaction-fullscreen-toggle");
   legacy.handle.close();
   await show("minimal", latest);
+  await evaluate("document.querySelectorAll('.agent-input-history details, details.agent-input-history').forEach(el => { el.open = true; })");
+  const historicalMarker = ".agent-input-history li[aria-current=step][data-status=in_progress] .step-marker";
+  assert.equal(await evaluate(`q('${historicalMarker}').checkVisibility() && getComputedStyle(q('${historicalMarker}'), '::after').animationName`),
+    "none", "expanded history retains the current marker without pulsing");
   await input({ userInput: question });
   await resize(720,"dark");
   await click(".interaction-option input");

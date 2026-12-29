@@ -20,13 +20,17 @@ export function FlexItem<E>(
   return element("div", { "data-ui": "flex-item", style }, children);
 }
 
+function choreography(motion: UiGroupProps<"Stack">["motion"]): ComponentAttributes {
+  return motion ? { "data-enter": motion.enter, "data-order": motion.order ?? "stagger", "data-from": motion.from ?? "first" } : {};
+}
+
 export function Stack<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { gap = UI_VIEW_LAYOUT_DEFAULTS.Stack.gap, attributes = {}, tag = "div" }: UiGroupProps<"Stack"> & {
+  { gap = UI_VIEW_LAYOUT_DEFAULTS.Stack.gap, motion, attributes = {}, tag = "div" }: UiGroupProps<"Stack"> & {
     attributes?: ComponentAttributes; tag?: "div" | "section";
   } = {}
 ): E {
-  return element(tag, { "data-ui": "stack", "data-gap": gap, ...attributes }, children);
+  return element(motion ? "dext-ui-motion" : tag, { "data-ui": "stack", "data-gap": gap, ...choreography(motion), ...attributes }, children);
 }
 
 export function Inline<E>(
@@ -58,10 +62,10 @@ export function Toolbar<E>(
 
 export function Grid<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { columns, minColumnWidth = 180, gap = "md" }: UiGroupProps<"Grid">
+  { columns, minColumnWidth = 180, gap = "md", motion }: UiGroupProps<"Grid">
 ): E {
   const tracks = columns ? `repeat(${columns}, minmax(0, 1fr))` : `repeat(auto-fit, minmax(min(100%, ${minColumnWidth}px), 1fr))`;
-  return element("div", { "data-ui": "grid", "data-gap": gap, style: "grid-template-columns:" + tracks }, children);
+  return element(motion ? "dext-ui-motion" : "div", { ...choreography(motion), "data-ui": "grid", "data-gap": gap, style: "grid-template-columns:" + tracks }, children);
 }
 
 export function Box<E>(

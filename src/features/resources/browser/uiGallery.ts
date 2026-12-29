@@ -5,11 +5,12 @@ import { registerUiCanvas } from "../../../platform/browser/ui/canvas.js";
 import { InteractionDialog } from "../../../platform/browser/ui/interactionDialog.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
 import { createImage, createVideo, enablePreview } from "../../../platform/browser/ui/media.js";
+import { layoutNodes, patchComponent } from "../../../shared/ui/components/liveComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
 import { Input } from "../../../shared/ui/components/input/formComponents.js";
 import { renderTextControl, renderUiButton } from "../../../shared/ui/components/pageControls.js";
 import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
-import { categories, compositions, galleryExample, isGalleryName, parseGalleryCode, type ExampleName } from "../presentation/uiGallery.js";
+import { categories, galleryGroups, galleryExample, isGalleryName, motionExamples, parseGalleryCode, type ExampleName } from "../presentation/uiGallery.js";
 
 registerUiCanvas();
 const adapter = domUiAdapter(document);
@@ -31,10 +32,11 @@ function designTokens(): HTMLElement {
   const groups = [
     ["Colors", "ui", ["background", "surface", "surface-raised", "input", "border-default", "focus", "fg", "muted",
       "accent", "info", "success", "warning", "danger", "disabled", "selection"]],
-    ["Typography", "font", ["task", "title", "section", "body", "control", "caption", "status"]],
+    ["Typography", "font", ["metric", "task", "title", "section", "body", "control", "caption", "status"]],
     ["Spacing", "space", ["xs", "sm", "md", "lg", "xl", "2xl"]],
     ["Corners", "ui", ["radius-small", "radius", "radius-card", "radius-dialog"]],
-    ["Controls", "ui", ["control", "compact", "icon-control", "icon"]]
+    ["Controls", "ui", ["control", "compact", "icon-control", "icon"]],
+    ["Motion", "motion", ["fast", "normal", "transition", "enter", "spin", "pulse", "shimmer", "ease-out", "ease-in"]]
   ] as const;
   const styles = getComputedStyle(document.body);
   return element("div", { class: "gallery-detail gallery-tokens" }, [
@@ -44,13 +46,14 @@ function designTokens(): HTMLElement {
       element("div", { class: "gallery-row" }, [element("h2", {}, [heading])]),
       element("dl", { "data-samples": heading }, names.map(name => {
         const token = "--dext-" + prefix + "-" + name;
-        const sample = element("span", { "aria-hidden": "true" }, [prefix === "font" ? "Aa" : ""]);
+        const sample = element("span", { "aria-hidden": "true" }, [prefix === "font" ? name === "metric" ? "42" : "Aa" : ""]);
+        if (prefix === "font") sample.dataset.font = name;
         sample.style.setProperty("--sample", "var(" + token + ")");
         if (name === "icon") sample.className = "codicon codicon-settings-gear";
         const size = heading === "Colors" ? "" : styles.getPropertyValue(token).trim();
         return element("div", {}, [
           element("dt", {}, [element("code", {}, [token])]),
-          element("dd", {}, [sample, size])
+          element("dd", {}, heading === "Motion" ? [size] : [sample, size])
         ]);
       }))
     ]))
@@ -77,7 +80,31 @@ function mediaPicker(target: HTMLElement, signal: AbortSignal): HTMLElement {
   return element("div", { class: "gallery-file" }, [picker, "Local preview only. Set src to the workspace path for your script."]);
 }
 
-function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>): () => void {
+/** Simulate one validated patch without interpreting handlers from the editor. */
+function motionUpdate(form: InteractionForm): HTMLButtonElement | undefined {
+  for (const target of layoutNodes(form.definition.layout ?? [])) {
+    if (!("id" in target) || !target.id) continue;
+    const id = target.id;
+    const patch = target.type === "Badge" ? { text: "Built", status: "completed" }
+      : target.type === "Text" ? { text: "Analysis finished", motion: "none" }
+      : target.type === "KeyValue" && typeof target.value === "number" ? { value: target.value + 24 }
+      : target.type === "List" && "dataSource" in target && target.rowKey === "id" && target.dataSource.length === 3
+        ? { dataSource: [target.dataSource[2], target.dataSource[0], { id: 4, title: "Web" }] }
+      : target.type === "Progress" ? { value: (target.max ?? 100) * 0.8 }
+      : target.type === "Steps" ? { items: target.items.map((item, i) => ({
+        title: item.title, status: i === target.items.length - 1 ? "in_progress" : "completed"
+      })) } : undefined;
+    if (!patch) continue;
+    const advance = button("advance", "Update component", () => {
+      const next = patchComponent(form.definition, id, patch);
+      form.syncLive({ status: "waiting", form: next, layoutRevision: 1, componentUpdates: { [id]: { revision: 1 } } });
+      advance.disabled = true;
+    });
+    return advance;
+  }
+}
+
+function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>, replay: HTMLButtonElement): () => void {
   const controller = new AbortController();
   const status = element("div", { class: "gallery-event", role: "status" }, []);
   const form = new InteractionForm(example.definition, result => { status.textContent = result.status; });
@@ -93,9 +120,11 @@ function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>
   for (const target of form.element.querySelectorAll<HTMLElement>("dext-ui-media")) {
     content.unshift(mediaPicker(target, controller.signal));
   }
+  const advance = replay.hidden ? undefined : motionUpdate(form);
+  if (advance) replay.before(advance);
   root.dataset.mode = example.mode;
   root.replaceChildren(...content, status);
-  return () => { controller.abort(); dialog?.close(); form.disable(); };
+  return () => { advance?.remove(); controller.abort(); dialog?.close(); form.disable(); };
 }
 
 export function mountUiGallery(
@@ -129,8 +158,13 @@ export function mountUiGallery(
   const row = (...controls: HTMLElement[]) => element("div", { class: "gallery-row" }, controls);
   const section = (heading: string, controls: HTMLElement[], ...body: HTMLElement[]) =>
     element("section", {}, [row(element("h2", {}, [heading]), ...controls), ...body]);
+  const replay = button("replay", "Replay", () => {
+    update();
+    if (error.textContent) return;
+    stage.querySelector<HTMLButtonElement>('[data-gallery-action="open"], dext-ui-overlay > button')?.click();
+  });
   const detail = element("div", { class: "gallery-detail" }, [
-    row(title, mode, guide), description, section("Live preview", [narrow], stage),
+    row(title, mode, guide), description, section("Live preview", [replay, narrow], stage),
     section("TypeScript", [feedback, reset, copy, insert], container, error)
   ]);
   const tokens = button("tokens", "Design Tokens", () => toggleTokens(!detail.hidden));
@@ -138,10 +172,15 @@ export function mountUiGallery(
   root.replaceChildren(element("aside", {}, [search, tokens, list]), detail);
 
   function toggleTokens(open: boolean): void {
+    const wasHidden = detail.hidden;
     detail.hidden = open;
     tokens.ariaPressed = String(open);
     if (open) root.append(designTokens());
-    else root.querySelector(".gallery-tokens")?.remove();
+    else if (wasHidden) {
+      root.querySelector(".gallery-tokens")?.remove();
+      // Restore the editor viewport before a replay or keyboard action can target the hidden layout.
+      code.layout();
+    }
     for (const item of list.querySelectorAll("button")) item.ariaPressed = String(!open && item.textContent === selected);
   }
 
@@ -179,7 +218,7 @@ export function mountUiGallery(
     feedback.textContent = "";
     try {
       const example = parseGalleryCode(code.getValue());
-      const cleanup = preview(stage, example);
+      const cleanup = preview(stage, example, replay);
       dispose?.();
       dispose = cleanup;
       container.ariaInvalid = "false";
@@ -197,8 +236,9 @@ export function mountUiGallery(
     selected = name;
     toggleTokens(false);
     title.textContent = isGalleryName(name) ? "ui." + name : name;
-    description.textContent = isGalleryName(name) ? UI_COMPONENTS[name] : compositions[name].description;
-    code.setValue(galleryExample(name));
+    replay.hidden = !Object.hasOwn(motionExamples, name);
+    description.textContent = isGalleryName(name) ? UI_COMPONENTS[name] : galleryGroups[name].description;
+    code.setValue(galleryExample(name, navigator.language.startsWith("zh")));
     code.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
   }
   function rememberGroups(): void {
@@ -222,7 +262,7 @@ export function mountUiGallery(
           if (selected !== name) show(name);
           else if (detail.hidden) toggleTokens(false);
         });
-        if (!isGalleryName(name)) item.dataset.surface = compositions[name].surface.type;
+        if (!isGalleryName(name)) item.dataset.surface = galleryGroups[name].surface.type;
         item.ariaPressed = String(!detail.hidden && name === selected);
         return item;
       });

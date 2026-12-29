@@ -15,6 +15,7 @@ describe("Pi interactions", () => {
   it.each(["input", "editor"])("preserves an empty %s reply as a submitted edit", async method => {
     const controller = new AbortController(), timeout = agentTimeout(controller, 0, 0);
     const ui: UiInteraction = { form: async form => {
+      expect(form.notify).toBe(true);
       expect(form.fields[0]).toMatchObject({ type: "input", multiline: method === "editor", preserveEmpty: true });
       if (method === "editor") expect(form.fields[0]?.default).toBe("Before");
       return { kind: "ui", type: "form", status: "submitted", answers: { answer: { type: "input", value: "" } } };

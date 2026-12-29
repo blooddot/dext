@@ -2,6 +2,7 @@ import { parse, type Expression, type ObjectExpression, type SpreadElement } fro
 import { composeUiForm, type UiBody, type UiSurface } from "../../../shared/ui/contracts/uiComposition.js";
 import { uiViewResultSchema, type UiNode, type UiTab } from "../../../shared/ui/contracts/uiView.js";
 import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
+import { repairReport } from "./reportExamples.js";
 
 export type GalleryName = keyof typeof UI_COMPONENTS;
 type ExampleNode = UiBody | UiNode | UiTab | UiSurface;
@@ -88,8 +89,7 @@ const examples = {
   CodeBlock: ui.CodeBlock({ code: "const targets = ['desktop', 'web'];\nconsole.log(targets);" }),
   KeyValue: ui.KeyValue({ label: "Branch", value: "main" }),
   List: ui.List({
-    rowKey: "id", searchable: true, searchFields: ["title", "content"], pagination: { pageSize: 2 },
-    filters: [{ field: "passed", label: "Status", options: [{ label: "Passed", value: true }, { label: "Failed", value: false }] }],
+    rowKey: "id",
     dataSource: [
       { id: 1, title: "Build", content: "**Passed** on all platforms.", passed: true },
       { id: 2, title: "Tests", content: "One **timeout**.", passed: false },
@@ -99,8 +99,11 @@ const examples = {
   }),
   Table: ui.Table({ id: "builds", label: "Build durations", searchable: true, rowKey: "id", selectable: true,
     columns: [{ key: "target", title: "Platform" }, { key: "seconds", title: "Seconds", sortable: true }],
-    dataSource: [{ id: "win", target: "Windows", seconds: 48 }, { id: "mac", target: "macOS", seconds: 31 },
-      { id: "linux", target: "Linux", seconds: 24 }] }),
+    pagination: { pageSize: 10 },
+    dataSource: ["Windows", "macOS", "Linux"].flatMap((os, i) =>
+      ["x64", "arm64"].flatMap((arch, j) => ["Debug", "Release"].map((build, k) => ({
+        id: [os, arch, build].join("-"), target: [os, arch, build].join(" · "), seconds: 48 - i * 9 + j * 4 + k * 18
+      })))) }),
   Tree: ui.Tree({ id: "tree", title: "Pipeline", open: true, selectable: true, children: tasks() }),
   Badge: ui.Badge({ text: "Passed", status: "completed" }),
   Steps: ui.Steps({ items: [
@@ -136,6 +139,73 @@ const examples = {
 } satisfies { [K in GalleryName]: K extends "Dialog" | "Form" ? UiSurface : Extract<ExampleNode, { type: K }> };
 
 export const compositions = {
+  "Run summary": {
+    description: "Lead with the outcome. Keep the three comparable numbers together and the artifact path selectable.",
+    surface: ui.Section({ title: "Desktop build ready", description: "Release 1.8.2 · Windows x64", children: [
+      ui.Inline({ gap: "lg", children: [
+        ui.KeyValue({ label: "Built", value: 12, variant: "metric" }),
+        ui.KeyValue({ label: "Cached", value: 8, variant: "metric" }),
+        ui.KeyValue({ label: "Duration", value: "43 s", variant: "metric" })
+      ] }),
+      ui.Inline({ children: [ui.Text({ text: "Artifact", tone: "muted" }), ui.Code({ text: "dist/desktop-1.8.2-win-x64.zip" })] })
+    ] })
+  },
+  "Repair report": {
+    description: "Compare original, candidate and saved results. Open the investigation or the exact regression cases independently.",
+    surface: repairReport(false)
+  },
+  "Diagnostic review": {
+    description: "Partial success. Put unresolved failures first and explain omissions without implying a pass.",
+    surface: ui.Section({ title: "2 of 6 findings resolved", children: [
+      ui.Alert({ tone: "warning", text: "Release blocked by a failing export test. Saved fixes are intact." }),
+      ui.List({ children: [
+        ui.Disclosure({ title: "Export drops the header", meta: "Failed", open: true, children: [
+          ui.Code({ text: "src/export/csv.py:42" }),
+          ui.Text({ text: "An empty batch produced a blank file. Restore the header write and rerun the CSV suite." })
+        ] }),
+        ui.Disclosure({ title: "Overwrite an existing file", meta: "Review needed", children: [
+          ui.Code({ text: "src/export/paths.py:96" }),
+          ui.Text({ text: "Confirm the overwrite policy with the owner before applying the patch." })
+        ] }),
+        ui.Disclosure({ title: "Streaming export", meta: "No regression record", children: [
+          ui.Code({ text: "src/export/stream.py:23" }),
+          ui.Text({ text: "The saved run contains no test log. Run the streaming suite before approval." })
+        ] }),
+        ui.Disclosure({ title: "Legacy CSV adapter", meta: "Skipped", children: [
+          ui.Code({ text: "generated/legacy.py:80" }),
+          ui.Text({ text: "Generated source. Update the generator before rebuilding this adapter." })
+        ] })
+      ] })
+    ] })
+  },
+  "Verification results": {
+    description: "Keep the unsuccessful case visible. Compare suites, then search or page through individual checks.",
+    surface: ui.Section({ title: "11 of 12 checks passed", children: [
+      ui.Alert({ tone: "error", text: "Windows restore timed out after 30 s. Check the cache service and rerun that case." }),
+      ui.Table({ label: "Platform checks", columns: ["Platform", "Check", "Result"], searchable: true, pagination: { pageSize: 10 },
+        rows: ["Windows", "macOS", "Linux"].flatMap(os => ["Restore", "Build", "Test", "Package"].map(step =>
+          [os, step, os === "Windows" && step === "Restore" ? "Timeout" : "Passed"])) })
+    ] })
+  },
+  "Recover a run": {
+    description: "Identify the last safe checkpoint and offer a bounded retry. This example only collects the decision.",
+    surface: ui.Form({ title: "Upload failed", children: [
+      ui.Alert({ tone: "error", text: "The registry is offline. Nothing was published." }),
+      ui.Text({ text: "Reconnect to the VPN. Retry uploads the verified archive without rebuilding it." }),
+      ui.Code({ text: "dist/desktop-1.8.2-win-x64.zip" })
+    ], footer: [
+      ui.Button({ action: "cancel", label: "Close", variant: "ghost" }),
+      ui.Button({ action: "retry", label: "Retry upload", variant: "primary" })
+    ] })
+  },
+  "Simple result": {
+    description: "One useful fact and its location fit on a wrapping line.",
+    surface: ui.Inline({ gap: "md", children: [ui.Text({ text: "Snapshot saved" }), ui.Code({ text: "reports/baseline.json" })] })
+  },
+  "Empty result": {
+    description: "Explain the empty scope and a next step. Omit the empty table and browsing controls.",
+    surface: ui.Empty({ text: "No staged files. Stage a change to start the review." })
+  },
   "Field states": {
     description: "Edit a name to trigger validation. Compare a disabled field with selectable read-only content.",
     surface: ui.Form({ title: "Build settings", description: "Enter at least three characters for the project name.", children: [
@@ -156,7 +226,7 @@ export const compositions = {
       children: [
         ui.Text({ id: "count", text: "3 / 6" }),
         ui.Inline({ id: "task", gap: "lg", children: [
-          ui.Text({ text: "Running integration tests" }), ui.Badge({ text: "Running", status: "in_progress" })
+          ui.Text({ text: "Integration tests" }), ui.Badge({ text: "Running", status: "in_progress" })
         ] }),
         examples.Steps,
         ui.Toolbar({ label: "Run settings", compact: true, trailing: true, children: [
@@ -172,9 +242,9 @@ export const compositions = {
     surface: ui.Dialog({ title: "Review changes", description: "Increase the worker pool for desktop builds.", children: [
       ui.Tabs({ label: "Report", children: [
         ui.Tab({ title: "Checks", children: [
-          ui.Alert({ text: "All checks passed", tone: "success" }),
-          ui.Markdown({ source: "### Review summary\nThe pool is shared by all build tasks." }),
-          ui.Disclosure({ title: "Checks", meta: "2 passed", children: [ui.Text({ text: "Types and unit tests passed." })] })
+          ui.Text({ text: "The pool is shared by all build tasks. Peak memory may increase." }),
+          ui.Table({ label: "Verification", columns: ["Check", "Result"],
+            rows: [["Types", "Passed"], ["Unit tests", "36 passed"], ["Peak memory", "Not measured"]] })
         ] }),
         ui.Tab({ title: "Files · 1", children: [ui.FileTree({ label: "Changed files", paths: ["config.ts"] })] }),
         ui.Tab({ title: "Diff", children: [ui.Diff({ label: "config.ts", patch: "@@ -1 +1 @@\n-const workers = 2;\n+const workers = 4;" })] })
@@ -189,16 +259,178 @@ export const compositions = {
   },
   "Confirm action": {
     description: "Confirm a destructive action with explicit button variants.",
-    surface: ui.Dialog({ title: "Discard changes?", children: [
+    surface: ui.Dialog({ title: "Discard changes?", notify: true, children: [
       ui.Text({ text: "Unsaved edits in two files will be lost." })
     ], footer: [
       ui.Button({ action: "cancel", label: "Keep editing", variant: "ghost" }),
       ui.Button({ action: "discard", label: "Discard changes", variant: "danger" })
     ] })
   }
+} satisfies Record<string, { description: string; surface: UiSurface | UiBody }>;
+
+function buildStages() {
+  return ["Check sources", "Run tests", "Publish report"].map((title, index) =>
+    ui.Card({ title, children: [ui.Badge({ text: ["Passed", "Running", "Waiting"][index]! })] }));
+}
+
+export const motionExamples = {
+  "Stagger in": {
+    description: "Replay the grid to see work stages arrive in reading order. Change from to center or last.",
+    surface: ui.Form({ title: "Build stages", children: [
+      ui.Grid({ motion: { enter: "fadeUp", order: "stagger", from: "first" }, children: buildStages() })
+    ], footer: [] })
+  },
+  "Timeline": {
+    description: "Each stage starts when the preceding animation finishes. Replay to review the sequence.",
+    surface: ui.Form({ title: "Build stages", children: [
+      ui.Stack({ motion: { enter: "fadeUp", order: "sequence" }, children: buildStages() })
+    ], footer: [] })
+  },
+  "Parallel entry": {
+    description: "Reveal related metrics together. No action or data update waits for the animation.",
+    surface: ui.Form({ title: "Summary", children: [
+      ui.Grid({ motion: { enter: "scaleIn", order: "parallel" }, children: [
+        ui.KeyValue({ label: "Files", value: 36, variant: "metric" }),
+        ui.KeyValue({ label: "Checks", value: 128, variant: "metric" })
+      ] })
+    ], footer: [] })
+  },
+  "Ripple button": {
+    description: "Press the button or activate it with Enter or Space. Focus remains on the action.",
+    surface: ui.Form({ title: "Actions", children: [
+      ui.Button({ action: "preview", label: "Preview report", variant: "primary", motion: "ripple" })
+    ], footer: [] })
+  },
+  "Success check": {
+    description: "Replay a one-time confirmation with a readable result.",
+    surface: ui.Form({ title: "Validation", children: [
+      ui.Alert({ text: "All checks passed.", tone: "success", motion: "check" })
+    ], footer: [] })
+  },
+  "Error shake": {
+    description: "Briefly draw attention to a blocking error. Leave the recovery instruction visible.",
+    surface: ui.Form({ title: "Validation", children: [
+      ui.Alert({ text: "Choose a target before continuing.", tone: "error", motion: "shake" })
+    ], footer: [] })
+  },
+  "Skeleton sweep": {
+    description: "Reserve the expected space while loading. Use motion none for a static placeholder.",
+    surface: ui.Form({ title: "Report", children: [
+      ui.Skeleton({ label: "Loading report", lines: 3, motion: "auto" })
+    ], footer: [] })
+  },
+  "Tab switch": {
+    description: "Select a tab by clicking it or using the arrow keys.",
+    surface: ui.Form({ title: "Changes", children: [ui.Tabs({ label: "Review", motion: "auto", children: [
+      ui.Tab({ title: "Files", children: notes() }),
+      ui.Tab({ title: "Checks", children: [ui.Text({ text: "All checks passed." })] })
+    ] })], footer: [] })
+  },
+  "Shared card": {
+    description: "Switch between Overview and Details. The report card moves between panels using the same shared key.",
+    surface: ui.Form({ title: "Build", children: [ui.Tabs({ label: "Report", motion: "shared", children: [
+      ui.Tab({ title: "Overview", children: [
+        ui.Card({ title: "Test report", motion: { shared: "report" }, children: [ui.Text({ text: "128 tests" })] })
+      ] }),
+      ui.Tab({ title: "Details", children: [
+        ui.KeyValue({ label: "Target", value: "Windows" }),
+        ui.Card({ title: "Test report", motion: { shared: "report" }, children: [
+          ui.Text({ text: "128 tests" }), ui.Badge({ text: "All passed", tone: "success" })
+        ] })
+      ] })
+    ] })], footer: [] })
+  },
+  "Drag drawer": {
+    description: "Drag the heading right by one third to close. A shorter drag snaps back. Close and Escape also work.",
+    surface: ui.Form({ title: "Changes", children: [
+      ui.Drawer({ label: "Changed files", motion: "drag", children: notes() })
+    ], footer: [] })
+  },
+  "Dialog entry": {
+    description: "Open the dialog to see its entrance and backdrop. Escape restores focus immediately as the dialog fades out.",
+    surface: ui.Dialog({ title: "Save settings?", motion: "auto", children: notes(), footer: footer() })
+  },
+  "Toast message": {
+    description: "A short message slides in and stays readable. Dismiss it to see the exit, then replay to show it again.",
+    surface: ui.Form({ title: "Settings", children: [ui.Toast({ text: "Settings saved", tone: "success", motion: "auto" })], footer: [] })
+  },
+  "Toast queue": {
+    description: "Three messages fit at once. Hover or focus a message to pause it. Dismiss one to reveal the next.",
+    surface: ui.Form({ title: "Export", children: [ui.Stack({ children: [
+      ui.Text({ text: "Report exported. Notifications appear at the top right." }),
+      ...["Report saved", "Charts exported", "Archive created", "Link copied"].map(text =>
+        ui.Toast({ text, tone: "success", placement: "floating" }))
+    ] })], footer: [] })
+  },
+  "Number roll": {
+    description: "Update the value to roll a metric in the direction of change.",
+    surface: ui.Form({ title: "Build", children: [
+      ui.KeyValue({ id: "checks", label: "Checks passed", value: 98, variant: "metric", motion: "roll" })
+    ], footer: [] })
+  },
+  "List changes": {
+    description: "Update the list to insert, remove and move keyed items in one revision.",
+    surface: ui.Form({ title: "Build queue", children: [ui.List({
+      id: "queue", motion: "auto", rowKey: "id", itemTemplate: ui.Text({ text: ui.field("title") }),
+      dataSource: [{ id: 1, title: "Linux" }, { id: 2, title: "Windows" }, { id: 3, title: "macOS" }]
+    })], footer: [] })
+  },
+  "Table sort": {
+    description: "Sort by duration to follow each platform as its row changes position.",
+    surface: ui.Form({ title: "Timings", children: [ui.Table({
+      label: "Build durations", motion: "auto", rowKey: "id",
+      columns: [{ key: "id", title: "Platform" }, { key: "seconds", title: "Seconds", sortable: true }],
+      dataSource: [{ id: "Linux", seconds: 58 }, { id: "Windows", seconds: 72 }, { id: "macOS", seconds: 34 }]
+    })], footer: [] })
+  },
+  "Expand details": {
+    description: "Toggle the summary to expand the content in place.",
+    surface: ui.Form({ title: "Review", children: [
+      ui.Disclosure({ title: "Changed files", motion: "auto", children: notes() })
+    ], footer: [] })
+  },
+  "Popover reveal": {
+    description: "Open the details and press Escape to dismiss the anchored panel.",
+    surface: ui.Form({ title: "Changes", children: [examples.Popover], footer: [] })
+  },
+  "Drawer slide": {
+    description: "Open the report to slide it in from the right edge. Close it or press Escape to slide it out.",
+    surface: ui.Form({ title: "Build", children: [examples.Drawer], footer: [] })
+  },
+  Shimmer: {
+    description: "Use one moving highlight on a short task label. Set motion to none when work stops.",
+    surface: ui.Form({ title: "Review", children: [ui.Text({ id: "task", text: "Analyzing dependencies…", motion: "shimmer" })], footer: [] })
+  },
+  Pulse: {
+    description: "Draw attention to one active status. Pulse stops when the badge leaves in_progress.",
+    surface: ui.Form({ title: "Deployment", children: [ui.Badge({ id: "build", status: "in_progress", text: "Building", motion: "pulse" })], footer: [] })
+  },
+  Spin: {
+    description: "Use Spinner for a short inline wait or Loading for an empty content area.",
+    surface: ui.Form({ title: "Workspace", children: [ui.Spinner({ label: "Reading settings…" })], footer: [] })
+  },
+  Sweep: {
+    description: "Omit value when the total is unknown. Switch to real numbers as soon as a total is available.",
+    surface: ui.Form({ title: "Scan", children: [ui.Progress({ id: "scan", label: "Indexing files" })], footer: [] })
+  },
+  "Fade up & highlight": {
+    description: "Introduce a new card once. Update a child to briefly highlight its card and ease the progress bar forward.",
+    surface: ui.Form({ title: "Lint", children: [
+      ui.Card({ title: "Review", motion: { enter: "fadeUp", update: "highlight" }, children: [
+        ui.Progress({ id: "review", label: "Reviewed batches", value: 3, max: 10 })
+      ] })
+    ], footer: [] })
+  },
+  "Step transition": {
+    description: "Update the stage statuses together. Keep titles stable to move the emphasis without rebuilding the steps.",
+    surface: ui.Form({ title: "Release", children: [ui.Steps({ id: "stages", items: [
+      { title: "Build", status: "completed" }, { title: "Test", status: "in_progress" }, { title: "Ship", status: "pending" }
+    ] })], footer: [] })
+  }
 } satisfies Record<string, { description: string; surface: UiSurface }>;
 
-export type ExampleName = GalleryName | keyof typeof compositions;
+export const galleryGroups = { ...compositions, ...motionExamples };
+export type ExampleName = GalleryName | keyof typeof galleryGroups;
 
 export const componentCategories = {
   Layout: ["Stack", "Inline", "Flex", "FlexItem", "Grid", "Box", "Card", "Section", "ScrollArea", "Separator"],
@@ -213,6 +445,7 @@ export const componentCategories = {
 
 export const categories = {
   ...componentCategories,
+  Motion: Object.keys(motionExamples) as (keyof typeof motionExamples)[],
   Compositions: Object.keys(compositions) as (keyof typeof compositions)[]
 };
 
@@ -230,6 +463,8 @@ function expression(node: unknown, indent = ""): string {
       : value && typeof value === "object" && "$field" in value ? "ui.field(" + JSON.stringify(value.$field) + ")"
       : (key === "children" || key === "footer") && Array.isArray(value)
       ? "[\n" + value.map(child => nested + "  " + expression(child, nested + "  ")).join(",\n") + "\n" + nested + "]"
+      : Array.isArray(value) && value.every(item => JSON.stringify(item).length <= 96)
+      ? "[\n" + value.map(item => nested + "  " + JSON.stringify(item)).join(",\n") + "\n" + nested + "]"
       : JSON.stringify(value, null, 2).replaceAll("\n", "\n" + nested);
     return key + ": " + literal;
   });
@@ -292,8 +527,8 @@ function stateExamples(component: ExampleNode): ExampleNode {
   }
 }
 
-export function galleryExample(name: ExampleName): string {
-  const component = isGalleryName(name) ? examples[name] : compositions[name].surface;
+export function galleryExample(name: ExampleName, zh = false): string {
+  const component = isGalleryName(name) ? examples[name] : name === "Repair report" && zh ? repairReport(true) : galleryGroups[name].surface;
   let root: unknown = stateExamples(component);
   if (name === "Tab") root = { type: "Tabs", label: "Details", children: [component, checksTab()] };
   if (name === "FlexItem") root = { type: "Flex", align: "center", children: [component, ui.Badge({ text: "Ready" })] };

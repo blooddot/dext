@@ -58,6 +58,22 @@ function sidebarFixture(options: {
 }
 
 describe("shared History and Conversation actions", () => {
+  it("opens History and renames only an open tab using its current title", async ({ onTestFinished }) => {
+    const { sidebar, internals } = sidebarFixture({ history: new DextHistoryStore(new MemoryHistoryBackend()) });
+    onTestFinished(() => sidebar.dispose());
+    host.executeCommand.mockClear();
+    await sidebar.openConversation({ id: "tab", createdAt: 1, updatedAt: 1, turns: [] });
+    await sidebar.renameConversation("tab", "Current title");
+
+    await internals.receive({ type: "openHistory" });
+    await internals.receive({ type: "renameConversation", sessionId: "missing" });
+    await internals.receive({ type: "renameConversation", sessionId: "tab" });
+
+    expect(host.executeCommand.mock.calls.filter(([id]) => id !== "setContext")).toEqual([
+      ["dext.openHistory"], ["dext.tab.renameConversation", { sessionId: "tab", dextTabTitle: "Current title" }]
+    ]);
+  });
+
   it("loads original Thinking into an opened Clean Fork row without changing the saved or active turn", async () => {
     const timing = { agentMs: 300, toolMs: 20, waitingMs: 0, localMs: 0 };
     const thinking = [{ phase: "message" as const, text: "Checking the plan" }, { phase: "tool" as const, text: "tool output" }];
@@ -95,6 +111,8 @@ describe("shared History and Conversation actions", () => {
     expect(snapshot.session.previewCount).toBe(99);
     expect(snapshot.session.turns[12]).toMatchObject({ input: "prompt 12", output: "" });
     expect(snapshot.session.turns.at(-1)).toEqual(turns[99]);
+    await internals.receive({ type: "findConversation", sessionId: "long", query: "ANSWER 12" });
+    expect(messages).toContainEqual({ type: "conversationMatches", sessionId: "long", query: "ANSWER 12", turnIds: ["12"] });
     await internals.receive({ type: "loadStoredTurn", sessionId: "long", turnId: "12" });
     expect(messages).toContainEqual({ type: "storedTurn", sessionId: "long", turn: turns[12] });
   });

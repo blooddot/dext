@@ -92,7 +92,7 @@ export function List<E>({ element }: UiRenderAdapter<E>, children: E[], ordered 
 export function Tree<E>(adapter: UiRenderAdapter<E>, title: string, children: Children<E>, open = false): E {
   return Disclosure(adapter, DisclosureTrigger(adapter, [title]), [
     adapter.element("div", { "data-ui": "branches" }, children)
-  ], { "data-ui": "disclosure", open });
+  ], { "data-ui": "disclosure", "data-motion": "auto", open });
 }
 
 export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: string[], selectable = false): E {
@@ -115,12 +115,8 @@ export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: s
   return Tree(adapter, label, entries(root), true);
 }
 
-export function KeyValue<E>({ element }: UiRenderAdapter<E>, label: string, value: string | number | boolean): E {
-  return element("dl", { "data-ui": "key-value" }, [element("dt", {}, [label]), element("dd", {}, [String(value)])]);
-}
-
-export function TerminalOutput<E>({ element }: UiRenderAdapter<E>, label: string, text: string): E {
-  return element("figure", { "data-ui": "transcript" }, [
-    element("figcaption", {}, [label]), element("pre", { tabindex: "0" }, [text])
+export function KeyValue<E>({ element }: UiRenderAdapter<E>, { label, value, variant }: Extract<UiNode, { type: "KeyValue" }>): E {
+  return element("dl", { "data-ui": "key-value", "data-metric": variant === "metric" }, [
+    element("dt", {}, [label]), element("dd", {}, [String(value)])
   ]);
 }

@@ -9,6 +9,7 @@ import type {
   ConversationWebviewResponse
 } from "../contracts/protocol.js";
 import { orderedConversationIds } from "../domain/conversationOrder.js";
+import { turnSearchText } from "../domain/historyResponse.js";
 import { conversationTitle } from "../presentation/historyRender.js";
 import { defaultConversationSelection, withoutConversationResources } from "../domain/agentSelection.js";
 import type { AgentTodoItem, PlanAcceptanceItem } from "../../../shared/contracts/types.js";
@@ -47,6 +48,8 @@ export interface ConversationControllerOptions {
   cancelSchedule?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
+const MAX_CLOSED_TABS = 20;
+
 function outputSession(): DextHistorySession {
   const now = Date.now();
   return {
@@ -75,6 +78,9 @@ export class ConversationController {
   // Conversations behave like editor tabs: the strip only shows the ones that
   // are open, while every conversation stays reachable through history.
   private openConversations: string[] = [this.activeSession.id];
+  // Keep bodies on disk. A new, empty tab may have no history record yet.
+  private recentlyClosed: { id: string; emptyCreatedAt?: number }[] = [];
+  private reopenQueue = Promise.resolve();
   // Metadata for every conversation: a tab's title and turn count must render
   // without reading the conversation body.
   private readonly summaries = new Map<string, DextHistorySummary>();
@@ -274,6 +280,14 @@ export class ConversationController {
     return orderedConversationIds(this.openConversations, (id) => this.preferences.isPinned(id));
   }
 
+  /** Search the loaded conversation, including replies omitted from Webview previews. */
+  matchingTurns(sessionId: string, query: string): string[] {
+    const needle = query.trim().toLocaleLowerCase();
+    const session = this.sessions.get(sessionId);
+    if (!needle || !session) return [];
+    return session.turns.filter(turn => turnSearchText(turn, true).toLocaleLowerCase().includes(needle)).map(turn => turn.id);
+  }
+
   /** What a tab shows: the loaded conversation if this window has it, the index
    * entry otherwise. */
   summarize(sessionId: string): ConversationSummary | undefined {
@@ -338,7 +352,10 @@ export class ConversationController {
       ?? defaultConversationSelection(this.options.application.currentSelection());
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
-    if (!wasOpen) this.openConversations.push(session.id);
+    if (!wasOpen) {
+      this.recentlyClosed = this.recentlyClosed.filter(tab => tab.id !== session.id);
+      this.openConversations.push(session.id);
+    }
     // Persistence and UI messages are independent. Do not make the webview
     // wait for global-state I/O before it can paint the selected conversation.
     // Layout persistence is intentionally outside the critical path. Rapid tab
@@ -462,9 +479,34 @@ export class ConversationController {
     if (initialSelection) void this.savePendingSelection(existing.id);
   }
 
-  // Closing a tab only hides the conversation; history keeps it so that the
-  // conversation list can reopen it later.
-  async close(sessionId: string): Promise<void> {
+  /** Restore one tab per shortcut, even when a previous read is still pending. */
+  reopenLastClosed(): Promise<void> {
+    const next = this.reopenQueue.then(() => this.restoreClosedTab());
+    this.reopenQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async restoreClosedTab(): Promise<void> {
+    const revision = this.selectionRevision;
+    while (this.recentlyClosed.length) {
+      const tab = this.recentlyClosed.at(-1)!;
+      let session = await this.readSession(tab.id);
+      // A newer selection, closure or deletion wins over a slow history read.
+      if (revision !== this.selectionRevision || this.recentlyClosed.at(-1) !== tab) return;
+      if (!session && tab.emptyCreatedAt !== undefined) {
+        session = { id: tab.id, createdAt: tab.emptyCreatedAt, updatedAt: tab.emptyCreatedAt, turns: [] };
+      }
+      if (!session) {
+        this.recentlyClosed.pop();
+        continue;
+      }
+      this.sessions.set(tab.id, session);
+      this.activate(session, undefined, true);
+      return;
+    }
+  }
+
+  async close(sessionId: string, reason: "close" | "forget" = "close"): Promise<void> {
     const visible = this.ordered();
     const index = visible.indexOf(sessionId);
     if (index === -1) return;
@@ -472,6 +514,12 @@ export class ConversationController {
       throw new Error("Stop this Dext turn before closing its conversation.");
     }
     this.options.application.endAgentSession(sessionId);
+    if (reason === "close") {
+      const closed = this.sessions.get(sessionId);
+      const empty = closed && !closed.turns.length && !closed.resource && !this.summaries.has(sessionId);
+      this.recentlyClosed.push({ id: sessionId, ...(empty && { emptyCreatedAt: closed.createdAt }) });
+      if (this.recentlyClosed.length > MAX_CLOSED_TABS) this.recentlyClosed.shift();
+    }
     this.openConversations = this.openConversations.filter((id) => id !== sessionId);
     this.sessions.delete(sessionId);
     this.postedSessionSignatures.delete(sessionId);
@@ -543,13 +591,14 @@ export class ConversationController {
       throw new Error("Stop this Dext turn before deleting its conversation.");
     }
     await this.hydrate();
+    this.recentlyClosed = this.recentlyClosed.filter(tab => tab.id !== sessionId);
     this.sessions.delete(sessionId);
     this.summaries.delete(sessionId);
     this.pendingSelectionSaves.delete(sessionId);
     this.conversationSelections.delete(sessionId);
     await this.preferences.forgetConversationSelection(sessionId);
     if (this.openConversations.includes(sessionId)) {
-      await this.close(sessionId);
+      await this.close(sessionId, "forget");
       return;
     }
     if (sessionId === this.activeSession.id) await this.start();

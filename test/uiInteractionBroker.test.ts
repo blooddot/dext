@@ -4,6 +4,41 @@ import { parseUiForm, uiCallForm, type UiInteractionState } from "../src/shared/
 const form = uiCallForm("radio", { label: "Pick", options: ["a", "b"] });
 const response = { kind: "ui", type: "form", status: "submitted", answers: { answer: { type: "radio", selected: ["b"] } } };
 describe("host interaction ownership", () => {
+  it("serializes changes through intermediate patches without locking buttons or accepting an early submit", async () => {
+    const states: UiInteractionState[] = [];
+    const broker = new UiInteractionBroker();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let ready!: () => void;
+    const done = new Promise<void>(resolve => { ready = resolve; });
+    const view = broker.open("a", "t", form, {
+      async onChange(_, live) {
+        live.setStatus("Checking");
+        await gate;
+        live.update(form.actions[0]!.id, { disabled: true });
+      }
+    }, undefined, state => {
+      states.push(state);
+      if (state.busy === false) ready();
+    });
+    const id = states[0]!.requestId;
+    const change = { ...response, status: "changed", name: "answer" };
+    const send = (value: unknown, revision: number) => broker.respond("a", "t", id, value, revision);
+
+    expect(send(change, 0)).toBe(true);
+    expect(states.slice(1).map(state => state.busy)).toEqual(["change", "change"]);
+    expect(send(change, 2)).toBe(false);
+    expect(send(response, 2)).toBe(false);
+    expect(states).toHaveLength(3);
+    release();
+    await done;
+
+    expect(states.at(-1)).toMatchObject({ revision: 4, busy: false, form: { actions: [{ disabled: true }] } });
+    expect(send(response, 4)).toBe(false);
+    view.close();
+    await view.closed;
+  });
+
   it("republishes an idle live request after rejecting its current event and accepts the next submission", async () => {
     const states: UiInteractionState[] = [];
     const broker = new UiInteractionBroker();

@@ -3,6 +3,7 @@ import type { AgentStreamEvent, ExecutionMetadata, InputExecutionResponse } from
 import type { ConversationWebviewResponse } from "../src/features/conversations/contracts/protocol.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { uiCallForm } from "../src/shared/ui/contracts/uiForm.js";
+import { interactionUi } from "../src/shared/ui/api/interactionUi.js";
 
 const host = vi.hoisted(() => ({ withProgress: vi.fn(), executeCommand: vi.fn() }));
 vi.mock("vscode", () => ({
@@ -139,6 +140,29 @@ async function sidebarHarness(visible: boolean) {
 
 describe("sidebar input notifications", () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it.each([true, false])("keeps just the agent reminder when a silent panel updates (sidebar visible: %s)", async visible => {
+    const h = await sidebarHarness(visible);
+    const background = h.internals.conversation.controller.session("background");
+    const execution = h.internals.conversation.coordinator.execute(background, "agent", "question");
+    try {
+      await vi.waitFor(() => expect(h.executeConversation).toHaveBeenCalledOnce());
+      const ui = interactionUi(h.executeConversation.mock.calls[0]![2].ui!);
+      const panel = ui.open({ type: "Form", title: "Run", notify: false, footer: [],
+        children: [ui.Text({ id: "task", text: "Start" })] }, { onEvent() {} });
+      panel.updateComponent("task", { text: "Next" });
+      h.internals.inputNotices.refresh();
+
+      expect(h.ids()).toHaveLength(visible ? 1 : 0);
+      expect(host.withProgress).toHaveBeenCalledTimes(visible ? 0 : 1);
+      panel.close();
+      await panel.closed;
+    } finally {
+      h.release();
+      await execution;
+      h.dispose();
+    }
+  });
 
   it("notifies for a background question, opens it only on user action, and hands focus to that conversation", async () => {
     const gate = gatedTurn(waiting);

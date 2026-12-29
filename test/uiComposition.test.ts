@@ -19,6 +19,11 @@ const scope = ui.Select({ label: "Scope", name: "scope", options: ["Global", "Lo
 const save = ui.Button({ label: "Save", action: "save", variant: "primary" });
 const cancel = ui.Button({ label: "Cancel", action: "cancel" });
 
+it("rejects a non-boolean response reminder setting", () => {
+  const result = uiShowSchema.safeParse({ type: "Form", title, children: [scope], notify: "false" });
+  expect(result.error?.issues).toMatchObject([{ code: "invalid_type", path: ["notify"], expected: "boolean" }]);
+});
+
 function liveComponents() {
   const form = composeUiForm(ui.Dialog({ title, children: [
     ui.Toolbar({ label: "Tools", children: [ui.Button({ id: "build", action: "run", label: "Build" })] }),
@@ -278,6 +283,23 @@ it.each([
   expect(renderUiView(htmlUiAdapter, { kind: "view", nodes: [{ ...node, class: "private" }] })).toBeUndefined();
 });
 
+it.each([
+  ["$ npm test\n✓ 12 tests passed", '<span class="ansi-cyan">$ npm test</span>\n<span class="ansi-green">✓ 12 tests passed</span>'],
+  ["working\r\x1b[31m<failed> & done\x1b[0m", '<span class="ansi-red">&lt;failed&gt; &amp; done</span>']
+])("renders terminal colors in views and forms while retaining the original copy text, case %#", (text, expected) => {
+  const node = ui.TerminalOutput({ label: "Build log", text });
+  const view = { kind: "view", nodes: [node] };
+  const form = composeUiForm(ui.Form({ title, children: [node] }));
+
+  for (const html of [renderUiView(htmlUiAdapter, view)?.html, renderUiFields(htmlUiAdapter, form, [])[0]?.html]) {
+    expect(html).toContain("<figcaption>Build log</figcaption>");
+    expect(html).toContain(expected);
+    expect(html).not.toContain("working");
+    expect(html).not.toContain("\x1b");
+  }
+  expect(uiViewText(view)).toBe("Build log\n" + text);
+});
+
 it("composes an inline form with ordered layout slots and inert HTML replay", () => {
   const row = ui.Inline({ children: [ui.Text({ text: "Before" }), ui.Separator(), scope, ui.Code({ text: "<after>" })] });
   const view = ui.Form({ title, children: [ui.Section({ title: "Settings", children: [row] })], footer: [cancel, save] });
@@ -504,10 +526,81 @@ it.each([
   { type: "Tabs", label: "Tabs", selected: 1, children: [{ type: "Tab", title, children: [] }] },
   { type: "Tab", title, children: [] },
   { type: "Table", label: "Stats", columns: ["A"], rows: [["A", "B"]] },
+  { type: "Toast", text: "Done", motion: "pulse" },
+  { type: "Alert", text: "Done", motion: "ripple" },
+  { type: "Drawer", label: "Files", motion: "shake", children: [] },
+  { type: "Skeleton", label: "Wait", motion: "pulse" },
+  { type: "Card", title: "Report", motion: { shared: "bad key" }, children: [] },
+  { type: "Grid", motion: { enter: "fade", order: "random" }, children: [] },
+  { type: "Stack", motion: { enter: "fadeUp", from: "selector" }, children: [] },
+  { type: "Stack", motion: { enter: "fadeUp", delay: 5000 }, children: [] },
+  { type: "Toast", text: "Done", durationMs: -1 },
+  { type: "Toast", text: "Done", durationMs: 60001 },
+  { type: "Toast", text: "Done", placement: "center" },
+  { type: "KeyValue", label: "Count", value: 12, motion: "pulse" },
+  { type: "List", dataSource: ["File"], motion: "bounce" },
+  { type: "Table", label: "Stats", columns: ["A"], rows: [[1]], motion: "bounce" },
+  { type: "Disclosure", title, children: [], motion: "roll" },
+  { type: "Drawer", label: "Options", children: [], motion: "shimmer" },
+  { type: "Popover", label: "More", children: [], motion: 150 },
+  { type: "Text", text: "Busy", motion: "pulse" },
+  { type: "Badge", text: "Busy", motion: "shimmer" },
+  { type: "Card", title, children: [], motion: { enter: "fadeUp", duration: 1 } },
+  { type: "Card", title, children: [], motion: { update: "spin" } },
+  { type: "Progress", label: "Done", motion: "shimmer" },
   { type: "Progress", label: "Done", value: 101 }
 ])("rejects malformed $type in both read-only and interactive layouts", node => {
   expect(uiRenderArgumentsSchema.safeParse({ nodes: [node] }).success).toBe(false);
   expect(uiShowSchema.safeParse({ type: "Dialog", title, children: [node] }).success).toBe(false);
+});
+
+it.each(["Dialog", "Form"])("propagates the %s motion preference and rejects arbitrary effects", type => {
+  const surface = { type, title, children: [ui.Toast({ text: "Saved", motion: "auto" })] };
+  expect(composeUiForm({ ...surface, motion: "none" })).toMatchObject({ motion: "none", layout: surface.children });
+  const result = uiShowSchema.safeParse({ ...surface, motion: "bounce" });
+  expect(result.error?.issues[0]?.path).toEqual(["motion"]);
+});
+
+it("retains final values and readable notifications in history without an active popover", () => {
+  const payload = { kind: "view", nodes: [
+    ui.Toast({ text: "Saved", placement: "floating", durationMs: 0 }),
+    ui.KeyValue({ label: "Count", value: 24, motion: "roll" })
+  ] };
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+  expect(html).toContain('data-duration="0"');
+  expect(html).not.toContain("popover");
+  expect(html).toContain("<dd>24</dd>");
+  expect(uiViewText(payload)).toContain("Saved");
+});
+
+it("preserves card motion in list templates and keeps motion out of text exports", () => {
+  const card = ui.Card({ title, motion: { enter: "fadeUp", update: "highlight" }, children: [
+    ui.Text({ text: "Building", motion: "shimmer" }),
+    ui.Badge({ text: "Active", status: "in_progress", motion: "pulse" })
+  ] });
+  const payload = { kind: "view", nodes: [ui.List({ rowKey: "key", dataSource: [{ key: 1 }], itemTemplate: card })] };
+
+  const html = renderUiView(htmlUiAdapter, payload)!.html;
+  expect(html).toContain("fadeUp");
+  expect(uiViewText(payload)).toBe("Project\nBuilding\nActive");
+  expect(renderUiView(htmlUiAdapter, { kind: "view", nodes: [card] })!.html)
+    .toContain('data-enter="fadeUp" data-update="highlight"');
+});
+
+it("renders a metric in forms and history without changing the default pair or the exported zero", () => {
+  const nodes = [ui.KeyValue({ label: "Branch", value: "main" }), ui.KeyValue({ label: "Open", value: 0, variant: "metric" })];
+  const payload = { kind: "view", nodes };
+  const form = composeUiForm(ui.Form({ title, children: nodes }));
+
+  const output = renderUiView(htmlUiAdapter, payload)!.html;
+  const preview = renderUiFields(htmlUiAdapter, form, [])[0]!.html;
+
+  for (const html of [output, preview]) {
+    expect(html).toContain('<dl data-ui="key-value"><dt>Branch</dt><dd>main</dd></dl>');
+    expect(html).toContain('<dl data-ui="key-value" data-metric><dt>Open</dt><dd>0</dd></dl>');
+  }
+  expect(uiViewText(payload)).toBe("Branch: main\n\nOpen: 0");
+  expect(renderUiView(htmlUiAdapter, { kind: "view", nodes: [{ ...nodes[1], variant: "large" }] })).toBeUndefined();
 });
 
 it("renders an accessible Loading placeholder and preserves its label in text exports", () => {

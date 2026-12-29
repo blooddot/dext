@@ -66,7 +66,7 @@ export class InteractionController {
     }, event.userInput.status === "waiting");
     if (event.uiInteraction && event.uiInteraction.turnId === turnId) this.inputNotifications.observe({
       sessionId, turnId, requestId: event.uiInteraction.requestId, kind: "ui"
-    }, event.uiInteraction.status === "waiting");
+    }, event.uiInteraction.status === "waiting", event.uiInteraction.form.notify);
   }
 
   isWaiting(target: InputNotificationTarget): boolean {

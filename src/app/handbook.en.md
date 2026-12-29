@@ -40,6 +40,10 @@ In chat, Enter sends and Shift+Enter inserts a newline. Turn off `dext.submitOnE
 
 ## Conversations and history
 
+- Ctrl+Tab / Ctrl+Shift+Tab cycle through tabs in display order. Alt+← / Alt+→ go back or forward through visited tabs and reading positions within a conversation. Closing a tab removes its positions.
+- Home / End jump to the previous or next exchange. In text fields they still move the caret. Ctrl+Home / Ctrl+End jump to the top or latest message.
+- Ctrl+F finds questions and answers in the current conversation. Enter / Shift+Enter move between matching turns. Esc closes Find. With focus in the Code editor or an empty conversation's input, Ctrl+F searches the input. Ctrl+H opens History. F2 renames the current conversation.
+- With focus in the Dext sidebar, press Ctrl+T to start a conversation, Ctrl+W to close the active tab, or Ctrl+Shift+T to reopen closed tabs, most recent first. On macOS, use ⌘ instead of Ctrl except for Ctrl+Tab and Ctrl+Shift+Tab. Each window remembers up to 20 closed tabs until it reloads. Discarded drafts and queued messages stay discarded.
 - Use **Dext: New Conversation** to separate tasks. Switch tabs to follow progress. Expand **Thinking** for details. Answer questions and handle approvals in the conversation that raised them. **Turn details** shows elapsed time and usage reported by the backend.
 - **Queue** a new task by sending it during a run. Drag to reorder, edit, or withdraw queued messages. If the queue pauses after a failure or stop, review pending messages before clicking **Resume queue**.
 - **Steer** the current task with **Steer the running turn** or Ctrl/Cmd+Shift+Enter when available in Codex, Claude Code, or Pi. Look for **User instruction** in the activity log to confirm delivery. With DeepSeek Harness, use the queue.
@@ -156,9 +160,11 @@ console.log(answer.text);
 
 ## Interactive UI
 
-Before designing a workflow interface, read the [Dext UI Guide](./UI-GUIDE.md) for component selection, narrow layouts, status and action conventions, and runnable progress, review and confirmation examples. You can also open it from **UI Kit → UI Guide**. **Compositions** lists examples built from the components in the table below.
+Before designing a workflow interface, read the [Dext UI Guide](./UI-GUIDE.md) and choose the closest composition. Lead with the outcome and exceptions, then organize evidence. Check the rendered result against the guide before delivery. You can also open it from **UI Kit → UI Guide**. **Compositions** lists examples built from the components in the table below.
 
 Run **Dext: View Resources** and open **UI Kit**. Find a component by name and edit the TypeScript example to preview it. Click **Copy** or **Insert in Input** and run it in Code. The preview renders supported examples only.
+
+For dialogs, floating messages and changes to data, see [Motion and examples](./UI-GUIDE.md#motion). Use **Replay** in **UI Kit → Motion**. Choose sequential, staggered or parallel entry with `motion` on `Stack` or `Grid`. See [Choreography and interaction](./UI-GUIDE.md#choreography-and-interaction) and [Standards and implementation references](./UI-GUIDE.md#standards-and-implementation-references). For numbers and lists, call `view.updateComponent` with the same `id` so the view can animate from the previous state. History keeps the final result.
 
 | Goal | Call | Reading the result |
 | --- | --- | --- |
@@ -169,9 +175,11 @@ Run **Dext: View Resources** and open **UI Kit**. Find a component by name and e
 
 `await ui.render(node)` returns a `UiRenderView`. `await ui.open(form, handlers)` returns a `UiOpenView<T>`. Both expose `view.id` and `updateComponent`. Replace a whole display with `await view.updateContent(node)`. History keeps the final valid content. Use `await view.closed` to wait for the interaction to end. For a single submission or cancellation, `await ui.show(form)` returns a `UiShowResult<T>`.
 
+The `ui.Form`, `ui.Dialog` or plain object passed to `ui.open` or `ui.show` accepts `notify?: boolean`. Omitting it or passing `false` keeps the panel silent. Set `notify: true` to request a response reminder in Dext or VS Code. This setting affects only the current panel's reminder. Waiting and interaction behavior stay the same. Shortcuts such as `ui.confirm` still send reminders.
+
 `ui.render`, `ui.show`, `ui.open` and view updates omit plain object properties whose value is `undefined`. For example, `id: selectable ? "files1" : undefined` omits `id` when `selectable` is `false`. Missing required properties and `undefined` array elements still cause errors. Patches keep omitted properties unchanged. To clear a form field, use `await view.updateField("note", { value: null })` or `await view.setValues({ note: null })`.
 
-Browse local data with `ui.List({ searchable: true, pagination: { pageSize: 10 }, dataSource: ["Build", "Test"] })`. For arrays of objects, supply a unique `rowKey` and an `itemTemplate` such as `ui.Markdown({ source: ui.field("content") })`. During a run, use `await view.updateComponent("report", { dataSource: rows })` to replace data in the list or table with `id: "report"`. Search terms stay in the UI and are excluded from form answers. History retains the final data and template.
+Use `ui.List({ dataSource: ["Build", "Test"] })` for a short list. Add `searchable: true` and `pagination: { pageSize: 10 }` for larger collections that need lookup. For arrays of objects, supply a unique `rowKey` and an `itemTemplate` such as `ui.Markdown({ source: ui.field("content") })`. During a run, use `await view.updateComponent("report", { dataSource: rows })` to replace data in the list or table with `id: "report"`. Search terms stay in the UI and are excluded from form answers. History retains the final data and template.
 
 This example displays a selection only after submission. Component builders return data synchronously. Compose a page with `children`. Pass handlers to `ui.open` for live events.
 

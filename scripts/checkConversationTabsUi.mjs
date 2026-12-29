@@ -98,7 +98,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     document.body.classList.remove('vscode-reduce-motion');
     return duration < 0.001;
   })()`), true, 'Reduce Motion takes priority over the icon font animation duration');
+  const command = await evaluate("navigator.platform.startsWith('Mac') ? 4 : 2");
   await evaluate(`document.querySelector('.conversation-tab-close').click()`);
+  await key('w', 87, command);
   assert.equal(await evaluate(`sent.filter(m=>m.type==='closeConversation').length`), 0);
   await evaluate('tabs(false)');await settle();
   assert.deepEqual(await states(), [idle,idle], 'completion hides the indicator and restores tab actions');
@@ -108,14 +110,31 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     { type: 'pinConversation', sessionId: 'pinned', pinned: false }, { type: 'closeConversation', sessionId: 'active' }
   ]);
   await evaluate('sent.length = 0');
+  await click('#code-editor');
+  await key('t', 84, command);
+  await key('T', 84, command | 8);
+  await key('w', 87, command);
+  assert.deepEqual(await evaluate("sent.filter(m => m.type.endsWith('Conversation'))"), [
+    { type: 'newConversation' }, { type: 'reopenClosedConversation' }, { type: 'closeConversation', sessionId: 'active' }
+  ], 'the focused composer handles the three tab shortcuts');
+  await evaluate('sent.length = 0');
+  assert.deepEqual(await evaluate(`(() => {
+    const press = (key, options) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true, ctrlKey: ${command === 2}, metaKey: ${command === 4}, ...options
+    }));
+    return [press('w', {shiftKey:true}), press('t', {altKey:true}), press('t', {repeat:true}), press('w', {isComposing:true})];
+  })()`), [true, true, false, false], 'leave other chords alone and suppress repeated or composing shortcuts');
+  assert.deepEqual(await evaluate("sent.filter(m => m.type.endsWith('Conversation'))"), []);
   // Composer drafts follow their tab. Switching, a host-initiated switch and a
   // brand-new conversation must each show that tab's own text.
   const input = () => evaluate(`document.querySelector('#code-editor .view-lines').textContent`);
   await click('#code-editor');
   await send('Input.insertText', { text: 'draftA' });await settle();
   assert.equal(await input(), 'draftA', 'typing updates the active tab draft');
-  await click('.conversation-tab-close');
+  await key('w', 87, command);
   assert.equal(await evaluate("document.activeElement.matches('dialog.interaction-dialog[open]')"), true);
+  await key('t', 84, command);
+  assert.equal(await evaluate("sent.some(m => m.type === 'newConversation')"), false, 'a modal blocks tab shortcuts');
   await key('Enter', 13);
   assert.equal(await evaluate("document.querySelector('dialog[open]').textContent.includes('Discard unsent messages')"), true);
   await key('Escape', 27);
@@ -261,5 +280,75 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate(`document.querySelector('[data-turn-id="saved"]').textContent.includes('Previous result')`), true,
     'the previous result still loads on demand');
   console.log('PASS switching to a running tab opens only the live turn');
+  await evaluate(`window.showTabs=id=>host({type:'conversations',sessions:['one','two','three'].map(id=>({
+    id,title:id,updatedAt:1,turnCount:60,pinned:false,running:false
+  })),activeId:id,selection,planStatus:'new',hostInitiated:true});
+  window.showSession=id=>host({type:'outputSession',session:{id,createdAt:1,updatedAt:60,previewCount:59,
+    turns:Array.from({length:60},(_,i)=>({id:id+i,createdAt:i,input:'Question '+i,process:[],output:i===59?'Needle in the latest answer':''}))}});
+  showTabs('one');showSession('one');window.port=document.querySelector('#result-body');port.focus();sent.length=0`);
+  await settle();
+  const active = () => evaluate("document.querySelector('.conversation-tab.active').dataset.sessionId");
+  const back = () => key('ArrowLeft', 37, 1);
+  const forward = () => key('ArrowRight', 39, 1);
+  await key('Home', 36);
+  assert.deepEqual(await openTurns(), ['one58']);
+  await key('End', 35);
+  assert.deepEqual(await openTurns(), ['one59']);
+  await back();
+  assert.deepEqual(await openTurns(), ['one58']);
+  await forward();
+  assert.deepEqual(await openTurns(), ['one59']);
+  await key('Home', 36, command);
+  assert.deepEqual(await evaluate("[port.scrollTop,port.querySelectorAll('.output-turn').length]"), [0,60]);
+  await key('End', 35, command);
+  assert.equal(await evaluate("port.scrollTop>0 && port.scrollHeight-port.scrollTop-port.clientHeight<2"), true);
+  await evaluate("port.dispatchEvent(new WheelEvent('wheel',{deltaY:-300}));port.scrollTop-=300");
+  await settle();
+  const readAt = await evaluate("port.scrollTop");
+  await key('Home', 36, command);
+  await back();
+  assert.equal(await evaluate("port.scrollTop"), readAt, 'back returns to the precise reading position');
+  await forward();
+  assert.equal(await evaluate("port.scrollTop"), 0);
+  await back();
+  await key('Tab', 9, 10);
+  assert.equal(await active(), 'three', 'reverse tab wraps');
+  await evaluate("showSession('three')");
+  await settle();
+  await back();
+  assert.equal(await active(), 'one');
+  assert.equal(await evaluate("port.scrollTop"), readAt, 'tab history restores the cached scroll offset');
+  await forward();
+  assert.equal(await active(), 'three');
+  await key('Tab', 9, 2);
+  assert.equal(await active(), 'one');
+  await key('F2', 113);
+  await key('h', 72, command);
+  assert.deepEqual(await evaluate("sent.filter(m=>['renameConversation','openHistory'].includes(m.type))"), [
+    {type:'renameConversation',sessionId:'one'}, {type:'openHistory'}
+  ]);
+  await click('#code-editor');
+  await key('Home', 36);
+  assert.deepEqual(await openTurns(), ['one59'], 'Home in the composer keeps the visible exchange');
+  await key('f', 70, command);
+  assert.equal(await evaluate("document.activeElement.matches('.conversation-find input')"), true);
+  await send('Input.insertText', { text:'needle' });
+  for (let i=0; i<20 && !await evaluate("sent.some(m=>m.type==='findConversation')"); i++) await settle();
+  assert.deepEqual(await evaluate("sent.find(m=>m.type==='findConversation')"), {type:'findConversation',sessionId:'one',query:'needle'});
+  await evaluate(`host({type:'conversationMatches',sessionId:'one',query:'needle',turnIds:['one0','one59']});
+    host({type:'conversationMatches',sessionId:'one',query:'stale',turnIds:[]})`);
+  await settle();
+  assert.deepEqual(await openTurns(), ['one0']);
+  assert.equal(await evaluate("document.querySelector('.conversation-find [role=status]').textContent"),'1/2');
+  assert.equal(await evaluate("sent.filter(m=>m.type==='loadStoredTurn'&&m.turnId==='one0').length"),1);
+  await evaluate(`host({type:'storedTurn',sessionId:'one',turn:{id:'one0',input:'First',createdAt:1,output:'An old Needle',process:[]}})`);
+  assert.equal(await evaluate("CSS.highlights.get('history-hit').size"),1);
+  await key('Enter', 13);
+  assert.deepEqual(await openTurns(), ['one59']);
+  await key('Enter', 13, 8);
+  assert.deepEqual(await openTurns(), ['one0']);
+  await key('Escape', 27);
+  assert.equal(await evaluate("document.querySelector('.conversation-find').hidden && !CSS.highlights.has('history-hit')"), true);
+  console.log('PASS tab and turn shortcuts, navigation history, reading position and lazy answer search');
   console.log('PASS rounded tab background, aligned and scrollable tabs, roles, focus, running state, close/pin, drafts and dragging');
 });

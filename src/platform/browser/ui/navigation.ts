@@ -1,3 +1,6 @@
+import { dragDrawer, fadePage, prepareMotion, registerMotion, switchPanel } from "./motion.js";
+import { registerToasts } from "./toast.js";
+
 let nextTabGroup = 0;
 
 /** Both History HTML and live DOM contain the same markup. Assign unique ARIA
@@ -31,14 +34,11 @@ export function registerUiNavigation(): void {
     }
     disconnectedCallback(): void { cancelAnimationFrame(this.frame); this.observer.disconnect(); }
   });
-  customElements.define("dext-ui-toast", class extends HTMLElement {
-    connectedCallback(): void {
-      const close = this.querySelector("button");
-      if (close) close.onclick = () => { this.hidden = true; };
-    }
-  });
+  registerToasts();
+  registerMotion();
   customElements.define("dext-ui-pages", class extends HTMLElement {
     private events?: AbortController;
+    private stopFade: (() => void) | undefined;
     connectedCallback(): void {
       const nav = this.querySelector<HTMLElement>(":scope > nav");
       if (!nav) return;
@@ -60,6 +60,10 @@ export function registerUiNavigation(): void {
           pages[current]!.hidden = true;
           pages[index]!.hidden = false;
         }
+        if (index !== current) {
+          this.stopFade?.();
+          this.stopFade = fadePage(pages[remote ? 0 : index]!);
+        }
         current = index;
         status.textContent = `${current + 1} / ${count}`;
         const focused = document.activeElement;
@@ -80,9 +84,11 @@ export function registerUiNavigation(): void {
       }, { signal });
       pages.forEach((page, index) => page.addEventListener("ui-reveal", () => show(index), { signal }));
     }
-    disconnectedCallback(): void { this.events?.abort(); }
+    disconnectedCallback(): void { this.events?.abort(); this.stopFade?.(); }
   });
   customElements.define("dext-ui-overlay", class extends HTMLElement {
+    private stopDrag: (() => void) | undefined;
+    disconnectedCallback(): void { this.stopDrag?.(); this.stopDrag = undefined; }
     connectedCallback(): void {
       const trigger = this.querySelector<HTMLButtonElement>(":scope > button");
       const panel = this.querySelector<HTMLElement>(":scope > [popover]");
@@ -92,23 +98,37 @@ export function registerUiNavigation(): void {
       close.popoverTargetElement = panel;
       close.popoverTargetAction = "hide";
       close.autofocus = true;
-      panel.ontoggle = () => trigger.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
+      const grip = panel.querySelector<HTMLElement>(":scope > header > [data-drag-handle]");
+      panel.ontoggle = () => {
+        const open = panel.matches(":popover-open");
+        trigger.setAttribute("aria-expanded", String(open));
+        this.stopDrag?.();
+        this.stopDrag = open && grip ? dragDrawer(panel, grip) : undefined;
+      };
     }
   });
   customElements.define("dext-ui-tabs", class extends HTMLElement {
+    private stopMotion: (() => void) | undefined;
+    disconnectedCallback(): void { this.stopMotion?.(); this.stopMotion = undefined; }
     connectedCallback(): void {
       if (this.dataset.bound) return;
       const list = this.querySelector<HTMLElement>(":scope > [role=tablist]");
       if (!list) return;
       this.dataset.bound = "true";
+      if (this.dataset.motion === "shared") prepareMotion(this);
       const id = "ui-tabs-" + ++nextTabGroup;
       const tabs = [...list.querySelectorAll<HTMLButtonElement>(":scope > [role=tab]")];
       const panels = [...this.querySelectorAll<HTMLElement>(":scope > [role=tabpanel]")];
       const select = (selected: number): void => {
-        tabs.forEach((tab, i) => {
-          tab.tabIndex = i === selected ? 0 : -1;
-          tab.setAttribute("aria-selected", String(i === selected));
-          panels[i]!.hidden = i !== selected;
+        const panel = panels[selected];
+        if (!panel || !panel.hidden) return;
+        this.stopMotion?.();
+        this.stopMotion = switchPanel(this, panels.find(item => !item.hidden), panel, () => {
+          tabs.forEach((tab, i) => {
+            tab.tabIndex = i === selected ? 0 : -1;
+            tab.setAttribute("aria-selected", String(i === selected));
+            panels[i]!.hidden = i !== selected;
+          });
         });
       };
       const request = (index: number): void => {
