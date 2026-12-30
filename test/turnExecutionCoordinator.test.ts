@@ -604,7 +604,7 @@ describe("TurnExecutionCoordinator", () => {
     const h = createConversationHarness({ resolveSkillCommand, executeInput, draftResource });
     await h.seed([
       conversation("code", [{ id: "before", input: "earlier question", output: "earlier answer", createdAt: 1, process: [] }]),
-      { ...conversation("resource"), resource: { type: "skill", scope: "project" } }
+      { ...conversation("resource"), resource: { type: "skill", scope: "project", draft: { name: "demo", content: "Initial draft" } } }
     ]);
     for (const id of ["code", "resource"]) {
       h.controller.activate(h.controller.session(id)!);
@@ -619,13 +619,13 @@ describe("TurnExecutionCoordinator", () => {
     expect(executeInput.mock.calls[0]?.[1].commandInstruction).toBeUndefined();
 
     h.controller.activate(h.controller.session("resource")!);
-    await h.coordinator.execute(h.controller.session("resource")!, "agent", "/review src/a.ts", { resourceSource: "import" });
+    await h.coordinator.execute(h.controller.session("resource")!, "agent", "/review src/a.ts");
     expect(resolveSkillCommand).not.toHaveBeenCalled();
-    expect(draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
+    expect(draftResource.mock.calls[0]?.[1]).toBe("/review src/a.ts");
     expect(draftResource.mock.calls[0]?.[2].rules).toBeUndefined();
     expect(draftResource.mock.calls[0]?.[2].skills).toBeUndefined();
     expect(draftResource.mock.calls[0]?.[2].commandInstruction).toBeUndefined();
-    expect((await h.history.sessions()).find((session) => session.id === "resource")?.turns[0]?.resourceSource).toBe("import");
+    expect((await h.history.sessions()).find((session) => session.id === "resource")?.turns[0]?.mode).toBe("ask");
   });
 
   it("publishes an Agent result without registering pending review state", async () => {

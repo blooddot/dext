@@ -5,7 +5,6 @@ export interface QueuedTurn {
   source: string;
   queuedAgent?: { profileId: string; model: string; reasoningEffort: string; speed: string; serviceTier: string };
   planPath?: string;
-  resourceSource?: "describe" | "import";
 }
 
 export class QueuedTurns {

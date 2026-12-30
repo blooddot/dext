@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../src/features/agents/contracts/agent.js";
-import { builtinCliFields, CLI_BUILTIN_IDS, specializeBuiltinCli } from "../src/features/agents/domain/builtinCli.js";
+import { AGENT_METHODS } from "../src/shared/lib/dextApi.js";
+import { builtinCliFields, specializeBuiltinCli } from "../src/features/agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
@@ -39,10 +40,8 @@ function setup() {
 }
 
 describe("per-call built-in CLI options", () => {
-  it.each(["ask", "plan", "agent", "skill", "template", "create"])("specializes %s for Pi without inheriting Codex tiers", (id) => {
-    // `create` is a legacy specialization id; resource creation uses the host
-    // draft flow rather than a public Code callable in this checkout.
-    const definition = BUILTIN_METHODS.find((method) => method.id === id) ?? { ...BUILTIN_METHODS.find((method) => method.id === "ask")!, id };
+  it.each(["ask", "plan", "agent", "skill", "template"])("specializes %s for Pi without inheriting Codex tiers", (id) => {
+    const definition = BUILTIN_METHODS.find((method) => method.id === id)!;
     expect(specializeBuiltinCli(definition, "pi").input.find((field) => field.name === "model")).toMatchObject({ type: "object", shapeType: "agent.PiModelOptions" });
   });
   it("routes Pi model identity and advertised reasoning without inherited speed", async () => {
@@ -162,10 +161,7 @@ describe("built-in CLI contract", () => {
   const modelField = (source: readonly AgentProfile[]) => builtinCliFields(source).find((field) => field.name === "model")!;
 
   it("lists exactly the built-in ids that accept CLI overrides", () => {
-    expect([...CLI_BUILTIN_IDS].sort()).toEqual(["agent", "ask", "create", "plan", "skill", "template"]);
-    for (const id of ["ask", "plan", "agent", "template", "skill"]) expect(CLI_BUILTIN_IDS.has(id)).toBe(true);
-    expect(CLI_BUILTIN_IDS.has("terminal")).toBe(false);
-    expect(CLI_BUILTIN_IDS.has("ui.select")).toBe(false);
+    expect([...AGENT_METHODS].sort()).toEqual(["agent", "ask", "plan", "skill", "template"]);
   });
 
   it("declares the cli enum and the Codex model dictionary", () => {

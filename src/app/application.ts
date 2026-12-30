@@ -1,3 +1,8 @@
+import type { HistoryOperations } from "../features/conversations/host/historyOperations.js";
+import { contentHash } from "../platform/node/hash.js";
+import type { OperationItem } from "../shared/contracts/operationResults.js";
+import type { DiffComments } from "../platform/vscode/diffComments.js";
+import { draftOperation, runOperation } from "./codeOperations.js";
 import type { AgentDiscovery } from "../features/agents/contracts/agentRunner.js";
 import { agentCapabilities } from "../features/agents/domain/agentCapabilities.js";
 import { applyEdits, modify } from "jsonc-parser/lib/esm/main.js";
@@ -6,7 +11,8 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import * as vscode from "vscode";
-import { workspaceHandbooks } from "./handbook.js";
+import { bundledUiGuide, workspaceHandbooks } from "./handbook.js";
+import { legacyHandbookFiles } from "./legacyHandbook.js";
 import { resolveOutputLanguages } from "./outputLanguage.js";
 import type { AgentAssertionSnapshot } from "../features/agents/host/components/agentAssertions.js";
 import { DefaultAgentRunner } from "../features/agents/host/agentRouter.js";
@@ -38,11 +44,14 @@ import { AgentProfileStore } from "../features/agents/host/agentProfiles.js";
 import { DEFAULT_DISPATCH_CONCURRENCY, DextKernelHost } from "../runner/dextHost.js";
 import { VsCodeContextHost } from "../platform/vscode/contextHost.js";
 import { applyPatchHandler } from "../platform/vscode/patchHost.js";
-import { execute, terminalRunHandler } from "../platform/vscode/terminalHost.js";
+import { terminalRunHandler } from "../platform/vscode/terminalHost.js";
 import { loadEditorTokenTheme } from "../platform/vscode/theme.js";
 import type { SidebarState } from "../platform/webviewProtocol.js";
 import { REVIEW_FILTER_THRESHOLD, UI_LIMITS, type UiOption } from "../shared/ui/contracts/uiForm.js";
+import { type ResourceOperations } from "../features/resources/host/resourceOperations.js";
 import { selectionReviewUi } from "../shared/ui/api/interactionUi.js";
+import { renderResourceDraftProgress, type DraftStage } from "../features/resources/presentation/resourceDraftProgress.js";
+import type { ResolvedInvocation } from "../shared/contracts/types.js";
 
 import { parseMcpManifest } from "../features/mcp/domain/mcpManifest.js";
 import { McpToolRegistry, authDiagnostic, mcpCredentialKind, redactedMcpUrl } from "../features/mcp/host/mcpRegistry.js";
@@ -57,7 +66,7 @@ import { DextStorage, type StorageLocation } from "../platform/vscode/dextStorag
 import { moduleChanges, moduleDraft, moduleResponse } from "../features/resources/contracts/moduleDraft.js";
 import { apiGraph, reviewModuleGraph } from "../features/resources/host/apiGraph.js";
 import { apiIndexChange, apiIndexPath } from "../features/resources/host/apiIndex.js";
-import { describeFinding, inspectRefactorStructure, refactorSummary, reviewRefactor, type RefactorStructure } from "../features/resources/domain/apiRefactorQuality.js";
+import { refactorCheckInput, inspectRefactorStructure, refactorSummary, reviewRefactor, type RefactorStructure } from "../features/resources/domain/apiRefactorQuality.js";
 import { RESOURCE_DIRECTORIES, MODULE_DRAFT_SCHEMA, apiSnapshot, apiHelperDirectory, mergeResourceFiles, resourceFileLabels, resourceFileName, resourceFilePathSegments, resourceFiles, resourcePathSegments, RESOURCE_DRAFT_SCHEMA, resourcePrompt, type ResourceDocument, type ResourceFileLimits, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import { skillEntryId, type ResourcePackRef } from "../features/resources/contracts/resourceDocuments.js";
 import { importSkillPack, preflightSkillPack, SKILL_PACK_MAX_FILES, SKILL_PACK_MAX_BYTES, SKILL_FILE_MAX_BYTES, SKILL_SUPPORT_FILE_MAX_BYTES, type ImportSkillPackOptions, type SkillImportChoice, type SkillPackDraft } from "../features/resources/host/skillImporter.js";
@@ -225,6 +234,14 @@ export class DextApplication {
   onApiReload: (() => void) | undefined;
   private readonly composerNodeCache = new Map<string, Map<string, ComposerNodeType>>();
   readonly registry = new MethodRegistry();
+  resourceOperations?: ResourceOperations;
+  historyOperations?: HistoryOperations;
+  reviewComments?: Pick<DiffComments, "snapshots" | "resolve">;
+
+  requireTrustedRoot() {
+    if (!this.workspaceTrusted) throw new Error("A trusted local workspace is required.");
+    return this.workspaceRoot;
+  }
   private readonly contextResolver = new ContextResolver(new VsCodeContextHost(() => this.storage), input => this.storage.attachmentPrompt(input));
   readonly runtime = new DextRuntime(
     this.registry,
@@ -233,6 +250,11 @@ export class DextApplication {
     {
       terminalRun: terminalRunHandler,
       applyPatch: applyPatchHandler,
+      resourceOperation: call => runOperation(this, call),
+      draftCodeResource: call => {
+        if (!call.metadata.draftCodeResource) throw new Error(`${call.method.id} requires a Dext Code conversation.`);
+        return call.metadata.draftCodeResource(call);
+      },
       queuePlanExecution: async ({ arguments: args, metadata }) => {
         if (!metadata.canQueuePlanExecution) throw new Error("executePlan requires a Dext Code conversation.");
         const planPath = await this.validateQueuedPlan(args.planPath, args.planHash);
@@ -644,7 +666,7 @@ export class DextApplication {
 
   private typeFilesReady: Promise<void> = Promise.resolve();
   private handbook = workspaceHandbooks.en;
-  private availableHandbook: typeof this.handbook | undefined;
+  private availableChapters: typeof this.handbook.chapters | undefined;
   private availableGuide: vscode.Uri | undefined;
 
   waitForTypeFiles(): Promise<void> { return this.typeFilesReady; }
@@ -741,34 +763,51 @@ export class DextApplication {
 
   /** Sync independently so a handwritten document never blocks the other reference. */
   private async writeWorkspaceHandbook(): Promise<void> {
-    this.availableHandbook = undefined;
+    this.availableChapters = undefined;
     this.availableGuide = undefined;
     if (!this.workspaceTrusted || !this.workspaceUri) return;
     const root = this.workspaceUri;
     const directory = vscode.Uri.joinPath(root, ".dext");
     const handbook = this.handbook;
-    for (const file of [handbook, handbook.guide]) {
+    const synced = new Set<string>();
+    for (const file of handbook.files) {
       const target = vscode.Uri.joinPath(directory, file.path);
       try {
         if (!await insideRealRoot(root.fsPath, target.fsPath, { allowRoot: false })) continue;
-        await vscode.workspace.fs.createDirectory(directory);
+        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(target, ".."));
         await this.writeIfChanged(target, file.content, file.marker);
-        if (file === handbook) this.availableHandbook = handbook;
-        else this.availableGuide = target;
+        synced.add(file.path);
       } catch (error) {
         this.configDiagnostics.push(`Dext ${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    this.availableChapters = handbook.chapters.filter(chapter => synced.has(chapter.path));
+    if (synced.has(handbook.guide.path) && synced.has(handbook.examples.path)) {
+      this.availableGuide = vscode.Uri.joinPath(directory, handbook.guide.path);
+    }
+    if (synced.size === handbook.files.length) {
+      try {
+        for (const legacy of await legacyHandbookFiles(root.fsPath)) {
+          if (!vscode.workspace.textDocuments.some(doc => doc.isDirty && localPathKey(doc.uri.fsPath) === localPathKey(legacy))) {
+            await vscode.workspace.fs.delete(vscode.Uri.file(legacy));
+          }
+        }
+      } catch (error) {
+        this.configDiagnostics.push(`Dext handbook migration: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
 
   async uiGuide() {
     await this.typeFilesReady;
-    return { ...this.handbook.guide, uri: this.workspaceTrusted ? this.availableGuide : undefined };
+    const uri = this.workspaceTrusted ? this.availableGuide : undefined;
+    const { path, content } = this.handbook.guide;
+    return { path, content: uri ? content : bundledUiGuide(this.handbook), uri };
   }
 
   private uiGuideInstructions(): string[] {
     return this.workspaceTrusted && this.availableGuide
-      ? [`When creating or modifying a Dext API that displays content or requests user input, first read .dext/${this.handbook.guide.path} and follow its component, layout, status and action guidance. Start with the closest composition. Keep related values and locations near their labels. Use columns only for independent reading tasks. Apply the visual checklist to rendered narrow and wide views, including expanded content and exceptions. Report any checks you could not run. Do not run a business workflow solely for a preview.`]
+      ? [`When creating or modifying a Dext API that displays content or requests user input, first read .dext/${this.handbook.guide.path}. Start with the closest composition and follow the linked component and visual guidelines for layout, status and actions. Consult the motion guidelines when adding transitions or animated feedback. Keep related values and locations near their labels. Use columns only for independent reading tasks. Apply the visual checklist to rendered narrow and wide views, including expanded content and exceptions. Report any checks you could not run. Do not run a business workflow solely for a preview.`]
       : [];
   }
 
@@ -1342,22 +1381,29 @@ export class DextApplication {
     return packs;
   }
 
-  /**
-   * Runs a pack's own `install.mjs` or `update.mjs` once the user has seen the
-   * exact command. The click is the only trigger: nothing scans and runs a pack.
-   */
-  async runSkillPackScript(packId: string, script: "install.mjs" | "update.mjs", scope: ResourceScope, confirm: (command: string) => Promise<boolean>): Promise<void> {
-    if (!isSkillPackId(packId)) throw new Error(`Invalid Skill pack id '${String(packId)}'.`);
-    if (!this.workspaceTrusted) throw new Error("Running a Skill pack script requires a trusted local workspace.");
-    const file = vscode.Uri.joinPath(this.resourceBase(scope), "skill-packs", packId, script);
-    try { await vscode.workspace.fs.stat(file); } catch { throw new Error(`Skill pack '${packId}' has no ${script}.`); }
-    const command = `node "${file.fsPath}"`;
-    if (!await confirm(command)) return;
-    const result = await execute(command, this.workspaceRoot, 180_000, {});
-    if (result.kind !== "terminal" || result.status !== "succeeded") {
-      const tail = `${result.stdout}\n${result.stderr}`.trim().split(/\r?\n/).filter(Boolean).slice(-12).join("\n");
-      throw new Error(`${script} failed for '${packId}'${tail ? `:\n${tail}` : "."}`);
-    }
+  async operationPacks(scope: ResourceScope): Promise<OperationItem<"InstalledPack">[]> {
+    const installed = await this.readInstalledSkillPacks(scope);
+    const refs = new Map([...await this.skillPackRefs(scope)].map(([, ref]) => [ref.id, ref]));
+    return installed.map(({ id, manifest }) => ({
+      id, scope, name: manifest.name, version: skillPackRelease(manifest),
+      upgrade: looksLikeGithubUrl(manifest.source), install: !!refs.get(id)?.install, update: !!refs.get(id)?.update
+    }));
+  }
+
+  skillScriptDirectory(scope: ResourceScope) {
+    return this.resourceBase(scope).fsPath;
+  }
+
+  skillUpgradeHost(): SkillPackUpgradeHost {
+    return {
+      // Code has already reviewed the pinned plan before committing it.
+      confirm: () => Promise.resolve(true),
+      dirtyPaths: () => vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === "file").map(doc => doc.uri.fsPath),
+      trash: async target => {
+        try { await vscode.workspace.fs.delete(vscode.Uri.file(target), { recursive: true, useTrash: true }); }
+        catch (error) { if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") throw error; }
+      }
+    };
   }
 
   /**
@@ -1367,6 +1413,10 @@ export class DextApplication {
    * conversation and is intentionally untouched.
    */
   async upgradeSkillPack(packId: string, scope: ResourceScope, host: SkillPackUpgradeHost): Promise<SkillPackUpgradeResult> {
+    return (await this.prepareSkillUpgrade(packId, scope)).commit(host);
+  }
+
+  async prepareSkillUpgrade(packId: string, scope: ResourceScope) {
     if (!isSkillPackId(packId)) throw new Error(`Invalid Skill pack id '${String(packId)}'.`);
     this.resourceRoot("skill", scope);
     const base = this.resourceBase(scope);
@@ -1387,6 +1437,7 @@ export class DextApplication {
     const to = skillPackRelease(imported.manifest);
     const commitFrom = shortCommit(installed.manifest.commit);
     const commitTo = shortCommit(imported.manifest.commit);
+    const item: OperationItem<"PackChange"> = { id: packId, scope, from, to, commitFrom, commitTo, status: "available", detail: "" };
     // The same commit can now supply a previously missed companion or hook.
     const sources = (manifest: SkillPackManifest) => manifest.skills.map(({ id, agent, directory }) =>
       JSON.stringify([id, agent, directory])).sort().join("\n");
@@ -1394,7 +1445,10 @@ export class DextApplication {
     if (installed.manifest.commit && imported.manifest.commit === installed.manifest.commit
       && sources(installed.manifest) === sources(imported.manifest)
       && recordedHooks(installed.manifest) >= recordedHooks(imported.manifest)) {
-      return { updated: false, name: installed.manifest.name, from, to };
+      item.status = "unchanged";
+      item.detail = "Already up to date.";
+      return { item, commit: (): Promise<SkillPackUpgradeResult> =>
+        Promise.resolve({ updated: false, name: installed.manifest.name, from, to }) };
     }
     this.validateResource("skill", imported.draft);
     const plan = await buildSkillPackUpgradePlan({
@@ -1409,24 +1463,37 @@ export class DextApplication {
     // may record the default branch while its files match the release.
     const installedContent = await this.readSkillPackContent(base, packId, installed.manifest);
     const content = installedContent ? compareSkillPackContent({ packId, planFiles: plan.files, installed: installedContent }) : undefined;
+    const fingerprint = (files: Map<string, Uint8Array> | undefined) =>
+      files && JSON.stringify([...files].map(([path, bytes]) => [path, contentHash(bytes)]).sort());
+    const baseline = fingerprint(installedContent);
+    const recheck = async () => {
+      const current = (await this.readInstalledSkillPacks(scope)).find(pack => pack.id === packId);
+      if (!current || current.sourceText !== installed.sourceText ||
+          baseline !== fingerprint(await this.readSkillPackContent(base, packId, current.manifest))) {
+        throw new Error("The Skill pack changed while confirming the update. Refresh Resources and try again.");
+      }
+    };
     if (content?.identical) {
-      const refreshed = await this.refreshSkillPackMetadata(base, packId, plan.files, host.dirtyPaths());
-      return {
-        updated: false,
-        name: installed.manifest.name,
-        from,
-        to,
-        ...(refreshed ? { refreshed: true } : {}),
-        ...(commitFrom ? { commitFrom } : {}),
-        ...(commitTo ? { commitTo } : {})
-      };
+      item.detail = "Release metadata only. Installed content is unchanged.";
+      return { item, commit: async (host: SkillPackUpgradeHost): Promise<SkillPackUpgradeResult> => {
+        await recheck();
+        const refreshed = await this.refreshSkillPackMetadata(base, packId, plan.files, host.dirtyPaths());
+        return {
+          updated: false,
+          name: installed.manifest.name,
+          from,
+          to,
+          ...(refreshed ? { refreshed: true } : {}),
+          ...(commitFrom ? { commitFrom } : {}),
+          ...(commitTo ? { commitTo } : {})
+        };
+      } };
     }
     const remove = [
       ...plan.removeSkills.map((id) => join(base.fsPath, "skills", id)),
       join(base.fsPath, "skill-packs", packId)
     ];
     const written = new Set<string>([...remove, ...plan.files.map((file) => join(base.fsPath, ...file.path.split("/")))]);
-    this.assertUpgradeTargetsClear(written, host.dirtyPaths());
     const detail = [
       ...(from === to
         ? [
@@ -1441,45 +1508,47 @@ export class DextApplication {
         : [`From ${from} to ${to}.`]),
       ...(plan.addedSkills.length ? [`Added Skills: ${plan.addedSkills.join(", ")}.`] : []),
       ...(plan.removedSkills.length ? [`Removed Skills: ${plan.removedSkills.join(", ")}.`] : []),
+      ...(content ? [...content.added.map(path => "+ " + path), ...content.removed.map(path => "- " + path),
+        ...content.changed.map(path => "~ " + path)] : []),
       "Local edits inside these directories are replaced.",
       "",
       "Moved to Trash:",
       ...remove
     ].join("\n");
-    if (!await host.confirm({ label: `Skill pack '${installed.manifest.name}'`, detail, from, to, remove })) {
-      return { updated: false, cancelled: true, name: installed.manifest.name, from, to };
-    }
-    // Import can take a while. Refuse to overwrite a pack that changed while
-    // the user was reading the confirmation.
-    const current = (await this.readInstalledSkillPacks(scope)).find((pack) => pack.id === packId);
-    if (!current || current.sourceText !== installed.sourceText) {
-      throw new Error("The Skill pack changed while confirming the update. Refresh Resources and try again.");
-    }
-    const backups = await this.backupSkillPackPaths(remove);
-    const writeFiles: string[] = [];
-    try {
-      for (const path of remove) await host.trash(path);
-      for (const file of plan.files) {
-        const uri = vscode.Uri.joinPath(base, ...file.path.split("/"));
-        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(uri, ".."));
-        await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(file.content));
-        writeFiles.push(uri.fsPath);
+    item.detail = detail;
+    return { item, commit: async (host: SkillPackUpgradeHost): Promise<SkillPackUpgradeResult> => {
+      this.assertUpgradeTargetsClear(written, host.dirtyPaths());
+      if (!await host.confirm({ label: `Skill pack '${installed.manifest.name}'`, detail, from, to, remove })) {
+        return { updated: false, cancelled: true, name: installed.manifest.name, from, to };
       }
-    } catch (error) {
-      const failures = await this.restoreSkillPackFiles(writeFiles, backups);
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(failures.length
-        ? `Skill pack update failed: ${message}. Could not restore: ${failures.join(", ")}.`
-        : `Skill pack update failed: ${message}. The previous pack was restored.`);
-    }
-    return {
-      updated: true,
-      name: installed.manifest.name,
-      from,
-      to,
-      ...(commitFrom ? { commitFrom } : {}),
-      ...(commitTo ? { commitTo } : {})
-    };
+      await recheck();
+      this.assertUpgradeTargetsClear(written, host.dirtyPaths());
+      const backups = await this.backupSkillPackPaths(remove);
+      const writeFiles: string[] = [];
+      try {
+        for (const path of remove) await host.trash(path);
+        for (const file of plan.files) {
+          const uri = vscode.Uri.joinPath(base, ...file.path.split("/"));
+          await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(uri, ".."));
+          await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(file.content));
+          writeFiles.push(uri.fsPath);
+        }
+      } catch (error) {
+        const failures = await this.restoreSkillPackFiles(writeFiles, backups);
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(failures.length
+          ? `Skill pack update failed: ${message}. Could not restore: ${failures.join(", ")}.`
+          : `Skill pack update failed: ${message}. The previous pack was restored.`);
+      }
+      return {
+        updated: true,
+        name: installed.manifest.name,
+        from,
+        to,
+        ...(commitFrom ? { commitFrom } : {}),
+        ...(commitTo ? { commitTo } : {})
+      };
+    } };
   }
 
   /**
@@ -1640,7 +1709,7 @@ export class DextApplication {
     });
   }
 
-  private refactorStructure(document: ResourceDocument, target: ResourceTarget): Promise<RefactorStructure> {
+  refactorStructure(target: ResourceTarget, document: ResourceDocument = target): Promise<RefactorStructure> {
     return inspectRefactorStructure(document, document.layout?.primary.slice(4) ?? target.path, (content, name) => this.apiFlow(content, name), target.selection);
   }
 
@@ -1654,8 +1723,8 @@ export class DextApplication {
       if (!(error instanceof Error)) throw error;
       return { errors: [error.message], improvements: [], advisory: [], after: undefined };
     }
-    const before = original ?? await this.refactorStructure(target, target);
-    const after = await this.refactorStructure(draft, target);
+    const before = original ?? await this.refactorStructure(target);
+    const after = await this.refactorStructure(target, draft);
     const review = reviewRefactor(before, after, resource.refactor === "split", resolved, !!draft.layout);
     if (draft.layout) {
       const result = await reviewModuleGraph(graph ?? await this.readApiGraph(scope), target, draft, this.syntaxAssets);
@@ -1709,11 +1778,16 @@ export class DextApplication {
       : {};
   }
 
+  private handbookReferences(type: ResourceKind): string[] {
+    return this.workspaceTrusted && this.availableChapters
+      ? this.availableChapters.filter(chapter => chapter.resources.includes(type)).map(chapter => `.dext/${chapter.path}`)
+      : [];
+  }
+
   private async resourceReferences(type: ResourceKind): Promise<string[]> {
     if (!this.workspaceTrusted) return [];
     await this.typeFilesReady;
-    const handbook = this.availableHandbook;
-    const references = handbook ? [`.dext/${handbook.path} (${handbook.chapters[type]})`] : [];
+    const references = this.handbookReferences(type);
     const declaration = type === "api" ? this.workspaceDeclarationPath() : undefined;
     if (declaration && existsSync(declaration)) references.push(`.dext/${DEXT_TYPES_PATH}`);
     const instructions = references.length ? [`Dext references if needed: ${references.join(", ")}`] : [];
@@ -1733,7 +1807,8 @@ export class DextApplication {
           resource.target.selection.unreferenced.map(path => "- " + path).join("\n")] : []),
       ...(flowIssues.length ? [this.apiFlowIssueText(flowIssues)] : []),
       resource.target ? "Review the diff, then apply, discard or describe changes."
-        : resource.origin === "import" ? "Choose Install to add the selected Skills and files." : "Review the files before saving."].join("\n\n");
+        : resource.origin === "import" ? "Choose Install to add the selected Skills and files."
+        : resource.type === "mcp" ? "Review the files before saving." : "The resource will be saved when the turn succeeds."].join("\n\n");
   }
 
   /** A path lookup relative to the `.dext/` (or global) root. */
@@ -1841,53 +1916,75 @@ export class DextApplication {
     return importSkillPack(input, options);
   }
 
-  async draftResource(resource: ResourceSession, input: string, metadata: Readonly<ExecutionMetadata> = {}): Promise<{ draft: ResourceDocument; response: InputExecutionResponse }> {
-    if (!input.trim()) throw new Error("Describe the resource or the changes to make.");
+  async draftCodeResource(call: ResolvedInvocation, current?: ResourceSession) {
+    return draftOperation({ app: this, call, current, trusted: this.workspaceTrusted,
+      input: typeof call.arguments.input === "string" ? call.arguments.input : "" });
+  }
+
+  async finishCodeDraft(call: ResolvedInvocation, resource: ResourceSession, input: string, importing: boolean,
+    structure?: RefactorStructure, editing?: { type: ResourceKind; path: string; scope: ResourceScope }) {
+    const { metadata } = call;
+    const creating = call.method.id === "api.create";
+    const start = importing ? "Read Skill source" : creating ? "Read resource guidance" : editing ? "Read resource" : "Read API scope";
+    metadata.signal?.throwIfAborted();
+    const progress = renderResourceDraftProgress(metadata.renderDisplay, resource, start);
+    const stop = () => progress.finish("skipped");
+    metadata.signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const { draft, result } = importing
+        ? await this.draftSkillImport(resource, input, metadata, progress.advance)
+        : await this.draftResource(resource, input, metadata, progress.advance, structure);
+      metadata.signal?.throwIfAborted();
+      progress.finish("completed");
+      return { resource: { ...resource, draft, saved: false }, result: editing
+        ? { kind: "apiEdit" as const, ...editing, status: "draft" as const, text: result.text }
+        : result };
+    } catch (error) {
+      if (!metadata.signal?.aborted) progress.finish("failed", error instanceof Error ? error.message : String(error));
+      throw error;
+    } finally {
+      metadata.signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  async draftSkillImport(resource: ResourceSession, input: string, metadata: Readonly<ExecutionMetadata> = {},
+    progress?: (stage: DraftStage, attempt: number) => void) {
     this.resourceRoot(resource.type, resource.scope);
-    const resourceSource = metadata.resourceSource ?? "describe";
-    // Import is a deterministic installer for a new Skill. A draft produced by
-    // an earlier import may be replaced on retry; a model draft or an existing
-    // saved resource may not.
-    if (resourceSource === "import" && (resource.type !== "skill" || resource.target
-      || (resource.draft && resource.origin !== "import"))) {
+    if (resource.type !== "skill" || resource.target || (resource.draft && resource.origin !== "import")) {
       throw new Error("Import is only available for a new Skill with no existing draft.");
     }
-    if (resourceSource === "import") {
-      if (!looksLikeGithubUrl(input)) {
-        throw new Error("Import needs a single public GitHub repository, tree, or SKILL.md URL.");
-      }
-      const started = Date.now();
-      const imported = await this.importSkillPack(input.trim(), {
-        analyzer: this.skillImportAnalyzer(metadata),
-        chooseSkills: (choices, skipped) => this.chooseImportSkills(choices, skipped, metadata),
-        ...(metadata.signal ? { signal: metadata.signal } : {})
-      });
-      resource.origin = "import";
-      const warnings = await this.preflightImportedSkill(resource, imported.draft);
-      this.validateResource("skill", imported.draft);
-      const report = warnings.length
-        ? `${imported.report}\n\n## Warnings\n${warnings.map((warning) => `- ${warning}`).join("\n")}`
-        : imported.report;
-      const text = `${report}\n\n${this.renderDraftText(resource, imported.draft)}`;
-      const execution = {
-        invocation: {
-          kind: "invocation" as const,
-          method: "ask",
-          arguments: [{ name: "input", value: input.trim() }],
-          source: "chat" as const
-        },
-        method: { id: "ask", title: "Ask", kind: "command" as const, source: "builtin" as const },
-        result: { kind: "ask" as const, text },
-        durationMs: Date.now() - started
-      };
-      return { draft: imported.draft, response: { kind: "workflow", executions: [execution] } };
+    if (!looksLikeGithubUrl(input)) {
+      throw new Error("Import needs a single public GitHub repository, tree, or SKILL.md URL.");
     }
+    const imported = await this.importSkillPack(input.trim(), {
+      analyzer: this.skillImportAnalyzer(metadata),
+      chooseSkills: async (choices, skipped) => {
+        progress?.("Choose Skills", 0);
+        return this.chooseImportSkills(choices, skipped, metadata);
+      },
+      ...(metadata.signal ? { signal: metadata.signal } : {})
+    });
+    progress?.("Check import", 0);
+    resource.origin = "import";
+    const warnings = await this.preflightImportedSkill(resource, imported.draft);
+    this.validateResource("skill", imported.draft);
+    const report = warnings.length
+      ? `${imported.report}\n\n## Warnings\n${warnings.map((warning) => `- ${warning}`).join("\n")}`
+      : imported.report;
+    const text = `${report}\n\n${this.renderDraftText(resource, imported.draft)}`;
+    return { draft: imported.draft, result: { kind: "ask" as const, text } };
+  }
+
+  async draftResource(resource: ResourceSession, input: string, metadata: Readonly<ExecutionMetadata> = {},
+    progress?: (stage: DraftStage, attempt: number) => void, reviewedStructure?: RefactorStructure) {
+    if (!input.trim()) throw new Error("Describe the resource or the changes to make.");
+    this.resourceRoot(resource.type, resource.scope);
     if (resource.type === "skill" && !resource.target && looksLikeGithubUrl(input)) {
-      throw new Error("This is a GitHub URL. Switch to Import to install a Skill from it.");
+      throw new Error("Choose Skill from GitHub in the creation form to import this URL.");
     }
     // Creation opens the file for editing. A follow-up should start from what
     // the user has saved there, while a pending diff keeps its original baseline.
-    if (resource.saved && resource.target && !resource.draft) {
+    if (!reviewedStructure && resource.saved && resource.target && !resource.draft) {
       const { type, scope, target } = resource;
       const current = target.selection ? (await this.readApiGraph(scope)).target(target.path, target.selection.range, target.selection.shared, target.selection.modules)
         : await this.readResource(type, scope, target.path, target.name);
@@ -1902,21 +1999,22 @@ export class DextApplication {
     metadata.onTurnPhase?.("attachments");
     const request = this.storage.attachmentPrompt(input, this.workspaceTrusted ? images : undefined);
     metadata.onTurnPhase?.("context");
-    const original = resource.refactor && resource.target ? await this.refactorStructure(resource.target, resource.target) : undefined;
+    const original = reviewedStructure ?? (resource.refactor && resource.target ? await this.refactorStructure(resource.target) : undefined);
     const prompt = [...await this.resourceReferences(resource.type),
-      ...(original?.findings.length ? ["Original API flow issues:", ...original.findings.map(describeFinding)] : []),
-      resourcePrompt(resource, request, structured),
+      resourcePrompt(resource, original && !reviewedStructure ? refactorCheckInput(request, original, resource.target?.selection?.modules?.importsOnly) : request, structured),
       ...(resource.refactor && resource.refactor !== "modules" && resource.draft ? ["Original API to preserve:", JSON.stringify(resource.target)] : [])].join("\n\n");
-    const draftMetadata = { ...metadata, resourceSource, ...(images.length ? { imagePaths: images } : {}) };
+    const draftMetadata = { ...metadata, ...(images.length ? { imagePaths: images } : {}) };
     const resolved = new Set<string>();
     let feedback = "";
     for (let attempt = 0; ; attempt++) {
       metadata.signal?.throwIfAborted();
+      progress?.("Generate draft", attempt);
       const response = structured
         ? await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata, { outputSchema: resource.refactor === "modules" ? MODULE_DRAFT_SCHEMA : RESOURCE_DRAFT_SCHEMA })
         : await this.runtime.executeConversation("ask", prompt + feedback, draftMetadata);
       metadata.signal?.throwIfAborted();
       if (response.result.kind !== "ask") throw new Error("The selected Agent did not return resource text.");
+      progress?.("Check draft", attempt);
       const draft = await this.parseResourceDraft(resource, response.result.text, structured);
       const review = resource.refactor ? await this.checkRefactor(resource, draft, original, resolved) : undefined;
       metadata.signal?.throwIfAborted();
@@ -1946,7 +2044,7 @@ export class DextApplication {
         ...(review?.advisory.length ? ["Remaining advisory warnings:\n" + review.advisory.map(item => "- " + item).join("\n")] : []),
         this.renderDraftText(resource, draft, flowIssues)
       ].join("\n\n");
-      return { draft, response: { kind: "workflow", executions: [response] } };
+      return { draft, result: response.result, response: { kind: "workflow" as const, executions: [response] } };
     }
   }
 
@@ -2086,13 +2184,13 @@ export class DextApplication {
   }
 
   /** Reuse the save transaction so a failed trash operation restores the namespace. */
-  async deleteApi(scope: ResourceScope, path: string, previous: string, indexSource: string | undefined): Promise<void> {
+  async deleteApi(scope: ResourceScope, path: string, previous: string, indexSource: string | undefined, signal?: AbortSignal): Promise<void> {
     const root = this.resourceBase(scope);
     const index = apiIndexChange(path, indexSource, true);
     await this.queueResourceWrite(() => this.commitResourceFiles(scope, [
       ...(index ? [{ uri: vscode.Uri.joinPath(root, ...index.path.split("/")), previous: indexSource, content: index.content }] : []),
       { uri: vscode.Uri.joinPath(root, "api", ...resourcePathSegments("api", path)), previous, content: undefined }
-    ]));
+    ], signal));
   }
 
   private async commitResourceFiles(scope: ResourceScope, writes: {
@@ -2302,22 +2400,14 @@ export class DextApplication {
     this.updateAgentProfile({ ...profile, models: modelOptions.map(option => option.id), modelOptions, defaults: discovery.defaults });
   }
 
-  /**
-   * Runs Code mode. The third argument carries the kernel-only options, which is
-   * only the creation mode a resource draft was requested from.
-   */
-  async executeInput(
-    source: string,
-    metadata: Readonly<ExecutionMetadata> = {},
-    run: { resourceSource?: "describe" | "import" } = {}
-  ): Promise<InputExecutionResponse> {
+  async executeInput(source: string, metadata: Readonly<ExecutionMetadata> = {}): Promise<InputExecutionResponse> {
     await this.typeFilesReady;
     const kernel = this.kernelHost();
     try {
       metadata.onTurnPhase?.("context");
       metadata.onTurnPhase?.("initialization");
       return await kernel.runSource(source, {
-        execution: { ...metadata, ...(run.resourceSource ? { resourceSource: run.resourceSource } : {}) },
+        execution: metadata,
         ...(metadata.signal ? { signal: metadata.signal } : {}),
         apiRoots: this.apiRoots()
       });
@@ -2352,10 +2442,11 @@ export class DextApplication {
       ].join("\n");
     } else if (mode === "agent") {
       await this.typeFilesReady;
+      const chapters = this.handbookReferences("api");
       prompt = [
         "Dext Agent mode for this turn. Previous Plan and Ask mode instructions have ended. Follow the current request. Do not automatically regenerate or execute an earlier plan.",
-        ...(this.availableHandbook && this.workspaceTrusted
-          ? [`Before creating or modifying Dext API modules, read .dext/${this.availableHandbook.path} (${this.availableHandbook.chapters.api}) and follow its API conventions.`]
+        ...(chapters.length
+          ? [`Before creating or modifying Dext API modules, read ${chapters.join(", ")} and follow the API conventions in those chapters.`]
           : []),
         ...this.uiGuideInstructions(),
         "", "User message:", prompt
@@ -2619,7 +2710,7 @@ export class DextApplication {
     );
   }
 
-  async verifyMcpServer(serverName: string): Promise<void> {
+  async verifyMcpServer(serverName: string, signal?: AbortSignal): Promise<void> {
     if (!this.workspaceTrusted) throw new Error("MCP credentials require a trusted local workspace.");
     if (!this.mcp.getServer(serverName)) {
       const rejection = this.mcpServerRejections.get(serverName);
@@ -2627,7 +2718,7 @@ export class DextApplication {
         ? `MCP server '${serverName}' was rejected: ${rejection}`
         : `MCP server '${serverName}' is not configured.`);
     }
-    await this.mcp.verifyServer(serverName);
+    await this.mcp.verifyServer(serverName, signal);
   }
 
   private assertCredentialServer(serverName: string): McpServerConfig {

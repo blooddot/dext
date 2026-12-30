@@ -1,12 +1,14 @@
+import type { OperationResult } from "./operationResults.js";
+import type { ApiEditResult } from "./resourceResults.js";
 import type { UiOpenView, UiOpenHandlers } from "../ui/contracts/uiLive.js";
 import type { UiShowResult } from "../ui/contracts/uiComposition.js";
 import type { UiFormDefinition, UiFormResult, UiInteractionState } from "../ui/contracts/uiForm.js";
-import type { UiViewResult } from "../ui/contracts/uiView.js";
+import type { UiNode, UiViewResult } from "../ui/contracts/uiView.js";
 import type { WritableAgentPermission } from "./permissions.js";
 import type { NativeConversationBaseline, ProviderInstructionBaseline } from "./conversationInstructions.js";
 export type MethodKind = "command" | "skill";
 export type MethodSource = "builtin" | "global" | "project";
-export type BuiltinOutputKind =
+export type BuiltinOutputKind = OperationResult["kind"]
   | "ask"
   | "plan"
   | "agent"
@@ -288,6 +290,7 @@ export interface McpTypedResult extends DextResultBase {
 
 /** `PatchResult` is not an API output kind: it is the shape of `AgentResult.patch`. */
 export type DextResult = McpTypedResult
+  | OperationResult
   | AskResult
   | PlanResult
   | AgentResult
@@ -314,8 +317,15 @@ export interface CodeCallTiming {
 }
 
 export interface ExecutionMetadata {
+  /** Run-local host hooks, never serialized into the Code process. */
+  draftCodeResource?: (call: ResolvedInvocation) => Promise<AskResult | ApiEditResult>;
+  renderDisplay?: (node: UiNode) => (node: UiNode) => void;
   /** Internal: skip changes already written by the Agent during auto-apply. */
   autoApplyPatch?: boolean;
+  /** Host-only. Hold a read-only Agent patch until a separate review. */
+  deferPatch?: boolean;
+  /** Treat captured evidence as text, including any @ paths in it. */
+  literalInput?: boolean;
   agentPreset?: string;
   /** Host-selected permission for typed Agent calls in a mode without its own
    * permission picker, such as Code. */
@@ -346,8 +356,6 @@ export interface ExecutionMetadata {
    * before Plan's own instructions. */
   commandInstruction?: string;
   commandSkillId?: string;
-  /** Where a new Skill resource came from. Import turns never call the model. */
-  resourceSource?: "describe" | "import";
   /** Provider-native session to fork before the next turn, when available. */
   conversationForkFrom?: string;
   /** Start a fresh backend session using only the bounded visible history. */

@@ -72,13 +72,12 @@ describe("DextHistoryStore", () => {
     expect(turns[2]?.executePlan).toBeUndefined();
   });
 
-  it("persists skills, command and resource source on success and failure", async () => {
+  it("persists skills and command on success and failure", async () => {
     const backend = new MemoryHistoryBackend();
     const store = memoryStore(backend);
     const context = {
       skills: ["demo-review"],
-      command: { id: "demo-review", skillId: "demo-review" },
-      resourceSource: "import" as const
+      command: { id: "demo-review", skillId: "demo-review" }
     };
     await store.addSuccess("/demo-review src/a.ts", [], { kind: "workflow", executions: [] }, "session", "agent", "success", context);
     await store.addFailure("/demo-review src/a.ts", [], new Error("failed"), "session", "agent", "failure", context);
@@ -419,4 +418,17 @@ it("preserves raw unknown history while bounding new interaction summaries and o
   expect(record.process[0]?.text.length).toBeLessThan(550);
   expect(JSON.stringify(record)).not.toContain("private-value");
   expect(sessions[0]?.turns[0]).toEqual(legacy);
+});
+
+it("stores only the scope of a Markdown preview", async () => {
+  const store = memoryStore(new MemoryHistoryBackend());
+  const form = uiCallForm("input", { label: "Preview" });
+  form.componentId = "history-export-preview";
+  form.layout = [{ type: "Text", text: "Scope" }, { type: "CodeBlock", code: "other conversation body" }];
+  await store.addSuccess("Export", [{ phase: "input", text: "", uiInteraction: {
+    sessionId: "s", turnId: "t", requestId: "r", status: "closed", form
+  } }], { kind: "workflow", executions: [] }, "s", "code", "t");
+  const saved = JSON.stringify(await store.session("s"));
+  expect(saved).toContain("Scope");
+  expect(saved).not.toContain("other conversation body");
 });

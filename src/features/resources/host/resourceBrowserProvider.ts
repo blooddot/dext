@@ -107,17 +107,17 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
       return;
     }
     if (payload.type === "resourceCommand" && typeof payload.command === "string") {
-      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkNamespace` && typeof payload.path === "string" && !current.id) {
-        await this.navigate(current, this.position, true, payload.path);
-        return;
-      }
-      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkApis` && current.scope !== "builtin") {
-        await this.navigate(current, this.position, true);
-        return;
-      }
-      if (payload.command === `${this.options.commandPrefix ?? "dext"}.checkApi` && typeof payload.id === "string") {
-        if (payload.id === current.id) await this.navigate(current, this.position);
-        else await this.showDetail(payload.id);
+      const prefix = this.options.commandPrefix ?? "dext";
+      const single = payload.command === prefix + ".checkApi" && typeof payload.id === "string";
+      const namespace = payload.command === prefix + ".checkNamespace" && !current.id && typeof payload.path === "string"
+        ? payload.path : undefined;
+      if (current.scope !== "builtin" && (single || namespace !== undefined || payload.command === prefix + ".checkApis")) {
+        const revision = this.revision;
+        await this.options.onCommand?.(payload.command, { scope: current.scope,
+          ...(namespace !== undefined && { path: namespace }), ...(single && typeof payload.id === "string" && { id: payload.id }) });
+        if (revision !== this.revision) return;
+        if (single && typeof payload.id === "string" && payload.id !== current.id) await this.showDetail(payload.id);
+        else await this.navigate(current, this.position, !this.options.onCommand && !single, namespace);
         return;
       }
       const parameters = {
@@ -127,7 +127,7 @@ export class ResourceBrowserProvider extends ResourceEditorProvider {
         ...(typeof payload.kind === "string" ? { kind: payload.kind } : {}),
         ...(typeof payload.pack === "string" ? { pack: payload.pack } : {}),
         ...(typeof payload.path === "string" ? { path: payload.path } : {}),
-        ...(typeof payload.query === "string" ? { query: payload.query } : {})
+        ...(payload.command === prefix + ".listResources" ? { query: current.query } : typeof payload.query === "string" ? { query: payload.query } : {})
       };
       // These commands change what this list itself renders. A Skill's visibility
       // does too, but its checkbox already flipped in the page, so re-rendering

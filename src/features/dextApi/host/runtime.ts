@@ -1,4 +1,4 @@
-import { createDextApi, type DextApi } from "../../../shared/lib/dextApi.js";
+import { AGENT_METHODS, createDextApi, type DextApi } from "../../../shared/lib/dextApi.js";
 import { showUi } from "../../../shared/ui/api/interactionUi.js";
 import { uiCallForm, uiCallResult, validateUiFormResult, type UiAction } from "../../../shared/ui/contracts/uiForm.js";
 import type { UiNode } from "../../../shared/ui/contracts/uiView.js";
@@ -10,7 +10,7 @@ import { AxAdapter, type AxMethodContract } from "../../agents/domain/axAdapter.
 import { parseTemplate, renderTemplateText, templateInstruction, templateOutputSchema, templatePreset, templateValues, type TemplatePreset, type TemplateSpec } from "../domain/templateRender.js";
 import { parseAgentResult, stripNullProperties } from "../../../shared/protocol/resultBoundary.js";
 import type { ResultRepairEvent, ResultRepairOutcome } from "../../agents/contracts/resultRepair.js";
-import { builtinCliFields, builtinCliMetadata, CLI_BUILTIN_IDS, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
+import { builtinCliFields, builtinCliMetadata, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
 import type { ContextResolver } from "./contextResolver.js";
 import type { MethodRegistry } from "../domain/registry.js";
 import type { AgentResult, DirRef, McpRawResult } from "../../../shared/contracts/types.js";
@@ -405,7 +405,7 @@ export class DextRuntime implements WorkflowRuntime {
   setAgentProfiles(profiles: readonly AgentProfile[]): void {
     this.agents.clear();
     for (const profile of profiles) this.agents.set(profile.id, profile);
-    for (const id of CLI_BUILTIN_IDS) {
+    for (const id of AGENT_METHODS) {
       const method = this.registry.get(id);
       if (method?.source !== "builtin") continue;
       this.registry.register({ ...method, input: [
@@ -544,7 +544,7 @@ export class DextRuntime implements WorkflowRuntime {
     const rawArguments = Object.fromEntries(
       invocation.arguments.map(({ name, value }) => [name, value])
     );
-    if (CLI_BUILTIN_IDS.has(method.id)) {
+    if (AGENT_METHODS.has(method.id)) {
       const profileId = rawArguments.cli ?? (rawArguments.model !== undefined
         ? this.agentSelection.profileId ?? metadata.agent
         : metadata.agent ?? this.agentSelection.profileId);
@@ -554,13 +554,13 @@ export class DextRuntime implements WorkflowRuntime {
     const baseContract = this.ax.compile(method);
     this.ax.validateInput(baseContract, rawArguments);
     let contract = baseContract;
-    if (CLI_BUILTIN_IDS.has(method.id)) {
+    if (AGENT_METHODS.has(method.id)) {
       metadata = builtinCliMetadata(rawArguments, [...this.agents.values()], this.agentSelection, metadata);
     }
     const profileId = metadata.agent ?? selection.profileId ?? (conversation ? this.agents.keys().next().value : undefined);
     const profile = profileId ? this.agents.get(profileId) : undefined;
     if (conversation && !profile) throw new Error("Choose an Agent before starting a conversation.");
-    const resolvedInvocation = await this.resolver.resolve(invocation, method);
+    const resolvedInvocation = await this.resolver.resolve(invocation, method, metadata.literalInput);
     const resolved = {
       ...resolvedInvocation,
       context: mergeContext(resolvedInvocation.context, supplementalContext),
@@ -676,7 +676,7 @@ export class DextRuntime implements WorkflowRuntime {
         ...(metadata.executePlan ? { executePlan: true } : {}) };
     }
     let patchApplication: ApplyResult | undefined;
-    if (result.kind === "agent" && result.patch) {
+    if (result.kind === "agent" && result.patch && !(metadata.deferPatch && resolved.arguments.apply === false)) {
       const applied = await this.api({ ...metadata, autoApplyPatch: resolved.arguments.apply !== false }).apply({ result });
       patchApplication = applied.result;
       // Consume the patch even on conflict (including a failed save after an

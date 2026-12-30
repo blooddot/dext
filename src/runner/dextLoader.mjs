@@ -174,10 +174,10 @@ export async function load(url, context, next) {
   // Link named bindings once across workflow generations.
   if (url === "dext:api") {
     const runtime = JSON.stringify(RUNTIME_URL.href);
-    const names = DEXT_METHODS.map(method => method.id).join(", ");
+    const names = [...new Set(DEXT_METHODS.map(method => method.id.split(".")[0]))].join(", ");
     const source = [
-      "import { api } from " + runtime + ";",
-      "export const { " + names + " } = api;",
+      "import { api as bindings } from " + runtime + ";",
+      "export const { " + names + " } = bindings;",
       "export { ui, mcp, ref, withRun, isRunActive, workflowEntry, settleCalls } from " + runtime + ";"
     ].join("\n");
     return { format: "module", source, shortCircuit: true };

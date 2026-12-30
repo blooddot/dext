@@ -41,6 +41,8 @@ export const defaultSelection: AgentSelection = {
 };
 
 export interface ConversationHarnessOptions {
+  draftCodeResource?: TurnExecutionHost["draftCodeResource"];
+  finishResourceDraft?: TurnExecutionHost["finishResourceDraft"];
   state?: HarnessState;
   profiles?: AgentProfile[];
   sessions?: DextHistorySession[];
@@ -139,7 +141,8 @@ export function createConversationHarness(options: ConversationHarnessOptions = 
       executeConversation,
       executeInput,
       draftResource,
-      finishResourceDraft: async (_id, resource) => resource,
+      draftCodeResource: options.draftCodeResource ?? vi.fn(),
+      finishResourceDraft: options.finishResourceDraft ?? (async (_id, resource) => resource),
       endAgentSession,
       ...(options.resolveSkillCommand ? { resolveSkillCommand: options.resolveSkillCommand } : {})
     },

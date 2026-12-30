@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import { workspaceHandbooks } from "../src/app/handbook.js";
 import { DextApplication } from "../src/app/application.js";
+import { DextKernelHost } from "../src/runner/dextHost.js";
+import { conversation, createConversationHarness } from "./conversationHarness.js";
+import { createResourceCode, refactorCode } from "../src/features/resources/contracts/resourceSession.js";
 import { UiInteractionBroker } from "../src/features/conversations/host/uiInteractionBroker.js";
 import { UI_LIMITS, validateUiFormResult, type UiInteractionState } from "../src/shared/ui/contracts/uiForm.js";
 import type { UiInteraction } from "../src/shared/contracts/types.js";
@@ -12,6 +15,8 @@ import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { DextRuntime } from "../src/features/dextApi/host/runtime.js";
 import { ContextResolver } from "../src/features/dextApi/host/contextResolver.js";
 import type { AgentStructuredRequest } from "../src/features/agents/contracts/agentRunner.js";
+import { requestApiRefactor } from "../src/features/resources/presentation/resourceRefactorForm.js";
+import { refactorFindingInstruction } from "../src/features/resources/domain/apiRefactorQuality.js";
 import { API_REFACTOR_RULES } from "../src/features/resources/contracts/apiRefactorRules.js";
 import { MethodRegistry } from "../src/features/dextApi/domain/registry.js";
 import { moduleDraft } from "../src/features/resources/contracts/moduleDraft.js";
@@ -23,6 +28,8 @@ import { checkApiRefactor } from "../src/features/resources/host/apiRefactorChec
 import { compareApiBehavior } from "../src/features/resources/host/apiBehavior.js";
 import ts from "typescript";
 import { apiIndexChange } from "../src/features/resources/host/apiIndex.js";
+import { ResourceOperations } from "../src/features/resources/host/resourceOperations.js";
+import { describeApiSource } from "../src/features/dextApi/host/apiSource.js";
 import { describeApiFlow } from "../src/features/dextApi/host/apiFlow.js";
 import { SkillCatalog } from "../src/features/dextApi/host/skillCatalog.js";
 import { skillEntryId, type ResourceEntry } from "../src/features/resources/contracts/resourceDocuments.js";
@@ -60,37 +67,181 @@ beforeEach(async () => {
   registry.registerMany(BUILTIN_METHODS, "builtin");
   application = Object.create(DextApplication.prototype) as DextApplication;
   Object.assign(application, {
-    workspaceTrusted: false, resourceWrite: Promise.resolve(),
+    workspaceTrusted: false, availableChapters: [], resourceWrite: Promise.resolve(),
     storage: { globalStorageUri: { fsPath: root }, attachmentPrompt: (input: string) => `${input}\nResolved attachment context` },
     registry, reload: vi.fn(), skills: new SkillCatalog()
   });
 });
-afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+
+describe("Code resource operations", () => {
+  const target = { scope: "global", path: "team/run.ts" } as const;
+  const rule = { scope: "global", type: "rule", path: "review.md" } as const;
+  const helper = { scope: "global", path: "team/util.ts" } as const;
+
+  function setup() {
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(root));
+    const changed = vi.fn(async () => {});
+    app.resourceOperations = new ResourceOperations({
+      source: createFileResourceDataSource({
+        roots: () => ({ global: root }), listFiles: kind => app.listResources(kind),
+        readFile: entry => readFile(entry.source.path!, "utf8"),
+        describeApi: describeApiSource, describeApiFlow: (text, name) => describeApiFlow(text, undefined, name)
+      }),
+      root: scope => vscode.Uri.joinPath(app.resourceRoot("api", scope), "..").fsPath,
+      graph: scope => app.readApiGraph(scope), readIndex: (scope, path) => app.readApiIndex(scope, path),
+      deleteApi: (...args) => app.deleteApi(...args), changed
+    });
+    return { app, changed };
+  }
+
+  async function modules() {
+    await mkdir(join(root, "api/team"), { recursive: true });
+    await writeFile(join(root, "api/team/index.ts"), 'import { run } from "./run.ts"; import { read } from "./read.ts"; export const team = { run, read };');
+    await writeFile(join(root, "api/team/util.ts"), "export function value(){ return 1; }");
+    await writeFile(join(root, "api/team/read.ts"), 'import { value } from "./util.ts"; export function read(){ return value(); }');
+    await writeFile(join(root, "api/team/run.ts"), 'import { value } from "./util.ts"; function sum(a,b,c,d,e,f){ return a+b+c+d+e+f; } export function run(){ return sum(1,2,3,4,5,value()); }');
+  }
+
+  it("returns public entries, private modules, static callers and Structure issues through Code", { timeout: 30_000 }, async () => {
+    const { app } = setup();
+    await modules();
+    const kernel = new DextKernelHost({ workspaceRoot: root, runnerDirectory: join(process.cwd(), "src/runner"),
+      execute: (invocation, metadata, context) => app.runtime.execute(invocation, context, metadata) });
+    try {
+      const response = await kernel.runSource([
+        'import { api } from "dext";',
+        'const {items} = await api.list({type:"api"});',
+        'if(items.length !== 2 || items.some(item=>!item.public)) throw Error(JSON.stringify(items));',
+        'const list = await api.list({scope:"global", type:"api", modules:true});',
+        'const helper = list.items.find(item=>!item.public);',
+        'if(!helper || helper.path !== "team/util.ts") throw Error(JSON.stringify(list));',
+        'const {callers} = await api.references({path:helper.path, scope:helper.scope});',
+        'if(callers.filter(item=>item.direct && item.public).length !== 2) throw Error(JSON.stringify(callers));',
+        'const flow = await api.flow({scope:"global",path:"team/run.ts"});',
+        'if(flow.entry !== "run" || !flow.functions.some(fn=>fn.calls.includes("sum"))) throw Error(JSON.stringify(flow));',
+        'await api.check({namespace:helper.namespace, scope:helper.scope, echo:true});'
+      ].join("\n"));
+      expect(response).toMatchObject({ executions: expect.arrayContaining([expect.objectContaining({result: expect.objectContaining({
+        kind: "apiCheck", checked: expect.arrayContaining([target.path, helper.path]),
+        issues: expect.arrayContaining([expect.objectContaining({ rule: "many-parameters", function: "sum", path: target.path })])
+      })})]) });
+    } finally { kernel.dispose(); }
+  });
+
+  it("rejects conflicting checks and missing modules before any editor action", async () => {
+    const { app } = setup();
+    const api = app.runtime.api().api;
+    await expect(api.check({ ...target, namespace: "team" })).rejects.toThrow("Choose either path or namespace");
+    await expect(api.check(target)).rejects.toThrow("API or namespace not found");
+    await expect(api.references(target)).rejects.toThrow("API module not found");
+    await expect(api.delete(rule)).rejects.toThrow("Confirm deletion");
+  });
+
+  it("cancels formatting a shared module without sending edits to the editor", async () => {
+    const { app } = setup();
+    await modules();
+    const ui: UiInteraction = { form: async form => {
+      expect(form.title).toBe("Format shared modules");
+      return { kind: "ui", type: "form", status: "cancelled", answers: {} };
+    } };
+
+    const { result } = await app.runtime.api({ ui }).api.format(helper);
+
+    expect(result).toMatchObject({ kind: "apiFormat", status: "cancelled", changed: [], skipped: [helper.path] });
+  });
+
+  it.each([true, false])("requires a review before removing a rule (confirmed = %s)", async confirmed => {
+    const { app, changed } = setup();
+    await mkdir(join(root, "rules"));
+    await writeFile(join(root, "rules/review.md"), "Original");
+    const ui: UiInteraction = { form: async form => {
+      expect(JSON.stringify(form)).toContain("rules/review.md");
+      return { kind: "ui", type: "form", answers: {}, ...(confirmed
+        ? { status: "submitted", action: "submit" } as const : { status: "cancelled" } as const) };
+    } };
+
+    const { result } = await app.runtime.api({ ui }).api.delete(rule);
+
+    expect(result).toMatchObject({ kind: "apiDelete", status: confirmed ? "deleted" : "cancelled", targets: confirmed ? ["rules/review.md"] : [] });
+    expect(await readdir(join(root, "rules"))).toEqual(confirmed ? [] : ["review.md"]);
+    expect(changed).toHaveBeenCalledTimes(Number(confirmed));
+  });
+
+  it.each([true, false])("removes the API export only when the reviewed source is unchanged (changed = %s)", async modified => {
+    const { app, changed } = setup();
+    const dir = join(root, "api/team");
+    const file = join(dir, "run.ts");
+    const index = join(dir, "index.ts");
+    const original = 'import { run } from "./run.ts";\nexport const team = { run };\n';
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, "export function run() { return 1; }");
+    await writeFile(index, original);
+    const ui: UiInteraction = { form: async form => {
+      expect(JSON.stringify(form)).toContain("api/team/index.ts");
+      if (modified) await writeFile(file, "export function run() { return 2; }");
+      return { kind: "ui", type: "form", status: "submitted", action: "submit", answers: {} };
+    } };
+
+    const removal = app.runtime.api({ ui }).api.delete(target);
+
+    if (modified) {
+      await expect(removal).rejects.toThrow("This resource changed on disk");
+      expect(await readFile(file, "utf8")).toContain("return 2");
+      expect(await readFile(index, "utf8")).toBe(original);
+      expect(changed).not.toHaveBeenCalled();
+    } else {
+      await expect(removal).resolves.toMatchObject({ result: { status: "deleted", targets: ["api/team/run.ts"] } });
+      await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(index, "utf8")).not.toContain("run");
+      expect(changed).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([true, false])("keeps the original rule until Apply (generate = %s)", async generate => {
+    const { app } = setup();
+    await mkdir(join(root, "rules"));
+    await writeFile(join(root, "rules/review.md"), "Original");
+    const agent = vi.spyOn(app.runtime, "executeConversation").mockImplementation(async mode => ({
+      invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] }, method: app.registry.get(mode)!,
+      result: { kind: "ask", text: JSON.stringify({ name: "review", content: "Revised" }) }, durationMs: 0
+    }));
+    const ui: UiInteraction = { form: async () => generate
+      ? { kind: "ui", type: "form", status: "submitted", action: "submit", answers: { input: { type: "input", value: "Revise" } } }
+      : { kind: "ui", type: "form", status: "cancelled", answers: {} } };
+
+    const { result } = await app.runtime.api({ ui, draftCodeResource: async call => (await app.draftCodeResource(call)).result }).api.edit(rule);
+
+    expect(result).toMatchObject({ kind: "apiEdit", status: generate ? "draft" : "cancelled", path: rule.path });
+    expect(agent).toHaveBeenCalledTimes(Number(generate));
+    expect(await readFile(join(root, "rules/review.md"), "utf8")).toBe("Original");
+  });
+});
 
 describe("resource documents", () => {
   it.each([
     ["ask", false], ["plan", false], ["plan", true]
   ] as const)("omits automatic handbook hints in %s (executePlan: %s) and preserves explicit references", async (mode, executePlan) => {
     const send = vi.fn(async () => ({ method: { id: mode }, result: { kind: mode, text: "OK" } }));
-    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableHandbook: workspaceHandbooks.en,
-      availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")), runtime: { executeConversation: send } });
+    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableChapters: workspaceHandbooks.en.chapters,
+      availableGuide: vscode.Uri.file(join(root, ".dext/handbook/ui-guide.md")), runtime: { executeConversation: send } });
 
     await application.executeConversation(mode, "Inspect the project", { executePlan });
     await application.executeConversation(mode, "Read @.dext/HANDBOOK.md", { executePlan });
 
-    expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringMatching(/HANDBOOK\.md|UI-GUIDE\.md/), expect.anything(), expect.anything(), undefined);
+    expect(send).toHaveBeenNthCalledWith(1, mode, expect.not.stringMatching(/HANDBOOK\.md|\.dext\/handbook\/|ui-guide\.md/), expect.anything(), expect.anything(), undefined);
     expect(send).toHaveBeenNthCalledWith(2, mode, expect.stringContaining("Read @.dext/HANDBOOK.md"), expect.anything(), expect.anything(), undefined);
   });
 
   it("directs Agent edits of custom APIs to the available handbook and preserves the user request", async () => {
     const send = vi.fn(async () => ({ method: { id: "agent" }, result: { kind: "agent", text: "OK" } }));
-    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableHandbook: workspaceHandbooks.en,
-      availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")), runtime: { executeConversation: send } });
+    Object.assign(application, { workspaceTrusted: true, handbook: workspaceHandbooks.en, availableChapters: workspaceHandbooks.en.chapters,
+      availableGuide: vscode.Uri.file(join(root, ".dext/handbook/ui-guide.md")), runtime: { executeConversation: send } });
 
     await application.executeConversation("agent", "Edit .dext/api/team/run.ts");
 
-    expect(send).toHaveBeenCalledWith("agent", expect.stringContaining("displays content or requests user input, first read .dext/UI-GUIDE.md"), expect.anything(), expect.anything(), undefined);
-    expect(send).toHaveBeenCalledWith("agent", expect.stringMatching(/Before creating or modifying Dext API modules.*HANDBOOK.md.*Custom APIs[\s\S]*Edit .dext/), expect.anything(), expect.anything(), undefined);
+    expect(send).toHaveBeenCalledWith("agent", expect.stringContaining("displays content or requests user input, first read .dext/handbook/ui-guide.md"), expect.anything(), expect.anything(), undefined);
+    expect(send).toHaveBeenCalledWith("agent", expect.stringMatching(/Before creating or modifying Dext API modules.*\.dext\/handbook\/workflows\.md[\s\S]*Edit .dext/), expect.anything(), expect.anything(), undefined);
   });
 
   it("includes the conditional UI guide reference in API drafts without embedding the guide", async () => {
@@ -98,13 +249,13 @@ describe("resource documents", () => {
       name: "example", content: "export function example() { return 1; }"
     }) } }));
     Object.assign(application, {
-      workspaceTrusted: true, handbook: workspaceHandbooks.en, availableGuide: vscode.Uri.file(join(root, ".dext", "UI-GUIDE.md")),
+      workspaceTrusted: true, handbook: workspaceHandbooks.en, availableGuide: vscode.Uri.file(join(root, ".dext/handbook/ui-guide.md")),
       runtime: { executeConversation: execute }
     });
 
     await application.draftResource({ type: "api", scope: "global" }, "Create an API");
 
-    expect(execute).toHaveBeenCalledWith("ask", expect.stringMatching(/\.dext\/UI-GUIDE\.md.*visual checklist.*narrow and wide/), expect.anything());
+    expect(execute).toHaveBeenCalledWith("ask", expect.stringMatching(/\.dext\/handbook\/ui-guide\.md.*visual checklist.*narrow and wide/), expect.anything());
     expect(execute).toHaveBeenCalledWith("ask", expect.not.stringContaining("# Dext UI Guide"), expect.anything());
   });
 
@@ -114,7 +265,7 @@ describe("resource documents", () => {
     const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
     const directory = join(root, ".dext");
     const handbook = join(directory, "HANDBOOK.md");
-    const guide = join(directory, "UI-GUIDE.md");
+    const guide = join(directory, "handbook/ui-guide.md");
     const send = vi.spyOn(app.runtime, "executeConversation").mockImplementation(async mode => ({
       invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] },
       method: app.registry.get(mode)!,
@@ -122,17 +273,26 @@ describe("resource documents", () => {
       durationMs: 0
     }));
     try {
+      await mkdir(join(directory, "handbook"), { recursive: true });
+      const oldWorkflows = join(directory, "handbook", "code-workflows.md");
+      await writeFile(oldWorkflows, "<!-- Generated by Dext. Do not edit. -->\n# Code workflows\n");
+      await writeFile(join(directory, "UI-GUIDE.md"), "<!-- Generated by Dext. Do not edit. -->\n# Dext UI Guide\n");
+      Object.assign(vscode.workspace, { textDocuments: [{ isDirty: true, uri: vscode.Uri.file(oldWorkflows) }] });
       await app.reload({ backgroundTypeFiles: true });
       await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
-      expect((await readdir(directory)).sort()).toEqual(["HANDBOOK.md", "UI-GUIDE.md"]);
+      expect((await readdir(directory)).sort()).toEqual(["HANDBOOK.md", "handbook"]);
+      expect(await readFile(oldWorkflows, "utf8")).toContain("# Code workflows");
+      Object.assign(vscode.workspace, { textDocuments: [] });
       expect(await readFile(guide, "utf8")).toBe(workspaceHandbooks.zh.guide.content);
       expect((await app.uiGuide()).uri?.fsPath).toBe(guide);
-      expect(send.mock.calls[0]?.[1]).not.toContain("UI-GUIDE.md");
+      expect(send.mock.calls[0]?.[1]).not.toContain("ui-guide.md");
       const content = await readFile(handbook, "utf8");
       expect(content).toContain("# Dext 使用手册");
       expect(content).not.toContain(root);
       expect(app.outputLanguage()).toBeUndefined();
-      expect(send.mock.calls[0]?.[1]).toContain(".dext/HANDBOOK.md (Skills 与规则)");
+      const rules = join(directory, "handbook", "resources.md");
+      expect(await readFile(rules, "utf8")).toContain("# Skills 与规则");
+      expect(send.mock.calls[0]?.[1]).toContain(".dext/handbook/resources.md");
       expect(send.mock.calls[0]?.[1]).not.toContain("# Dext 使用手册");
 
       await writeFile(handbook, content.replaceAll("\n", "\r\n"));
@@ -140,6 +300,7 @@ describe("resource documents", () => {
       const write = vi.spyOn(vscode.workspace.fs, "writeFile");
       await app.reload();
       expect(write).not.toHaveBeenCalled();
+      await expect(readFile(oldWorkflows)).rejects.toMatchObject({ code: "ENOENT" });
       await writeFile(handbook, content + "stale");
       await app.reload();
       expect(await readFile(handbook, "utf8")).toBe(content);
@@ -147,9 +308,10 @@ describe("resource documents", () => {
       vi.stubEnv("VSCODE_NLS_CONFIG", JSON.stringify({ osLocale: "en" }));
       app.applyOutputLanguageSettings();
       await app.draftResource({ type: "rule", scope: "project" }, "Create a review rule");
-      expect(await readFile(handbook, "utf8")).toBe(workspaceHandbooks.en.content);
+      expect(await readFile(handbook, "utf8")).toBe(workspaceHandbooks.en.index.content);
       expect(await readFile(guide, "utf8")).toBe(workspaceHandbooks.en.guide.content);
-      expect(send.mock.calls[1]?.[1]).toContain(".dext/HANDBOOK.md (Skills and rules)");
+      expect(await readFile(rules, "utf8")).toContain("# Skills and rules");
+      expect(send.mock.calls[1]?.[1]).toContain(".dext/handbook/resources.md");
     } finally {
       await app.dispose();
     }
@@ -158,13 +320,13 @@ describe("resource documents", () => {
   it.each([false, true])("preserves a handwritten guide and omits its Agent reference (trusted: %s)", async isTrusted => {
     Object.assign(vscode.workspace, { isTrusted, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
-    const guide = join(root, ".dext", "UI-GUIDE.md");
+    const guide = join(root, ".dext/handbook/ui-guide.md");
     const send = vi.spyOn(app.runtime, "executeConversation").mockResolvedValue({
       invocation: { kind: "invocation", method: "agent", source: "chat", arguments: [] },
       method: app.registry.get("agent")!, result: { kind: "agent", text: "Done" }, durationMs: 0
     });
     try {
-      await mkdir(join(root, ".dext"));
+      await mkdir(join(root, ".dext", "handbook"), { recursive: true });
       await writeFile(guide, "# Private notes");
       const read = vi.spyOn(vscode.workspace.fs, "readFile");
 
@@ -175,8 +337,10 @@ describe("resource documents", () => {
       expect(await readFile(guide, "utf8")).toBe("# Private notes");
       expect((await app.uiGuide()).uri).toBeUndefined();
       expect((await app.uiGuide()).content).toContain("# Dext ");
-      expect(send.mock.calls[0]?.[1]).not.toContain("UI-GUIDE.md");
-      expect(send.mock.calls[0]?.[1].includes("HANDBOOK.md")).toBe(isTrusted);
+      expect((await app.uiGuide()).content).toContain("ui.Dialog");
+      expect((await app.uiGuide()).content).not.toContain("](./ui-examples.md)");
+      expect(send.mock.calls[0]?.[1]).not.toContain("ui-guide.md");
+      expect(send.mock.calls[0]?.[1].includes(".dext/handbook/workflows.md")).toBe(isTrusted);
     } finally {
       await app.dispose();
     }
@@ -186,20 +350,24 @@ describe("resource documents", () => {
     Object.assign(vscode.workspace, { isTrusted, workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     const app = new DextApplication(undefined, undefined, vscode.Uri.file(join(root, "storage")));
     const handbook = join(root, ".dext", "HANDBOOK.md");
+    const ruleChapter = join(root, ".dext", "handbook", "resources.md");
     const send = vi.spyOn(app.runtime, "executeConversation").mockResolvedValue({
       invocation: { kind: "invocation", method: "ask", source: "chat", arguments: [] },
       method: app.registry.get("ask")!, result: { kind: "ask", text: JSON.stringify({ name: "review.md", content: "Review" }) }, durationMs: 0
     });
     try {
-      await mkdir(join(root, ".dext"));
+      await mkdir(join(root, ".dext", "handbook"), { recursive: true });
       await writeFile(handbook, "# Team notes");
+      await writeFile(ruleChapter, "# Private rules");
       const read = vi.spyOn(vscode.workspace.fs, "readFile");
       await app.reload();
       if (!isTrusted) expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ fsPath: handbook }));
       expect(await readFile(handbook, "utf8")).toBe("# Team notes");
+      expect(await readFile(ruleChapter, "utf8")).toBe("# Private rules");
       expect(!!(await app.uiGuide()).uri).toBe(isTrusted);
       await app.draftResource({ type: "rule", scope: "global" }, "Create a review rule");
       expect(send.mock.calls[0]?.[1]).not.toContain("HANDBOOK.md");
+      expect(send.mock.calls[0]?.[1]).not.toContain("resources.md");
     } finally {
       await app.dispose();
     }
@@ -438,7 +606,7 @@ describe("resource documents", () => {
     }]);
   });
 
-  it("updates an installed pack in place, removing Skills the new version dropped", async () => {
+  it.each(["success", "local edit", "trash failure"])("protects installed Skill files during an upgrade with %s", async scenario => {
     Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
     Object.assign(application, { workspaceTrusted: true });
     const project = join(root, ".dext");
@@ -477,6 +645,19 @@ describe("resource documents", () => {
     Object.assign(application, { importSkillPack: importPack });
     const confirm = vi.fn(async () => true);
     const trash = vi.fn(async (path: string) => rm(path, { recursive: true, force: true }));
+    if (scenario === "local edit") {
+      const plan = await application.prepareSkillUpgrade("demo", "project");
+      await writeFile(join(project, "skills", "alpha", "SKILL.md"), "local edit");
+      await expect(plan.commit({ confirm, dirtyPaths: () => [], trash })).rejects.toThrow("changed while confirming");
+      expect(trash).not.toHaveBeenCalled();
+      return;
+    }
+    if (scenario === "trash failure") {
+      trash.mockImplementationOnce(path => rm(path, { recursive: true, force: true })).mockRejectedValueOnce(new Error("trash unavailable"));
+      await expect(application.upgradeSkillPack("demo", "project", { confirm, dirtyPaths: () => [], trash })).rejects.toThrow("previous pack was restored");
+      expect(await readFile(join(project, "skills", "alpha", "SKILL.md"), "utf8")).toBe("# Alpha v1\n");
+      return;
+    }
     const result = await application.upgradeSkillPack("demo", "project", { confirm, dirtyPaths: () => [], trash });
     expect(result).toMatchObject({ updated: true, name: "demo", from: "v1.0.0", to: "v2.0.0" });
     expect(importPack).toHaveBeenCalledWith("https://github.com/acme/demo", expect.objectContaining({ analyzer: expect.any(Function) }));
@@ -582,7 +763,10 @@ describe("resource documents", () => {
     });
     const confirm = vi.fn(async () => true);
     const trash = vi.fn();
-    const result = await application.upgradeSkillPack("demo", "project", { confirm, dirtyPaths: () => [], trash });
+    const preview = await application.prepareSkillUpgrade("demo", "project");
+    expect(preview.item.status).toBe("available");
+    expect(await readFile(join(project, "skill-packs", "demo", "pack.json"), "utf8")).toBe(JSON.stringify(installed));
+    const result = await preview.commit({ confirm, dirtyPaths: () => [], trash });
     expect(result).toMatchObject({ updated: false, refreshed: true, from: "v5.3.2", to: "v5.3.2" });
     expect(confirm).not.toHaveBeenCalled();
     expect(trash).not.toHaveBeenCalled();
@@ -759,7 +943,7 @@ describe("resource documents", () => {
     Object.assign(application, { runtime: { executeConversation: execute } });
     const resource: ResourceSession = { type: "rule", scope: "global", target: { name: "review", path: "review.md", content: "Original rule" } };
     const result = await application.draftResource(resource, "Make it concise", { agentSessionId: "one" });
-    expect(execute.mock.calls[0]).toEqual(["ask", expect.stringContaining("Original rule"), { agentSessionId: "one", resourceSource: "describe" }]);
+    expect(execute.mock.calls[0]).toEqual(["ask", expect.stringContaining("Original rule"), { agentSessionId: "one" }]);
     expect(execute.mock.calls[0]).toEqual(["ask", expect.stringContaining("Resolved attachment context"), expect.anything()]);
     expect(result.draft.content).toBe("Revised rule");
     expect(await readdir(root)).toEqual([]);
@@ -776,7 +960,7 @@ describe("resource documents", () => {
       { type: "skill", scope: "global", draft: { name: "review", content: "# Review" } }
     ];
     for (const resource of cases) {
-      await expect(application.draftResource(resource, "https://github.com/acme/skills", { resourceSource: "import" }))
+      await expect(application.draftSkillImport(resource, "https://github.com/acme/skills"))
         .rejects.toThrow("Import is only available for a new Skill with no existing draft.");
     }
     expect(execute).not.toHaveBeenCalled();
@@ -814,21 +998,21 @@ describe("resource documents", () => {
     const importSkillPack = vi.fn(async () => imported);
     Object.assign(application, { importSkillPack });
     const resource: ResourceSession = { type: "skill", scope: "global" };
-    const result = await application.draftResource(resource, "https://github.com/acme/demo", { resourceSource: "import" });
+    const result = await application.draftSkillImport(resource, "https://github.com/acme/demo");
     expect(importSkillPack).toHaveBeenCalledWith("https://github.com/acme/demo", expect.objectContaining({
       analyzer: expect.any(Function)
     }));
     expect(execute).not.toHaveBeenCalled();
     expect(resource.origin).toBe("import");
     expect(result.draft).toEqual(imported.draft);
-    const text = result.response.executions[0]!.result.kind === "ask" ? result.response.executions[0]!.result.text : "";
+    const { text } = result.result;
     expect(text.indexOf("Discovery: deterministic")).toBeLessThan(text.indexOf("- skills/demo/SKILL.md"));
     expect(text).toContain("- skills/demo-audit/SKILL.md");
     expect(text).toContain("- skill-packs/demo/pack.json");
 
     // Retrying an import turn replaces its own unsaved draft.
     resource.draft = result.draft;
-    await expect(application.draftResource(resource, "https://github.com/acme/demo", { resourceSource: "import" }))
+    await expect(application.draftSkillImport(resource, "https://github.com/acme/demo"))
       .resolves.toMatchObject({ draft: imported.draft });
   });
 
@@ -855,7 +1039,7 @@ describe("resource documents", () => {
     }));
     const resource: ResourceSession = { type: "skill", scope: "global" };
 
-    const { draft } = await application.draftResource(resource, url, { resourceSource: "import", ui: { form }, signal });
+    const { draft } = await application.draftSkillImport(resource, url, { ui: { form }, signal });
     expect(form.mock.calls[0]?.[1]).toBe(signal);
     expect(form.mock.calls[0]?.[0]).toMatchObject({
       presentation: "inline", notify: true, submit_label: "Continue import",
@@ -883,14 +1067,14 @@ describe("resource documents", () => {
   it("cancels the inline Skill review without creating a draft or writing files", async () => {
     const url = useSkillArchive(new Map([["a/SKILL.md", Buffer.from("# A")], ["b/SKILL.md", Buffer.from("# B")]]));
     const resource: ResourceSession = { type: "skill", scope: "global" };
-    await expect(application.draftResource(resource, url, { resourceSource: "import", ui: {
+    await expect(application.draftSkillImport(resource, url, { ui: {
       form: async () => ({ kind: "ui", type: "form", status: "cancelled", answers: {} })
     } })).rejects.toThrow("Skill import stopped by user");
     expect(resource.origin).toBeUndefined();
     expect(await readdir(root)).toEqual([]);
   });
 
-  it("previews a filtered selection and imports only the later confirmed Skill", async () => {
+  it("opens the GitHub review from the creation form and drafts only the confirmed Skill", async () => {
     const url = useSkillArchive(new Map(Array.from({ length: 12 }, (_, index) =>
       [`tool-${index}/SKILL.md`, Buffer.from("# Tool")])));
     const broker = new UiInteractionBroker();
@@ -905,14 +1089,28 @@ describe("resource documents", () => {
         kind: "ui", type: "form", status: "submitted", action, answers: { skills0: { type: "checkbox", selected } }
       }, revision);
     };
-    const pending = application.draftResource({ type: "skill", scope: "global" }, url, { resourceSource: "import", ui });
+    const method = { ...BUILTIN_METHODS.find(entry => entry.id === "api.create")!, source: "builtin" as const };
+    const pending = application.draftCodeResource({
+      method, invocation: { kind: "invocation", method: method.id, arguments: [], source: "code" },
+      arguments: {}, context: [], metadata: { ui }
+    });
     try {
-      await vi.waitFor(() => expect(events[0]?.revision).toBe(0), { timeout: 2000 });
+      const form = events[0]!;
+      expect(form.form.title).toBe("Create resource");
+      const answers = { type: { type: "select", selected: ["import"] }, scope: { type: "select", selected: ["global"] } };
+      expect(broker.respond("session", "turn", form.requestId, {
+        kind: "ui", type: "form", status: "changed", name: "type", answers
+      }, form.revision)).toBe(true);
+      expect(broker.respond("session", "turn", form.requestId, {
+        kind: "ui", type: "form", status: "submitted", action: "submit", answers: { ...answers, url: { type: "input", value: url } }
+      }, events.at(-1)!.revision)).toBe(true);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ revision: 0, status: "waiting",
+        form: { fields: expect.arrayContaining([expect.objectContaining({ id: "skills0" })]) } }));
       expect(reply("preview", ["tool-1", "tool-9"])).toBe(true);
       await Promise.resolve();
       expect(events.at(-1)).toMatchObject({ status: "waiting", feedback: "Last preview (2)\ntool-1\ntool-9", busy: false });
       expect(reply("submit", ["tool-8"])).toBe(true);
-      expect((await pending).draft.name).toBe("tool-8");
+      expect((await pending).resource).toMatchObject({ type: "skill", scope: "global", origin: "import", saved: false, draft: { name: "tool-8" } });
       expect(events.at(-1)?.feedback).toBeUndefined();
     } finally {
       broker.dispose();
@@ -929,7 +1127,7 @@ describe("resource documents", () => {
       expect(() => validateUiFormResult(definition, { ...submit, answers: {} })).toThrow("Select at least one option");
       return validateUiFormResult(definition, { ...submit, answers: { skills1: { type: "checkbox", selected: [last] } } });
     });
-    const { draft } = await application.draftResource({ type: "skill", scope: "global" }, url, { resourceSource: "import", ui: { form } });
+    const { draft } = await application.draftSkillImport({ type: "skill", scope: "global" }, url, { ui: { form } });
     expect(form).toHaveBeenCalledOnce();
     expect(draft.name).toBe(last);
     expect(draft.files?.some(({ path }) => path.startsWith("skills/"))).toBe(false);
@@ -972,8 +1170,8 @@ describe("resource documents", () => {
     runtime.setAgentRunner({ run: vi.fn(), runStructured: structured, runConversation: asked });
     const onAgentEvent = vi.fn();
     Object.assign(application, { runtime });
-    await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", {
-      resourceSource: "import", onAgentEvent,
+    await application.draftSkillImport({ type: "skill", scope: "global" }, "https://github.com/acme/skills", {
+      onAgentEvent,
       model: "gpt-5", reasoningEffort: "high", speed: "standard", serviceTier: "default"
     });
     const selection = await analyzer!({
@@ -998,7 +1196,7 @@ describe("resource documents", () => {
         list: () => [{ id: "deepseek-harness", provider: "deepseek-harness", label: "Harness", command: "dsh", models: [] }]
       }
     });
-    await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", { resourceSource: "import" });
+    await application.draftSkillImport({ type: "skill", scope: "global" }, "https://github.com/acme/skills");
     await analyzer!({
       repository: "https://github.com/acme/skills", sourceUrl: "https://github.com/acme/skills",
       candidates: [{ directory: "skills/review", id: "review", fileCount: 1, shallow: "ok" }]
@@ -1014,7 +1212,7 @@ describe("resource documents", () => {
         list: () => [{ id: "codex", provider: "codex", label: "Codex", command: "codex", models: [] }]
       }
     });
-    await application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/skills", { resourceSource: "import" });
+    await application.draftSkillImport({ type: "skill", scope: "global" }, "https://github.com/acme/skills");
     await analyzer!({
       repository: "https://github.com/acme/skills", sourceUrl: "https://github.com/acme/skills",
       candidates: [{ directory: "skills/review", id: "review", fileCount: 1, shallow: "ok" }]
@@ -1022,15 +1220,15 @@ describe("resource documents", () => {
     expect(asked).toHaveBeenCalledTimes(2);
   });
 
-  it("rejects import shapes before analysis and a bare GitHub URL in Describe mode", async () => {
+  it("rejects invalid imports before analysis and a bare GitHub URL in a Skill description", async () => {
     const execute = vi.fn();
     const importSkillPack = vi.fn();
     Object.assign(application, { runtime: { executeConversation: execute }, importSkillPack });
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "describe a skill", { resourceSource: "import" }))
+    await expect(application.draftSkillImport({ type: "skill", scope: "global" }, "describe a skill"))
       .rejects.toThrow("Import needs a single public GitHub");
     expect(importSkillPack).not.toHaveBeenCalled();
     await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo"))
-      .rejects.toThrow("Switch to Import");
+      .rejects.toThrow("Choose Skill from GitHub");
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -1050,12 +1248,12 @@ describe("resource documents", () => {
     };
     Object.assign(application, { importSkillPack: vi.fn(async () => imported) });
     await mkdir(join(root, "skill-packs", "demo"), { recursive: true });
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo", { resourceSource: "import" }))
+    await expect(application.draftSkillImport({ type: "skill", scope: "global" }, "https://github.com/acme/demo"))
       .rejects.toThrow("already installed");
 
     await rm(join(root, "skill-packs"), { recursive: true, force: true });
     await mkdir(join(root, "skills", "demo-audit"), { recursive: true });
-    await expect(application.draftResource({ type: "skill", scope: "global" }, "https://github.com/acme/demo", { resourceSource: "import" }))
+    await expect(application.draftSkillImport({ type: "skill", scope: "global" }, "https://github.com/acme/demo"))
       .rejects.toThrow("Skill 'demo-audit' already exists");
 
     // A target created between draft and Create is re-checked and nothing is staged.
@@ -1227,6 +1425,235 @@ describe("resource documents", () => {
     await expect(application.saveResource({ ...resource, draft: tampered })).rejects.toThrow("API behavior differs");
     expect(execute).toHaveBeenCalledTimes(3);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it.each([
+    { outcome: "cancel review", error: undefined, finalTask: undefined },
+    { outcome: "success", error: undefined, finalTask: "Refactor draft ready" },
+    { outcome: "script failure", error: "later failure", finalTask: "Refactor draft ready" },
+    { outcome: "stop during repair", error: "Execution was cancelled.", finalTask: "API refactor stopped" }
+  ])("records refactor progress and publishes a draft only on success ($outcome)", { timeout: 30_000 }, async ({ outcome, error, finalTask }) => {
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(root));
+    const content = "export function review(n: number) { return n >= 10; }";
+    const improved = "function ready(n: number) { return n >= 10; }\nexport function review(n: number) { return ready(n); }";
+    const target = { name: "docs.review", path: "docs/review.ts", content };
+    const resource: ResourceSession = { type: "api", scope: "global", refactor: "single", target };
+    const path = join(root, "api", target.path);
+    await mkdir(join(root, "api/docs"), { recursive: true });
+    await writeFile(path, content);
+    const instructions = 'Extract the comparison\nKeep the literal ` ${n} " and backslash \\';
+    app.setApiFlowAnalyzer((text, entry) => describeApiFlow(text, undefined, entry));
+    Object.assign(app, { checkRefactorTypes: (_scope: string, original: typeof target, draft: ResourceDocument) => compareApiBehavior(ts, original, draft) });
+    let attempts = 0;
+    vi.spyOn(app.runtime, "executeConversation").mockImplementation(async (mode, prompt, metadata) => {
+      expect(prompt).toContain(instructions);
+      const frame = harness.messages.filter(message => message.type === "display").at(-1);
+      expect(frame?.step.response?.result).toMatchObject({ kind: "view", nodes: [{ type: "Card", title: "Refactoring API",
+        children: expect.arrayContaining([expect.objectContaining({ type: "Inline", children: [
+          { type: "Text", text: attempts ? "Repair draft · 1" : "Generating the draft" },
+          { type: "Badge", text: "In progress", status: "in_progress" }
+        ] })]) }] });
+      const draft = { name: target.name, content: attempts++ ? improved : content.replace("10", "11") };
+      if (outcome === "stop during repair" && attempts === 2) {
+        harness.coordinator.abortTurn(harness.coordinator.turnOf("refactor")!);
+        metadata?.signal?.throwIfAborted();
+      }
+      return { invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] },
+        method: app.registry.get(mode)!, result: { kind: "ask", text: JSON.stringify(draft) }, durationMs: 0 };
+    });
+    const kernel = new DextKernelHost({ workspaceRoot: root, runnerDirectory: join(process.cwd(), "src/runner"),
+      execute: (invocation, metadata, context) => app.runtime.execute(invocation, context, metadata) });
+    const harness = createConversationHarness({
+      executeInput: (source, execution) => kernel.runSource(source, { execution, ...(execution.signal && { signal: execution.signal }) }),
+      draftCodeResource: (call, current) => app.draftCodeResource(call, current)
+    });
+    try {
+      await harness.seed([conversation("refactor")]);
+      const session = harness.controller.active();
+      const source = refactorCode(resource, instructions) + (outcome === "script failure" ? '\nthrow new Error("later failure");' : "");
+      const run = harness.coordinator.execute(session, "code", outcome === "success" ? 'import { api } from "dext"; await api.refactor();' : source);
+      const waitForm = (title: string) => vi.waitFor(() => {
+        const message = harness.messages.find(m => m.type === "agentEvent" && m.event.uiInteraction?.form.title === title && m.event.uiInteraction.status === "waiting");
+        if (message?.type !== "agentEvent" || !message.event.uiInteraction) throw new Error(session.turns[0]?.error ?? "Waiting for " + title);
+        return message.event.uiInteraction;
+      }, { timeout: 12_000 });
+      const form = await waitForm("Refactor API");
+      expect(attempts).toBe(0);
+      const response = { kind: "ui", type: "form", status: "submitted", action: "submit" } as const;
+      expect(harness.interactions.respondUi(session.id, form.turnId, form.requestId, { ...response, answers: {
+        scope: { type: "select", selected: ["global"] }, path: { type: "input", value: target.path },
+        range: { type: "select", selected: ["single"] }, mode: { type: "select", selected: ["single"] }, shared: { type: "input", value: "false" }
+      } }, form.revision)).toBe(true);
+      const review = await waitForm("Review refactor");
+      expect(attempts).toBe(0);
+      if (outcome === "cancel review") {
+        expect(harness.interactions.respondUi(session.id, review.turnId, review.requestId, {
+          kind: "ui", type: "form", status: "cancelled", answers: {}
+        }, review.revision)).toBe(true);
+        await run;
+        expect(attempts).toBe(0);
+        expect(session.resource).toBeUndefined();
+        expect(session.turns[0]?.response?.executions.at(-1)?.result).toMatchObject({ text: "Refactoring cancelled." });
+        expect(harness.messages.some(message => message.type === "display")).toBe(false);
+        return;
+      }
+      expect(harness.interactions.respondUi(session.id, review.turnId, review.requestId, { ...response, answers: {
+        input: { type: "input", value: instructions }
+      } }, review.revision)).toBe(true);
+      await run;
+
+      const turn = (await harness.history.session(session.id))!.turns[0]!;
+      expect(turn.error).toBe(error);
+      expect(session.resource?.draft?.content).toBe(outcome === "success" ? improved : undefined);
+      expect(attempts).toBe(2);
+      const displays = harness.messages.filter(message => message.type === "display");
+      expect(new Set(displays.map(message => message.index))).toEqual(new Set([0]));
+      expect(displays[0]?.step.response?.result).toMatchObject({ nodes: [{ title: "Refactoring API" }] });
+      const terminal = turn.response?.steps?.filter(step => step.method === "ui.render");
+      expect(terminal).toHaveLength(1);
+      expect(terminal?.[0]?.response?.result).toMatchObject({ kind: "view", nodes: [{ title: finalTask }] });
+      const forms = harness.messages.flatMap(message => message.type === "agentEvent" && message.event.uiInteraction ? [message.event.uiInteraction.form.title] : []);
+      expect([...new Set(forms)]).toEqual(["Refactor API", "Review refactor"]);
+      expect(await readFile(path, "utf8")).toBe(content);
+    } finally {
+      kernel.dispose();
+      harness.dispose();
+      await app.dispose();
+    }
+  });
+
+  it.each([
+    { type: "api", name: "team.review", content: "export function review() { return 1; }", path: "api/team/review.ts" },
+    { type: "rule", name: "review", content: "Review test coverage.", path: "rules/review.md" },
+    { type: "skill", name: "review", content: "---\nname: review\ndescription: Review tests\n---\n# Review", path: "skills/review/SKILL.md" },
+    { type: "rule", name: "retry", content: "Draft", path: "rules/retry.md", failure: "later failure" },
+    { type: "api", name: "cancel", content: "", path: "api/cancel.ts", cancel: true }
+  ] as const)("saves a generated $type from Code only after success ($path)", { timeout: 30_000 }, async sample => {
+    const app = new DextApplication(undefined, undefined, vscode.Uri.file(root));
+    const scope = sample.type === "rule" ? "project" : "global";
+    const resourceRoot = scope === "project" ? join(root, ".dext") : root;
+    Object.assign(vscode.workspace, { workspaceFolders: [{ uri: vscode.Uri.file(root) }] });
+    Object.assign(app, { workspaceTrusted: true });
+    const input = 'Review "coverage"\nKeep ` and ${code} literal.';
+    const generate = vi.spyOn(app.runtime, "executeConversation").mockImplementation(async (mode, prompt) => {
+      expect(mode).toBe("ask");
+      expect(prompt).toContain(input);
+      return { invocation: { kind: "invocation", method: mode, source: "chat", arguments: [] },
+        method: app.registry.get(mode)!, result: { kind: "ask", text: JSON.stringify({ name: sample.name, content: sample.content }) }, durationMs: 0 };
+    });
+    const kernel = new DextKernelHost({ workspaceRoot: root, runnerDirectory: join(process.cwd(), "src/runner"),
+      execute: (invocation, metadata, context) => app.runtime.execute(invocation, context, metadata) });
+    const harness = createConversationHarness({
+      executeInput: (source, execution) => kernel.runSource(source, { execution }),
+      draftCodeResource: (call, current) => app.draftCodeResource(call, current),
+      finishResourceDraft: async (_id, resource, _response, signal) => ({
+        ...resource, target: await app.saveResource(resource, signal), saved: true, created: true
+      })
+    });
+    try {
+      await harness.seed([conversation("create")]);
+      const session = harness.controller.active();
+      const source = "cancel" in sample ? 'import { api } from "dext"; await api.create();' : createResourceCode("rule", "global", "Initial description");
+      const run = harness.coordinator.execute(session, "code", source + ("failure" in sample ? '\nthrow new Error("later failure");' : ""));
+
+      const form = await vi.waitFor(() => {
+        const message = harness.messages.find(m => m.type === "agentEvent" && m.event.uiInteraction?.status === "waiting");
+        if (message?.type !== "agentEvent" || !message.event.uiInteraction) throw new Error(session.turns[0]?.error ?? "Waiting for Create resource");
+        return message.event.uiInteraction;
+      }, { timeout: 20_000 });
+      expect(form.form.title).toBe("Create resource");
+      expect(generate).not.toHaveBeenCalled();
+      expect(harness.messages.some(message => message.type === "display")).toBe(false);
+      expect(form.form.fields).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "type", default: ["cancel" in sample ? "api" : "rule"] }),
+        expect.objectContaining({ id: "scope", default: ["cancel" in sample ? "project" : "global"] })
+      ]));
+      const reply = "cancel" in sample ? { status: "cancelled", answers: {} } : { status: "submitted", action: "submit", answers: {
+        type: { type: "select", selected: [sample.type] }, scope: { type: "select", selected: [scope] }, input: { type: "input", value: input }
+      } };
+      expect(harness.interactions.respondUi(session.id, form.turnId, form.requestId, { kind: "ui", type: "form", ...reply }, form.revision)).toBe(true);
+      await run;
+      if ("cancel" in sample) {
+        expect(generate).not.toHaveBeenCalled();
+        expect(session.resource).toBeUndefined();
+        expect(session.turns[0]?.response?.executions.at(-1)?.result).toMatchObject({ text: "Creation cancelled." });
+        return;
+      }
+      const turn = session.turns[0]!;
+      expect(turn.error).toBe("failure" in sample ? sample.failure : undefined);
+      expect(turn.response?.steps?.[0]?.response?.result).toMatchObject({ kind: "view", nodes: [{ type: "Card", title: ({ api: "API", skill: "Skill", rule: "Rule" }[sample.type]) + " draft ready" }] });
+      if ("failure" in sample) {
+        expect(session.resource).toBeUndefined();
+        await expect(stat(join(resourceRoot, sample.path))).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        expect(session.resource).toMatchObject({ type: sample.type, scope, saved: true, target: { name: sample.name } });
+        expect((await readFile(join(resourceRoot, sample.path), "utf8")).trimEnd()).toBe(sample.content);
+        if (sample.type === "api") expect(await readFile(join(root, "api/team/index.ts"), "utf8")).toContain("review");
+      }
+    } finally {
+      kernel.dispose();
+      harness.dispose();
+      await app.dispose();
+    }
+  });
+
+  it("keeps checked findings across review pages when refactoring a pinned target", async () => {
+    const broker = new UiInteractionBroker();
+    const events: UiInteractionState[] = [];
+    const host: UiInteraction = {
+      form: async () => { throw new Error("Expected a live review"); },
+      open: (form, handlers, signal) => broker.open("s", "t", form, handlers, signal, state => events.push(state))
+    };
+    const target = { path: "dev/cases.ts", name: "dev.cases", content: "" };
+    const findings = Array.from({ length: 41 }, (_, index) => ({ path: "api/" + target.path, issue: {
+      function: "helper" + index, line: index + 1, rule: "long-function" as const, severity: "warning" as const,
+      message: "60 lines.", suggestion: "Separate independent steps."
+    } }));
+    const pending = requestApiRefactor(host, {}, false, { type: "api", scope: "global", refactor: "single", target },
+      async () => ({ target, structure: { main: undefined, findings, missingEntries: [], module: false } }));
+    try {
+      const submit = (state: UiInteractionState, selected: string[]) => broker.respond("s", "t", state.requestId, {
+        kind: "ui", type: "form", status: "submitted", action: "submit", answers: { findings: { type: "checkbox", selected } }
+      }, state.revision);
+      const page = (count: string) => vi.waitFor(() => {
+        const state = events.at(-1);
+        expect(state?.form.fields.find(field => field.id === "findings")?.label).toContain(count);
+        return state!;
+      });
+      expect(submit(await page("1–40 of 41"), ["2"])).toBe(true);
+      expect(submit(await page("41–41 of 41"), ["0"])).toBe(true);
+
+      const result = await pending;
+      expect(result?.input).toBe([findings[2]!, findings[40]!].map(finding => "- " + refactorFindingInstruction(finding)).join("\n"));
+      expect(result?.resource.target).toBe(target);
+    } finally {
+      broker.dispose();
+    }
+  });
+
+  it.each([true, false])("uses only the selected Structure findings after review and supplies all current findings without a review (reviewed %s)", async reviewed => {
+    const content = "function prepareTask(a,b,c,d,e,f,g,h) { return a; }\nfunction casePages(a,b,c,d,e,f) { return b + c; }\nexport function cases() { return prepareTask(1,2,3,4,5,6,7,8) + casePages(1,2,3,4,5,6); }";
+    const target = { name: "dev.cases", path: "dev/cases.ts", content };
+    const resource: ResourceSession = { type: "api", scope: "global", refactor: "single", target };
+    application.setApiFlowAnalyzer((text, name) => describeApiFlow(text, undefined, name));
+    const run = vi.fn(async (mode: string, prompt: string) => {
+      expect(mode).toBe("ask");
+      expect(prompt).toContain("User request:");
+      return { result: { kind: "ask", text: JSON.stringify(target) } };
+    });
+    Object.assign(application, { runtime: { executeConversation: run }, checkRefactorTypes: async () => [] });
+    const check = await application.refactorStructure(target);
+    const instruction = refactorFindingInstruction(check.findings[0]!);
+    const input = reviewed ? "Refactor dev.cases\n- " + instruction : "Review the helper";
+
+    await application.draftResource(resource, input, {}, undefined, reviewed ? check : undefined);
+
+    expect(run).toHaveBeenCalledOnce();
+    const task = run.mock.calls[0]![1].split("User request:").at(-1)!;
+    expect(task).toContain(input);
+    expect(task.match(/\[warning\/many-parameters\]/g)).toHaveLength(reviewed ? 1 : 2);
+    expect(task.includes(refactorFindingInstruction(check.findings[1]!))).toBe(!reviewed);
+    expect(task).toContain("api/dev/cases.ts · prepareTask (line 1): 8 parameters. Group related inputs where it clarifies their purpose.");
   });
 
   it("stops after two unsuccessful repairs without exposing or writing a failed draft", async () => {
@@ -1616,7 +2043,7 @@ describe("resource documents", () => {
     execute.mockImplementation(async () => ({ result: { kind: "ask", text: JSON.stringify({ name: "docs.review", content: "export function review() {}" }) } }));
     const revised = await application.draftResource({ ...resource, draft: result.draft }, "Revise API");
     expect(revised.draft.files).toEqual(result.draft.files);
-    expect(execute.mock.calls[1]).toEqual(["ask", expect.stringContaining("Review with evidence."), { resourceSource: "describe" }]);
+    expect(execute.mock.calls[1]).toEqual(["ask", expect.stringContaining("Review with evidence."), {}]);
     expect(resourcePrompt(resource, "Create")).toContain('rules: ["example.md"]');
   });
 

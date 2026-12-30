@@ -95,7 +95,8 @@ function appendLimited(current: string, chunk: Buffer, decoder: StringDecoder): 
   return chunk.length > remaining ? `${current}${value}\n[output truncated]` : current + value;
 }
 
-export function execute(command: string, cwd: string, timeoutMs: number, environmentOverrides: Readonly<Record<string, string>>): Promise<TerminalResult> {
+export function execute(command: string, cwd: string, timeoutMs: number, environmentOverrides: Readonly<Record<string, string>>,
+  processOptions?: { args: string[]; signal?: AbortSignal; onUnverified(): void }): Promise<TerminalResult> {
   return new Promise((complete, reject) => {
     const started = performance.now();
     const environment = {
@@ -115,9 +116,10 @@ export function execute(command: string, cwd: string, timeoutMs: number, environ
           }
         : {})
     };
-    const child = spawn(command, {
+    processOptions?.signal?.throwIfAborted();
+    const child = spawn(command, processOptions?.args ?? [], {
       cwd,
-      shell: true,
+      shell: !processOptions,
       windowsHide: true,
       detached: process.platform !== "win32",
       env: environment,
@@ -154,6 +156,7 @@ export function execute(command: string, cwd: string, timeoutMs: number, environ
     const release = () => {
       if (settled) return false;
       settled = true;
+      processOptions?.signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
       if (escalation) clearTimeout(escalation);
       return true;
@@ -172,14 +175,19 @@ export function execute(command: string, cwd: string, timeoutMs: number, environ
         duration_ms: performance.now() - started
       });
     };
-    const timer = setTimeout(() => {
+    const stop = () => {
+      if (settled || timedOut) return;
       timedOut = true;
       terminate(false);
       escalation = setTimeout(() => {
         terminate(true);
-        finish(null);
+        if (processOptions) {
+          escalation = setTimeout(() => { processOptions.onUnverified(); finish(null); }, KILL_ESCALATION_MS);
+        } else finish(null);
       }, KILL_ESCALATION_MS);
-    }, timeoutMs);
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    processOptions?.signal?.addEventListener("abort", stop, { once: true });
     child.stdout.on("data", (chunk: Buffer) => { stdout = appendLimited(stdout, chunk, stdoutDecoder); });
     child.stderr.on("data", (chunk: Buffer) => { stderr = appendLimited(stderr, chunk, stderrDecoder); });
     child.on("error", (error) => {

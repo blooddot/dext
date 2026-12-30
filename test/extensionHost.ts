@@ -108,6 +108,9 @@ async function runHostChecks(): Promise<void> {
   assert.deepEqual(vscode.workspace.getConfiguration("dext").inspect<string[]>("agentCli")?.defaultValue, ["codex", "claude", "deepseek-harness", "pi"]);
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes("dext.configureAgent"));
+  for (const command of ["dext.fixProblem", "dext.review.fix", "dext.verifyMcpServer", "dext.history.changes", "dext.history.export", "dext.history.summarize"]) {
+    assert.ok(commands.includes(command), command);
+  }
   assert.deepEqual(commands.filter((command) => command.startsWith("dext.") && /completion/i.test(command)), [], "Retired inline completion commands must not be registered.");
   assert.ok(commands.includes("dext.focus"), "Focus command is registered.");
   assert.ok(commands.includes("dext.reloadMethods"), "Reload command is registered.");
@@ -333,6 +336,16 @@ async function runHostChecks(): Promise<void> {
   }
   const app = new DextApplication();
   await app.reload();
+  const codeDiagnostics = vscode.languages.createDiagnosticCollection("dext-test");
+  try {
+    codeDiagnostics.set(vscode.Uri.joinPath(folder.uri, "package.json"), [
+      Object.assign(new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "test issue", vscode.DiagnosticSeverity.Warning), { source: "dext-test" })
+    ]);
+    const result = await app.executeInput('import { problems } from "dext"; await problems.list({ source: "dext-test", echo: true });');
+    const report = result.executions[0]?.result;
+    assert.ok(report?.kind === "problemsList");
+    assert.equal(report.items[0]?.path, "package.json");
+  } finally { codeDiagnostics.dispose(); }
   // Code mode is TypeScript, and `@path` tokens are the references it attaches.
   const response = await app.executeInput([
     "import { ask } from \"dext\";",
@@ -472,7 +485,8 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const directory = vscode.Uri.joinPath(folder.uri, ".dext");
   const declaration = vscode.Uri.joinPath(directory, "api", "dext.d.ts");
   const handbook = vscode.Uri.joinPath(directory, "HANDBOOK.md");
-  const guide = vscode.Uri.joinPath(directory, "UI-GUIDE.md");
+  const workflows = vscode.Uri.joinPath(directory, "handbook", "workflows.md");
+  const guide = vscode.Uri.joinPath(directory, "handbook", "ui-guide.md");
   const tsconfig = vscode.Uri.joinPath(directory, "tsconfig.json");
   const marker = vscode.Uri.joinPath(directory, "package.json");
   const read = async (uri: vscode.Uri): Promise<string> => new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
@@ -486,7 +500,9 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const manual = await read(handbook);
   const guideText = await read(guide);
   assert.equal((await app.uiGuide()).uri?.toString(), guide.toString());
-  assert.ok(manual.includes("](./UI-GUIDE.md)") && !manual.includes("ui.Workflow progress"));
+  assert.ok(manual.includes("](./handbook/ui-guide.md)") && manual.includes("](./handbook/workflows.md)"));
+  const uiChapter = await read(workflows);
+  assert.ok(uiChapter.includes("](./ui-guide.md)") && uiChapter.includes("ui.Dialog") && !uiChapter.includes("ui.Workflow progress"));
   assert.match(manual, /# Dext (使用手册|Handbook)/);
   const dextConfig = vscode.workspace.getConfiguration("dext");
   const original = dextConfig.inspect<string>("outputLanguage")?.workspaceValue;
@@ -496,17 +512,18 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
     await dextConfig.update("outputLanguage", chinese ? "en" : "zh-CN", vscode.ConfigurationTarget.Workspace);
     const heading = chinese ? "# Dext Handbook" : "# Dext 使用手册";
     await eventually(async () => (await read(handbook)).includes(heading), "the handbook to follow the workspace language");
+    assert.ok((await read(workflows)).includes(chinese ? "## Interactive UI" : "## 交互与展示"));
     const nextTitle = chinese ? "# Dext UI Guide" : "# Dext 界面设计指南";
     await eventually(async () => (await read(guide)).includes(nextTitle), "the UI guide to follow the workspace language");
   } finally {
     await dextConfig.update("outputLanguage", original, vscode.ConfigurationTarget.Workspace);
     await eventually(async () => (await read(handbook)) === manual && (await read(guide)) === guideText, "the original handbook and guide language");
   }
-  assert.ok(manual.includes("Dext: Focus Input") && manual.includes("ui.Dialog"));
+  assert.ok(manual.includes("Dext: Focus Input"));
   const editors = new ResourceEditors();
   try {
     await editors.showGuide(await app.uiGuide());
-    await eventually(async () => !!vscode.window.tabGroups.activeTabGroup.activeTab?.label.includes("UI-GUIDE"), "the UI guide editor");
+    await eventually(async () => !!vscode.window.tabGroups.activeTabGroup.activeTab?.label.toLowerCase().includes("ui-guide"), "the UI guide editor");
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     console.log("UI Guide opened and followed the handbook language.");
   } finally {
@@ -517,6 +534,8 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   assert.equal(text, app.dextDeclaration(), "The workspace declaration is the one the extension describes.");
   assert.ok(text.includes(`declare module "dext"`), "The declaration declares the dext module.");
   assert.ok(text.includes("export function ask("), "Every built-in API is declared.");
+  assert.ok(text.includes("export const api:") && text.includes("api.create") && text.includes("api.refactor"));
+  assert.ok(!text.includes("refactorApi"));
   assert.ok(!text.includes("PrintResult"), "The removed print result is not declared.");
   // F12 and `Open built-in API definition` open the file the project maps.
   assert.equal(app.dextTypesPath(), declaration.fsPath, "The workspace's declaration is the one the editor opens.");
@@ -631,7 +650,7 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   const helperDraft = { name: helper.name, content: "export const value=42;" };
   await app.saveResource({ type: "api", scope: "project", target: helper, draft: helperDraft, refactor: "single" });
   assert.equal((await app.readApiGraph("project")).entries.has(helper.path), false);
-  await formatApiFiles(directory.fsPath, [helper.path]);
+  assert.deepEqual(await formatApiFiles(directory.fsPath, [helper.path]), [helper.path]);
   const formatted = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(directory, "api", helper.path));
   assert.match(formatted.getText(), /value = 42/);
   await formatted.save();

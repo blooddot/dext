@@ -109,6 +109,7 @@ export interface McpToolCallResult {
 }
 
 export interface McpTransportOptions {
+  signal?: AbortSignal;
   accessToken?: string;
   onProcessEvent?: (event: McpProcessEvent) => void;
 }
@@ -550,12 +551,16 @@ export class StdioMcpTransport implements McpTransport {
 
   async verify(server: McpServerConfig, options: McpTransportOptions = {}): Promise<void> {
     if (server.transport !== "stdio") throw new Error(`MCP server '${server.name}' is not a stdio server.`);
+    options.signal?.throwIfAborted();
     const process = this.spawn(server, options.accessToken);
     const client = new StdioJsonRpcClient(process, server.name, timeoutFor(server), options.onProcessEvent);
+    const abort = () => { process.kill(); };
+    options.signal?.addEventListener("abort", abort, { once: true });
     try {
       await client.request("initialize", initializationParams("stdio"));
       client.notify("notifications/initialized", {});
     } finally {
+      options.signal?.removeEventListener("abort", abort);
       await client.close();
     }
   }
@@ -634,7 +639,8 @@ class StreamableHttpMcpClient {
   constructor(
     private readonly server: HttpMcpServerConfig,
     private readonly fetchImpl: McpFetch,
-    private readonly accessToken: string | undefined
+    private readonly accessToken: string | undefined,
+    private readonly signal?: AbortSignal
   ) {}
 
   async initialize(): Promise<void> {
@@ -731,7 +737,7 @@ class StreamableHttpMcpClient {
     try {
       // Every request — including the DELETE that terminates the session — goes
       // to the same final URL so a query credential is never dropped mid-session.
-      return await this.fetchImpl(mcpRequestUrl(this.server, this.accessToken), { ...init, redirect: "manual", signal: controller.signal });
+      return await this.fetchImpl(mcpRequestUrl(this.server, this.accessToken), { ...init, redirect: "manual", signal: this.signal ? AbortSignal.any([controller.signal, this.signal]) : controller.signal });
     } catch {
       if (controller.signal.aborted) {
         throw new Error(`MCP server '${this.server.name}' timed out after ${timeoutFor(this.server)}ms.`);
@@ -815,7 +821,7 @@ export class HttpMcpTransport implements McpTransport {
 
   async verify(server: McpServerConfig, options: McpTransportOptions = {}): Promise<void> {
     if (server.transport !== "http") throw new Error(`MCP server '${server.name}' is not an HTTP server.`);
-    const client = new StreamableHttpMcpClient(server, this.fetchImpl, options.accessToken);
+    const client = new StreamableHttpMcpClient(server, this.fetchImpl, options.accessToken, options.signal);
     try {
       await client.initialize();
     } finally {
@@ -1064,11 +1070,15 @@ export class McpToolRegistry {
     };
   }
 
-  async verifyServer(name: string): Promise<void> {
+  async verifyServer(name: string, signal?: AbortSignal): Promise<void> {
     const server = this.servers.get(name);
     if (!server) throw new Error(`MCP server '${name}' is not configured.`);
     if (!this.transport.verify) throw new Error("MCP transport verification is not available.");
-    await this.transport.verify(server, await this.transportOptions(server));
+    signal?.throwIfAborted();
+    const options = await this.transportOptions(server);
+    signal?.throwIfAborted();
+    await this.transport.verify(server, signal ? { ...options, signal } : options);
+    signal?.throwIfAborted();
   }
 
   /** Queries a configured server so callers can populate the explicit tool allowlist. */

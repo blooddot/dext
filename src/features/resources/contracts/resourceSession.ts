@@ -1,3 +1,4 @@
+import { builtinActionCode } from "../../../shared/lib/builtinActionCode.js";
 import { API_REFACTOR_RULES } from "./apiRefactorRules.js";
 
 export type ResourceKind = "api" | "mcp" | "rule" | "skill";
@@ -71,6 +72,46 @@ export interface ResourceSession {
   origin?: "describe" | "import";
 }
 
+/** Generate runnable Code from the selected scope without embedding source files. */
+export function refactorCode(resource: ResourceSession, input: string): string {
+  const { target, scope, refactor } = resource;
+  if (!target || !refactor) throw new Error("Select an API to refactor.");
+  const selection = target.selection;
+  const range = selection?.range;
+  return refactorStartCode(target.path, scope, range, {
+    ...(selection?.shared && { shared: true }),
+    ...(refactor !== "single" && { mode: refactor }),
+    ...(selection?.modules?.cleanup && { cleanup: true }),
+    input
+  });
+}
+
+export function refactorStartCode(path: string, scope: ResourceScope, range: ApiRefactorRange = "single",
+  settings: { shared?: boolean; mode?: ResourceSession["refactor"]; cleanup?: boolean; input?: string } = {}): string {
+  const options = {
+    path, ...(scope === "global" && { scope }),
+    ...(typeof range === "object" ? { directory: range.directory } : range !== "single" ? { range } : {}),
+    ...settings, echo: true
+  };
+  const fields = Object.entries(options).map(([key, value]) => {
+    if (key === "input" && typeof value === "string" && value.includes("\n")) {
+      return '  input: [\n' + value.split("\n").map(line => "    " + JSON.stringify(line)).join(",\n") + '\n  ].join("\\n")';
+    }
+    return `  ${key}: ${JSON.stringify(value)}`;
+  });
+  return 'import { api } from "dext";\n\nawait api.refactor({\n' + fields.join(",\n") + "\n});";
+}
+
+export function resourceActionCode(action: "list" | "check" | "flow" | "references" | "format" | "edit" | "delete",
+  options: { scope: ResourceScope; path?: string; type?: ResourceKind; namespace?: string; range?: "namespace"; open?: boolean; query?: string }) {
+  return builtinActionCode(`api.${action}`, options);
+}
+
+export function createResourceCode(type: Exclude<ResourceKind, "mcp">, scope: ResourceScope, input?: string): string {
+  const args = [type, ...(scope !== "project" || input !== undefined ? [scope] : []), ...(input !== undefined ? [input] : [])];
+  return `import { api } from "dext";\n\nawait api.create(${args.map(value => JSON.stringify(value)).join(", ")});`;
+}
+
 export function resourceFileName(type: ResourceKind, name: string): string {
   if (type === "api") {
     if (/(^|\.)index$/i.test(name)) throw new Error("index.ts is reserved for namespace exports.");
@@ -137,21 +178,36 @@ export const MODULE_DRAFT_SCHEMA = {
 
 /** Shared by the generated handbook and resource generation, including global APIs. */
 export const API_GUIDANCE = {
-  en: [
-    "One public API per file. For team/review.ts, team/index.ts imports { review } from './review.ts' and exports const team = { review }. Preserve siblings. Never expose private helpers in the index.",
-    "Give each API one business goal. Export a named entry matching the filename. Keep simple APIs simple.",
-    "Each named wrapper may call only one of ask, agent, plan, skill, template or terminal once, without local helper calls. Compose wrappers and helpers in the entry function or in focused business steps.",
-    "Separate independent preparation, parsing and validation. Reuse identical wrappers. Keep helpers private unless imported elsewhere. Keep dedicated logic with its entry. Put reused helpers in shared/ under the nearest common parent of their callers, such as api/team/shared/ or api/shared/.",
-    "Preserve public paths, signatures, results, prompts, rules, ordering, confirmations, cancellation, errors and side effects when refactoring. Review the diff and types without running the workflow."
-  ],
-  zh: [
-    "一个公开 API 一个文件，由命名空间根目录的 index.ts 聚合导出。例如 team/review.ts 由 team/index.ts 导入 review，并导出 export const team = { review }。保留其他入口，不聚合内部辅助模块。",
-    "每个 API 完成一个业务目标，具名导出与文件同名的入口函数。简单流程可以直接在入口完成。",
-    "直接调用 ask、agent、plan、skill、template 或 terminal 的函数只调用其中一个一次，且不调用本地辅助函数。由入口或职责明确的业务步骤组合这些调用。",
-    "按需分离参数准备、解析和校验，复用相同包装函数。仅导出入口和跨文件使用的符号。专用逻辑就近放在入口或入口同名子目录。复用逻辑放在调用方最近的公共父目录下的 shared/ 中，例如 api/team/shared/ 或 api/shared/。",
-    "重构时保留公开路径、签名、结果、提示词、规则、执行顺序、确认、取消、错误处理和副作用。检查差异和类型，避免自动运行工作流。"
-  ]
+  en: {
+    entry: [
+      "One public API per file. For team/review.ts, team/index.ts imports { review } from './review.ts' and exports const team = { review }. Preserve siblings. Never expose private helpers in the index.",
+      "Give each API one business goal. Export a named entry matching the filename. Keep simple APIs simple.",
+      "Prefer a single lowercase word for a new public method. Use arguments for targets. Compose steps in the entry, keep transformations pure and isolate side effects."
+    ],
+    shared: [
+      "Each named wrapper may call only one of ask, agent, plan, skill, template or terminal once, without local helper calls. Compose wrappers and helpers in the entry function or in focused business steps.",
+      "Separate independent preparation, parsing and validation. Reuse identical wrappers. Keep helpers private unless imported elsewhere. Keep dedicated logic with its entry. Put reused helpers in shared/ under the nearest common parent of their callers, such as api/team/shared/ or api/shared/.",
+      "Preserve public paths, signatures, results, prompts, rules, ordering, confirmations, cancellation, errors and side effects when refactoring. Review the diff and types without running the workflow."
+    ]
+  },
+  zh: {
+    entry: [
+      "一个公开 API 一个文件，由命名空间根目录的 index.ts 聚合导出。例如 team/review.ts 由 team/index.ts 导入 review，并导出 export const team = { review }。保留其他入口，不聚合内部辅助模块。",
+      "每个 API 完成一个业务目标，具名导出与文件同名的入口函数。简单流程可以直接在入口完成。",
+      "新公开方法优先用单个小写英文单词，目标通过参数表达。入口函数编排步骤，数据转换使用纯函数，副作用放在独立步骤中。"
+    ],
+    shared: [
+      "直接调用 ask、agent、plan、skill、template 或 terminal 的函数只调用其中一个一次，且不调用本地辅助函数。由入口或职责明确的业务步骤组合这些调用。",
+      "按需分离参数准备、解析和校验，复用相同包装函数。仅导出入口和跨文件使用的符号。专用逻辑就近放在入口或入口同名子目录。复用逻辑放在调用方最近的公共父目录下的 shared/ 中，例如 api/team/shared/ 或 api/shared/。",
+      "重构时保留公开路径、签名、结果、提示词、规则、执行顺序、确认、取消、错误处理和副作用。检查差异和类型，避免自动运行工作流。"
+    ]
+  },
 };
+
+export function apiGuidance(language: keyof typeof API_GUIDANCE, internal = false) {
+  const rules = API_GUIDANCE[language];
+  return internal ? rules.shared : [...rules.entry, ...rules.shared];
+}
 
 export function apiHelperDirectory(resource: Pick<ResourceSession, "type" | "refactor" | "target">): string | undefined {
   if (resource.type !== "api" || resource.refactor !== "split" || !resource.target) return undefined;
@@ -173,7 +229,7 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
       `New files belong under ${[modules.root, ...modules.additionalRoots].join(" or ")}. ${modules.cleanup ? "Use deletes for obsolete private modules after verifying all consumers. Absence of references alone is insufficient." : "Keep deletes empty."}`,
       "Group shared functions by business responsibility. Check actual callers after moving code. Move helpers back next to the caller if only one remains. Check bindings, effects and signatures before merging similar bodies. Avoid new cycles.",
       "Preserve public paths, signatures, results, prompts, confirmations, cancellation, effects, ordering and errors. Keep independent modules usable. Preserve all imports outside the selected scope.",
-      ...API_GUIDANCE.en.slice(2), ...Object.values(API_REFACTOR_RULES),
+      ...apiGuidance("en", true), ...Object.values(API_REFACTOR_RULES),
       "Selection paths are relative to api/ except modules.root and modules.additionalRoots. Original files and scope:",
       JSON.stringify({ selection, files: apiSnapshot(resource.target) }),
       ...(resource.draft ? ["Current proposed files and operations:", JSON.stringify({
@@ -199,7 +255,7 @@ export function resourcePrompt(resource: ResourceSession, input: string, structu
     resource.type === "api" ? [
       primaryModule ? "The primary file is a private module. Preserve its existing exports and filename." :
       "Use a dotted id and export a TypeScript function named after its last segment. Import built-ins and result types from dext.",
-      ...API_GUIDANCE.en.slice(primaryModule ? 2 : 0),
+      ...apiGuidance("en", Boolean(primaryModule)),
       "Dext manages the namespace index.ts. Do not return it in files.",
       resource.refactor ? [
         "Refactor without changing behavior. Preserve executable expressions, branches, constants, prompts, call arguments, order, await and error handling. Never execute the API or write files.",

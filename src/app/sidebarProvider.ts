@@ -22,7 +22,7 @@ import { normalizeInputReferenceSource } from "../features/workspace/domain/file
 import { installedPiPlugins } from "../features/agents/host/adapters/pi/piPlugins.js";
 import { dedupeSkillIds, withoutConversationResources } from "../features/conversations/domain/agentSelection.js";
 import type { McpDiscoveredTool, McpServerConfig } from "../features/mcp/host/mcpRegistry.js";
-import { RESOURCE_LABELS, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
+import { RESOURCE_LABELS, createResourceCode, resourceActionCode, refactorStartCode, type ApiRefactorRange, resourceFileLabels, type ResourceKind, type ResourceScope, type ResourceSession, type ResourceTarget } from "../features/resources/contracts/resourceSession.js";
 import type { InputExecutionResponse } from "../shared/contracts/types.js";
 import { ResourceEditors } from "../features/resources/host/resourceEditors.js";
 import { resourceEntryId } from "../features/resources/presentation/resourceDocuments.js";
@@ -52,7 +52,7 @@ import type { DextAppearanceController } from "../platform/vscode/appearance.js"
 import type { DextAppearance } from "../shared/contracts/appearance.js";
 import { htmlUiAdapter } from "../shared/ui/rendering/htmlUiAdapter.js";
 import { Inline, Stack } from "../shared/ui/components/layout/layoutComponents.js";
-import { Menu, renderTab, TabList } from "../shared/ui/components/navigation/navigationComponents.js";
+import { Menu, TabList } from "../shared/ui/components/navigation/navigationComponents.js";
 import { TraceIcon } from "../shared/ui/components/content/traceComponents.js";
 import { Alert, renderFeedback } from "../shared/ui/components/feedback/feedbackComponents.js";
 import { renderToolbar, renderUiButton } from "../shared/ui/components/pageControls.js";
@@ -169,6 +169,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
       executeConversation: (mode, source, metadata, context) => this.application.executeConversation(mode, source, metadata, context),
       executeInput: (source, metadata) => this.application.executeInput(source, metadata),
       draftResource: (resource, source, metadata) => this.application.draftResource(resource, source, metadata),
+      draftCodeResource: (call, current) => this.application.draftCodeResource(call, current),
       finishResourceDraft: (id, resource, response, signal) => this.finishResourceDraft(id, resource, response, signal),
       resolveSkillCommand: (id, selectedSkillIds, args, agent) => this.application.skills.resolveCommand(id, selectedSkillIds, args, agent),
       isTrustedLocalWorkspace: () => this.application.isTrustedLocalWorkspace(),
@@ -430,13 +431,12 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     ];
     const selected = await vscode.window.showQuickPick(items, { title: `Select ${RESOURCE_LABELS[resource.type]}`, placeHolder: "Choose a resource to edit or create a new one" });
     if (!selected) return;
-    if (!selected.value && resource.type === "mcp") {
-      this.addMcp(resource.scope);
+    if (!selected.value) {
+      await this.editResource(resource.type, resource.scope);
       return;
     }
-    const next: ResourceSession = { type: resource.type, scope: selected.value?.scope ?? resource.scope };
-    if (selected.value) next.target = await this.application.readResource(next.type, next.scope, selected.value.path, selected.value.name);
-    session.resource = next;
+    const { scope, path, name } = selected.value;
+    session.resource = { type: resource.type, scope, target: await this.application.readResource(resource.type, scope, path, name) };
     await this.persistResource(session);
   }
 
@@ -462,7 +462,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     if (resource.type === "mcp" || resource.origin === "import") return resource;
     const target = await this.application.saveResource(resource, signal);
     const saved = { type: resource.type, scope: resource.scope, target, saved: true, created: true };
-    const result = response.executions[0]?.result;
+    const result = (response.executions.find(execution => execution.method.id === "api.create") ?? response.executions[0])?.result;
     if (result?.kind === "ask") {
       const labels = resourceFileLabels(saved, target);
       result.text = [`Created ${RESOURCE_LABELS[resource.type]} · ${resource.scope === "project" ? "Project" : "Global"}`,
@@ -544,40 +544,24 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     this.postWhenReady({ type: "insertFileReferences", expressions: [...expressions] });
   }
 
-  /** Start an Agent turn directly from an editor diagnostic, keeping the
-   * diagnostic references in the prompt so the Agent can inspect and edit the
-   * exact files and ranges reported by VS Code. */
-  async fixProblem(references: readonly string[]): Promise<void> {
-    if (!references.length) throw new Error("No diagnostic is available to fix.");
-    await this.run("agent", [
-      "Fix the following editor diagnostic(s) in the workspace.",
-      "Inspect the referenced code, make the smallest correct change, and run a focused check when practical.",
-      "",
-      ...references.map(reference => `- ${reference}`)
-    ].join("\n"));
+  /** Use the normal draft, diff, apply and discard path, pinned to this new session. */
+  async refactorApi(scope: ResourceScope, path: string, range: ApiRefactorRange): Promise<void> {
+    await this.startBuiltinCode(refactorStartCode(path, scope, range));
   }
 
-  /** Use the normal draft, diff, apply and discard path, pinned to this new session. */
-  async refactorApi(scope: ResourceScope, target: ResourceTarget, split: boolean, request: string): Promise<void> {
+  async startBuiltinCode(source: string): Promise<void> {
     await vscode.commands.executeCommand("dext.sidebar.focus");
-    const session = await this.startConversation(false, { type: "api", scope, target, refactor: target.selection?.modules ? "modules" : split ? "split" : "single" });
+    const session = await this.startConversation(false, undefined, "code");
     if (!session || this.activeSession.id !== session.id) return;
     this.showChat();
-    await this.conversation.coordinator.execute(session, "ask", request);
+    await this.conversation.coordinator.execute(session, "code", source);
   }
 
-  /** Routes a resource tab action into the existing edit/creation conversation flow.
-   * With a target, the new tab opens on that saved document so the first request
-   * revises it instead of creating another resource. */
   async editResource(type: ResourceKind, scope: ResourceScope, target?: Pick<ResourceTarget, "path" | "name">): Promise<void> {
+    if (target) return this.startBuiltinCode(resourceActionCode("edit", { type, scope, path: target.path }));
+    if (type !== "mcp") return this.startBuiltinCode(createResourceCode(type, scope));
     await vscode.commands.executeCommand("dext.sidebar.focus");
-    if (type === "mcp" && !target) {
-      this.addMcp(scope);
-      return;
-    }
-    const document = target ? await this.application.readResource(type, scope, target.path, target.name) : undefined;
-    await this.startConversation(false, { type, scope, ...(document ? { target: document } : {}) });
-    this.showChat();
+    this.addMcp(scope);
   }
 
   /** Only a command started by the host can accept a settings reply. A missing
@@ -616,8 +600,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
 
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
-  private async startConversation(replaceActiveTab = false, resource?: ResourceSession): Promise<DextHistorySession | undefined> {
-    const session = await this.conversation.controller.start(replaceActiveTab, resource);
+  private async startConversation(replaceActiveTab = false, resource?: ResourceSession, mode?: "code"): Promise<DextHistorySession | undefined> {
+    const session = await this.conversation.controller.start(replaceActiveTab, resource, mode);
     // Another tab can be opened while preferences/history are being written.
     if (this.activeSession.id !== session.id) return;
     this.updateRunningContext();
@@ -699,11 +683,19 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await vscode.commands.executeCommand("dext.sidebar.focus");
     this.showChat();
     await this.openConversation(session);
-    if (turn.resourceSource) {
-      await this.run(turn.mode ?? this.application.state().agentSelection.mode ?? "agent", turn.input, undefined, false, turn.resourceSource);
-    } else {
-      await this.run(turn.mode ?? this.application.state().agentSelection.mode ?? "agent", turn.input);
+    const resource = session.resource;
+    if (turn.resourceSource && turn.mode !== "code" && resource && resource.type !== "mcp") {
+      // Old imports may still have a draft waiting for Install. Keep it in its own tab.
+      if (turn.resourceSource === "import") {
+        const source = createResourceCode("skill", resource.scope, turn.input);
+        if (resource.target || resource.draft) return this.startBuiltinCode(source);
+        return this.conversation.coordinator.execute(session, "code", source);
+      }
+      if (!resource.target && !resource.draft) {
+        return this.conversation.coordinator.execute(session, "code", createResourceCode(resource.type, resource.scope, turn.input));
+      }
     }
+    await this.run(turn.mode ?? this.application.state().agentSelection.mode ?? "agent", turn.input);
   }
 
   async deleteTurn(turnId: string, sessionId = this.activeSession.id): Promise<void> {
@@ -922,7 +914,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           // A queued message can arrive while another tab is on screen, so it
           // names the conversation it was typed in.
           try {
-            await this.run(request.mode, request.source, request.planPath, false, request.resourceSource, request.sessionId, request.queuedAgent);
+            await this.run(request.mode, request.source, request.planPath, request.sessionId, request.queuedAgent);
           } catch (error) {
             if (!request.sessionId) throw error;
             await this.post({ type: "queueRejected", sessionId: request.sessionId, message: error instanceof Error ? error.message : String(error) });
@@ -937,7 +929,8 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
               return;
             }
             if (resource.type !== request.resourceType) {
-              session.resource = { type: request.resourceType, scope: requestedScope };
+              await this.editResource(request.resourceType, requestedScope);
+              return;
             } else if (resource.scope !== requestedScope) {
               // Changing destination makes an explicit copy; it never moves or overwrites the source.
               const document = resource.draft ?? resource.target;
@@ -1152,8 +1145,10 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           const requestedPlugins = request.selection.piPlugins === undefined
             ? previousSelection?.piPlugins
             : request.selection.piPlugins.filter((id) => this.installedPluginIds().has(id));
+          const resource = this.activeSession.resource;
+          const editingResource = !!(resource?.target || resource?.draft);
           const selection = {
-            mode: this.activeSession.resource ? "ask" : request.selection.mode,
+            mode: editingResource && request.selection.mode !== "code" ? "ask" : request.selection.mode,
             permission: request.selection.permission,
             profileId: request.selection.profileId,
             model: request.selection.model,
@@ -1161,9 +1156,9 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             reasoningEffort: request.selection.reasoningEffort,
             speed: request.selection.speed,
             serviceTier: request.selection.serviceTier,
-            ...(!this.activeSession.resource && skills?.length ? { skills } : {}),
-            ...(!this.activeSession.resource && rules?.length ? { rules } : {}),
-            ...(!this.activeSession.resource && requestedPlugins ? { piPlugins: requestedPlugins } : {})
+            ...(!editingResource && skills?.length ? { skills } : {}),
+            ...(!editingResource && rules?.length ? { rules } : {}),
+            ...(!editingResource && requestedPlugins ? { piPlugins: requestedPlugins } : {})
           } satisfies AgentSelection;
           const sessionId = this.activeSession.id;
           this.conversation.controller.setSelection(sessionId, selection);
@@ -1422,7 +1417,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async run(mode: "agent" | "ask" | "plan" | "code", source: string, planPath?: string, executePlan = false, resourceSource?: "describe" | "import",
+  private async run(mode: "agent" | "ask" | "plan" | "code", source: string, planPath?: string,
     queuedSessionId?: string, queuedAgent?: Pick<AgentSelection, "profileId" | "model" | "reasoningEffort" | "speed" | "serviceTier">): Promise<void> {
     await this.conversation.controller.hydrate();
     const session = queuedSessionId ? this.sessionInMap(queuedSessionId) ?? await this.conversation.controller.loadOpenSession(queuedSessionId) : this.activeSession;
@@ -1430,9 +1425,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
     await this.conversation.coordinator.execute(session, mode, normalizeInputReferenceSource(source), {
       ...(planPath !== undefined ? { planPath } : {}),
       ...(queuedAgent ? { queuedAgent } : {}),
-      ...(queuedSessionId ? { queued: true } : {}),
-      executePlan,
-      ...(resourceSource ? { resourceSource } : {})
+      ...(queuedSessionId ? { queued: true } : {})
     });
   }
 
@@ -1817,11 +1810,6 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
             : renderUiButton(adapter, node, { id: "resource-" + node.action,
               class: ("variant" in node && node.variant === "primary" ? "primary " : "") + "resource-" + node.action }),
         "div", [targetGroup("resource", "file-code")]).html}
-        ${TabList(htmlUiAdapter, "Skill creation mode", { id: "resource-source-toggle", class: "resource-source-toggle", hidden: true },
-          ["Describe", "Import"].map((title, index) => {
-            const tab = ui.Tab({ title, value: title.toLowerCase(), children: [] });
-            return renderTab(htmlUiAdapter, tab, index === 0, { id: "resource-source-" + tab.value, "data-resource-source": tab.value });
-          })).html}
         <section id="input-shell" class="input-panel unified-input">
           <div id="queued-turn" class="queued-turn" aria-label="Queued messages" hidden></div>
           ${Inline(htmlUiAdapter, [], { attributes: {

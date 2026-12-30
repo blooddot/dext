@@ -1,3 +1,4 @@
+import { operationResults } from "./operationResults.js";
 import { UI_LIMITS, uiFormResultSchema } from "../ui/contracts/uiForm.js";
 import { uiViewResultSchema } from "../ui/contracts/uiView.js";
 import { z } from "zod";
@@ -105,6 +106,7 @@ export const patchResultSchema = z.object({
 
 const builtinDextResultSchema = z.discriminatedUnion("kind", [
   askResultSchema,
+  ...Object.values(operationResults),
   planResultSchema,
   agentResultSchema,
   templateResultSchema,

@@ -66,7 +66,7 @@ declare module "dext" {
     | { kind: "symbol"; name: string };
 
   /** Every value a Dext API can return. */
-  export type DextResult = AskResult | PlanResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | SkillResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | UiShowResult | McpRawResult;
+  export type DextResult = AskResult | PlanResult | ApiListResult | ApiCheckResult | ApiReferencesResult | ApiEditResult | ApiFormatResult | ApiDeleteResult | ApiFlowResult | ApiVerifyResult | ProblemsListResult | ProblemsFixResult | ReviewCollectResult | ReviewFixResult | SkillsListResult | SkillsCheckResult | SkillsUpgradeResult | SkillsInstallResult | SkillsUpdateResult | HistoryListResult | HistoryChangesResult | HistoryExportResult | HistorySummarizeResult | AgentResult | TemplateResult | ApplyResult | TerminalResult | SkillResult | UiSelectResult | UiRadioResult | UiCheckboxResult | UiInputResult | UiConfirmResult | UiAlertResult | UiFormResult | UiShowResult | McpRawResult;
 
   /** Per-call model selection options. */
   export interface AgentModelOptions {
@@ -88,6 +88,79 @@ declare module "dext" {
     summary?: string;
     patch?: PatchResult;
     files?: CodeRef[];
+  }
+
+  /** Check one API path, a namespace or the entire scope. Returns Structure findings and unavailable files. */
+  export interface ApiCheckResult {
+    kind: "apiCheck";
+    scope: "project" | "global";
+    checked: string[];
+    unavailable: string[];
+    issues: ResourceIssue[];
+  }
+
+  /** Confirm the affected files before moving a resource to Trash. Removing an imported Skill removes its whole pack. */
+  export interface ApiDeleteResult {
+    kind: "apiDelete";
+    scope: "project" | "global";
+    type: "api" | "rule" | "skill" | "mcp";
+    path: string;
+    status: "deleted" | "cancelled";
+    targets: string[];
+  }
+
+  /** Review instructions for a saved resource and generate a draft. Choose Apply in the diff to write changes. */
+  export interface ApiEditResult {
+    kind: "apiEdit";
+    scope: "project" | "global";
+    type: "api" | "rule" | "skill" | "mcp";
+    path: string;
+    status: "draft" | "cancelled";
+    text: string;
+  }
+
+  /** Inspect static functions and calls without executing a module. */
+  export interface ApiFlowResult {
+    kind: "apiFlow";
+    scope: "project" | "global";
+    path: string;
+    status: "available" | "unavailable";
+    entry?: string;
+    functions: FlowFunction[];
+    reason?: string;
+  }
+
+  /** Apply the VS Code formatter to a module or its namespace. Changes stay in the editor for review. */
+  export interface ApiFormatResult {
+    kind: "apiFormat";
+    scope: "project" | "global";
+    status: "formatted" | "unchanged" | "cancelled";
+    changed: string[];
+    skipped: string[];
+  }
+
+  /** List managed resources by type, location and search text. Set modules to include private API modules. */
+  export interface ApiListResult {
+    kind: "apiList";
+    items: ResourceItem[];
+  }
+
+  /** Find direct and indirect static callers of an API module in one scope. */
+  export interface ApiReferencesResult {
+    kind: "apiReferences";
+    scope: "project" | "global";
+    path: string;
+    callers: ResourceCaller[];
+  }
+
+  /** Verify a configured MCP server by name or choose one interactively. */
+  export interface ApiVerifyResult {
+    kind: "apiVerify";
+    type: "mcp";
+    target: string;
+    status: "passed" | "failed" | "unavailable" | "cancelled";
+    durationMs: number;
+    diagnostics?: string;
   }
 
   /** Outcome of applying a patch. */
@@ -115,6 +188,93 @@ declare module "dext" {
     content: string;
   }
 
+  /** One FlowFunction record. */
+  export interface FlowFunction {
+    name: string;
+    line: number;
+    exported: boolean;
+    calls: string[];
+    apiCalls: string[];
+  }
+
+  /** One HistoryChange record. */
+  export interface HistoryChange {
+    sessionId: string;
+    turnId: string;
+    path: string;
+    reason: string;
+    available: boolean;
+  }
+
+  /** Inspect recorded changes and available snapshots. */
+  export interface HistoryChangesResult {
+    kind: "historyChanges";
+    sessionId: string;
+    turnId?: string;
+    status: "completed" | "cancelled";
+    items: HistoryChange[];
+  }
+
+  /** Preview Markdown or choose where to save it. */
+  export interface HistoryExportResult {
+    kind: "historyExport";
+    sessionId: string;
+    turnId?: string;
+    status: "completed" | "cancelled";
+    markdown: string;
+    path?: string;
+  }
+
+  /** List workspace conversation summaries, newest first. */
+  export interface HistoryListResult {
+    kind: "historyList";
+    items: HistorySummary[];
+    total: number;
+    offset: number;
+  }
+
+  /** Confirm the transcript range and request a read-only summary. */
+  export interface HistorySummarizeResult {
+    kind: "historySummarize";
+    sessionId: string;
+    turnId?: string;
+    status: "completed" | "cancelled";
+    text: string;
+    truncated: boolean;
+  }
+
+  /** One HistorySummary record. */
+  export interface HistorySummary {
+    id: string;
+    title: string;
+    updatedAt: number;
+    turnCount: number;
+    archived: boolean;
+  }
+
+  /** One InstalledPack record. */
+  export interface InstalledPack {
+    id: string;
+    scope: "project" | "global";
+    name: string;
+    version: string;
+    upgrade: boolean;
+    install: boolean;
+    update: boolean;
+  }
+
+  /** One PackChange record. */
+  export interface PackChange {
+    id: string;
+    scope: "project" | "global";
+    from: string;
+    to: string;
+    commitFrom?: string;
+    commitTo?: string;
+    status: "available" | "updated" | "unchanged" | "refreshed" | "failed" | "skipped";
+    detail: string;
+  }
+
   /** One document change in a patch. */
   export interface PatchChange {
     uri: string;
@@ -140,16 +300,146 @@ declare module "dext" {
     character: number;
   }
 
+  /** One ProblemItem record. */
+  export interface ProblemItem {
+    id: string;
+    path: string;
+    line: number;
+    column: number;
+    endLine: number;
+    endColumn: number;
+    severity: "error" | "warning";
+    code: string;
+    message: string;
+    source: string;
+  }
+
+  /** Review a proposed patch for selected diagnostics and check the result. */
+  export interface ProblemsFixResult {
+    kind: "problemsFix";
+    status: "applied" | "unchanged" | "conflict" | "cancelled" | "partial" | "unverified" | "failed";
+    selected: string[];
+    files: string[];
+    remaining: string[];
+    message: string;
+    resolved: string[];
+    added: string[];
+    unverified: string[];
+  }
+
+  /** List active workspace errors and warnings. */
+  export interface ProblemsListResult {
+    kind: "problemsList";
+    items: ProblemItem[];
+    total: number;
+    truncated: boolean;
+  }
+
   /** A range in a text document. */
   export interface Range {
     start: Position;
     end: Position;
   }
 
+  /** A static caller in the selected API scope. */
+  export interface ResourceCaller {
+    path: string;
+    direct: boolean;
+    public: boolean;
+  }
+
+  /** A Structure finding with a one-based line number. */
+  export interface ResourceIssue {
+    path: string;
+    line: number;
+    function: string;
+    rule: string;
+    severity: "error" | "warning";
+    message: string;
+    suggestion: string;
+  }
+
+  /** A managed resource. Paths are relative to the resource type directory. */
+  export interface ResourceItem {
+    scope: "project" | "global";
+    type: "api" | "rule" | "skill" | "mcp";
+    path: string;
+    name: string;
+    public?: boolean;
+    namespace?: string;
+  }
+
+  /** Read pending diff comments without consuming them. */
+  export interface ReviewCollectResult {
+    kind: "reviewCollect";
+    items: ReviewItem[];
+    status: "completed" | "cancelled";
+  }
+
+  /** Review a proposed patch for pending diff comments. */
+  export interface ReviewFixResult {
+    kind: "reviewFix";
+    status: "applied" | "unchanged" | "conflict" | "cancelled" | "partial" | "unverified" | "failed";
+    selected: string[];
+    files: string[];
+    remaining: string[];
+    message: string;
+  }
+
+  /** One ReviewItem record. */
+  export interface ReviewItem {
+    id: string;
+    path: string;
+    lines: string;
+    side: string;
+    text: string;
+    snapshot: string;
+  }
+
   /** Text returned after executing a skill. */
   export interface SkillResult {
     kind: "skill";
     text: string;
+  }
+
+  /** Compare installed packs with their upstream sources without writing. */
+  export interface SkillsCheckResult {
+    kind: "skillsCheck";
+    status: "completed" | "unchanged" | "cancelled" | "failed" | "partial";
+    items: PackChange[];
+    updateAvailable: boolean;
+  }
+
+  /** Confirm and run the installed pack's install.mjs. */
+  export interface SkillsInstallResult {
+    kind: "skillsInstall";
+    status: "succeeded" | "failed" | "cancelled" | "timeout" | "unverified";
+    pack: string;
+    scope: "project" | "global";
+    output: string;
+  }
+
+  /** List installed Skill packs and their available actions. */
+  export interface SkillsListResult {
+    kind: "skillsList";
+    items: InstalledPack[];
+  }
+
+  /** Confirm and run the installed pack's update.mjs. */
+  export interface SkillsUpdateResult {
+    kind: "skillsUpdate";
+    status: "succeeded" | "failed" | "cancelled" | "timeout" | "unverified";
+    pack: string;
+    scope: "project" | "global";
+    output: string;
+  }
+
+  /** Review pack changes and install the approved versions. */
+  export interface SkillsUpgradeResult {
+    kind: "skillsUpgrade";
+    status: "completed" | "unchanged" | "cancelled" | "failed" | "partial";
+    items: PackChange[];
+    updateAvailable: boolean;
   }
 
   /** Text rendered by Dext from a template; the model supplied only the field values. Nothing is written, so the caller saves it with fs.writeFile. */
@@ -1331,6 +1621,67 @@ declare module "dext" {
 
   /** Run Skill — Load and execute a standard SKILL.md from the configured project skill directories. Skill calls are read-only by default. */
   export function skill(options: { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli?: undefined; model?: "sonnet" | "opus" | AgentModelOptions | AgentPiModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "codex"; model?: AgentModelOptions } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "claude"; model?: "sonnet" | "opus" } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "deepseek-harness"; model?: { model: string; reasoning?: string } } | { skill: string; input: string; apply?: boolean; workspace?: DirectoryReference | DirRef; echo?: boolean; cli: "pi"; model?: AgentPiModelOptions }): Promise<SkillResult>;
+
+  export const api: {
+    /** api.create — Open the resource creation form. Positional arguments prefill the form. Submit to generate an API, rule or skill, or review a GitHub skill import. Cancel to finish without creating a resource. */
+    create(type?: "api" | "rule" | "skill", scope?: "project" | "global", input?: string, echo?: boolean): Promise<AskResult>;
+    /** api.refactor — Open the refactor form in a Code conversation. Options prefill the target, scope and instructions. Review current Structure findings before generating a draft. Review the diff and choose Apply or Discard. */
+    refactor(options?: { path?: string; input?: string; scope?: "project" | "global"; range?: "single" | "dependencies" | "namespace"; directory?: string; shared?: boolean; mode?: "single" | "split" | "modules"; cleanup?: boolean; echo?: boolean }): Promise<AskResult>;
+    /** api.list — List managed resources by type, location and search text. Set modules to include private API modules. */
+    list(options?: { type?: "api" | "rule" | "skill" | "mcp"; scope?: "project" | "global"; query?: string; modules?: boolean; echo?: boolean }): Promise<ApiListResult>;
+    /** api.check — Check one API path, a namespace or the entire scope. Returns Structure findings and unavailable files. */
+    check(options?: { path?: string; namespace?: string; scope?: "project" | "global"; echo?: boolean }): Promise<ApiCheckResult>;
+    /** api.references — Find direct and indirect static callers of an API module in one scope. */
+    references(options: { path: string; scope?: "project" | "global"; open?: boolean; echo?: boolean }): Promise<ApiReferencesResult>;
+    /** api.edit — Review instructions for a saved resource and generate a draft. Choose Apply in the diff to write changes. */
+    edit(options: { type?: "api" | "rule" | "skill" | "mcp"; scope?: "project" | "global"; path: string; input?: string; echo?: boolean }): Promise<ApiEditResult>;
+    /** api.format — Apply the VS Code formatter to a module or its namespace. Changes stay in the editor for review. */
+    format(options: { path: string; scope?: "project" | "global"; range?: "single" | "namespace"; shared?: boolean; echo?: boolean }): Promise<ApiFormatResult>;
+    /** api.delete — Confirm the affected files before moving a resource to Trash. Removing an imported Skill removes its whole pack. */
+    delete(options: { type?: "api" | "rule" | "skill" | "mcp"; scope?: "project" | "global"; path: string; echo?: boolean }): Promise<ApiDeleteResult>;
+    /** api.flow — Inspect static functions and calls without executing a module. */
+    flow(options: { path: string; scope?: "project" | "global"; echo?: boolean }): Promise<ApiFlowResult>;
+    /** api.verify — Verify a configured MCP server by name or choose one interactively. */
+    verify(options?: { mcp?: string; echo?: boolean }): Promise<ApiVerifyResult>;
+  };
+
+  export const problems: {
+    /** problems.list — List active workspace errors and warnings. */
+    list(options?: { path?: string; severity?: "error" | "warning"; source?: string; limit?: number; echo?: boolean }): Promise<ProblemsListResult>;
+    /** problems.fix — Review a proposed patch for selected diagnostics and check the result. */
+    fix(options?: { ids?: string | string[]; path?: string; severity?: "error" | "warning"; input?: string; echo?: boolean }): Promise<ProblemsFixResult>;
+  };
+
+  export const review: {
+    /** review.collect — Read pending diff comments without consuming them. */
+    collect(options?: { ids?: string | string[]; interactive?: boolean; echo?: boolean }): Promise<ReviewCollectResult>;
+    /** review.fix — Review a proposed patch for pending diff comments. */
+    fix(options?: { ids?: string | string[]; input?: string; echo?: boolean }): Promise<ReviewFixResult>;
+  };
+
+  export const skills: {
+    /** skills.list — List installed Skill packs and their available actions. */
+    list(options?: { scope?: "project" | "global"; echo?: boolean }): Promise<SkillsListResult>;
+    /** skills.check — Compare installed packs with their upstream sources without writing. */
+    check(options?: { pack?: string | string[]; scope?: "project" | "global"; echo?: boolean }): Promise<SkillsCheckResult>;
+    /** skills.upgrade — Review pack changes and install the approved versions. */
+    upgrade(options?: { pack?: string | string[]; scope?: "project" | "global"; echo?: boolean }): Promise<SkillsUpgradeResult>;
+    /** skills.install — Confirm and run the installed pack's install.mjs. */
+    install(options?: { pack?: string; scope?: "project" | "global"; echo?: boolean }): Promise<SkillsInstallResult>;
+    /** skills.update — Confirm and run the installed pack's update.mjs. */
+    update(options?: { pack?: string; scope?: "project" | "global"; echo?: boolean }): Promise<SkillsUpdateResult>;
+  };
+
+  export const history: {
+    /** history.list — List workspace conversation summaries, newest first. */
+    list(options?: { query?: string; archived?: boolean; offset?: number; limit?: number; echo?: boolean }): Promise<HistoryListResult>;
+    /** history.changes — Inspect recorded changes and available snapshots. */
+    changes(options?: { sessionId?: string; turnId?: string; echo?: boolean }): Promise<HistoryChangesResult>;
+    /** history.export — Preview Markdown or choose where to save it. */
+    export(options?: { sessionId?: string; turnId?: string; save?: boolean; echo?: boolean }): Promise<HistoryExportResult>;
+    /** history.summarize — Confirm the transcript range and request a read-only summary. */
+    summarize(options?: { sessionId?: string; turnId?: string; echo?: boolean }): Promise<HistorySummarizeResult>;
+  };
 
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {

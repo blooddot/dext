@@ -52,6 +52,22 @@ describe("Diff comments", () => {
     host.tab.input = new host.Diff("before", host.document.uri);
   });
 
+  it("leaves collected comments pending and rejects stale resolution after an edit", () => {
+    const comments = new DiffComments();
+    const thread = draft(comments, "change me");
+    comments.finish(thread.comments[0]!, true);
+    const first = comments.snapshots()[0]!;
+    expect(comments.snapshots()).toEqual([first]);
+    comments.edit(thread);
+    expect(comments.snapshots()).toEqual([]);
+    thread.comments[0]!.body = "new request";
+    comments.finish(thread.comments[0]!, true);
+    expect(comments.resolve([first.id])).toEqual([]);
+    const latest = comments.snapshots()[0]!;
+    expect(comments.resolve([latest.id])).toEqual([latest.id]);
+    expect(comments.snapshots()).toEqual([]);
+  });
+
   it.each(["before", "after"])("anchors the %s selection when a multi-diff hover moves focus to another editor", async side => {
     const comments = new DiffComments();
     const pair = side === "before" ? new host.Diff(host.document.uri, "after") : new host.Diff("before", host.document.uri);

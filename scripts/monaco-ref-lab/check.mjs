@@ -18,7 +18,7 @@ for (const candidate of candidates) { try { await access(candidate); executable 
 if (!executable) throw new Error('Set DEXT_BROWSER to a Chromium/Edge executable.');
 const { server, url } = await startLab();
 const profile = await mkdtemp(join(tmpdir(), 'dext-ref-check-'));
-const browser = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
+const browser = spawn(executable, ['--headless=new', '--disable-extensions', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
 const artifacts = resolve(import.meta.dirname, '../../.tmp-tb/monaco-ref-lab');
 await mkdir(artifacts, { recursive: true });
 const observations = [];

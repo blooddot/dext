@@ -186,7 +186,8 @@ export class ContextResolver {
 
   async resolve(
     invocation: InvocationAst,
-    method: RegisteredCallable
+    method: RegisteredCallable,
+    literalInput = false
   ): Promise<ResolvedInvocation> {
     const args: ResolvedInvocation["arguments"] = {};
     const context: CodeRef[] = [];
@@ -196,7 +197,9 @@ export class ContextResolver {
       if (value === undefined) {
         continue;
       }
-      if (field.acceptsRefs && invocation.source === "code") {
+      if (literalInput && field.name === "input" && typeof value === "string") {
+        args[field.name] = value;
+      } else if (field.acceptsRefs && invocation.source === "code") {
         const input = await this.modelInput(value, context, method.id === "plan" || method.id === "template");
         args[field.name] = this.attachmentPrompt?.(input) ?? input;
       } else {

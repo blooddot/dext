@@ -5,7 +5,6 @@ import { agentCapabilities, selectedPreset } from "./agentCapabilities.js";
 import { isRecord } from "../../../shared/lib/record.js";
 import type { CallableDefinition, ExecutionMetadata, FieldDefinition } from "../../../shared/contracts/types.js";
 
-export const CLI_BUILTIN_IDS = new Set([...AGENT_METHODS, "create"]);
 const selections = SUPPORTED_AGENT_PROFILE_IDS.map(provider => agentCapabilities(provider).model);
 const choices = selections.flatMap(options => options.kind === "choice" ? options.values : []);
 const objects = selections.filter(options => options.kind === "options");
@@ -49,7 +48,7 @@ export function builtinCliFields(profiles: readonly AgentProfile[] = []): FieldD
  * and execution; callers with a dynamic CLI retain the union until runtime. */
 export function specializeBuiltinCli<T extends CallableDefinition>(method: T, cli: unknown): T {
   const provider = SUPPORTED_AGENT_PROFILE_IDS.find(id => id === cli);
-  if (!CLI_BUILTIN_IDS.has(method.id) || !provider) return method;
+  if (!AGENT_METHODS.has(method.id) || !provider) return method;
   const options = agentCapabilities(provider).model;
   return {
     ...method,

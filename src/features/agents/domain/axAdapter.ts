@@ -1,3 +1,4 @@
+import { operationResults } from "../../../shared/contracts/operationResults.js";
 import { f, type AxSignature } from "@ax-llm/ax";
 import { z, type ZodType } from "zod";
 import { formatDiagnostics } from "../../../shared/protocol/resultBoundary.js";
@@ -121,6 +122,7 @@ function inputSchema(definition: CallableDefinition): ZodType {
 }
 
 function outputSchema(output: CallableDefinition["output"]): ZodType {
+  if (Object.hasOwn(operationResults, output.kind)) return operationResults[output.kind as keyof typeof operationResults];
   if (output.kind === "view") return uiViewResultSchema;
   // UI field metadata describes editor hints, including a dynamic answer map.
   // The executable contract must always use the strict result union instead.

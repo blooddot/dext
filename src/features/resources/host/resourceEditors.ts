@@ -4,10 +4,12 @@ import { moduleChanges } from "../contracts/moduleDraft.js";
 import { resourceFileLabels, type ResourceSession } from "../contracts/resourceSession.js";
 
 /** Ask the configured formatter for edits and leave them in VS Code for review and undo. */
-export async function formatApiFiles(root: string, paths: string[]): Promise<void> {
+export async function formatApiFiles(root: string, paths: string[], signal?: AbortSignal): Promise<string[]> {
   const edit = new vscode.WorkspaceEdit();
+  const changed: string[] = [];
   const versions = new Map<vscode.TextDocument, number>();
   for (const path of paths) {
+    signal?.throwIfAborted();
     const uri = vscode.Uri.joinPath(vscode.Uri.file(root), "api", path);
     const document = await vscode.workspace.openTextDocument(uri);
     versions.set(document, document.version);
@@ -16,16 +18,17 @@ export async function formatApiFiles(root: string, paths: string[]): Promise<voi
     const changes = await vscode.commands.executeCommand<vscode.TextEdit[] | undefined>("vscode.executeFormatDocumentProvider",
       uri, { tabSize: typeof size === "number" ? size : 2, insertSpaces: settings.get("insertSpaces") !== false });
     if (!changes) throw new Error(`No TypeScript formatter available for ${path}.`);
-    if (changes.length) edit.set(uri, changes);
+    if (changes.length) {
+      edit.set(uri, changes);
+      changed.push(path);
+    }
   }
-  if (!edit.size) {
-    void vscode.window.showInformationMessage("No formatting changes.");
-    return;
-  }
+  signal?.throwIfAborted();
+  if (!changed.length) return changed;
   if ([...versions].some(([document, version]) => document.isClosed || document.version !== version)
     || !await vscode.workspace.applyEdit(edit)) throw new Error("Could not apply formatting. Check the open documents and try again.");
   await vscode.window.showTextDocument(edit.entries()[0]![0]);
-  void vscode.window.showInformationMessage(`Formatted ${edit.size} file(s) in the editor.`);
+  return changed;
 }
 
 /** Native read-only documents for changes that have not been written to disk. */

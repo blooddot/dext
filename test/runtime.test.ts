@@ -109,6 +109,18 @@ function mcpSetup(manifest: unknown): { registry: MethodRegistry; runtime: DextR
 }
 
 describe("Dext runtime", () => {
+  it("keeps @ paths in captured transcripts literal and never attaches them to the prompt", async () => {
+    const { runtime } = setup();
+    selectFakeAgent(runtime);
+    const input = "Summarize @package.json and @src/demo.ts";
+    const run = vi.fn().mockResolvedValue({ kind: "ask", text: "ok" });
+    runtime.setAgentRunner({ run });
+    await runtime.api({ literalInput: true }).ask({ input });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      permission: "read-only", resolved: expect.objectContaining({ arguments: expect.objectContaining({ input }), context: [] })
+    }));
+  });
+
   it.each(["codex", "claude", "deepseek-harness", "pi"] as const)(
     "binds chat and script Ask to the same %s selection and read-only policy without inheriting a different model",
     async provider => {
@@ -2351,6 +2363,9 @@ describe("Dext result repair", () => {
       })
     });
 
+    const preview = await runtime.execute(agentCall(false), [], { deferPatch: true });
+    expect(preview.result).toHaveProperty("patch");
+    expect(received).toBeUndefined();
     const response = await runtime.execute(agentCall(false));
     expect(received).toMatchObject({
       kind: "agent",

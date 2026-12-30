@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ExecutionMetadata, InputExecutionResponse } from "../src/shared/contracts/types.js";
+import type { ExecutionMetadata, InputExecutionResponse, InvocationAst } from "../src/shared/contracts/types.js";
 import type { DextHistorySession } from "../src/features/conversations/contracts/history.js";
 import { DextConversationPreferences } from "../src/features/conversations/host/conversationPreferences.js";
 import { DextHistoryStore } from "../src/features/conversations/host/historyStore.js";
@@ -10,6 +10,8 @@ import type { ApiFlow } from "../src/features/dextApi/contracts/apiFlow.js";
 import type { WebviewResponse } from "../src/platform/webviewProtocol.js";
 import { ResourceEditors } from "../src/features/resources/host/resourceEditors.js";
 import { DextSidebarProvider } from "../src/app/sidebarProvider.js";
+import type { TurnExecutionHost } from "../src/features/conversations/contracts/execution.js";
+import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { conversation, createConversationHarness, HarnessState, seedHistory } from "./conversationHarness.js";
 import * as vscode from "vscode";
 
@@ -81,6 +83,9 @@ function storedResourceSession(resource: ResourceSession): DextHistorySession {
 }
 
 interface SidebarHarnessOptions {
+  sessions?: DextHistorySession[];
+  executeInput?: TurnExecutionHost["executeInput"];
+  draftCodeResource?: TurnExecutionHost["draftCodeResource"];
   draftResource?: (
     resource: ResourceSession,
     source: string,
@@ -103,7 +108,7 @@ const defaultSaveResource = async (resource: ResourceSession): Promise<ResourceT
  * stack inside it is real too; only VS Code and the application are fakes. */
 function createSidebarHarness(options: SidebarHarnessOptions = {}) {
   const state = new HarnessState();
-  const history = new DextHistoryStore(new MemoryHistoryBackend());
+  const history = new DextHistoryStore(new MemoryHistoryBackend({ sessions: options.sessions ?? [] }));
   const preferences = new DextConversationPreferences(state as never);
   const posted: WebviewResponse[] = [];
   const draftResource = vi.fn(options.draftResource ?? defaultDraftResource);
@@ -121,6 +126,7 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
     agentProfiles: () => [],
     composerTypes: async () => ({ declaration: "", apiPaths: [], modules: [] }),
     draftResource,
+    draftCodeResource: options.draftCodeResource,
     saveResource,
     readResource,
     apiFlow,
@@ -128,7 +134,7 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
     setAgentSelection: () => undefined,
     endAgentSession: () => undefined,
     executeConversation: async (): Promise<InputExecutionResponse> => ({ kind: "workflow", executions: [] }),
-    executeInput: async (): Promise<InputExecutionResponse> => ({ kind: "workflow", executions: [] }),
+    executeInput: options.executeInput ?? (async (): Promise<InputExecutionResponse> => ({ kind: "workflow", executions: [] })),
     registry: { get: () => undefined },
     isTrustedLocalWorkspace: () => false,
     planUri: () => undefined,
@@ -176,10 +182,30 @@ function createSidebarHarness(options: SidebarHarnessOptions = {}) {
   return { sidebar, history, posted, undoResourceCreation, draftResource, saveResource, readResource, apiFlow, seed, receive, run };
 }
 
+function createRuleHarness(draft = REVIEW) {
+  const harness = createSidebarHarness({
+    draftCodeResource: async () => ({ resource: { type: "rule", scope: "global", draft }, result: { kind: "ask", text: "Draft files" } }),
+    executeInput: async (source, metadata) => {
+      expect(source).toBe('import { api } from "dext";\n\nawait api.create("rule", "global");');
+      const method = { ...BUILTIN_METHODS.find(item => item.id === "api.create")!, source: "builtin" as const };
+      const invocation: InvocationAst = { kind: "invocation", method: method.id, source: "code", arguments: [] };
+      const result = await metadata.draftCodeResource!({ method, metadata, context: [], arguments: { type: "rule", scope: "global" },
+        invocation });
+      return { kind: "workflow", executions: [...askResponse("Earlier call").executions, { method, invocation, result, durationMs: 0 }] };
+    }
+  });
+  async function createRule() {
+    await harness.receive({ type: "ready" });
+    await harness.sidebar.editResource("rule", "global");
+    return (await harness.history.sessions())[0]!.id;
+  }
+  return { ...harness, createRule };
+}
+
 describe("resource conversations", () => {
   it("opens the bundled guide read-only when the workspace copy and Markdown preview are unavailable", async () => {
     const editors = new ResourceEditors();
-    const guide = { path: "UI-GUIDE.md", content: "# Guide", uri: undefined };
+    const guide = { path: "handbook/ui-guide.md", content: "# Guide", uri: undefined };
     vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(new Error("Markdown preview disabled"));
     try {
       await editors.showGuide(guide);
@@ -234,23 +260,22 @@ describe("resource conversations", () => {
       .toEqual([secondId]);
   });
 
-  it("opens a saved resource as the edit target of a new tab", async () => {
+  it("opens Edit in Dext as a Code turn pinned to the saved resource", async () => {
     const harness = createSidebarHarness();
+    await harness.receive({ type: "ready" });
 
     await harness.sidebar.editResource("api", "project", { path: "git/commit.ts", name: "git.commit" });
 
-    expect(harness.readResource).toHaveBeenCalledWith("api", "project", "git/commit.ts", "git.commit");
-    // The tab starts on the saved document, so the first request revises it
-    // rather than asking the Agent to create another resource.
-    expect((await harness.history.sessions()).find((item) => item.resource?.type === "api")?.resource).toEqual({
-      type: "api", scope: "project",
-      target: { name: "git.commit", path: "git/commit.ts", content: "Existing document" }
-    });
+    const edit = (await harness.history.sessions()).flatMap(item => item.turns)[0]!;
+    expect(edit.mode).toBe("code");
+    expect(edit.input).toContain("await api.edit(");
+    expect(edit.input).toContain('path: "git/commit.ts"');
+    expect(harness.saveResource).not.toHaveBeenCalled();
   });
 
   it("records a resource turn and retains the draft across history reload", async () => {
     const harness = createConversationHarness();
-    await harness.seed([storedResourceSession({ type: "rule", scope: "global" })]);
+    await harness.seed([storedResourceSession({ type: "rule", scope: "global", draft: { name: "review", content: "Initial draft" } })]);
     const session = harness.controller.session("resource");
     if (!session) throw new Error("The seeded resource conversation was not hydrated.");
     harness.controller.activate(session);
@@ -259,7 +284,7 @@ describe("resource conversations", () => {
       response: askResponse(REVIEW.content)
     }));
 
-    await harness.coordinator.execute(session, "agent", "Create a review rule");
+    await harness.coordinator.execute(session, "agent", "Revise the draft rule");
 
     expect(harness.draftResource).toHaveBeenCalledOnce();
     expect(session.turns[0]?.mode).toBe("ask");
@@ -283,7 +308,7 @@ describe("resource conversations", () => {
   it("keeps background drafts attached to their original tab", async () => {
     const harness = createConversationHarness();
     await harness.seed([
-      storedResourceSession({ type: "rule", scope: "global" }),
+      storedResourceSession({ type: "rule", scope: "global", draft: { name: "review", content: "Initial draft" } }),
       conversation("chat", [{ id: "chat-turn", createdAt: 2, input: "hello", process: [], output: "" }])
     ]);
     const resourceSession = harness.controller.session("resource");
@@ -328,21 +353,24 @@ describe("resource conversations", () => {
   });
 
   it("creates and opens the real file, then reviews later changes in a native diff before applying them", async () => {
-    const harness = createSidebarHarness();
-    const sessionId = await harness.seed({ type: "rule", scope: "global" });
-
-    await harness.run("Generate");
+    const harness = createRuleHarness();
+    const sessionId = await harness.createRule();
 
     expect(harness.saveResource).toHaveBeenCalledOnce();
+    const created = (await harness.history.sessions())[0]!.turns[0]!;
+    expect(created.mode).toBe("code");
+    expect(created.response?.executions.map(step => step.result)).toMatchObject([
+      { text: "Earlier call" }, { text: expect.stringContaining("Created Rule · Global") }
+    ]);
     expect(vscode.window.showTextDocument).toHaveBeenCalledWith(expect.objectContaining({ fsPath: "/global/rules/review.md" }), { preview: false });
     expect((await harness.history.sessions())[0]?.resource)
       .toEqual({ type: "rule", scope: "global", created: true, saved: true, target: { ...REVIEW, path: "review.md" } });
     const states = harness.posted.flatMap((message) => message.type === "conversations" ? [message] : []);
-    expect(states.at(-1)?.activeId).toBe(sessionId);
+    expect(states.at(-1)).toMatchObject({ activeId: sessionId, selection: { mode: "code" } });
 
     harness.draftResource.mockResolvedValueOnce({ draft: { ...REVIEW, content: "Revised" }, response: askResponse("Revised") });
     await harness.run("Revise the saved rule");
-    expect(harness.draftResource.mock.calls[1]?.[0].target?.path).toBe("review.md");
+    expect(harness.draftResource.mock.calls[0]?.[0].target?.path).toBe("review.md");
     expect(harness.saveResource).toHaveBeenCalledOnce();
     const diff = vi.mocked(vscode.commands.executeCommand).mock.calls.find(call => call[0] === "vscode.diff")!;
     expect(webviewState.previewProvider!.provideTextDocumentContent(diff[1])).toBe(REVIEW.content);
@@ -360,30 +388,38 @@ describe("resource conversations", () => {
     expect(harness.posted).toContainEqual({ type: "mcpAssistant", scope: "global" });
   });
 
-  it("carries the import creation mode through draft, history and retry", async () => {
-    const harness = createSidebarHarness();
-    const sessionId = await harness.seed({ type: "skill", scope: "global" });
-    harness.draftResource.mockImplementation(async resource => {
-      resource.origin = "import";
-      return defaultDraftResource();
-    });
-    await harness.receive({ type: "executeInput", mode: "ask", source: "https://github.com/acme/demo", resourceSource: "import" });
-    expect(harness.draftResource).toHaveBeenCalledOnce();
-    expect(harness.draftResource.mock.calls[0]?.[2]).toMatchObject({ resourceSource: "import" });
-    const stored = (await harness.history.sessions()).find((item) => item.id === sessionId);
-    expect(stored?.turns[0]).toMatchObject({ input: "https://github.com/acme/demo", resourceSource: "import" });
-    // The tab is not auto-enabled and no skills leak into its selection.
-    const conversation = (harness.sidebar as unknown as {
-      conversation: { controller: { selection(id: string): { skills?: string[] } | undefined } };
-    }).conversation;
-    expect(conversation.controller.selection(sessionId)?.skills).toBeUndefined();
+  it.each([
+    { resourceSource: "describe", type: "rule", input: "Review changes" },
+    { resourceSource: "import", type: "skill", input: "https://github.com/acme/demo" }
+  ] as const)("retries a legacy $resourceSource turn through api.create with its original input", async ({ resourceSource, type, input }) => {
+    const session = storedResourceSession({ type, scope: "global" });
+    session.turns.push({ id: "legacy", createdAt: 1, mode: "ask", input, resourceSource, process: [], output: "" });
+    const executeInput = vi.fn<TurnExecutionHost["executeInput"]>().mockResolvedValue({ kind: "workflow", executions: [] });
+    const harness = createSidebarHarness({ sessions: [session], executeInput });
+    await harness.receive({ type: "ready" });
 
-    await harness.sidebar.retryTurn(sessionId, stored!.turns[0]!.id);
-    expect(harness.draftResource).toHaveBeenCalledTimes(2);
-    expect(harness.draftResource.mock.calls[1]?.[2]).toMatchObject({ resourceSource: "import" });
+    await harness.sidebar.retryTurn(session.id, "legacy");
+
+    expect(executeInput.mock.calls[0]?.[0]).toContain(`await api.create("${type}", "global", "${input}");`);
+    expect(harness.draftResource).not.toHaveBeenCalled();
     expect(harness.saveResource).not.toHaveBeenCalled();
-    await harness.receive({ type: "saveResource", sessionId });
-    expect(harness.saveResource).toHaveBeenCalledOnce();
+    const retried = (await harness.history.session(session.id))?.turns.at(-1);
+    expect(retried?.mode).toBe("code");
+    expect(retried?.resourceSource).toBeUndefined();
+  });
+
+  it("keeps a pending import intact when retrying the old import in a new Code tab", async () => {
+    const session = storedResourceSession({ type: "skill", scope: "project", origin: "import", draft: REVIEW });
+    session.turns.push({ id: "legacy", createdAt: 1, mode: "ask", input: "https://github.com/acme/demo",
+      resourceSource: "import", process: [], output: "" });
+    const harness = createSidebarHarness({ sessions: [session] });
+    await harness.receive({ type: "ready" });
+
+    await harness.sidebar.retryTurn(session.id, "legacy");
+
+    expect((await harness.history.session(session.id))?.resource?.draft).toEqual(REVIEW);
+    const retry = (await harness.history.sessions()).find(item => item.id !== session.id);
+    expect(retry?.turns[0]).toMatchObject({ mode: "code", input: expect.stringContaining('api.create("skill", "project", "https://github.com/acme/demo")') });
   });
 
   it("makes a scope change a copy and retains the unsaved document", async () => {
@@ -423,11 +459,10 @@ describe("resource conversations", () => {
   });
 
   it("keeps drafts on save failure and reports errors to the owning tab", async () => {
-    const harness = createSidebarHarness();
-    const sessionId = await harness.seed({ type: "rule", scope: "global" });
+    const harness = createRuleHarness();
     harness.saveResource.mockRejectedValueOnce(new Error("File changed"));
 
-    await harness.run("Generate");
+    const sessionId = await harness.createRule();
     const session = (await harness.history.sessions())[0]!;
     expect(session.resource?.draft).toEqual(REVIEW);
     expect(session.turns[0]?.error).toContain("File changed");
@@ -437,15 +472,8 @@ describe("resource conversations", () => {
 
   it("retains supporting files through history, save, and destination changes", async () => {
     const files = [{ path: "rules/review-checks.md", content: "Check evidence" }];
-    const harness = createSidebarHarness({
-      draftResource: async () => ({
-        draft: { ...structuredClone(REVIEW), files: structuredClone(files) },
-        response: askResponse(REVIEW.content)
-      })
-    });
-    const sessionId = await harness.seed({ type: "rule", scope: "global" });
-
-    await harness.run("Generate with rules");
+    const harness = createRuleHarness({ ...REVIEW, files });
+    const sessionId = await harness.createRule();
     expect((await harness.history.sessions())[0]?.resource?.target?.files).toEqual(files);
 
     await harness.receive({ type: "resourceOptions", sessionId, resourceType: "rule", scope: "project" });
@@ -459,14 +487,26 @@ describe("resource conversations", () => {
       name: target.name, content: "updated", files: [{ path: "api/docs/review/values.ts", content: "private" }],
       apiIndex: { path: "api/docs/index.ts", previous: "old index", content: "new index" }
     };
-    const harness = createSidebarHarness({ draftResource: async () => ({ draft, response: askResponse("Preview") }) });
+    const draftCodeResource = vi.fn<TurnExecutionHost["draftCodeResource"]>(async () => ({
+      resource: { type: "api", scope: "project", refactor: "split", target, draft, saved: false }, result: { kind: "ask", text: "Preview" }
+    }));
+    const harness = createSidebarHarness({ draftCodeResource, executeInput: async (_source, metadata) => {
+      const method = { ...BUILTIN_METHODS.find(item => item.id === "api.refactor")!, source: "builtin" as const };
+      await metadata.draftCodeResource!({ method, metadata, context: [], arguments: { path: target.path, input: "Extract functions", mode: "split" },
+        invocation: { kind: "invocation", method: method.id, source: "code", arguments: [] } });
+      return askResponse("Preview");
+    } });
     await harness.receive({ type: "ready" });
     const commands = vi.mocked(vscode.commands.executeCommand);
     commands.mockClear();
 
-    await harness.sidebar.refactorApi("project", target, true, "Extract functions");
+    await harness.sidebar.refactorApi("project", target.path, "single");
 
-    expect(harness.draftResource).toHaveBeenCalledWith(expect.objectContaining({ target, refactor: "split" }), "Extract functions", expect.anything());
+    expect((await harness.history.sessions())[0]?.turns[0]).toMatchObject({
+      mode: "code", input: expect.stringContaining('await api.refactor({\n  path: "docs/review.ts",\n  echo: true')
+    });
+    expect(draftCodeResource).toHaveBeenCalledWith(expect.anything(), undefined);
+    expect(harness.draftResource).not.toHaveBeenCalled();
     expect(harness.saveResource).not.toHaveBeenCalled();
     const diff = commands.mock.calls.find(call => call[0] === "_workbench.openMultiDiffEditor")!;
     const { resources } = diff[1] as { resources: { originalUri: vscode.Uri; modifiedUri: vscode.Uri }[] };

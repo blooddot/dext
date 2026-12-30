@@ -32,6 +32,7 @@ import type {
 import type { ResolvedRef } from "../shared/contracts/fileReference.js";
 import type { DextHostMessage, DextKernelMessage, DextWireStep } from "./dextProtocol.js";
 import { DextLiveViews } from "./dextLiveViews.js";
+import type { UiNode, UiViewResult } from "../shared/ui/contracts/uiView.js";
 import { DEXT_KERNEL_PROTOCOL } from "./dextProtocol.js";
 import serializationLimits from "../shared/contracts/dextSerializationLimits.json";
 
@@ -114,6 +115,7 @@ export interface DextKernelHostOptions {
 }
 
 interface PendingRun {
+  controller: AbortController;
   displayCount: number;
   views: DextLiveViews;
   id: number;
@@ -300,6 +302,7 @@ export class DextKernelHost {
     this.ready = undefined;
     this.readyPromise = undefined;
     const pending = this.pending;
+    pending?.controller.abort();
     this.pending = undefined;
     this.dispatchState = { active: 0, waiting: [] };
     if (pending) {
@@ -324,17 +327,10 @@ export class DextKernelHost {
         const step = toStep(message.step);
         this.pending.steps.push(step);
         if (!step.quiet && step.state === "success" && step.method === "ui.render" && step.response?.result.kind === "view") {
-          const index = this.pending.displayCount++;
-          const publish = this.currentMetadata.onDisplay;
+          const update = this.publishDisplay(this.pending, step);
           if (message.viewId !== undefined) {
-            this.pending.views.registerDisplay(message.viewId, step.response.result, (result, componentId) => {
-              // Replace both copies of the tree. History and interrupted turns keep one final step.
-              const invocation = this.invocation("ui.render", { nodes: result.nodes });
-              step.response = { ...step.response!, invocation, result };
-              publish?.({ ...step }, index, componentId);
-            });
+            this.pending.views.registerDisplay(message.viewId, step.response.result, update);
           }
-          publish?.({ ...step }, index);
         }
         return;
       }
@@ -376,7 +372,9 @@ export class DextKernelHost {
           return this.options.resolveRefs(args.refs);
         }
         call = metadata.startCodeCall?.(id);
-        return this.options.execute(this.invocation(method, args), call ? { ...metadata, ...call.metadata } : metadata, context);
+        return this.options.execute(this.invocation(method, args), {
+          ...metadata, ...call?.metadata, renderDisplay: node => this.renderDisplay(run, node)
+        }, context);
       });
       if (!isCurrent()) return;
       // The kernel receives JSON, so a result that cannot cross that boundary is
@@ -394,6 +392,31 @@ export class DextKernelHost {
       call?.finish();
     }
     this.sendToRun(child, run.id, reply);
+  }
+
+  private publishDisplay(run: PendingRun, step: WorkflowStepResponse) {
+    const index = run.displayCount++;
+    const publish = this.currentMetadata.onDisplay;
+    publish?.({ ...step }, index);
+    return (result: UiViewResult, componentId?: string) => {
+      if (this.pending !== run) return;
+      const invocation = this.invocation("ui.render", { nodes: result.nodes });
+      step.response = { ...step.response!, invocation, result };
+      publish?.({ ...step }, index, componentId);
+    };
+  }
+
+  /** A host-backed Code method shares the script's display ordering and history. */
+  private renderDisplay(run: PendingRun, node: UiNode) {
+    if (this.pending !== run) throw new ExecutionCancelledError();
+    const result: UiViewResult = { kind: "view", nodes: [node] };
+    const step: WorkflowStepResponse = { method: "ui.render", state: "success", response: {
+      invocation: this.invocation("ui.render", { nodes: result.nodes }), result,
+      method: { id: "ui.render", title: "Render UI", kind: "command", source: "builtin" }, durationMs: 0
+    } };
+    run.steps.push(step);
+    const update = this.publishDisplay(run, step);
+    return (next: UiNode) => update({ kind: "view", nodes: [next] });
   }
 
   private sendToRun(child: ChildProcess, id: number, message: DextHostMessage): void {
@@ -449,6 +472,13 @@ export class DextKernelHost {
     if (this.pending) throw new Error("A Dext run is already in progress.");
     const signal = metadata.signal;
     if (signal?.aborted) throw new ExecutionCancelledError();
+    const controller = new AbortController();
+    const callSignal = metadata.execution?.signal;
+    const stopCalls = () => controller.abort(callSignal?.reason);
+    if (callSignal && callSignal !== signal) {
+      if (callSignal.aborted) stopCalls();
+      else callSignal.addEventListener("abort", stopCalls, { once: true });
+    }
     // Listening before the handshake means a cancel during startup is not lost:
     // `kill` stops the kernel and the aborted check below reports the run.
     const onAbort = (): void => {
@@ -468,12 +498,12 @@ export class DextKernelHost {
       const child = this.child;
       if (!child?.connected) throw new Error("The Dext kernel is not running.");
       const id = this.nextRunId++;
-      this.currentMetadata = metadata.execution ?? {};
+      this.currentMetadata = { ...metadata.execution, signal: controller.signal };
       this.currentContext = metadata.context ?? [];
       const promise = new Promise<InputExecutionResponse>((resolve, reject) => {
         const views = new DextLiveViews(id, this.currentMetadata.ui, this.currentMetadata.signal ?? signal,
           message => this.sendToRun(child, id, message));
-        this.pending = { id, views, displayCount: 0, steps: [], resolve, reject };
+        this.pending = { id, views, controller, displayCount: 0, steps: [], resolve, reject };
       });
       try {
         const message: DextHostMessage = {
@@ -491,6 +521,7 @@ export class DextKernelHost {
     } finally {
       this.currentMetadata = {};
       this.currentContext = [];
+      callSignal?.removeEventListener("abort", stopCalls);
       signal?.removeEventListener("abort", onAbort);
     }
   }
@@ -520,6 +551,7 @@ export class DextKernelHost {
     this.dispatchState = { active: 0, waiting: [] };
     child?.kill();
     const pending = this.pending;
+    pending?.controller.abort();
     this.pending = undefined;
     pending?.views.dispose();
     if (pending) pending.reject(new ExecutionCancelledError(undefined, recordedOutput(pending.steps)));

@@ -191,7 +191,7 @@ describe("sidebar panel layout", () => {
     expect(main).toContain('type InputMode = "agent" | "ask" | "plan" | "code"');
     expect(main).toContain('editor?.setMode(inputMode === "code" ? "code" : "chat")');
     expect(main).toContain('elements.inputShell.classList.toggle("conversation-mode", !codeMode)');
-    expect(main).toContain('elements.inputSection.dataset.mode = resource ? "resource" : inputMode');
+    expect(main).toContain('elements.inputSection.dataset.mode = resource && !codeMode ? "resource" : inputMode');
     expect(main).toContain('elements.modeControlIcon.className = `codicon ${modeIcon[inputMode]}`');
     expect(editor).toContain("editorOptions(composerSettings(mode))");
     expect(editor).toContain("ui.Editor(");

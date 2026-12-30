@@ -1,3 +1,4 @@
+import type { ApiEditResult } from "../../../shared/contracts/resourceResults.js";
 import type { AgentProfile } from "../../agents/contracts/agent.js";
 import type { ConversationTurnContext } from "../../agents/domain/conversationInstructions.js";
 import type { ResolvedOutputLanguage } from "../../agents/domain/outputLanguage.js";
@@ -7,10 +8,12 @@ import type {
   AgentInputRequest,
   AgentStreamEvent,
   AgentTodoItem,
+  AskResult,
   ExecutionMetadata,
   InputExecutionResponse, WorkflowStepResponse,
   PlanAcceptanceItem,
   PlanExecutionOutcome,
+  ResolvedInvocation,
   TurnTiming,
   UiInteraction
 } from "../../../shared/contracts/types.js";
@@ -63,6 +66,7 @@ export interface TurnExecutionHost {
     source: string,
     metadata: Readonly<ExecutionMetadata>
   ) => Promise<{ draft: ResourceDocument; response: InputExecutionResponse }>;
+  draftCodeResource: (call: ResolvedInvocation, current?: ResourceSession) => Promise<{ resource?: ResourceSession; result: AskResult | ApiEditResult }>;
   finishResourceDraft: (sessionId: string, resource: ResourceSession, response: InputExecutionResponse, signal: AbortSignal) => Promise<ResourceSession>;
   /** Ends a conversation's provider session, e.g. to stop a run that has no
    * Dext request of its own. */

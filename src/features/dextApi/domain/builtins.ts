@@ -2,9 +2,9 @@ import { z } from "zod";
 import { UI_OPTION_NAMES } from "../../../shared/ui/contracts/uiForm.js";
 import { uiSurfaceSchema } from "../../../shared/ui/contracts/uiComposition.js";
 import type { CallableDefinition, FieldDefinition } from "../../../shared/contracts/types.js";
-import { builtinCliFields, CLI_BUILTIN_IDS } from "../../agents/domain/builtinCli.js";
+import { builtinCliFields } from "../../agents/domain/builtinCli.js";
 
-import { DEXT_METHODS } from "../../../shared/lib/dextApi.js";
+import { AGENT_METHODS, DEXT_METHODS } from "../../../shared/lib/dextApi.js";
 
 const METHODS: readonly CallableDefinition[] = [
   ...DEXT_METHODS,
@@ -39,7 +39,7 @@ const METHODS: readonly CallableDefinition[] = [
 ];
 
 export const BUILTIN_METHODS: readonly CallableDefinition[] = METHODS.map((method) =>
-  CLI_BUILTIN_IDS.has(method.id) ? { ...method, input: [...method.input, ...builtinCliFields()] } : method
+  AGENT_METHODS.has(method.id) ? { ...method, input: [...method.input, ...builtinCliFields()] } : method
 );
 
 function uiSurfaceFields(): FieldDefinition[] {

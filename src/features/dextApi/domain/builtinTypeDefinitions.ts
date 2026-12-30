@@ -1,3 +1,5 @@
+import { operationResults, operationItems } from "../../../shared/contracts/operationResults.js";
+import { resourceCaller, resourceIssue, resourceItem } from "../../../shared/contracts/resourceResults.js";
 /**
  * Public result shapes exposed by the Dext workflow language.  This is kept
  * independent of the runtime TypeScript interfaces so editor features can
@@ -39,6 +41,8 @@ type DisplayNodeName = typeof UI_VIEW_NODE_TYPES[number];
 const uiNodeAlias = (types: readonly DisplayNodeName[]): string => types.map((type) => `ui.${type}`).join(" | ");
 const { spacing, layoutChildren, traceChildren, lineChildren, drawing, tab } = uiDisplayReferences;
 const references = new Map<z.core.$ZodType, string>([
+  ...Object.entries(operationItems).map(([name, schema]): [z.core.$ZodType, string] => [schema, name]),
+  [resourceItem, "ResourceItem"], [resourceIssue, "ResourceIssue"], [resourceCaller, "ResourceCaller"],
   [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
   [dataFilter, "ui.DataFilter"], [dataSort, "ui.DataSort"], [filterOption, "ui.FilterOption"], [templateSchema, "ui.ItemTemplate"],
   [groupMotion, "ui.GroupMotion"], [cardMotion, "ui.CardMotion"], [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
@@ -46,19 +50,19 @@ const references = new Map<z.core.$ZodType, string>([
 ]);
 
 /** Stop at named recursive edges. Unknown schema kinds must fail generation, never widen to any. */
-function uiPropertyType(schema: z.core.$ZodType): string {
+function schemaPropertyType(schema: z.core.$ZodType): string {
   const reference = references.get(schema);
   if (reference) return reference;
-  if (schema instanceof z.ZodOptional) return uiPropertyType(schema.unwrap());
+  if (schema instanceof z.ZodOptional) return schemaPropertyType(schema.unwrap());
   if (schema instanceof z.ZodLiteral) return JSON.stringify(schema.value);
   if (schema instanceof z.ZodString) return "string";
   if (schema instanceof z.ZodNumber) return "number";
   if (schema instanceof z.ZodBoolean) return "boolean";
   if (schema instanceof z.ZodEnum) return literals(schema.options);
-  if (schema instanceof z.ZodRecord) return "dict[string, " + uiPropertyType(schema.valueType) + "]";
-  if (schema instanceof z.ZodArray) return `list[${uiPropertyType(schema.element)}]`;
-  if (schema instanceof z.ZodUnion) return schema.options.map(uiPropertyType).join(" | ");
-  throw new Error(`Unsupported UI schema: ${schema.constructor.name}`);
+  if (schema instanceof z.ZodRecord) return "dict[string, " + schemaPropertyType(schema.valueType) + "]";
+  if (schema instanceof z.ZodArray) return `list[${schemaPropertyType(schema.element)}]`;
+  if (schema instanceof z.ZodUnion) return schema.options.map(schemaPropertyType).join(" | ");
+  throw new Error(`Unsupported built-in schema: ${schema.constructor.name}`);
 }
 
 const fieldHelp: Record<string, string> = {
@@ -107,9 +111,9 @@ const fieldHelp: Record<string, string> = {
   "Alert.tone": 'Defaults to "info".'
 };
 
-function uiFields(schema: z.ZodObject, component: string): BuiltinTypeField[] {
+function schemaFields(schema: z.ZodObject, component: string): BuiltinTypeField[] {
   return Object.entries<z.core.$ZodType>(schema.shape).map(([name, prop]) => {
-    const type = uiPropertyType(prop);
+    const type = schemaPropertyType(prop);
     const description = fieldHelp[`${component}.${name}`] ??
       (type === "list[ui.LayoutChild]" ? "Display children in declaration order. An empty array is allowed." : undefined);
     return { name, type, ...(prop instanceof z.ZodOptional && { optional: true }), ...(description && { description }) };
@@ -118,7 +122,7 @@ function uiFields(schema: z.ZodObject, component: string): BuiltinTypeField[] {
 
 export const uiComponentTypes = [...uiDisplaySchemas, ...uiControls, uiButton].map(schema => {
   const name = schema.shape.type.value;
-  return { name: `ui.${name}`, description: UI_COMPONENTS[name], fields: uiFields(schema, name) };
+  return { name: `ui.${name}`, description: UI_COMPONENTS[name], fields: schemaFields(schema, name) };
 });
 const drawingHelp = {
   rect: "Filled rectangle.", circle: "Filled circle centered on x and y.",
@@ -126,7 +130,7 @@ const drawingHelp = {
 };
 const drawingTypes = drawing.options.map(schema => {
   const shape = schema.shape.type.value;
-  return { name: `ui.Canvas${shape[0]!.toUpperCase()}${shape.slice(1)}`, description: drawingHelp[shape], fields: uiFields(schema, shape) };
+  return { name: `ui.Canvas${shape[0]!.toUpperCase()}${shape.slice(1)}`, description: drawingHelp[shape], fields: schemaFields(schema, shape) };
 });
 const customFields: BuiltinTypeField[] = ["allow_custom", "custom_placeholder"].flatMap(legacy => {
   const name = UI_OPTION_NAMES.get(legacy)!;
@@ -138,6 +142,17 @@ const customFields: BuiltinTypeField[] = ["allow_custom", "custom_placeholder"].
 });
 const staticTypes: readonly BuiltinTypeDefinition[] = [
   ...uiComponentTypes,
+  { name: "ResourceItem", description: "A managed resource. Paths are relative to the resource type directory.", fields: schemaFields(resourceItem, "ResourceItem") },
+  { name: "ResourceIssue", description: "A Structure finding with a one-based line number.", fields: schemaFields(resourceIssue, "ResourceIssue") },
+  { name: "ResourceCaller", description: "A static caller in the selected API scope.", fields: schemaFields(resourceCaller, "ResourceCaller") },
+  ...Object.entries(operationItems).map(([name, schema]) => ({
+    name, description: "One " + name + " record.", fields: schemaFields(schema, name)
+  })),
+  ...Object.entries(operationResults).map(([kind, schema]) => ({
+    name: kind[0]!.toUpperCase() + kind.slice(1) + "Result",
+    description: BUILTIN_METHODS.find(method => method.output.kind === kind)!.description,
+    fields: schemaFields(schema, kind)
+  })),
   { name: "ui.Surface", description: "A dialog or inline form.", fields: BUILTIN_METHODS.find(method => method.id === "ui.show")!.input.map(field => ({
     name: field.name, type: formatFieldType(field), ...(!field.required && { optional: true }),
     ...(field.description && { description: field.description })
@@ -188,19 +203,19 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
   { name: "Position", description: "A zero-based position in a text document.", fields: [
     { name: "line", type: "number" }, { name: "character", type: "number" }
   ] },
-  { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: uiFields(uiActionMenu, "ActionMenu") },
-  { name: "ui.GroupMotion", description: "Entry choreography for Stack and Grid.", fields: uiFields(groupMotion, "GroupMotion") },
-  { name: "ui.CardMotion", description: "Optional live card transitions. History stays static.", fields: uiFields(cardMotion, "CardMotion") },
-  { name: "ui.StepItem", description: "One stage. Omit status when progress is unknown.", fields: uiFields(stepItem, "StepItem") },
-  { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: uiFields(menuItem, "MenuItem") },
-  { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: uiFields(dataList, "DataList") },
-  { name: "ui.FilterOption", description: "A labelled scalar value.", fields: uiFields(filterOption, "FilterOption") },
-  { name: "ui.DataFilter", description: "Local filter. Multiple fields must all match.", fields: uiFields(dataFilter, "DataFilter") },
-  { name: "ui.DataSort", description: "A sortable field in a list.", fields: uiFields(dataSort, "DataSort") },
-  { name: "ui.TableColumn", description: "Keyed data column.", fields: uiFields(tableColumn, "TableColumn") },
-  { name: "ui.TablePage", description: "Rows per page, from 1 to 500.", fields: uiFields(tablePage, "TablePage") },
-  { name: "ui.Rule", description: "A text length, option count or required rule with a custom error.", fields: uiFields(uiRuleSchema, "Rule") },
-  { name: "ui.Option", description: "A labelled option accepted by a selection field.", fields: uiFields(uiOptionSchema, "Option") },
+  { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: schemaFields(uiActionMenu, "ActionMenu") },
+  { name: "ui.GroupMotion", description: "Entry choreography for Stack and Grid.", fields: schemaFields(groupMotion, "GroupMotion") },
+  { name: "ui.CardMotion", description: "Optional live card transitions. History stays static.", fields: schemaFields(cardMotion, "CardMotion") },
+  { name: "ui.StepItem", description: "One stage. Omit status when progress is unknown.", fields: schemaFields(stepItem, "StepItem") },
+  { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: schemaFields(menuItem, "MenuItem") },
+  { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: schemaFields(dataList, "DataList") },
+  { name: "ui.FilterOption", description: "A labelled scalar value.", fields: schemaFields(filterOption, "FilterOption") },
+  { name: "ui.DataFilter", description: "Local filter. Multiple fields must all match.", fields: schemaFields(dataFilter, "DataFilter") },
+  { name: "ui.DataSort", description: "A sortable field in a list.", fields: schemaFields(dataSort, "DataSort") },
+  { name: "ui.TableColumn", description: "Keyed data column.", fields: schemaFields(tableColumn, "TableColumn") },
+  { name: "ui.TablePage", description: "Rows per page, from 1 to 500.", fields: schemaFields(tablePage, "TablePage") },
+  { name: "ui.Rule", description: "A text length, option count or required rule with a custom error.", fields: schemaFields(uiRuleSchema, "Rule") },
+  { name: "ui.Option", description: "A labelled option accepted by a selection field.", fields: schemaFields(uiOptionSchema, "Option") },
   { name: "ui.Action", description: "A submit button. The pressed button's ID is returned as the result's `action`.", fields: [
     { name: "id", type: "string" }, { name: "label", type: "string" }, { name: "description", type: "string", optional: true },
     { name: "primary", type: "boolean", optional: true, description: "Highlighted button and the one Enter submits. Defaults to the first action." },

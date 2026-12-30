@@ -1,3 +1,5 @@
+import { operationResultView } from "./operationResults.js";
+import { resourceResultView } from "./resourceResult.js";
 import { renderProcessProgress } from "./processComponents.js";
 import { contextReferenceIcon, contextReferenceLabel, inputReferenceDisplayParts } from "../../workspace/domain/fileReference.js";
 import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/ui/components/content/fileReferenceChip.js";
@@ -243,7 +245,7 @@ export interface TurnResultAdapter<E> extends MarkupAdapter<E> {
  * (open a plan, copy output) remain callbacks on the adapters. */
 export function renderTurnResult<E>(adapter: TurnResultAdapter<E>, result: DextResult, patchApplication?: ApplyResult): E[] {
   const textOutput = (text: string): E => formatJsonOutput(text) === undefined ? adapter.markdown(text) : adapter.json(text);
-  if (result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") {
+  if (result.kind === "apiEdit" || result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") {
     return [textOutput(result.text), ...(result.kind === "plan" && result.planPath ? [adapter.plan(result.planPath)] : [])];
   }
   if (result.kind === "agent") {
@@ -257,9 +259,11 @@ export function renderTurnResult<E>(adapter: TurnResultAdapter<E>, result: DextR
     ];
   }
   if (result.kind === "apply" || result.kind === "ui") return [adapter.markdown(resultCopyText(result))];
-  if (result.kind === "view") {
-    const tree = renderUiView(adapter, result);
-    return tree === undefined ? [] : [tree];
+  const view = result.kind === "view" ? result : resourceResultView(result) ?? operationResultView(result);
+  if (view) {
+    const tree = renderUiView(adapter, view);
+    if (tree) return [tree];
+    if (result.kind === "view") return [];
   }
   const json = resultCopyText(result);
   return json ? [adapter.json(json)] : [];

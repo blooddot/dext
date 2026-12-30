@@ -37,6 +37,23 @@ export function describeFinding({ path, issue }: Finding): string {
   return `${path} · ${describeApiFlowIssue(issue)}`;
 }
 
+/** Stable wording lets the runtime recognize a current finding already selected in Resources. */
+export function refactorFindingInstruction(finding: Finding): string {
+  return `[${finding.issue.severity}/${finding.issue.rule}] ${describeFinding(finding)}`;
+}
+
+export function refactorCheckInput(input: string, structure: RefactorStructure, importsOnly: readonly string[] = []): string {
+  const requested = new Set(input.split(/\r?\n/));
+  const imports = new Set(importsOnly.map(path => "api/" + path));
+  const current = structure.findings.filter(({ path }) => !imports.has(path));
+  if (!current.length) return input;
+  const context = current.map(finding => "- " + refactorFindingInstruction(finding)).filter(line => !requested.has(line));
+  return [input,
+    "Use the current Structure check to guide the requested refactor. Prioritize the selected findings that still apply to the source. Preserve public signatures and behavior when addressing warnings.",
+    ...(context.length ? ["Current Structure findings:\n" + context.join("\n")] : [])
+  ].join("\n\n");
+}
+
 function key({ path, issue }: Finding): string {
   return `${path} · ${issue.function} (${issue.rule})`;
 }

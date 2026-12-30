@@ -37,8 +37,6 @@ export interface TurnCommandSnapshot {
   skillId: string;
 }
 
-export type ResourceSourceKind = "describe" | "import";
-
 export type SpillSource = "input" | "error" | "process" | number;
 export type SpillLines = Partial<Record<SpillSource, number>>;
 
@@ -77,8 +75,8 @@ export interface DextHistoryRecord {
   rules?: string[];
   /** The command this turn invoked, if any. */
   command?: TurnCommandSnapshot;
-  /** Which creation mode produced a resource draft. */
-  resourceSource?: ResourceSourceKind;
+  /** Older turns used a separate creation input. Retry them through api.create. */
+  resourceSource?: "describe" | "import";
   /** Workspace-relative paths this turn wrote, bounded; no diff content. */
   changedFiles?: string[];
   timing?: TurnTiming;
@@ -89,7 +87,7 @@ export type TurnPlanContext = Pick<DextHistoryRecord, "executePlan" | "planPath"
 
 /** Everything the coordinator records beside a turn's result. */
 export type TurnRecordContext = TurnPlanContext
-  & Pick<DextHistoryRecord, "skills" | "rules" | "command" | "resourceSource" | "changedFiles" | "providerTurn" | "timing">;
+  & Pick<DextHistoryRecord, "skills" | "rules" | "command" | "changedFiles" | "providerTurn" | "timing">;
 
 export interface ForkSource {
   sessionId: string;

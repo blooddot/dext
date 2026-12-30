@@ -238,6 +238,19 @@ describe("API reference catalog", () => {
     expect((await without.list(["api"], "")).map((entry) => entry.name)).toEqual(["ask"]);
   });
 
+  it("groups resource operations under api and labels the creation destination optional", async () => {
+    const dataSource = createApiDataSource({ methods: () => BUILTIN_METHODS.map(method => ({ ...method, source: "builtin" })) });
+    const entries = await dataSource.list(["api"], "");
+    expect(entries.filter(entry => entry.group === "api").map(entry => entry.name).sort()).toEqual([
+      "api.check", "api.create", "api.delete", "api.edit", "api.flow", "api.format", "api.list", "api.refactor", "api.references", "api.verify"
+    ]);
+    const create = entries.find(entry => entry.name === "api.create")!;
+    expect(create.api?.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "type", required: false, defaultValue: '"api"' }),
+      expect.objectContaining({ name: "scope", required: false, defaultValue: '"project"' })
+    ]));
+  });
+
   it("keeps Resources file-only while the Dext page lists built-in contracts and references", async () => {
     const methods = vi.fn(() => [
       ...state().methods,

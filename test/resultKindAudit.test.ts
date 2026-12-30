@@ -1,31 +1,41 @@
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { dextResultSchema } from "../src/shared/contracts/schemas.js";
-
-/** Read the declared union instead of trusting a hand-written list here. */
-function declaredBuiltinKinds(): string[] {
-  const source = readFileSync(resolve("src", "shared", "contracts", "types.ts"), "utf8");
-  const match = /export type BuiltinOutputKind =\r?\n([\s\S]*?);/.exec(source);
-  if (!match) throw new Error("BuiltinOutputKind is not declared as a multi-line union.");
-  return [...match[1]!.matchAll(/"([^"]+)"/g)].map((item) => item[1]!).sort();
-}
+import type { BuiltinOutputKind, OutputKind } from "../src/shared/contracts/types.js";
 
 describe("Dext result kinds", () => {
   it("declares the public result kinds and the internal view kind", () => {
-    expect(declaredBuiltinKinds()).toEqual([
-      "agent", "apply", "ask", "mcpRaw", "plan", "skill", "template", "terminal", "ui", "view"
-    ]);
-    const source = readFileSync(resolve("src", "shared", "contracts", "types.ts"), "utf8");
-    // A custom API is an ordinary module now, so `OutputKind` may only add the
-    // managed `mcp.<server>.<tool>` namespace — never arbitrary strings.
-    expect(source).toContain("export type OutputKind = BuiltinOutputKind | `mcp.${string}`;");
-    expect(source).not.toContain("(string & {})");
+    expectTypeOf<BuiltinOutputKind>().toEqualTypeOf<
+      "agent" | "apiCheck" | "apiDelete" | "apiEdit" | "apiFormat" | "apiList" | "apiReferences"
+      | "apiFlow" | "apiVerify" | "problemsList" | "problemsFix" | "reviewCollect" | "reviewFix" | "skillsList" | "skillsCheck" | "skillsUpgrade" | "skillsInstall" | "skillsUpdate" | "historyList" | "historyChanges" | "historyExport" | "historySummarize"
+      | "apply" | "ask" | "mcpRaw" | "plan" | "skill" | "template" | "terminal" | "ui" | "view"
+    >();
+    expectTypeOf<OutputKind>().toEqualTypeOf<BuiltinOutputKind | `mcp.${string}`>();
   });
 
   it("accepts each built-in kind and refuses the removed ones", () => {
-    const samples: Record<string, unknown> = {
+    const samples: Record<BuiltinOutputKind, unknown> = {
+      apiFlow: { kind: "apiFlow", scope: "global", path: "x.ts", status: "available", functions: [] },
+      apiVerify: { kind: "apiVerify", type: "mcp", target: "demo", status: "passed", durationMs: 1 },
+      problemsList: { kind: "problemsList", items: [], total: 0, truncated: false },
+      problemsFix: { kind: "problemsFix", status: "unchanged", selected: [], remaining: [], files: [], message: "", added: [], resolved: [], unverified: [] },
+      reviewCollect: { kind: "reviewCollect", status: "completed", items: [] },
+      reviewFix: { kind: "reviewFix", status: "cancelled", selected: [], remaining: [], files: [], message: "" },
+      skillsList: { kind: "skillsList", items: [] },
+      skillsCheck: { kind: "skillsCheck", status: "unchanged", items: [], updateAvailable: false },
+      skillsUpgrade: { kind: "skillsUpgrade", status: "unchanged", items: [], updateAvailable: false },
+      skillsInstall: { kind: "skillsInstall", status: "cancelled", pack: "demo", scope: "global", output: "" },
+      skillsUpdate: { kind: "skillsUpdate", status: "cancelled", pack: "demo", scope: "global", output: "" },
+      historyList: { kind: "historyList", items: [], total: 0, offset: 0 },
+      historyChanges: { kind: "historyChanges", sessionId: "a", status: "completed", items: [] },
+      historyExport: { kind: "historyExport", sessionId: "a", status: "completed", markdown: "" },
+      historySummarize: { kind: "historySummarize", sessionId: "a", status: "completed", text: "", truncated: false },
       ask: { kind: "ask", text: "x" },
+      apiList: { kind: "apiList", items: [{ scope: "project", type: "rule", path: "review.md", name: "review" }] },
+      apiCheck: { kind: "apiCheck", scope: "project", checked: ["team/run.ts"], unavailable: [], issues: [] },
+      apiReferences: { kind: "apiReferences", scope: "global", path: "team/helper.ts", callers: [] },
+      apiEdit: { kind: "apiEdit", scope: "global", type: "rule", path: "review.md", status: "draft", text: "Revised" },
+      apiFormat: { kind: "apiFormat", scope: "project", status: "formatted", changed: ["run.ts"], skipped: [] },
+      apiDelete: { kind: "apiDelete", scope: "project", type: "api", path: "run.ts", status: "cancelled", targets: [] },
       plan: { kind: "plan", text: "x" },
       skill: { kind: "skill", text: "x" },
       template: { kind: "template", text: "x" },
@@ -36,11 +46,11 @@ describe("Dext result kinds", () => {
       view: { kind: "view", nodes: [{ type: "Text", text: "x" }] },
       mcpRaw: { kind: "mcpRaw", server: "team", tool: "query" }
     };
-    expect(Object.keys(samples).sort()).toEqual(declaredBuiltinKinds());
     for (const [kind, sample] of Object.entries(samples)) {
       expect(dextResultSchema.safeParse(sample).success, `${kind} must be a valid result`).toBe(true);
     }
     for (const removed of [
+      { kind: "apiVerify", type: "unknown" }, { kind: "problemsList", items: [{}] },
       { kind: "print", text: "x" },
       { kind: "node", value: 1 },
       { kind: "js", value: 1 },

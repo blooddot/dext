@@ -54,7 +54,6 @@ const conversationSchemaList = [
     source: z.string().min(1),
     queuedAgent: z.object({ profileId: z.string(), model: z.string(), reasoningEffort: z.string(), speed: z.string(), serviceTier: z.string() }).optional(),
     planPath: z.string().min(1).max(512).optional(),
-    resourceSource: z.enum(["describe", "import"]).optional(),
     // A queued message is sent from another tab, so it names the conversation
     // the host must run instead of relying on the one on screen.
     sessionId: z.string().min(1).max(128).optional()

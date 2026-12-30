@@ -116,6 +116,9 @@ function historySessionActions(session: { id: string; archivedAt?: number }, fav
     historyActionButton(TURN_FORK_ACTION.icon, "dext.history.forkConversation", "Fork conversation"),
     historyActionButton(TURN_ADD_TO_INPUT_ACTION.icon, "dext.history.addConversationToDext", "Add this conversation to Input as an @ reference"),
     historyActionButton(TURN_COPY_ACTION.icon, "dext.history.copyConversation", "Copy conversation as Markdown"),
+    historyActionButton("diff", "dext.history.changes", "Inspect conversation changes in Code"),
+    historyActionButton("export", "dext.history.export", "Export Markdown in Code"),
+    historyActionButton("note", "dext.history.summarize", "Summarize in Code"),
     historyActionButton(favoriteIcon, favoriteCommand, favoriteLabel),
     historyActionButton(archiveIcon, archiveCommand, archiveLabel),
     historyActionButton("trash", "dext.history.deleteConversation", "Delete conversation")
@@ -495,9 +498,10 @@ function formatConversation(session: DextHistorySession, turns: TurnSections[], 
 /** The transcript a History row saves as a read-only attachment and references
  * with `@`, so the input keeps a chip instead of the whole text. `turn`
  * narrows it to that one turn. */
-export function historyTranscript(session: DextHistorySession, turn?: DextHistoryRecord): string {
+export function historyTranscript(session: DextHistorySession, turn?: DextHistoryRecord, answersOnly = false): string {
   const index = turn ? session.turns.indexOf(turn) : -1;
   const turns = turn && index >= 0 ? [turnSections(turn, index)] : session.turns.map(turnSections);
+  if (answersOnly) return turns.map(({ input, output }) => input + "\n\n" + output).join("\n\n");
   return formatConversation(session, turns, DEFAULT_HISTORY_LIMITS.maxOutputLength);
 }
 

@@ -1,3 +1,7 @@
+import { relative, sep } from "node:path";
+import { insideRoot, insideRealRoot } from "../node/localPath.js";
+import { contentHash } from "../node/hash.js";
+import type { OperationItem } from "../../shared/contracts/operationResults.js";
 import * as vscode from "vscode";
 import { activeSelection, fileAttachment, hoverDocument, rememberSelection, type SelectionTarget } from "./attachments.js";
 import { activeDiff } from "./diffComments.js";
@@ -12,6 +16,72 @@ export interface ProblemTarget {
 function problemsAt(document: vscode.TextDocument, position: vscode.Position): vscode.Diagnostic[] {
   return vscode.languages.getDiagnostics(document.uri).filter(problem =>
     problem.severity <= vscode.DiagnosticSeverity.Warning && problem.range.contains(position));
+}
+
+type Problem = OperationItem<"ProblemItem">;
+
+export function diagnosticItem(path: string, diagnostic: vscode.Diagnostic, version: number): Problem {
+  const { range: { start, end }, message, source, code } = diagnostic;
+  const item = { path, line: start.line + 1, column: start.character + 1, endLine: end.line + 1, endColumn: end.character + 1,
+    message, source: source ?? "", code: String(typeof code === "object" ? code.value : code ?? ""),
+    severity: diagnostic.severity === vscode.DiagnosticSeverity.Error ? "error" as const : "warning" as const };
+  return { ...item, id: contentHash(JSON.stringify([item, version])) };
+}
+
+export function problemIds(target: ProblemTarget) {
+  const document = hoverDocument(target.uri);
+  if (!document || document.version !== target.version || document.uri.scheme !== "file") throw new Error("Select a saved, current diagnostic.");
+  const root = diagnosticRoot();
+  const path = relative(root, document.uri.fsPath).split(sep).join("/");
+  const problems = problemsAt(document, new vscode.Position(target.line, target.character));
+  if (!insideRoot(root, document.uri.fsPath) || !problems.length) throw new Error("This problem has changed. Hover over it again.");
+  return problems.map(item => diagnosticItem(path, item, document.version).id);
+}
+
+function diagnosticRoot() {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+  if (!vscode.workspace.isTrusted || root?.scheme !== "file") throw new Error("Diagnostics require a trusted local workspace.");
+  return root.fsPath;
+}
+
+export async function workspaceDiagnostics(): Promise<Problem[]> {
+  const root = diagnosticRoot();
+  const output = new Map<string, Problem>();
+  const versions = new Map(vscode.workspace.textDocuments.map(doc => [doc.uri.toString(), doc.version]));
+  for (const [uri, diagnostics] of vscode.languages.getDiagnostics()) {
+    if (uri.scheme !== "file" || !insideRoot(root, uri.fsPath) || !await insideRealRoot(root, uri.fsPath)) continue;
+    const path = relative(root, uri.fsPath).split(sep).join("/");
+    for (const diagnostic of diagnostics) {
+      if (diagnostic.severity > vscode.DiagnosticSeverity.Warning) continue;
+      const item = diagnosticItem(path, diagnostic, versions.get(uri.toString()) ?? 0);
+      output.set(item.id, item);
+    }
+  }
+  return [...output.values()].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column);
+}
+
+/** Observe changes from before apply until all affected paths report or the deadline expires. */
+export function watchDiagnostics(paths: string[], signal?: AbortSignal) {
+  const root = diagnosticRoot();
+  const pending = new Set(paths);
+  let finish: () => void;
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  const listener = vscode.languages.onDidChangeDiagnostics(event => {
+    for (const uri of event.uris) if (uri.scheme === "file") pending.delete(relative(root, uri.fsPath).split(sep).join("/"));
+    if (!pending.size) finish();
+  });
+  const abort = () => finish();
+  signal?.addEventListener("abort", abort, { once: true });
+  return {
+    async wait() {
+      const timer = setTimeout(abort, 5000);
+      try {
+        if (pending.size && !signal?.aborted) await ready;
+        return new Set(pending);
+      } finally { clearTimeout(timer); }
+    },
+    dispose() { listener.dispose(); signal?.removeEventListener("abort", abort); }
+  };
 }
 
 /** Resolve the hovered location again so a stale link cannot add a fixed problem. */

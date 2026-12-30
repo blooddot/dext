@@ -162,6 +162,14 @@ describe("History turn action routing", () => {
     expect(state.execute).toHaveBeenCalledExactlyOnceWith(`dext.history.${action}`, { sessionId: "session-1", turnId: "turn-1" });
   });
 
+  it.each(["changes", "export", "summarize"])("routes %s only from a session", action => {
+    const command = "dext.history." + action;
+    const message = { type: "historyCommand", command, sessionId: "original" };
+    state.receive?.({ ...message, turnId: "other" });
+    state.receive?.(message);
+    expect(state.execute).toHaveBeenCalledExactlyOnceWith(command, { sessionId: "original" });
+  });
+
   it("rejects a missing turn target and prevents a child action from invoking a parent command", () => {
     state.receive?.({ type: "historyCommand", command: "dext.history.forkFromTurn", sessionId: "session-1" });
     state.receive?.({ type: "historyCommand", command: "dext.history.renameConversation", sessionId: "session-1", turnId: "turn-1" });

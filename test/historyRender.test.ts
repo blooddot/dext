@@ -408,7 +408,8 @@ describe("Dext history rendering", () => {
     expect(sessionSummary).toMatch(/data-history-command="dext.history.copyConversation"[^>]*><i class="codicon codicon-markdown"/);
     expect([...sessionSummary.matchAll(/data-history-command="([^"]+)"/g)].map((match) => match[1])).toEqual([
       "dext.history.continueConversation", "dext.history.renameConversation", "dext.history.forkConversation",
-      "dext.history.addConversationToDext", "dext.history.copyConversation", "dext.history.addFavorite", "dext.history.archiveConversation", "dext.history.deleteConversation"
+      "dext.history.addConversationToDext", "dext.history.copyConversation", "dext.history.changes", "dext.history.export", "dext.history.summarize",
+      "dext.history.addFavorite", "dext.history.archiveConversation", "dext.history.deleteConversation"
     ]);
   });
 

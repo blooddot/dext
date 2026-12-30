@@ -68,6 +68,11 @@ function storedProcess(process: readonly AgentStreamEvent[], limit: number, spil
     if (next.uiInteraction) {
       if (last.get(`ui:${next.uiInteraction.requestId}`) !== index) return;
       next.uiInteraction = publicInteractionState(next.uiInteraction);
+      // Keep the selected conversation and action, never a second copy of its transcript.
+      if (next.uiInteraction.form.componentId === "history-export-preview") {
+        const form = next.uiInteraction.form;
+        next.uiInteraction.form = { ...form, layout: form.layout?.filter(node => node.type !== "CodeBlock") ?? [] };
+      }
       delete next.uiInteraction.feedback;
       delete next.uiInteraction.fieldErrors;
       delete next.uiInteraction.fieldUpdates;

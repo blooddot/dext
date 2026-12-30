@@ -189,7 +189,7 @@ async function invoke(method, options, displayId) {
     throw new Error(reply.error);
   }
   flushStreams();
-  const response = method === "ui.show" ? recordedUiResponse(converted, reply.response) : reply.response;
+  const response = method === "ui.show" ? recordedUiResponse(converted, reply.response) : recordedOperation(reply.response, quiet.quiet);
   process.send({ type: "step", ...(display && { viewId: displayId }), step: { method, state: "success", response, ...quiet } });
   return reply.response.result;
 }
@@ -366,3 +366,21 @@ export const mcp = new Proxy({}, {
     });
   }
 });
+
+// Only the caller receives a full transcript, review snapshot or script log.
+function recordedOperation(response, quiet) {
+  const result = response.result;
+  if (!result) return response;
+  switch (result.kind) {
+    case "historyExport": return { ...response, result: { ...result, markdown: "" } };
+    case "historySummarize": return quiet ? { ...response, result: { ...result, text: "" } } : response;
+    case "reviewCollect": return { ...response, result: { ...result,
+      items: quiet ? [] : result.items.map(item => ({ ...item, snapshot: "" })) } };
+    case "skillsInstall":
+    case "skillsUpdate": return { ...response, result: { ...result, output: "" } };
+    case "historyChanges":
+    case "historyList":
+    case "problemsList": return quiet ? { ...response, result: { ...result, items: [] } } : response;
+    default: return response;
+  }
+}

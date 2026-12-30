@@ -36,9 +36,7 @@ function repositoryPath(segments: readonly string[]): string {
   return segments.join("/");
 }
 
-/** True for any GitHub web URL, including ones Import cannot handle. Describe
- * mode uses this to ask the user to switch modes instead of sending a URL to
- * the model as prose. */
+/** Route GitHub links to the import field, where parseGithubUrl validates them. */
 export function looksLikeGithubUrl(value: string): boolean {
   return /^\s*https?:\/\/(?:www\.)?(?:github\.com|raw\.githubusercontent\.com)\/[^\s]+\s*$/i.test(value);
 }

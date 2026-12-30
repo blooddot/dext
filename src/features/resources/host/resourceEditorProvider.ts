@@ -1,10 +1,12 @@
+import { builtinActionCode } from "../../../shared/lib/builtinActionCode.js";
+import type { OperationId } from "../../../shared/lib/dextApi.js";
 import { apiGraph } from "./apiGraph.js";
 import { createHash } from "node:crypto";
 import type { ApiReferenceCatalog, ApiReferenceModule } from "../../dextApi/contracts/apiReference.js";
 import { CONVERSATION_METHODS, formatFieldType, formatMethodParameter, methodReturnType } from "../../dextApi/domain/methodSignature.js";
 import { editorTabKey } from "../../../platform/editor-tabs/editorTabTypes.js";
 import type { ApiCallable, ApiDataSourceOptions, FileResourceDataSourceOptions, ResourceEditorDataSource, ResourceEditorProviderOptions, ResourceEditorShowResult, ResourceEntry } from "../contracts/resourceDocuments.js";
-import { RESOURCE_DIRECTORIES, resourceDirectorySegments, type ResourceKind, type ResourceScope } from "../contracts/resourceSession.js";
+import { createResourceCode, resourceActionCode, RESOURCE_DIRECTORIES, resourceDirectorySegments, type ResourceKind, type ResourceScope } from "../contracts/resourceSession.js";
 import { filterResourceEntries, resourceEntryId } from "../presentation/resourceDocuments.js";
 import { uiDisplaySchemas } from "../../../shared/ui/contracts/uiView.js";
 
@@ -97,7 +99,7 @@ export function apiEntry(method: ApiCallable): ResourceEntry {
       parameters: fields.map((field) => ({
         name: field.name,
         type: formatFieldType(field),
-        required: field.required ?? true,
+        required: field.required === true,
         ...(field.default !== undefined ? { defaultValue: JSON.stringify(field.default) } : {}),
         ...(field.description ? { description: field.description } : {})
       })),
@@ -149,7 +151,11 @@ export function apiReferenceEntries(catalog: ApiReferenceCatalog | undefined): R
 
 
 /** Resources are discovered from disk on each list/detail request, independently of callables. */
-export function createFileResourceDataSource(options: FileResourceDataSourceOptions): ResourceEditorDataSource {
+export interface ManagedResourceSource extends ResourceEditorDataSource {
+  check(scope: ResourceScope, path?: string, namespace?: string, signal?: AbortSignal): Promise<ResourceEntry[]>;
+}
+
+export function createFileResourceDataSource(options: FileResourceDataSourceOptions): ManagedResourceSource {
   const entries = async (kinds: readonly ResourceKind[]): Promise<ResourceEntry[]> => {
     const roots = options.roots();
     const files = await Promise.all((["api", "mcp", "rule", "skill"] as const).filter(kind => kinds.includes(kind)).map(async (kind) =>
@@ -202,6 +208,19 @@ export function createFileResourceDataSource(options: FileResourceDataSourceOpti
       ...(primary.description ? { description: primary.description } : {}) };
   }
   return {
+    async check(scope, path, namespace, signal) {
+      const files = (await entries(["api"])).filter(entry => entry.scope === scope);
+      await classify(files, scope);
+      const result: ResourceEntry[] = [];
+      for (const entry of files) {
+        if (/(^|\/)index\.ts$/.test(entry.path) || (path !== undefined && entry.path !== path)
+          || (namespace !== undefined && entry.apiModule?.namespace !== namespace)) continue;
+        signal?.throwIfAborted();
+        const content = await options.readFile(entry);
+        result.push(content === undefined ? entry : await documentApi(entry, content, true));
+      }
+      return result;
+    },
     list: async (kinds, query, checkScope, modules) => {
       const result: ResourceEntry[] = [];
       const files = await entries(kinds);
@@ -275,6 +294,18 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
           entry.name !== "ui.show" && "Patches keep omitted values unchanged.",
           entry.name === "ui.open" && "Use null in updateField or setValues to clear a field."
         ].filter(Boolean).join(" ");
+      }
+      if (entry.name === "api.create") return { entry: { ...entry, apiExample: createResourceCode("rule", "project") }, content: "" };
+      if (/^(problems|review|history|skills)\.|^api\.(flow|verify|refactor)$/.test(entry.name)) {
+        const apiExample = builtinActionCode(entry.name as OperationId,
+          entry.name === "api.flow" ? { path: "team/explain.ts" } : entry.name === "api.verify" ? { mcp: "docs" } : {});
+        return { entry: { ...entry, apiExample }, content: "" };
+      }
+      const action = entry.name.slice("api.".length);
+      if (entry.name.startsWith("api.") && (action === "list" || action === "check" || action === "references"
+        || action === "format" || action === "edit" || action === "delete")) {
+        const apiExample = resourceActionCode(action, { scope: "project", ...(action !== "list" && { path: "team/explain.ts" }) });
+        return { entry: { ...entry, apiExample }, content: "" };
       }
       if (entry.name === "ui.open") {
         const apiTypes = reference?.dext?.filter(({ name }) => name.startsWith("Ui")) ?? [];

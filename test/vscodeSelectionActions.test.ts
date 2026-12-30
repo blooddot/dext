@@ -68,6 +68,7 @@ vi.mock("vscode", () => {
     Uri: { parse: (value: string) => ({ toString: () => value }) },
     commands: { executeCommand: state.execute },
     languages: {
+      onDidChangeDiagnostics: () => ({ dispose() {} }),
       getDiagnostics: () => state.diagnostics,
       registerHoverProvider: (...args: unknown[]) => { state.registered(...args); return disposable(); },
       registerCodeLensProvider: state.codeLensRegistered
@@ -81,6 +82,7 @@ vi.mock("vscode", () => {
       onDidChangeWindowState: (listener: typeof state.windowChanged) => { state.windowChanged = listener; return disposable(); }
     },
     workspace: {
+      isTrusted: true, workspaceFolders: [{ uri: { scheme: "file", fsPath: process.cwd() } }],
       get textDocuments() { return [state.document]; },
       fs: { stat: async () => ({ type: 1 }) },
       asRelativePath: () => "src/app.ts",
@@ -95,7 +97,7 @@ vi.mock("vscode", () => {
 });
 
 import * as vscode from "vscode";
-import { DextSelectionActions, problemReferences, type ProblemTarget } from "../src/platform/vscode/selectionActions.js";
+import { diagnosticItem, watchDiagnostics, DextSelectionActions, problemReferences, type ProblemTarget } from "../src/platform/vscode/selectionActions.js";
 import { pastedSelection, selectionAttachment, type SelectionTarget } from "../src/platform/vscode/attachments.js";
 
 function document(languageId = "typescript", version = 3): VSCode.TextDocument {
@@ -318,4 +320,18 @@ describe("selection Add to Dext overlay", () => {
     state.document = document("typescript", 4);
     await expect(selectionAttachment(captured)).rejects.toThrow("selected text has changed");
   });
+});
+
+it("binds IDs to the document version and leaves a timed out diagnostic unverified", async () => {
+  vi.useFakeTimers();
+  const issue = { range: new vscode.Range(1, 2, 3, 4), severity: 0, message: "issue" };
+  const first = diagnosticItem("a.ts", issue, 1);
+  expect(first).toMatchObject({ line: 2, column: 3, endLine: 4, endColumn: 5 });
+  expect(first.id).not.toBe(diagnosticItem("a.ts", issue, 2).id);
+  const watcher = watchDiagnostics(["a.ts"]);
+  try {
+    const waiting = watcher.wait();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await waiting).toEqual(new Set(["a.ts"]));
+  } finally { watcher.dispose(); vi.useRealTimers(); }
 });

@@ -57,6 +57,10 @@
         "icon": "$(comment-add)"
       },
       {
+        "command": "dext.review.fix",
+        "title": "Dext: Fix Review Comments"
+      },
+      {
         "command": "dext.review.collect",
         "title": "Dext: Add Review Comments to Input..."
       },
@@ -147,6 +151,18 @@
       {
         "command": "dext.history.deleteTurn",
         "title": "Delete This Turn from Dext"
+      },
+      {
+        "command": "dext.history.changes",
+        "title": "Inspect Conversation Changes in Code"
+      },
+      {
+        "command": "dext.history.export",
+        "title": "Export Conversation in Code"
+      },
+      {
+        "command": "dext.history.summarize",
+        "title": "Summarize Conversation in Code"
       },
       {
         "command": "dext.history.copyConversation",
@@ -402,6 +418,7 @@
         { "command": "dext.review.edit", "when": "false" },
         { "command": "dext.review.remove", "when": "false" },
         { "command": "dext.review.collect", "when": "dext.hasReviewComments" },
+        { "command": "dext.review.fix", "when": "dext.hasReviewComments" },
         {
           "command": "dext.triggerSuggest",
           "when": "false"
@@ -468,6 +485,18 @@
         },
         {
           "command": "dext.history.deleteTurn",
+          "when": "false"
+        },
+        {
+          "command": "dext.history.changes",
+          "when": "false"
+        },
+        {
+          "command": "dext.history.export",
+          "when": "false"
+        },
+        {
+          "command": "dext.history.summarize",
           "when": "false"
         },
         {
@@ -626,6 +655,7 @@
       "editor/context": [
         { "command": "dext.review.comment", "when": "isInDiffEditor || activeEditor == workbench.editor.multiDiffEditor", "group": "dext@3" },
         { "command": "dext.review.collect", "when": "dext.hasReviewComments", "group": "dext@4" },
+        { "command": "dext.review.fix", "when": "dext.hasReviewComments", "group": "dext@5" },
         {
           "command": "dext.addSelectionToChat",
           "when": "editorHasSelection",

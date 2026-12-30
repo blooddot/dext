@@ -1,3 +1,5 @@
+import { verify } from "../src/app/operations/api/verify.js";
+import type { OperationCall } from "../src/app/codeOperations.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -504,5 +506,38 @@ describe("McpToolRegistry", () => {
       await transport.dispose();
       await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
+  });
+});
+
+describe("api.verify", () => {
+  function call(args: object, reason?: string) {
+    return { app: { requireTrustedRoot() {}, mcpServerChoices: () => [{ name: "docs", reason }], verifyMcpServer: async () => {} },
+      call: { arguments: args, metadata: {} } } as unknown as OperationCall;
+  }
+
+  it("rejects ambiguous targets and dispatches a named service", async () => {
+    expect(await verify(call({ mcp: "docs" }))).toMatchObject({ status: "passed", target: "docs" });
+    expect(await verify(call({ mcp: "docs" }, "secret"))).toMatchObject({ status: "unavailable" });
+    await expect(verify(call({ mcp: "docs", other: true }))).rejects.toThrow("valid MCP");
+    await expect(verify(call({ mcp: "" }))).rejects.toThrow("valid MCP");
+  });
+
+  it("selects from approved MCP names and reports cancellation separately", async () => {
+    const context = call({});
+    const controller = new AbortController();
+    const form = vi.fn().mockResolvedValue({ kind: "ui", type: "form", status: "submitted", action: "submit",
+      answers: { item: { type: "select", selected: ["docs"] } } });
+    context.call.metadata = { ui: { form }, signal: controller.signal };
+    context.app.verifyMcpServer = async () => { controller.abort(); };
+    expect(await verify(context)).toMatchObject({ target: "docs", status: "cancelled" });
+    expect(form).toHaveBeenCalledOnce();
+  });
+
+  it.each(["401", "timeout", "offline"])("redacts transport details for %s", async message => {
+    const context = call({ mcp: "docs" });
+    context.app.verifyMcpServer = async () => { throw new Error(message + " https://example.test?key=secret"); };
+    const result = await verify(context);
+    expect(result.status).toBe(message === "offline" ? "unavailable" : "failed");
+    expect(JSON.stringify(result)).not.toContain("secret");
   });
 });

@@ -99,7 +99,9 @@ export function patchApplicationText(result: AgentResult, application?: ApplyRes
 /** The text a result's copy control should place on the clipboard. It follows the
  * same rules as `renderTurnResult`: a result Output does not show is not copied. */
 export function resultCopyText(result: DextResult, application?: ApplyResult): string {
-  if (result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") return result.text;
+  if (result.kind === "historySummarize") return result.text;
+  if (result.kind === "historyExport") return result.path ?? ("Export · " + result.status);
+  if (result.kind === "apiEdit" || result.kind === "ask" || result.kind === "plan" || result.kind === "skill" || result.kind === "template") return result.text;
   if (result.kind === "agent") return [result.text, patchApplicationText(result, application)].filter(Boolean).join("\n\n");
   if (result.kind === "apply") return `${result.status}: ${result.summary}`;
   // terminal 的返回值是给 API 读的，不进 Output，也就不进复制文本。

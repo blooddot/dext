@@ -91,15 +91,26 @@ export function workflowCases(runnerDirectory: string): void {
       expect(run.steps).toEqual([]);
     });
 
-    it("binds every top-level catalog method to the same kernel RPC name", { timeout: 30000 }, async () => {
+    it("binds grouped and top-level catalog methods to their kernel RPC names", { timeout: 30000 }, async () => {
       const { kernel } = await setup("");
       const names = DEXT_METHODS.map(method => method.id);
-      const calls = names.map(name => "await " + name + "({ input: " + JSON.stringify(name) + " });");
+      const calls = names.map(name => name === "api.create" ? 'await dext.api.create("rule", "global", "api.create");' : name.includes(".")
+        ? "await dext." + name + (["api.flow", "api.format", "api.references", "api.edit", "api.delete"].includes(name) ? '({path:"demo.ts"});' : "();")
+        : "await dext." + name + "({ input: " + JSON.stringify(name) + " });");
 
-      const result = await kernel.runSource(["import { " + names.join(", ") + " } from 'dext';", ...calls].join("\n"));
+      const result = await kernel.runSource(["import * as dext from 'dext';", 'if ("refactorApi" in dext) throw new Error("Unexpected top-level refactorApi");', ...calls].join("\n"));
 
       expect(result.executions.map(entry => entry.invocation.method)).toEqual(names);
-      expect(result.executions.map(entry => entry.result)).toEqual(names.map(text => ({ kind: "ask", text })));
+      expect(result.executions.map(entry => entry.result)).toEqual(names.map(text => ({ kind: "ask", text: text.includes(".") && text !== "api.create" ? "" : text })));
+    });
+
+    it("returns Markdown to Code and records only the export receipt", { timeout: 30000 }, async () => {
+      const { kernel } = await setup("", async call => ({
+        ...response(call), result: { kind: "historyExport", sessionId: "demo", status: "completed", markdown: "PRIVATE_TRANSCRIPT" }
+      }));
+      const run = await kernel.runSource('import {history} from "dext"; if ((await history.export({sessionId:"demo"})).markdown.length !== 18) throw Error("Missing body");');
+      expect(run.executions[0]?.result).toMatchObject({ kind: "historyExport", markdown: "" });
+      expect(JSON.stringify(run)).not.toContain("PRIVATE_TRANSCRIPT");
     });
 
     it("keeps preview edits live and submits only the last values from ui.open", { timeout: 30000 }, async () => {

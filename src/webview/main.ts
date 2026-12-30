@@ -66,7 +66,7 @@ import { createConversationFind } from "../features/conversations/browser/conver
 import { ConversationPositions } from "../features/conversations/browser/conversationPositions.js";
 import { enableConversationTabDrag } from "../features/conversations/browser/conversationTabDrag.js";
 import { renderConversationTabs, selectRenderedConversationTab } from "../features/conversations/browser/conversationTabs.js";
-import { bindMenuKeys, focusMenuItem, focusMenuSelection, setTabSelected } from "../platform/browser/navigationBindings.js";
+import { bindMenuKeys, focusMenuItem, focusMenuSelection } from "../platform/browser/navigationBindings.js";
 import type { InteractionReferenceFieldOptions } from "../platform/browser/ui/interactionControls.js";
 import { OutputScrollController } from "../features/conversations/browser/outputScrollController.js";
 import { planActions, renderPlanToolbar as renderPlanToolbarView } from "../features/conversations/browser/planControls.js";
@@ -77,7 +77,6 @@ import {
 } from "../features/conversations/browser/skillSelection.js";
 import { planExecutionLabel } from "../features/conversations/presentation/agentTodoPresentation.js";
 import { renderProcessPanel, renderProcessProgress } from "../features/conversations/presentation/processComponents.js";
-import { looksLikeGithubUrl } from "../features/resources/domain/skillSource.js";
 import { outputExternalLink, outputLinkReference } from "../features/workspace/domain/outputLink.js";
 import {
   contextReferenceIcon, contextReferenceLabel, inputReferenceDisplayParts, type ContextReferenceOccurrence, type InputReferenceDisplayPart
@@ -148,9 +147,6 @@ const elements = {
   skillsControl: element<HTMLButtonElement>("skills-control"),
   skillsControlValue: element<HTMLElement>("skills-control-value"),
   skillsMenu: element<HTMLElement>("skills-menu"),
-  resourceSourceToggle: element<HTMLElement>("resource-source-toggle"),
-  resourceSourceDescribe: element<HTMLButtonElement>("resource-source-describe"),
-  resourceSourceImport: element<HTMLButtonElement>("resource-source-import"),
   permissionMenuShell: element<HTMLElement>("permission-menu-shell"),
   permissionControl: element<HTMLButtonElement>("permission-control"),
   permissionControlIcon: element<HTMLElement>("permission-control-icon"),
@@ -288,9 +284,6 @@ const PERMISSION_ICON: Record<AgentPermission, string> = {
   "full-access": "codicon-unlock"
 };
 let agentPermission: AgentPermission = "workspace-write";
-type ResourceSource = "describe" | "import";
-let resourceSource: ResourceSource = "describe";
-let resourceSourceKey = "";
 let sidebarState: SidebarState | undefined;
 let lastSidebarState: SidebarState | undefined;
 // The theme is independent of the active conversation. Keep a compact signature so switching tabs
@@ -299,7 +292,10 @@ let renderedThemeKey: string | undefined;
 const resourceSessions = new Map<string, ResourceSession>();
 const resourcePending = new Set<string>();
 const resourceErrors = new Map<string, string>();
-function activeResource(): ResourceSession | undefined { return resourceSessions.get(browser.activeId ?? ""); }
+function activeResource(): ResourceSession | undefined {
+  const resource = resourceSessions.get(browser.activeId ?? "");
+  return resource?.target || resource?.draft ? resource : undefined;
+}
 let restoringDraft = false;
 const runningConversationIds = new Set<string>();
 let agentStream: HTMLElement | undefined;
@@ -664,20 +660,16 @@ function fullAccessPresetRestriction(writableTurn: boolean): string | undefined 
 }
 
 function updateSendButton(source: string): void {
-  const resource = activeResource();
-  const codeMode = !resource && inputMode === "code";
+  const codeMode = inputMode === "code";
   // Agent and Code send a writable turn, so they apply the preset as-is. Ask and
   // Plan's Send are read-only and substitute a confined preset instead.
   const presetRestriction = fullAccessPresetRestriction(inputMode === "agent" || codeMode);
-  const importing = pristineNewSkill(resource) && resourceSource === "import";
   const trimmed = source.trim();
-  const invalidImport = importing && !looksLikeGithubUrl(trimmed);
   const disabled = executing
     ? stopping || !activeTurnId
-    : resourcePending.has(browser.activeId ?? "") || !trimmed || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid")) || invalidImport;
-  const creating = resource && !resource.target && resource.type !== "mcp" && resource.origin !== "import";
-  const label = executing ? (stopping ? "Stopping" : "Stop") : importing ? "Import" : creating ? "Generate and create" : codeMode ? "Run" : "Send";
-  const title = !executing && (invalidImport ? "Paste a public GitHub URL" : presetRestriction) || label;
+    : resourcePending.has(browser.activeId ?? "") || !trimmed || Boolean(presetRestriction) || (codeMode && (hasErrors || inputKind === "invalid"));
+  const label = executing ? (stopping ? "Stopping" : "Stop") : codeMode ? "Run" : "Send";
+  const title = !executing && presetRestriction || label;
   syncButton(elements.run, ui.Button({
     action: "run", label, description: title, disabled, iconOnly: true,
     icon: executing ? "debug-stop" : codeMode ? "play" : "arrow-up"
@@ -696,8 +688,8 @@ function updateRunState(): void {
   }
   if (selectionLocked) closeComposerMenus();
   const resource = activeResource();
-  const codeMode = !resource && inputMode === "code";
-  elements.inputSection.dataset.mode = resource ? "resource" : inputMode;
+  const codeMode = inputMode === "code";
+  elements.inputSection.dataset.mode = resource && !codeMode ? "resource" : inputMode;
   if (resource) elements.inputSection.dataset.resourceType = resource.type;
   else delete elements.inputSection.dataset.resourceType;
   updateSendButton(composerSource());
@@ -735,10 +727,8 @@ function composerPlaceholder(resource: ResourceSession | undefined): string {
       ? queueKey + " to queue · " + steerKey + " to steer"
       : "Working… " + queueKey + " queues next, Stop cancels";
   }
-  if (resource) {
-    return pristineNewSkill(resource) && resourceSource === "import"
-      ? "Paste a GitHub URL"
-      : resource.target ? `Describe changes to ${resource.target.name}…` : `Describe the ${RESOURCE_LABELS[resource.type]} to create…`;
+  if (resource && inputMode !== "code") {
+    return resource.target ? `Describe changes to ${resource.target.name}…` : "Describe changes to the draft…";
   }
   if (inputMode === "plan") return activePlanPath ? "Describe changes to the selected plan…" : "Describe a new plan…";
   if (inputMode === "ask" && activePlanPath) return "Ask about the selected plan…";
@@ -897,7 +887,7 @@ function renderQueuedTurn(): void {
     }, inputReferenceDisplayParts(turn.source).map(queuedTurnPreview));
     row.append(label);
     const tools = Toolbar(adapter, `Queued message ${index + 1} actions`, { class: "queued-tools" }, [], "span");
-    if (canSteer() && turn.mode !== "code" && !turn.resourceSource) tools.append(queuedSteerButton(id, index));
+    if (canSteer() && turn.mode !== "code") tools.append(queuedSteerButton(id, index));
     tools.append(action("Edit queued message", "edit", () => {
       title.textContent = "Editing queued message";
       for (const button of panel.querySelectorAll("button")) button.disabled = true;
@@ -956,20 +946,15 @@ function persistQueuedTurns(): void {
 /** One payload builder for Send and Queue, so a queued message carries the same
  * mode, plan target and import intent it would have sent. */
 function nextTurn(source: string): QueuedTurn {
-  if (pristineNewSkill(activeResource()) && resourceSource === "import") {
-    return { mode: "ask", source, resourceSource: "import" };
-  }
   if (inputMode === "plan" && activePlanPath) return { mode: inputMode, source, planPath: activePlanPath };
   return { mode: inputMode, source };
 }
 
-function queuedTurnBlocked(): boolean {
-  return pristineNewSkill(activeResource()) && resourceSource === "import" && !looksLikeGithubUrl(composerSource().trim());
-}
+
 
 function queueTurn(): void {
   const sessionId = browser.activeId;
-  if (!sessionId || !composerSource().trim() || sendingInstructions.get(activeTurnId ?? "") === composerSource() || queuedTurnBlocked()) return;
+  if (!sessionId || !composerSource().trim() || sendingInstructions.get(activeTurnId ?? "") === composerSource()) return;
   clearInputError();
   const turn = nextTurn(composerSource().trim());
   const selection = sidebarState?.agentSelection;
@@ -1004,7 +989,6 @@ function run(): void {
   }
   const source = composerSource().trim();
   if (!source || elements.run.disabled) return;
-  if (queuedTurnBlocked()) return;
   clearInputError();
   vscode.postMessage({ type: "executeInput", ...nextTurn(source) });
   clearSubmittedInput();
@@ -1049,46 +1033,14 @@ function changeResourceOptions(resourceType: ResourceKind, scope: ResourceScope)
   const resource = activeResource();
   if (!sessionId || !resource || composerSelectionLocked()) return;
   closeComposerMenus();
-  const submit = (): void => {
-    if (browser.activeId !== sessionId || activeResource() !== resource || composerSelectionLocked()) return;
-    resourceErrors.delete(sessionId);
-    resourcePending.add(sessionId);
-    vscode.postMessage({ type: "resourceOptions", sessionId, resourceType, scope });
-    updateRunState();
-  };
-  if (resourceType !== "mcp" && resourceType !== resource.type && resource.draft) {
-    void openConfirmationDialog("Discard the current resource draft and change its type?", submit);
-  } else submit();
-}
-
-function pristineNewSkill(resource: ResourceSession | undefined): resource is ResourceSession {
-  return Boolean(resource && resource.type === "skill" && !resource.target && !resource.draft);
-}
-
-/** Describe | Import belongs to one new Skill. A different type, target, draft,
- * conversation or mode starts a new decision, so the toggle resets to Describe. */
-function renderResourceSource(resource: ResourceSession | undefined): void {
-  const key = [
-    browser.activeId ?? "", inputMode, resource?.type ?? "", resource?.scope ?? "",
-    resource?.target?.path ?? "", resource?.draft ? "draft" : "", pristineNewSkill(resource) ? "new" : ""
-  ].join("|");
-  if (key !== resourceSourceKey) {
-    resourceSourceKey = key;
-    resourceSource = "describe";
-  }
-  const visible = pristineNewSkill(resource);
-  elements.resourceSourceToggle.hidden = !visible;
-  for (const button of [elements.resourceSourceDescribe, elements.resourceSourceImport]) {
-    const selected = button.dataset.resourceSource === resourceSource;
-    setTabSelected(button, selected, "is-selected");
-    button.disabled = composerSelectionLocked();
-  }
-  elements.inputSection.classList.toggle("resource-import", visible && resourceSource === "import");
+  resourceErrors.delete(sessionId);
+  resourcePending.add(sessionId);
+  vscode.postMessage({ type: "resourceOptions", sessionId, resourceType, scope });
+  updateRunState();
 }
 
 function renderResourceControls(): void {
-  const resource = activeResource();
-  renderResourceSource(resource);
+  const resource = inputMode === "code" ? undefined : activeResource();
   elements.modeControl.querySelector(".composer-control-label")!.textContent = resource ? "Resource" : "Mode";
   elements.permissionControl.querySelector(".composer-control-label")!.textContent = resource ? "Save to" : "Permission";
   elements.modeControl.title = resource ? "Resource type" : "Mode";
@@ -1125,16 +1077,16 @@ function resourceDirectory(scope: ResourceScope, type: ResourceKind): string {
 
 function renderResourceToolbar(): void {
   const resource = activeResource();
-  elements.resourceToolbar.hidden = !resource?.draft && !resource?.target && !resourceErrors.has(browser.activeId ?? "");
+  elements.resourceToolbar.hidden = !resource;
   if (!resource) return;
   const locked = composerSelectionLocked();
-  const document = resource.draft ?? resource.target;
-  const fileCount = 1 + (document?.files?.length ?? 0) + (document?.apiIndex ? 1 : 0);
-  const label = document?.name ?? "New resource";
+  const document = resource.draft ?? resource.target!;
+  const fileCount = 1 + (document.files?.length ?? 0) + (document.apiIndex ? 1 : 0);
+  const label = document.name;
   elements.resourceTargetLabel.textContent = resource.draft ? `${resource.target ? "Diff" : "Draft"} · ${label}` : label;
   elements.resourceTarget.querySelector(".codicon")!.className = `codicon codicon-${RESOURCE_ICONS[resource.type]}`;
   elements.resourceTarget.title = resource.draft ? (resource.target ? "Review changes" : "Open draft files")
-    : fileCount > 1 ? "Open resource files" : resource.target ? `${resourceDirectory(resource.scope, resource.type)}/${resource.target.path}` : "Select a resource";
+    : fileCount > 1 ? "Open resource files" : `${resourceDirectory(resource.scope, resource.type)}/${resource.target!.path}`;
   elements.resourceTarget.disabled = locked;
   elements.resourceChoose.disabled = locked;
   elements.resourceFlow.hidden = resource.type !== "api" || !resource.target || !!resource.draft;
@@ -1147,7 +1099,7 @@ function renderResourceToolbar(): void {
   elements.resourceSave.setAttribute("aria-label", elements.resourceSave.textContent);
   elements.resourceTarget.setAttribute("aria-label", elements.resourceTargetLabel.textContent);
   elements.resourceStatus.dataset.state = resourceErrors.has(browser.activeId ?? "") ? "error" : !locked && !resource.draft && resource.saved ? "saved" : "idle";
-  elements.resourceStatus.textContent = resourceErrors.get(browser.activeId ?? "") ?? (resourcePending.has(browser.activeId ?? "") ? "Working…" : executing ? "Generating…" : resource.draft ? "Pending" : resource.created ? "Created" : resource.saved ? "Saved" : resource.target ? "Editing" : "New resource");
+  elements.resourceStatus.textContent = resourceErrors.get(browser.activeId ?? "") ?? (resourcePending.has(browser.activeId ?? "") ? "Working…" : executing ? "Generating…" : resource.draft ? "Pending" : resource.created ? "Created" : resource.saved ? "Saved" : "Editing");
   if (fileCount > 1 && !resourceErrors.has(browser.activeId ?? "")) elements.resourceStatus.textContent += ` · ${fileCount} files`;
 }
 
@@ -1239,7 +1191,7 @@ function renderAgentControls(state: SidebarState): void {
   sidebarState = state;
   // A tab with no stored mode is a fresh conversation and must use Agent. Do
   // not retain the previous tab's mode in the webview-local fallback.
-  inputMode = activeResource() ? "ask" : state.agentSelection.mode ?? "agent";
+  inputMode = activeResource() && state.agentSelection.mode !== "code" ? "ask" : state.agentSelection.mode ?? "agent";
   if (state.settings) {
     editor?.setSubmitOnEnter(state.settings.submitOnEnter);
   }
@@ -2753,7 +2705,7 @@ jumpToNextTurn.addEventListener("click", () => {
   scroll.jumpToNextTurn();
 });
 elements.problems.addEventListener("click", () => composer().goToFirstDiagnostic());
-elements.resourceTarget.addEventListener("click", () => sendResourceAction(activeResource()?.draft || activeResource()?.target ? "openResource" : "chooseResource"));
+elements.resourceTarget.addEventListener("click", () => sendResourceAction("openResource"));
 elements.resourceChoose.addEventListener("click", () => {
   const resource = activeResource();
   const sessionId = browser.activeId;
@@ -2837,17 +2789,6 @@ function setComposerCollapsed(collapsed: boolean): void {
   if (!collapsed) composer().focus();
 }
 elements.composerCollapse.addEventListener("click", () => setComposerCollapsed(!composerCollapsed));
-for (const button of [elements.resourceSourceDescribe, elements.resourceSourceImport]) {
-  button.addEventListener("click", () => {
-    if (composerSelectionLocked()) return;
-    const next = button.dataset.resourceSource;
-    if (next !== "describe" && next !== "import") return;
-    resourceSource = next;
-    renderResourceControls();
-    updateRunState();
-    composer().focus();
-  });
-}
 elements.composerMore.addEventListener("click", (event) => {
   event.stopPropagation();
   closeComposerMenus();

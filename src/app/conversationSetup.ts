@@ -36,6 +36,7 @@ export interface ConversationSetupDependencies {
   ) => Promise<InputExecutionResponse>;
   draftResource: (resource: ResourceSession, source: string, metadata: Readonly<ExecutionMetadata>) => Promise<{ draft: ResourceDocument; response: InputExecutionResponse }>;
   finishResourceDraft: TurnExecutionHost["finishResourceDraft"];
+  draftCodeResource: TurnExecutionHost["draftCodeResource"];
   resolveSkillCommand?: (id: string, selectedSkillIds: readonly string[], args: string, agent?: string) => SkillCommandResolution;
   isTrustedLocalWorkspace: () => boolean;
   readPlan: (planPath: string) => Promise<string>;
@@ -140,6 +141,7 @@ export function createConversationServices(dependencies: ConversationSetupDepend
       executeConversation: dependencies.executeConversation,
       executeInput: dependencies.executeInput,
       draftResource: dependencies.draftResource,
+      draftCodeResource: dependencies.draftCodeResource,
       finishResourceDraft: dependencies.finishResourceDraft,
       endAgentSession: dependencies.endAgentSession,
       ...(dependencies.resolveSkillCommand ? { resolveSkillCommand: dependencies.resolveSkillCommand } : {})

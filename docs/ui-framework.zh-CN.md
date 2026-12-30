@@ -8,7 +8,7 @@ Dext 的只读输出、单次交互和持续交互共用组件契约。Dext 内�
 
 执行命令 `dext.viewResources`，在顶部导航选择 **UI Kit**。Project、Global 和 Dext 只在 **Resources** 页切换资源范围。切回 Resources 会回到离开前的列表或详情。在同一个窗口内切回 UI Kit，当前示例的编辑内容仍会保留。
 
-选择 **UI Guide** 打开 [.dext/UI-GUIDE.md](../.dext/UI-GUIDE.md)。工作区无法生成指南时，此入口提供扩展内置的只读版本。
+选择 **UI Guide** 打开 [.dext/handbook/ui-guide.md](../.dext/handbook/ui-guide.md)。工作区无法生成指南时，此入口提供扩展内置的只读版本。
 
 在预览区用 **320 px** 切换窄屏与可用宽度。选择 Steps 查看独立步骤条，Form 查看控件变体。Compositions 分组提供可复制的进度、执行摘要、修复与诊断报告、验证、审核、恢复决策、配置和空状态示例。搜索 Repair report，展开首条诊断比较三轮结果，再分别打开原因和回归用例。对照 Run summary 查看成组统计。参见[视觉规范](./design-system.zh-CN.md)、[实时进度](./examples/ui-workflow-progress.ts)和[审核确认](./examples/ui-review-confirmation.ts)。
 

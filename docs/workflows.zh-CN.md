@@ -74,8 +74,8 @@ Dext 把文件放在每个工作区一个长期存活的 Node 子进程中运行
 
 ## 内置 API
 
-- 在 **Resources** 中选择 **New API / New Rule / New Skill**，确认 **Project / Global** 范围。描述需求后，Dext 校验主文件和配套文件，创建并打开主文件。点文件名可选择关联文件，API 还可查看执行流程。文件未被修改时，可用 **Undo creation** 撤销本次创建。继续在原对话中描述修改，在 VS Code 差异视图核对后用 **Apply** 写入。保存冲突会保留草稿。切换保存范围会复制关联文件。
-- **New MCP** 先生成可编辑的连接配置。核对命令或地址后点击 **Discover tools**，勾选所需工具，点击 **Save MCP**。**New Skill → Import** 从 GitHub 导入时，核对候选和文件后点击 **Install**。
+- 在 **Resources** 中选择 **New API / New Rule / New Skill**，会启动 Code 并显示对应的 `api.create` 调用。在表单内确认 **Project / Global** 范围，描述需求并点击 **Create**。Dext 校验主文件和配套文件，创建并打开主文件。点文件名可选择关联文件，API 还可查看执行流程。文件未被修改时，可用 **Undo creation** 撤销本次创建。继续在原对话中描述修改，在 VS Code 差异视图核对后用 **Apply** 写入。保存冲突会保留草稿。切换保存范围会复制关联文件。
+- **New MCP** 先生成可编辑的连接配置。核对命令或地址后点击 **Discover tools**，勾选所需工具，点击 **Save MCP**。**New Skill → Skill from GitHub** 从 GitHub 导入时，核对候选和文件后点击 **Install**。
 - `ask({ input, workspace?, cli?, model?, echo? }) -> AskResult`：只读解释和分析。
 - `plan({ input, save=true, location?, workspace?, cli?, model?, echo? }) -> PlanResult`：创建、维护和执行实施计划；`save=false` 只返回计划文本，不写文件也没有 `planPath`；`location`（`"global"` 或 `"workspace"`）决定这次保存到哪里，缺省跟随 `dext.storage.location`。
 - `agent({ input, apply=true, patch=true, workspace?, cli?, model?, echo? }) -> AgentResult`：执行持续性任务；`patch=false` 时只以 text 汇报结论，不产出补丁。
@@ -105,6 +105,41 @@ Node 内置模块和工作区依赖可以直接使用，因为代码运行在真
 `print` 已移除。`console.log(...)`、`console.error(...)` 会被捕获为进程输出步骤并转发到真实输出流，但它们不是 Dext 结果：没有调用信息，也没有耗时。需要类型化结果时请返回值或调用 API。
 
 内核与扩展宿主通过 JSON 通信。Dext 会忽略普通对象中值为 `undefined` 的属性，拒绝顶层值或数组元素为 `undefined` 的数据。函数、Symbol、`bigint`、非有限数字（`NaN` 与 `±Infinity`）、`Map`、`Set`、`Buffer`、类型化数组和循环引用都无法传递。常规 API 调用会将 `Date` 转为 ISO 字符串，接受实现了 `toJSON()` 的类实例，嵌套上限为 64 层。UI 组件树及其更新只接受普通 JSON 数据，另有大小和深度限制。报错会指出具体路径，例如 `{ cache: new Map() }` 会在 `cache` 处报错。
+
+### 组合内置操作
+
+在 Code 会话中按需选用下列片段。将示例路径、服务和包名换成自己的目标。`echo: true` 展示结果，省略时仍会执行必要的选择和确认。操作需在可信的本地工作区运行。
+
+```ts
+import { api, problems, review, skills, history } from "dext";
+
+await api.flow({ path: "team/explain.ts", echo: true });
+await api.verify({ mcp: "docs", echo: true });
+
+const errors = await problems.list({ severity: "error", limit: 20 });
+if (errors.items.length) {
+  await problems.fix({ ids: errors.items.map(item => item.id), echo: true });
+}
+const notes = await review.collect({ interactive: true });
+if (notes.items.length) {
+  await review.fix({ ids: notes.items.map(item => item.id), echo: true });
+}
+
+const pack = { pack: "demo", scope: "project" } as const;
+if ((await skills.check(pack)).updateAvailable) {
+  await skills.upgrade({ ...pack, echo: true });
+}
+
+const recent = await history.list({ limit: 1 });
+if (recent.items.length) {
+  await history.changes({ sessionId: recent.items[0]!.id, echo: true });
+}
+```
+
+- `api.flow` 只分析静态调用。`api.verify` 省略 `mcp` 时可选择服务，返回 `passed`、`failed`、`unavailable` 或 `cancelled`。
+- `problems.list` 默认读取工作区错误和警告，可按 `path`、`source`、`severity`、`limit` 筛选。`review.collect` 默认只读，收集不会消耗评论。两种 `fix` 都要审核补丁后才可应用。`conflict` 表示需要刷新，`partial` 表示仍有待处理项，`unverified` 表示没有足够的诊断反馈。
+- `skills.list` 默认包含项目和全局包。`skills.check` 只比较，不更新元数据。`skills.upgrade` 一次审核、逐包提交。`skills.install` 与 `skills.update` 仅运行已安装包的同名脚本。缺少目标会先询问，脚本须单独确认。
+- `history.list` 默认从 `offset: 0` 读取最近 50 个未归档会话，`archived: true` 仅查归档项，`query` 搜索标题。`history.changes` 保留各轮次的来源和快照可用性。`history.export` 返回 Markdown，展示时可预览，`save: true` 可请求保存。`history.summarize` 确认后将输入和回答发送给只读模型，超过 24,000 字符时保留首尾。以上三个方法可指定 `sessionId` 和可选的 `turnId`。
 
 ### 计划文档
 
@@ -359,8 +394,9 @@ export const team = { analyze };
 
 - **Check all APIs** 检查当前范围已保存的入口。单个 **Check API** 打开详情，点击行号定位源码。再次读取列表时，入口或索引内容变化会清除旧结果。
 - **Structure** 提醒检查超过 300 行的文件、超过 40 行的入口、超过 50 行的普通函数、超过 5 个参数或 3 层控制流的函数，以及相同函数体、附加函数导出和缺失的索引。复杂度仅供参考。
+- 在资源页选择 **List resources in Code**、检查结构或查找引用，分别运行 `api.list()`、`api.check()` 和 `api.references()`。可复制调用并在工作流中读取结果。格式化通过 `api.format()` 留下未保存的编辑，`api.delete()` 会列出删除范围，确认后才移到回收站。
 - 在列表切换范围，进入详情后可选择 **Open source** 打开源码并使用 VS Code 格式化，或选择 **Edit in Dext** 描述修改需求。函数签名旁的 **Insert reference** 可插入引用，**Structure** 旁的刷新按钮可重新检查。
-- **Refactor** 选择整理范围并填写可选要求。默认修改单个入口，勾选拆分后可在入口同名子目录创建或调整内部 TypeScript 模块。辅助模块的导出函数避免与文件同名，以免被识别成独立 API。Agent 生成重构草稿。Dext 检查结构、类型和入口签名，并对照原始文件静态比较条件、常量、提示词、调用顺序与参数、等待、错误处理和副作用。发现差异后会把原因反馈给 Agent，最多自动修正两次。仍未通过时保留原文件并报告原因。
+- **Refactor** 会打开 Code 会话并执行预填的 `api.refactor(...)`。手写 `await api.refactor()` 也会打开同一张表单。确认范围后可以勾选 Structure 检查项、补充要求，提交后在进度面板查看生成、检查和修复轮次。默认修改单个入口，勾选拆分后可在入口同名子目录创建或调整内部 TypeScript 模块。辅助模块的导出函数避免与文件同名，以免被识别成独立 API。Agent 生成重构草稿。Dext 检查结构、类型和入口签名，并对照原始文件静态比较条件、常量、提示词、调用顺序与参数、等待、错误处理和副作用。发现差异后会把原因反馈给 Agent，最多自动修正两次。仍未通过时保留原文件并报告原因。
 - 重构需要消除重复函数体、过长函数和新增的结构问题。入口最多 40 行，其他函数最多 50 行。允许拆分时，每个文件最多 300 行。单文件模式下，原有的文件超长提示可以保留。每轮修正同时反馈结构与行为问题，并提醒 Agent 保留已解决的改进。
 - 生成草稿和自动修正使用同一组静态检查约束。表达式保留原求值位置，避免提前创建参数对象。可以把取值、遇错抛出、返回该值的连续步骤提取为同步校验函数。只用一次的无参嵌套函数可以用单个表达式返回报告，并在同一函数体内直接初始化一个常量。检查器无法确认等价时，反馈会列出差异位置和需要复查的新增调用，Agent 可以只把相关表达式放回原处。
 - 结果表对比主文件和入口的行数、重复函数体数量、结构警告数量，并单独列出剩余提示。审查 Diff 后选择 **Apply** 重新检查并保存，或 **Discard** 丢弃。静态检查能识别部分函数提取、异步包装函数合并和改名，不执行工作流，也无法证明行为完全等价。需要改变业务逻辑时请用 **Edit in Dext**。
@@ -404,7 +440,7 @@ Dext 为工作区生成一套编辑器用的 `dext` 工程，这个工程由项�
 - `.dext/tsconfig.json`——严格的 `nodenext` 工程，把 `dext` 映射到 `./api/dext.d.ts`、把 `dext/api/<id>` 映射到 API 模块本身（`dext/api/team/analyze` 对应 `api/team/analyze.ts`，与内核 loader 的查找顺序一致，项目通过 `apiDirs` 增加的目录同样在内），并包含 `api/**/*.ts`。它设置 `erasableSyntaxOnly: true`，因此 Node 类型擦除无法处理的语法——`enum`、`namespace`、参数属性和装饰器——在编辑器中就是错误；内核会以 `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` 拒绝它。
 - `.dext/package.json`——把该目录标记为 ESM，使 TypeScript 服务按内核的加载方式对待 `.dext/api/*.ts`，包括顶层 `await`；同时声明这些文件编译时依赖的 `@types/node`。Dext 只在文件不存在时创建默认内容；之后由项目维护依赖、脚本及其他字段。请保留 `"type": "module"`，使工作流工程按 ESM 加载。
 
-类型声明和 tsconfig 会在重新加载时生成，`package.json` 只在缺失时初始化。受信任的本地工作区即使没有项目 API，也会根据[输出语言](agents.zh-CN.md#交互语言)生成中文版或英文版 `.dext/HANDBOOK.md` 和 `.dext/UI-GUIDE.md`。后者可从 **UI Kit → UI Guide** 打开。创建或修改涉及交互与展示的 API 时，Agent 和 API 草稿提示会引导模型阅读可用的指南。两份文档独立同步，已有同名手写文件会被保留。在 Dext 仓库运行 `npm run check:workspace-types` 可检查手册等生成文件是否最新，以及 package 文件是否存在，不比较或改写项目依赖。Dext 全局存储里的 API 是本机相关的，因此不会写进生成的工程，因为提交的文件无法指向它们；输入区会把这些模块单独注册为虚拟 extra lib，所以 Code 模式仍能补全并类型检查全局 API 的 `dext/api/<id>`。全局 MCP 清单同样不会进入声明（见 [MCP 配置](mcp.zh-CN.md)）。
+类型声明和 tsconfig 会在重新加载时生成，`package.json` 只在缺失时初始化。受信任的本地工作区即使没有项目 API，也会根据[输出语言](agents.zh-CN.md#交互语言)生成中文版或英文版的使用手册 `.dext/HANDBOOK.md` 和 `.dext/handbook/` 下的专题指南。可从 **UI Kit → UI Guide** 打开界面设计指南，连续查看组件、视觉和动效规范。创建或修改涉及交互与展示的 API 时，Agent 和 API 草稿提示会引导模型阅读可用的指南。各文件独立同步，已有同名手写文件会被保留。在 Dext 仓库运行 `npm run check:workspace-types` 可检查手册等生成文件是否最新，以及 package 文件是否存在，不比较或改写项目依赖。Dext 全局存储里的 API 是本机相关的，因此不会写进生成的工程，因为提交的文件无法指向它们；输入区会把这些模块单独注册为虚拟 extra lib，所以 Code 模式仍能补全并类型检查全局 API 的 `dext/api/<id>`。全局 MCP 清单同样不会进入声明（见 [MCP 配置](mcp.zh-CN.md)）。
 
 Node 内置模块就是普通 import——自定义 API 读写文件用的 `import fs from "node:fs/promises"`——要让编辑器认它需要两步。先在 `.dext` 里执行一次 `npm install`，装上清单声明的类型定义。工程还设置了 `types: []`，以免工作区里无关的 `@types/*` 把全局量泄漏进这些文件；这也让 `@types/node` 的 ambient 模块在文件主动引用之前不进入程序，所以在 `api/` 下写一处 `/// <reference types="node" />` 就够了——它带进来的类型属于整个 program——完全不 import Node 内置模块的工程则既不需要这一行，也不需要那次安装。Code 模式没有可写的引用行，因此它直接读取同一批声明文件：优先 `.dext/node_modules/@types/node`，工程没有时读工作区自己的 `node_modules/@types/node`，再交给 composer 的 TypeScript 服务——那次安装正是 Code 轮次里 `import fs from "node:fs/promises"` 能通过类型检查并补全的原因，没装时这条 import 就是 `Cannot find module`，同时会让 Run 不可用。工作流自己的依赖直接声明在 `.dext/package.json`，在 `.dext` 中安装，并随工作流提交清单和锁文件。
 
@@ -485,7 +521,7 @@ Codex 通过 App Server 的 `skills/extraRoots/set` 注册目录，显式调用�
 
 ### 从 GitHub 导入 Skill 包
 
-新建 Skill 时，输入框上方有 **Describe | Import**。Describe 是默认模式，交给模型生成。Import 只接受一个公开的 `https://github.com/...` 仓库链接、`tree` 链接、指向 `SKILL.md` 的 `blob` 链接，或 `raw.githubusercontent.com/.../SKILL.md`。裸仓库链接会安装仓库**最新发布的 GitHub Release**，而不是默认分支，因此仍在开发中的 commit 不会被装成 Skill 包。`tree`、`blob` 或 raw 链接仍使用链接里指定的分支、tag 或 commit；要固定某个版本，请在链接里使用 release tag。仓库从未发布 Release 时会回退到默认分支，并在导入说明中记录这一点。在 Describe 下粘贴裸 GitHub 链接会被拒绝并提示切换 Import，不会发送给模型。
+在资源页点击新建 Skill 会运行 `await api.create("skill")`。在 Code 会话的表单里选择 **Skill** 可填写描述并提交生成。选择 **Skill from GitHub** 可导入公开的 `https://github.com/...` 仓库链接、`tree` 链接、指向 `SKILL.md` 的 `blob` 链接，或 `raw.githubusercontent.com/.../SKILL.md`。裸仓库链接会安装仓库**最新发布的 GitHub Release**，而不是默认分支，因此仍在开发中的 commit 不会被装成 Skill 包。`tree`、`blob` 或 raw 链接仍使用链接里指定的分支、tag 或 commit；要固定某个版本，请在链接里使用 release tag。仓库从未发布 Release 时会回退到默认分支，并在导入说明中记录这一点。在描述栏粘贴 GitHub 链接时，表单会提示选择 **Skill from GitHub**。
 
 Dext 固定 commit 后，读取链接范围内候选的 `SKILL.md`。与仓库同名的 Skill 可以作为主技能，其他配套技能仍参与筛选。根目录的 `SKILL.md` 可以和独立技能目录、常规技能集合共存，嵌套的参考资料仍作为附件。声明 `metadata.internal: true` 的 Skill 默认跳过，直接指定该技能目录或文件的链接可导入。Agent 目录名本身不代表内部用途。
 
@@ -501,7 +537,7 @@ Command 校验后也按每一轮的“Agent 专用版 → 共享版”解析。�
 
 Install 之前，每个被选中的 Skill 都会完整校验（front matter、标量 description、非空正文、id、安全路径、每个包最多 999 个附属文件、`SKILL.md` 上限 1 MiB、单文件上限 25 MiB、整包上限 50 MiB）；任一选中项失败则整包失败。其他资源草稿的 32 个文件、单文件 200 KB、总计 1 MB 限制不适用于 Skill 包。front matter 格式非法会失败，但缺少 front matter 只是警告。草稿把每个 Skill 放在 `skills/<id>/`，在 `skill-packs/<pack>/` 下写入清单和报告，把可用提示词命令复制到 `skill-packs/<pack>/commands/`，并在仓库提供 LICENSE 时保留它。Import 本身不写盘。Install 统一写入整个包，重新检查已存在的包目录和 Skill 目录，并且不会自动启用新 Skill；之后需在 Skills 控件中勾选。
 
-修改已有资源时，打开 **Resources** 并切换到它所在的 **Project / Global**，悬浮或键盘聚焦资源行，可选择 **Edit in Dext**、打开文件、打开所在目录、删除。**Edit in Dext** 会以该文档为初始目标打开资源对话。描述改动，在 VS Code 差异视图中核对后点击 **Apply**。移除旧版本时使用同一行的删除按钮。独立 Skill 会连同自己的附属文件目录一起移除；导入包中的任意 Skill 的删除按钮会卸载整个包，包括所有 Skill、Agent 版本、commands、清单和报告，确认框会列出范围。删除使用系统回收站，存在未保存文件时会阻止操作。删除后 Resources 和 Input 会刷新。
+修改已有资源时，打开 **Resources** 并切换到它所在的 **Project / Global**，悬浮或键盘聚焦资源行，可选择 **Edit in Dext**、打开文件、打开所在目录、删除。**Edit in Dext** 在 Code 会话中运行 `api.edit(...)` 并打开表单。描述改动，在 VS Code 差异视图中核对后点击 **Apply**。移除旧版本时使用同一行的删除按钮。独立 Skill 会连同自己的附属文件目录一起移除；导入包中的任意 Skill 的删除按钮会卸载整个包，包括所有 Skill、Agent 版本、commands、清单和报告，确认框会列出范围。删除使用系统回收站，存在未保存文件时会阻止操作。删除后 Resources 和 Input 会刷新。
 
 **Skill** 分类会按导入包分组。包所在行会显示发布版本（没有 Release 时显示短 commit），悬浮或键盘聚焦时出现 **Update Skill pack**。更新会从保存的 GitHub 来源重新导入：裸仓库链接跟随最新发布的 Release，`tree`/`blob` 链接跟随链接里指定的分支或 tag；随后在真正改动前请求确认。确认框会列出旧/新版本、新增和移除的 Skill，以及所有将移入回收站的目录。存在未保存文件、新 Skill id 被其他包或独立 Skill 占用、或确认期间清单发生变化时，更新会被拒绝。写入失败时会从内存恢复原有文件。对话中的 Skill 选择会保留；新版本不再安装的 Skill 会变为不可用。同一 commit 也能补齐之前遗漏的 Skill 或 hook。若选择范围和 hook 均未变化，Dext 会提示已是最新。
 

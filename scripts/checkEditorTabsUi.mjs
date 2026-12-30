@@ -11,7 +11,7 @@ let executable;
 for (const candidate of candidates) { try { await access(candidate); executable = candidate; break; } catch {} }
 if (!executable) throw new Error("Set DEXT_BROWSER to a Chromium/Edge executable.");
 const profile = await mkdtemp(join(tmpdir(), "dext-interaction-"));
-const browser = spawn(executable, ["--headless=new", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
+const browser = spawn(executable, ["--headless=new", "--disable-extensions", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
 let server;
 let socket;
 let shutdown;
@@ -196,7 +196,10 @@ try {
         { scriptUri: `${origin}/apiFlow.js` }, `document.body.classList.add(${JSON.stringify(themeClass)});`);
       await waitFor(`document.querySelector('[data-api-flow]')?.dataset.apiFlowState === 'ready'`, 'API flow');
       assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.resource-toolbar button'), button => button.textContent.trim())`),
-        ['Open source', 'Edit in Dext', 'Refactor']);
+        ['Open source', 'Edit in Dext', 'Refactor', 'Flow in Code']);
+      await evaluate(`document.querySelector('[data-resource-command="dext.apiFlow"]').click()`);
+      assert.deepEqual(await evaluate(`[messages.at(-1).command, messages.at(-1).id]`),
+        ['dext.apiFlow', 'api:project:git/commit.ts']);
       await evaluate(`document.querySelector('.resource-api-signature [aria-label="Insert reference"]').click();
         document.querySelector('.resource-structure-heading [aria-label="Check API again"]').click()`);
       assert.deepEqual(await evaluate(`messages.slice(-2).map(({ command, id }) => [command, id])`),
@@ -295,7 +298,7 @@ try {
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fileButton, button: 'left', clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fileButton, button: 'left', clickCount: 1 });
       await evaluate(`Array.from(document.querySelector('.resource-entry-actions').querySelectorAll('button .codicon')).slice(1).forEach(icon => icon.click())`);
-      const commands = ['openResourceSource', 'editResourceDocument', 'refactorApi', 'checkApi', 'openResourceFolder', 'deleteResource'];
+      const commands = ['openResourceSource', 'editResourceDocument', 'refactorApi', 'apiFlow', 'checkApi', 'openResourceFolder', 'deleteResource'];
       assert.deepEqual(await evaluate(`messages.map(message=>({type:message.type,command:message.command,id:message.id}))`),
         commands.map(command=>({type:'resourceCommand',command:`dext.${command}`,id:resourceEntries[0].id})),
         'API hover actions start in detail toolbar order and target the same resource');

@@ -86,7 +86,29 @@ describe("generated Dext TypeScript surface", () => {
       await writeFile(target, file.content);
     }
     await writeFile(join(directory, "api", "refs.ts"), [
-      'import {ref, ask, plan, agent, template, type Ref, type FileRef, type ResolvedRef} from "dext";',
+      'import {api, problems, review, skills, history, ref, ask, plan, agent, template, type Ref, type FileRef, type ResolvedRef} from "dext";',
+      'await api.create(); await api.create("rule", "global", "Review", false);',
+      '// @ts-expect-error create takes positional arguments',
+      'await api.create({type: "rule"});',
+      'const first = (await api.list({type:"api", modules:true})).items[0]!;',
+      'const target = {scope:first.scope, path:first.path};',
+      '(await api.verify({mcp:"docs"})).durationMs.toFixed();',
+      '// @ts-expect-error no unimplemented targets',
+      'await api.verify({server:"docs"});',
+      'await problems.fix({ ids: (await problems.list()).items.map(item => item.id) });',
+      'await review.fix({ ids: (await review.collect()).items.map(item => item.id) });',
+      'if ((await skills.check({pack:"demo"})).updateAvailable) await skills.upgrade({pack:"demo"});',
+      'await history.changes({sessionId:(await history.list()).items[0]!.id});',
+      'for (const issue of (await api.check(target)).issues) issue.suggestion.trim();',
+      'for (const caller of (await api.references(target)).callers) caller.path.trim();',
+      'const edited = await api.edit({...target, type:"rule", input:"Update"});',
+      'if (edited.status === "draft") edited.text.trim();',
+      '(await api.format({...target, range:"namespace"})).changed.map(path => path.trim());',
+      '(await api.delete(target)).targets.map(path => path.trim());',
+      '// @ts-expect-error deletion requires an explicit path',
+      'await api.delete({scope:"project"});',
+      '// @ts-expect-error confirmation cannot be suppressed',
+      'await api.delete({...target, confirm:false});',
       'type RefInput = string | Ref | readonly Ref[];',
       'export const analyze = async (target: RefInput): Promise<ResolvedRef[]> => ref.resolve(target);',
       'export const one = (target: FileRef) => target.range?.end.line;',
@@ -139,6 +161,9 @@ describe("generated Dext TypeScript surface", () => {
     }
     expect(declaration).not.toMatch(/export (type|interface) RefInput\b/);
     expect(declaration).toContain("export const ui:");
+    expect(declaration).toContain("export const api:");
+    expect(declaration).toContain("refactor(options?:");
+    expect(declaration).not.toContain("refactorApi");
     expect(declaration).toContain("export const mcp:");
     expect(declaration).toContain("mcp.<server>.<tool>");
     expect(declaration).toContain("JSON-serializable");
@@ -723,38 +748,44 @@ describe("generated Dext TypeScript surface", () => {
       env: { ...process.env, VSCODE_NLS_CONFIG: JSON.stringify({ osLocale }) }
     });
     const directory = join(root, ".dext");
-    const content = await readFile(join(directory, "HANDBOOK.md"), "utf8");
-    const guide = await readFile(join(directory, "UI-GUIDE.md"), "utf8");
-    expect(content).toBe(workspaceHandbooks[edition].content);
-    expect(content).toContain("](./UI-GUIDE.md)");
+    const index = await readFile(join(directory, "HANDBOOK.md"), "utf8");
+    const guide = await readFile(join(directory, "handbook/ui-guide.md"), "utf8");
+    expect(index).toBe(workspaceHandbooks[edition].index.content);
+    expect(index).toContain(heading);
+    expect(index).toContain("](./handbook/ui-guide.md)");
+    const links = Array.from(index.matchAll(/^- \[([^\]]+)\]\(\.\/(handbook\/[\w-]+\.md)\)$/gm));
+    expect(links.map(link => link[2])).toEqual([
+      "handbook/workflows.md", "handbook/resources.md", "handbook/ui-guide.md", "handbook/ui-examples.md"
+    ]);
+    expect(new Set(links.map(link => link[2])).size).toBe(links.length);
+    const chapters = await Promise.all(links.map(async ([, title, file]) => {
+      const chapter = await readFile(join(directory, file!), "utf8");
+      expect(chapter).toContain(`\n# ${title}\n`);
+      return chapter;
+    }));
+    const content = [index, ...chapters].join("\n");
     expect(guide).toBe(workspaceHandbooks[edition].guide.content);
     expect(guide).toContain(edition === "zh" ? "# Dext 界面设计指南" : "# Dext UI Guide");
     expect(guide).not.toContain("{{");
-    const motion = edition === "zh" ? "动效" : "Motion";
-    expect(content).toContain("](./UI-GUIDE.md#" + motion.toLowerCase() + ")");
-    const motionSection = guide.split("## " + motion + "\n")[1]?.split("\n## ")[0];
+    const motion = edition === "zh" ? "动效规范" : "Motion guidelines";
+    expect(guide).toContain("](#" + motion.toLowerCase().replaceAll(" ", "-") + ")");
+    const motionSection = guide.split("## " + motion + "\n")[1];
     for (const name of categories.Motion) expect(motionSection).toContain("**" + name + "**");
     if (edition === "en") expect(guide).not.toMatch(/[\u4e00-\u9fff、]/);
     for (const name of categories.Compositions) {
-      expect(guide).toContain(galleryExample(name, edition === "zh"));
-      expect(content + guide).not.toContain("ui." + name);
+      expect(chapters[3]).toContain(galleryExample(name, edition === "zh"));
+      expect(content).not.toContain("ui." + name);
     }
-    for (const text of [content, guide]) {
-      const rows = text.split("\n").filter(line => /^\| \w+ \| `ui\.[A-Z]/.test(line));
-      const builders = [...rows.join("\n").matchAll(/`ui\.(\w+)`/g)].map(match => match[1]);
-      expect(builders.sort()).toEqual(Object.keys(UI_COMPONENTS).sort());
-    }
-    expect(content).toContain(heading);
-    if (edition === "en") expect(content).not.toMatch(/[\u4e00-\u9fff、]/);
-    for (const chapters of Object.values(workspaceHandbooks[edition].chapters)) {
-      for (const chapter of chapters.split(", ")) expect(content).toContain(`## ${chapter}\n`);
-    }
+    const rows = guide.split("\n").filter(line => /^\| \w+ \| `ui\.[A-Z]/.test(line));
+    const builders = [...rows.join("\n").matchAll(/`ui\.(\w+)`/g)].map(match => match[1]);
+    expect(builders.sort()).toEqual(Object.keys(UI_COMPONENTS).sort());
+    if (edition === "en") expect(index + content).not.toMatch(/[\u4e00-\u9fff、]/);
     expect(content).toContain("Dext: Focus Input");
     expect(content).toContain("`dext.agentPermission`");
     expect(content).toContain("`ui.Dialog`");
     for (const method of BUILTIN_METHODS) expect(content).toContain(`| \`${method.id}\` |`);
 
-    const samples = Array.from((content + "\n" + guide).matchAll(/```ts\n([\s\S]*?)\n```/g), match => match[1]!);
+    const samples = Array.from(content.matchAll(/```ts\n([\s\S]*?)\n```/g), match => match[1]!);
     expect(samples.length).toBeGreaterThanOrEqual(5);
     await mkdir(join(directory, "api", "team"));
     for (const [index, source] of samples.entries()) {
@@ -772,16 +803,34 @@ describe("generated Dext TypeScript surface", () => {
     expect(result.stdout).toContain("up to date");
   });
 
-  it.each(["HANDBOOK.md", "UI-GUIDE.md"])("preserves a handwritten %s during CLI generation", async name => {
+  it("reports obsolete generated pages in check mode and preserves handwritten pages during migration", async () => {
+    const root = await tempWorkspace();
+    const generated = join(root, ".dext", "UI-GUIDE.md");
+    const handwritten = join(root, ".dext/handbook/custom-apis.md");
+    await run(process.execPath, [script, "--workspace", root]);
+    await writeFile(generated, "<!-- Generated by Dext. Do not edit. -->\r\n# Dext UI Guide\r\n");
+    await writeFile(handwritten, "# Team notes");
+
+    await expect(run(process.execPath, [script, "--workspace", root, "--check"])).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining("Obsolete generated handbook file")
+    });
+    await run(process.execPath, [script, "--workspace", root]);
+
+    await expect(readFile(generated)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(handwritten, "utf8")).toBe("# Team notes");
+  });
+
+  it.each(["HANDBOOK.md", "handbook/workflows.md", "handbook/ui-guide.md"])("preserves a handwritten %s during CLI generation", async name => {
     const root = await tempWorkspace();
     const target = join(root, ".dext", name);
-    await mkdir(dirname(target));
+    await mkdir(dirname(target), { recursive: true });
     await writeFile(target, "# Team notes");
 
     await expect(run(process.execPath, [script, "--workspace", root])).rejects.toMatchObject({
       code: 1, stderr: expect.stringContaining("Preserved existing user file")
     });
     expect(await readFile(target, "utf8")).toBe("# Team notes");
+    expect(await readFile(join(root, ".dext/handbook/resources.md"), "utf8")).toContain("mcp.docs.read");
   });
 
   it("compiles the skeleton we generate, and rejects a bare result annotation", async () => {
@@ -883,7 +932,7 @@ describe("generated Dext TypeScript surface", () => {
     // reason to call the project out of date — or to rewrite it on every reload.
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
-    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json", "HANDBOOK.md", "UI-GUIDE.md"]) {
+    for (const path of ["api/dext.d.ts", "tsconfig.json", "package.json", "HANDBOOK.md", "handbook/workflows.md", "handbook/ui-guide.md"]) {
       const file = join(root, ".dext", path);
       await writeFile(file, (await readFile(file, "utf8")).replace(/\n/g, "\r\n"), "utf8");
     }
@@ -990,7 +1039,7 @@ describe("generated Dext TypeScript surface", () => {
     expect(result.stdout).toContain("up to date");
   }, 60_000);
 
-  it.each(["api/dext.d.ts", "HANDBOOK.md", "UI-GUIDE.md"])("reports a mismatch after a manual edit to %s", async path => {
+  it.each(["api/dext.d.ts", "HANDBOOK.md", "handbook/workflows.md", "handbook/ui-guide.md"])("reports a mismatch after a manual edit to %s", async path => {
     const root = await tempWorkspace();
     await run(process.execPath, [script, "--workspace", root]);
     const target = join(root, ".dext", path);

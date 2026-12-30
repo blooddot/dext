@@ -2,7 +2,7 @@
 
 ## 自定义 API
 
-创建或修改 `.dext/api/` 下的工作流前，先阅读 [.dext/HANDBOOK.md](.dext/HANDBOOK.md) 的自定义 API 章节，并遵循其中的结构规范。
+创建或修改 `.dext/api/` 下的工作流前，先阅读手册的[自定义 API](.dext/handbook/workflows.md#自定义-api) 章节，并遵循其中的结构规范。
 
 ## 测试范围
 

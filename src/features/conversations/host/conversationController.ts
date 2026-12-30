@@ -410,7 +410,7 @@ export class ConversationController {
 
   // A new conversation opens its own tab, while clearing replaces the
   // conversation shown in the tab that is already active.
-  async start(replaceActiveTab = false, resource?: ResourceSession): Promise<DextHistorySession> {
+  async start(replaceActiveTab = false, resource?: ResourceSession, mode?: "code"): Promise<DextHistorySession> {
     this.selectionRevision++;
     const previousSelection = this.conversationSelections.get(this.activeSession.id) ?? this.options.application.currentSelection();
     const index = replaceActiveTab ? this.openConversations.indexOf(this.activeSession.id) : -1;
@@ -421,7 +421,7 @@ export class ConversationController {
     this.sessions.set(session.id, session);
     const selection = resource
       ? { ...defaultConversationSelection({ ...previousSelection, agentPreset: "" }), mode: "ask" as const }
-      : defaultConversationSelection(previousSelection);
+      : { ...defaultConversationSelection(previousSelection), ...(mode && { mode }) };
     this.conversationSelections.set(session.id, selection);
     this.options.application.setAgentSelection(selection);
     if (index === -1) this.openConversations.push(session.id);

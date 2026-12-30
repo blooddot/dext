@@ -9,6 +9,7 @@ import type {
   AgentToolKind,
   AgentWakeReport,
   CodeCallTiming,
+  ResolvedInvocation,
   InputExecutionResponse, WorkflowStepResponse,
   McpProcessEvent,
   PlanExecutionOutcome,
@@ -21,12 +22,12 @@ import type {
   ConversationHistoryStore,
   DextHistoryRecord,
   DextHistorySession,
-  ResourceSourceKind,
   TurnCommandSnapshot,
   TurnRecordContext
 } from "../contracts/history.js";
 import { recordProviderSession } from "../contracts/history.js";
 import { splitCommandInput } from "../../dextApi/contracts/skill.js";
+import { refactorCode, type ResourceSession } from "../../resources/contracts/resourceSession.js";
 import type {
   ActiveExecution,
   ConversationSessionPort,
@@ -126,8 +127,6 @@ export interface ExecuteTurnOptions {
   queuedAgent?: Pick<AgentSelection, "profileId" | "model" | "reasoningEffort" | "speed" | "serviceTier">;
   planPath?: string;
   executePlan?: boolean;
-  /** Creation mode a resource draft was requested from. Defaults to describe. */
-  resourceSource?: ResourceSourceKind;
 }
 
 /** Owns running turns: the active execution per conversation, its abort
@@ -291,11 +290,17 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
   }
 
   async execute(session: DextHistorySession, mode: "agent" | "ask" | "plan" | "code", source: string, options: ExecuteTurnOptions = {}): Promise<void> {
-    const { planPath, executePlan = false, resourceSource = "describe" } = options;
+    const { planPath, executePlan = false } = options;
     const sessionId = session.id;
-    if (session.resource) {
-      mode = "ask";
-      if (this.options.resourceBusy(sessionId)) throw new Error("Wait for the resource operation to finish.");
+    const resource = session.resource?.target || session.resource?.draft ? session.resource : undefined;
+    if (this.options.resourceBusy(sessionId)) throw new Error("Wait for the resource operation to finish.");
+    if (resource && mode !== "code") {
+      if (resource.refactor && resource.target) {
+        source = refactorCode(resource, source);
+        mode = "code";
+      } else {
+        mode = "ask";
+      }
     }
     if (this.activeExecutions.has(sessionId)) {
       throw new Error("Wait for this conversation's current Dext turn to finish before running another one.");
@@ -308,18 +313,18 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     // Rules, Skills and commands belong to a conversation turn, never to Code or a
     // resource draft. Resolve the command once so every Plan round sees the
     // same expanded instruction.
-    const useConversationResources = mode !== "code" && !session.resource;
+    const useConversationResources = mode !== "code" && !resource;
     const capabilities = profile && agentCapabilities(profile.provider);
     const allowSteering = useConversationResources && capabilities?.steering !== "unsupported";
     const conversationTurn = {
       outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null,
-      ...(mode === "ask" && !session.resource && session.activePlanPath ? { discussionPlan: session.activePlanPath } : {})
+      ...(mode === "ask" && !resource && session.activePlanPath ? { discussionPlan: session.activePlanPath } : {})
     };
     const selectedRules = useConversationResources ? [...(selection.rules ?? [])] : [];
     const selectedSkills = useConversationResources ? [...(selection.skills ?? [])] : [];
     // Pi packages are a provider capability rather than conversation content,
     // so Code and resource turns keep their own default (every installed one).
-    const selectedPlugins = session.resource ? undefined : selection.piPlugins;
+    const selectedPlugins = resource ? undefined : selection.piPlugins;
     let command: TurnCommandSnapshot | undefined;
     let commandInstruction: string | undefined;
     let taskSource = source;
@@ -362,6 +367,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     let failed = false;
     let cancelled = false;
     let queuedPlan: { path: string; hash: string } | undefined;
+    let candidate: ResourceSession | undefined;
     // Handed to `finished` so the live row can show its changed files.
     let saved: DextHistoryRecord | undefined;
     let outcome: PlanExecutionOutcome | undefined = planExecution?.planOutcome;
@@ -379,7 +385,6 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selectedRules.length ? { rules: selectedRules } : {}),
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(command ? { command } : {}),
-        ...(session.resource ? { resourceSource } : {}),
         // Empty means Git saw no file this turn touched: no diff to offer.
         ...(changed?.length ? { changedFiles: changed } : {})
       };
@@ -413,17 +418,16 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(selectedPlugins ? { piPlugins: selectedPlugins } : {}),
         ...(command && commandInstruction ? { commandInstruction, commandSkillId: command.skillId } : {}),
-        ...(session.resource ? { resourceSource } : {}),
         agentPreset: selectedPreset(profile?.provider, selection.agentPreset) ?? "",
         ...(mode === "code" ? { agentPermission: "full-access" as const } : {}),
-        ...(mode === "code" ? { canQueuePlanExecution: true } : {}),
+        ...(mode === "code" && !resource ? { canQueuePlanExecution: true } : {}),
         ...(priorConversation ? { conversationContext: priorConversation } : {}),
         // The full section guide was already sent with the first Plan turn of
         // this conversation, so a later Plan turn only repeats the protocol.
         ...(mode === "plan" && session.turns.some((turn) => turn.mode === "plan") ? { planRuleDelivered: true } : {}),
         signal: controller.signal,
         ui: this.uiInteraction(sessionId, turnId, events, clock),
-        ...(mode === "ask" && !session.resource ? { interactiveAsk: true } : {}),
+        ...(mode === "ask" && !resource ? { interactiveAsk: true } : {}),
         ...(capabilities?.questions !== "unsupported" ? { requestAgentInput: async (request: AgentInputRequest, signal: AbortSignal) => {
           if (request.blocking) clock.input(request.id, true);
           try { return await this.requestAgentInput(sessionId, turnId, request, signal); }
@@ -465,7 +469,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       let response: InputExecutionResponse;
       let latestAnswer = "";
       for (;;) {
-        if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
+        if (controller.signal.aborted) throw new Error(resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         planRun?.beginRound();
         const providerSession = profile ? session.providerSessions?.[profile.provider] : undefined;
         const forkFrom = !providerSession && profile ? session.forkProviderSessions?.[profile.provider] : undefined;
@@ -477,7 +481,20 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         const baseline = profile ? session.providerInstructionBaselines?.[profile.provider] : undefined;
         let acceptingEvents = true;
         const running = this.activeExecutions.get(sessionId)!;
+        let drafting = false;
         const roundMetadata = { ...metadata,
+          ...(mode === "code" && { draftCodeResource: async (call: ResolvedInvocation) => {
+            if (drafting || candidate) throw new Error("Prepare one resource draft per Code turn.");
+            drafting = true;
+            try {
+              const generated = await this.options.host.draftCodeResource(call, resource);
+              controller.signal.throwIfAborted();
+              candidate = generated.resource;
+              return generated.result;
+            } finally {
+              drafting = false;
+            }
+          } }),
           ...(allowSteering ? { registerSteer: (send: (text: string, imagePaths?: string[]) => Promise<void>) => {
             if (!acceptingEvents || controller.signal.aborted) return;
             running.steer = send;
@@ -538,17 +555,10 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         if (mode === "code") clock.enter("initialization");
         else clock.agent(true);
         try {
-          if (session.resource) {
-            const generated = await this.options.host.draftResource(session.resource, roundSource, roundMetadata);
-            if (controller.signal.aborted) throw new Error("Resource generation stopped by user.");
-            session.resource = { ...session.resource, draft: generated.draft, saved: false };
+          if (resource && mode !== "code") {
+            const generated = await this.options.host.draftResource(resource, roundSource, roundMetadata);
+            candidate = { ...resource, draft: generated.draft, saved: false };
             response = generated.response;
-            try {
-              session.resource = await this.options.host.finishResourceDraft(sessionId, session.resource, response, controller.signal);
-            } finally {
-              // Keep the candidate available for revision when validation or saving fails.
-              await this.options.sessions.saveResource(session);
-            }
           } else {
             response = mode === "code"
               ? await this.options.host.executeInput(roundSource, roundMetadata)
@@ -565,7 +575,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
             this.options.notifier.steering?.(sessionId, turnId, false);
           }
         }
-        if (controller.signal.aborted && !session.resource?.saved) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
+        if (controller.signal.aborted && !resource?.saved) throw new Error(resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         if (!planRun || !todoProgress || !planExecution) break;
         const answers: string[] = [];
         for (const [index, execution] of response.executions.entries()) {
@@ -580,7 +590,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         }
         const round = planRun.finishRound();
         if (executionPlanPath) await this.options.plans.saveProgress(session, executionPlanPath, todoProgress.snapshot(), plan.planAcceptance);
-        if (controller.signal.aborted) throw new Error(session.resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
+        if (controller.signal.aborted) throw new Error(resource ? "Resource generation stopped by user." : "Plan execution stopped by user.");
         if (round) {
           planExecution.planOutcome = round;
           outcome = round;
@@ -601,10 +611,22 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         if (requests.length > 1) throw new Error("Only one Plan can be queued in a Code turn.");
         const request = requests[0];
         if (request) {
+          if (candidate) throw new Error("Prepare a resource and queue a Plan in separate Code turns.");
           const hash = request.invocation.arguments.find((argument) => argument.name === "planHash")?.value;
           if (request.result.kind !== "plan" || !request.result.planPath || typeof hash !== "string") throw new Error("Invalid Plan execution request.");
           queuedPlan = { path: request.result.planPath, hash };
         }
+      }
+      if (candidate) {
+        if (controller.signal.aborted) throw new Error("Resource generation stopped by user.");
+        session.resource = candidate;
+        try {
+          session.resource = await this.options.host.finishResourceDraft(sessionId, candidate, response, controller.signal);
+        } finally {
+          // Preserve the candidate for revision if previewing or creating the resource fails.
+          await this.options.sessions.saveResource(session);
+        }
+        if (controller.signal.aborted && !session.resource.saved) throw new Error("Resource generation stopped by user.");
       }
       const turn = await this.options.history.addSuccess(source, events, response, sessionId, mode, turnId, await recordContext());
       saved = turn;

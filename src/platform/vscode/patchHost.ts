@@ -163,6 +163,7 @@ export const applyPatchHandler: DeterministicHandler = async ({ arguments: args,
     if (validated[index]!.alreadyApplied) continue;
     edit.replace(validated[index]!.document.uri, validated[index]!.range, change.after);
   }
+  metadata.signal?.throwIfAborted();
   if (!await vscode.workspace.applyEdit(edit)) {
     return {
       kind: "apply",

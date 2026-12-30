@@ -1,3 +1,4 @@
+import { OPERATION_NAMESPACES } from "../../../shared/lib/dextApi.js";
 /**
  * The Dext TypeScript declaration surface.
  *
@@ -20,7 +21,8 @@
 import { COMPONENT_TYPES, componentMembers } from "./uiComponentTypes.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { SUPPORTED_AGENT_PROFILE_IDS } from "../../agents/contracts/agent.js";
-import { CLI_BUILTIN_IDS, modelOptionTypes, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
+import { AGENT_METHODS } from "../../../shared/lib/dextApi.js";
+import { modelOptionTypes, specializeBuiltinCli } from "../../agents/domain/builtinCli.js";
 import { uiComponentTypes, builtinTypeDefinition, type BuiltinTypeDefinition } from "./builtinTypeDefinitions.js";
 import { CONVERSATION_METHODS, methodReturnType } from "./methodSignature.js";
 import type { CallableDefinition, FieldDefinition } from "../../../shared/contracts/types.js";
@@ -200,7 +202,7 @@ export function dextTsFieldType(field: FieldDefinition): string {
 export function dextOptionsType(method: CallableDefinition): string {
   const fields = method.input.filter((field) => !field.internal || CONVERSATION_METHODS.has(method.id));
   if (!fields.length) return "Record<string, never>";
-  if (CLI_BUILTIN_IDS.has(method.id) && fields.some((field) => field.name === "cli") && fields.some((field) => field.name === "model")) {
+  if (AGENT_METHODS.has(method.id) && fields.some((field) => field.name === "cli") && fields.some((field) => field.name === "model")) {
     const common = fields.filter((field) => field.name !== "cli" && field.name !== "model").map((field) => `${field.name}${field.required ? "" : "?"}: ${dextTsFieldType(field)}`);
     const model = fields.find((field) => field.name === "model")!;
     const variants = [`{ ${[...common, "cli?: undefined", `model?: ${dextTsFieldType(model)}`].join("; ")} }`];
@@ -692,14 +694,21 @@ export function dextModuleDeclaration(methods: readonly CallableDefinition[] = [
   const declared = extraMethods(methods);
   const generated = generatedTypes(declared, declaredTypeNames());
   const body: string[] = [];
-  let uiEmitted = false;
   for (const method of BUILTIN_METHODS) {
-    if (method.id.startsWith("ui.")) {
-      if (!uiEmitted) { body.push(renderUiGroup()); uiEmitted = true; }
-      continue;
-    }
-    body.push(renderFunction(method));
+    if (!method.id.includes(".")) body.push(renderFunction(method));
   }
+  for (const group of OPERATION_NAMESPACES) {
+    const members = BUILTIN_METHODS.filter(method => method.id.startsWith(group + "."));
+    body.push(["export const " + group + ": {",
+      ...members.map(method => {
+        const parameters = method.id === "api.create"
+          ? method.input.map(field => `${field.name}?: ${dextTsFieldType(field)}`).join(", ")
+          : `options${method.input.some(field => field.required) ? "" : "?"}: ${dextOptionsType(method)}`;
+        return `  /** ${method.id} — ${commentText(method.description)} */\n  ${method.id.slice(group.length + 1)}(${parameters}): Promise<${methodReturnType(method)}>;`;
+      }),
+      "};"].join("\n"));
+  }
+  body.push(renderUiGroup());
   body.push(REF_API);
   body.push(renderMcp(declared, generated.resultByMethod));
   const lines = [

@@ -43,6 +43,21 @@ const setup = () => {
 };
 
 describe("Resources editor tab", () => {
+  it("runs checks through Code and refreshes the resource list without a second scan for findings", async () => {
+    const { host, manager, restorer } = setup();
+    const files = dataSource();
+    const list = vi.spyOn(files, "list");
+    const onCommand = vi.fn();
+    const provider = new ResourceBrowserProvider({ manager, restorer, dataSource: files, scope: "project", onCommand });
+    await provider.showList();
+
+    await provider.handleMessage(provider.listTabKey, { type: "resourceCommand", command: "dext.checkNamespace", path: "Task" });
+
+    expect(host.created[0]!.panel.html).toContain('data-resource-command="dext.listResources"');
+    expect(onCommand).toHaveBeenCalledWith("dext.checkNamespace", { scope: "project", path: "Task" });
+    expect(list).toHaveBeenLastCalledWith(["api", "mcp", "rule", "skill"], "", undefined, { scope: "project", checkNamespace: "Task" });
+  });
+
   it("checks only the current API scope and opens a single check in the detail page", async () => {
     const { host, manager, restorer } = setup();
     const files = dataSource();
@@ -65,7 +80,7 @@ describe("Resources editor tab", () => {
     expect(panel.html).not.toContain("formatApi");
     const header = panel.html.match(/<header[^>]*class="resource-toolbar"[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
     expect([...header.matchAll(/data-resource-command="dext\.(\w+)"/g)].map(match => match[1])).toEqual([
-      "openResourceSource", "editResourceDocument", "refactorApi"
+      "openResourceSource", "editResourceDocument", "refactorApi", "apiFlow"
     ]);
     await provider.handleMessage(provider.listTabKey, { type: "resourceNavigate", direction: "back" });
     expect(panel.html).toContain("resource-scope-switch");

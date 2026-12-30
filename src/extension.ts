@@ -1,3 +1,4 @@
+import { builtinActionCode } from "./shared/lib/builtinActionCode.js";
 import { agentCapabilities } from "./features/agents/domain/agentCapabilities.js";
 import { workspaceFileUri } from "./platform/vscode/contextHost.js";
 import * as vscode from "vscode";
@@ -9,11 +10,11 @@ import { describeApiSource } from "./features/dextApi/host/apiSource.js";
 import { describeApiFlow } from "./features/dextApi/host/apiFlow.js";
 import { redactedMcpUrl } from "./features/mcp/host/mcpRegistry.js";
 import { skillEntryId, type ResourceEditorDataSource } from "./features/resources/contracts/resourceDocuments.js";
-import type { ResourcePage, ResourceScope } from "./features/resources/contracts/resourceSession.js";
+import { resourceActionCode, type ResourcePage, type ResourceScope } from "./features/resources/contracts/resourceSession.js";
 import { ResourceBrowserProvider } from "./features/resources/host/resourceBrowserProvider.js";
-import { formatApiFiles } from "./features/resources/host/resourceEditors.js";
+import { ResourceOperations } from "./features/resources/host/resourceOperations.js";
 import { createApiDataSource, createFileResourceDataSource } from "./features/resources/host/resourceEditorProvider.js";
-import { managedResourcePath, removeManagedResource } from "./features/resources/host/resourceActions.js";
+import { managedResourcePath } from "./features/resources/host/resourceActions.js";
 import { renderResourceError } from "./features/resources/presentation/resourceDocuments.js";
 import { DextHistoryPanel } from "./features/conversations/host/historyEditorProvider.js";
 import { conversationMarkdown, conversationTitle, historyTranscript, historyTurnMarkdown, historyTurnTitle } from "./features/conversations/presentation/historyRender.js";
@@ -39,7 +40,7 @@ import { loadEditorTokenTheme } from "./platform/vscode/theme.js";
 import { parseDextAppearanceRequest } from "./platform/webviewProtocol.js";
 import { DELETE_CONFIRMATION_DETAIL, TURN_DELETE_CONFIRMATION, TURN_RETRY_CONFIRMATION } from "./features/conversations/presentation/turnPresentation.js";
 import { fileAttachment, type SelectionTarget } from "./platform/vscode/attachments.js";
-import { DextSelectionActions, problemReferences, type ProblemTarget } from "./platform/vscode/selectionActions.js";
+import { DextSelectionActions, problemIds, problemReferences, type ProblemTarget } from "./platform/vscode/selectionActions.js";
 let activeApplication: DextApplication | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -97,8 +98,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     (reference, sessionId, turnId) => sidebar.openReference(reference, sessionId, turnId));
   // Same root the sidebar writes to; the class only holds the path.
   const snapshots = new TurnSnapshots(application.storage.globalStorageUri);
+  if (context.storageUri) application.historyOperations = {
+    store: history,
+    title: id => preferences.title(id),
+    hasSnapshots: async (session, turn, path) =>
+      Boolean(await snapshots.find(session, turn, path, "start") && await snapshots.find(session, turn, path)),
+    save: async (markdown, signal) => {
+      const selected = await vscode.window.showSaveDialog({ filters: { Markdown: ["md"] } });
+      if (!selected || signal?.aborted) return;
+      if (selected.scheme !== "file") throw new Error("Select a local Markdown file.");
+      const existing = await vscode.workspace.fs.stat(selected).then(() => true, (error: unknown) => {
+        if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") return false;
+        throw error;
+      });
+      if (existing && await vscode.window.showWarningMessage("Overwrite " + selected.fsPath + "?", { modal: true }, "Overwrite") !== "Overwrite") return;
+      signal?.throwIfAborted();
+      application.requireTrustedRoot();
+      await vscode.workspace.fs.writeFile(selected, new TextEncoder().encode(markdown));
+      return selected.fsPath;
+    }
+  };
   const sidebar = new DextSidebarProvider(context.extensionUri, application, history, preferences, appearance);
   const diffComments = new DiffComments();
+  application.reviewComments = diffComments;
   context.subscriptions.push(diffComments);
   // Unified editor tabs: Resources and History all go through one manager so
   // a stable key can never open twice, whichever recovery path runs first.
@@ -183,60 +205,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }
   });
+  let resourceRevision = 0;
+  application.resourceOperations = new ResourceOperations({
+    source: resourceDataSource,
+    root: scope => vscode.Uri.joinPath(application.resourceRoot("api", scope), "..").fsPath,
+    graph: scope => application.readApiGraph(scope),
+    readIndex: (scope, path) => application.readApiIndex(scope, path),
+    deleteApi: (scope, path, previous, index, signal) => application.deleteApi(scope, path, previous, index, signal),
+    changed: async () => {
+      resourceRevision++;
+      await application.reload();
+      await sidebar.resourcesChanged();
+    }
+  });
   const apiDataSource = createApiDataSource({
     methods: () => application.registry.list(),
     reference: apiReference
   });
   const resourceCommandFor = (scope: ResourceScope, dataSource: ResourceEditorDataSource) =>
-    async (command: string, payload: { id?: string; line?: number; kind?: string; pack?: string; path?: string; scope?: ResourcePage }): Promise<void | boolean> => {
-      if (command.endsWith(".installSkillPack") || command.endsWith(".updateSkillPack")) {
+    async (command: string, payload: { id?: string; line?: number; kind?: string; pack?: string; path?: string; query?: string; scope?: ResourcePage }): Promise<void | boolean> => {
+      const packAction = (["check", "upgrade", "install", "update"] as const).find(action => command.endsWith("." + action + "SkillPack"));
+      if (packAction) {
         if (!payload.pack) throw new Error("Select a Skill pack first.");
-        const script = command.endsWith(".installSkillPack") ? "install.mjs" : "update.mjs";
-        await vscode.window.withProgress({
-          location: vscode.ProgressLocation.Notification,
-          title: `Running ${script} for '${payload.pack}'…`
-        }, async () => await application.runSkillPackScript(payload.pack!, script, scope, async (line) =>
-          await vscode.window.showWarningMessage(`Run ${script} for '${payload.pack}'?`, {
-            modal: true,
-            detail: line
-          }, "Run") === "Run"));
-        await application.reload();
-        return true;
-      }
-      if (command.endsWith(".upgradeSkillPack")) {
-        if (!payload.pack) throw new Error("Select a Skill pack to update.");
-        const result = await vscode.window.withProgress({
-          location: vscode.ProgressLocation.Notification,
-          title: `Checking Skill pack '${payload.pack}' for updates…`
-        }, async () => await application.upgradeSkillPack(payload.pack!, scope, {
-          confirm: async (plan) => await vscode.window.showWarningMessage(`Update ${plan.label}?`, {
-            modal: true,
-            detail: plan.detail
-          }, "Update") === "Update",
-          dirtyPaths: () => vscode.workspace.textDocuments.filter((document) => document.isDirty && document.uri.scheme === "file").map((document) => document.uri.fsPath),
-          trash: async (target) => {
-            try { await vscode.workspace.fs.delete(vscode.Uri.file(target), { recursive: true, useTrash: true }); }
-            catch (error) { if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") throw error; }
-          }
-        }));
-        if (result.cancelled) return false;
-        const pinChange = result.commitFrom && result.commitTo && result.commitFrom !== result.commitTo
-          ? ` (commit ${result.commitFrom} → ${result.commitTo})`
-          : "";
-        if (result.updated) {
-          await application.reload();
-          await sidebar.resourcesChanged();
-          void vscode.window.showInformationMessage(result.from === result.to
-            ? `Updated Skill pack '${result.name}' at ${result.to}${pinChange}.`
-            : `Updated Skill pack '${result.name}' from ${result.from} to ${result.to}.`);
-        } else if (result.refreshed) {
-          // The version label and commit pin changed even though no Skill file did.
-          await sidebar.resourcesChanged();
-          void vscode.window.showInformationMessage(`Skill pack '${result.name}' content is unchanged; release metadata now records ${result.commitTo ? `commit ${result.commitTo}` : "the source pin"} (${result.to}).`);
-        } else {
-          void vscode.window.showInformationMessage(`Skill pack '${result.name}' is already up to date (${result.to}).`);
-        }
-        return result.updated || Boolean(result.refreshed);
+        const revision = resourceRevision;
+        await sidebar.startBuiltinCode(builtinActionCode(`skills.${packAction}`, { pack: payload.pack, scope }));
+        return revision !== resourceRevision;
       }
       if (command.endsWith(".toggleSkillPackVisibility")) {
         if (!payload.pack) throw new Error("Select a Skill pack to toggle.");
@@ -252,84 +245,35 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await sidebar.refresh();
         return true;
       }
-      if (/\.(refactorApi|refactorNamespace|refactorDirectory|apiReferences|formatApi|formatNamespace|openApiLine)$/.test(command)) {
+      if (command === "dext.listResources") {
+        return sidebar.startBuiltinCode(resourceActionCode("list", { scope, ...(payload.query && { query: payload.query }) }));
+      }
+      if (command === "dext.checkApis" || command === "dext.checkNamespace") {
+        if (command === "dext.checkNamespace" && !payload.path) throw new Error("Select an API namespace.");
+        return sidebar.startBuiltinCode(resourceActionCode("check", { scope,
+          ...(command === "dext.checkNamespace" && payload.path && { namespace: payload.path }) }));
+      }
+      if (/\.(refactorApi|refactorNamespace|refactorDirectory|checkApi|apiFlow|apiReferences|formatApi|formatNamespace|openApiLine)$/.test(command)) {
         const api = payload.id ? await dataSource.definition(payload.id) : undefined;
         const root = resourceRoots()[scope];
         if (!api || !root || api.entry.kind !== "api" || api.entry.scope !== scope) throw new Error("Select a managed API.");
         const uri = vscode.Uri.file(managedResourcePath(api.entry, root));
         if (!command.endsWith(".openApiLine")) {
-          const { path, name } = api.entry;
-          const graph = await application.readApiGraph(scope);
-          const group = graph.namespace(path);
+          const { path } = api.entry;
           const namespace = command.endsWith("Namespace");
           const directory = command.endsWith(".refactorDirectory") ? payload.path : undefined;
           if (command.endsWith(".refactorDirectory") && !directory) throw new Error("Select a module directory.");
-          const title = directory ?? (namespace ? group : name);
+          const range = directory ? { directory } : namespace ? "namespace" : "single";
+          if (command.endsWith(".refactorApi") || command.endsWith(".refactorNamespace") || command.endsWith(".refactorDirectory")) {
+            await sidebar.refactorApi(scope, path, range);
+            return;
+          }
+          if (command.endsWith(".apiFlow")) return sidebar.startBuiltinCode(resourceActionCode("flow", { scope, path }));
+          if (command.endsWith(".checkApi")) return sidebar.startBuiltinCode(resourceActionCode("check", { scope, path }));
           if (command.endsWith(".apiReferences")) {
-            const direct = new Set(graph.callers(path));
-            const callers = graph.affected([path]).filter(file => file !== path);
-            if (!callers.length) {
-              void vscode.window.showInformationMessage(`No static references to ${path} in this API scope.`);
-              return;
-            }
-            const caller = await vscode.window.showQuickPick(callers.map(file => ({
-              label: file, description: [direct.has(file) ? "Direct" : "Indirect", graph.entries.has(file) ? "public API" : ""].join(" ")
-            })), { title: `References to ${path}` });
-            if (caller) await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), "api", caller.label));
-            return;
+            return sidebar.startBuiltinCode(resourceActionCode("references", { scope, path, open: true }));
           }
-          const format = command.endsWith(".formatApi") || command.endsWith(".formatNamespace");
-          const range = directory ? { directory } : namespace ? "namespace" : format || !graph.entries.has(path) ? "single" :
-            (await vscode.window.showQuickPick([
-              { label: "Current entry", range: "single" as const },
-              { label: "Entry and dependencies", range: "dependencies" as const }
-            ], { title: `Refactor ${name}` }))?.range;
-          if (!range) return;
-          const { shared, writable } = graph.selection(path, range);
-          let includeShared = false;
-          if (shared.length) {
-            const affected = graph.affected(shared).filter(file => graph.entries.has(file));
-            const choice = await vscode.window.showQuickPick([
-              ...(writable.length ? [{ label: "Keep shared modules read-only", include: false }] : []),
-              { label: `Include ${shared.length} shared module(s)`, include: true, description: shared.join(", "),
-                detail: "Affected APIs: " + (affected.join(", ") || "No static public callers") }
-            ], { title: `${format ? "Format" : "Refactor"} ${title} · shared modules` });
-            if (!choice) return;
-            includeShared = choice.include;
-          }
-          if (format) {
-            const paths = includeShared ? [...writable, ...shared] : writable;
-            await formatApiFiles(root, paths);
-            return;
-          }
-          const count = writable.length + (includeShared ? shared.length : 0);
-          const choices = await vscode.window.showQuickPick<vscode.QuickPickItem & { mode?: "split" | "modules" | "cleanup" }>([
-            { label: "Code refactoring", kind: vscode.QuickPickItemKind.Separator },
-            { label: "Extract focused functions", picked: true },
-            { label: "Simplify entry orchestration", picked: true },
-            { label: "Consolidate duplicate implementations", picked: true },
-            { label: "Remove demonstrably unused private code", picked: true },
-            { label: "Improve internal names and types", picked: true },
-            { label: "Split into private TypeScript modules", mode: "split" },
-            { label: "Module reorganization", kind: vscode.QuickPickItemKind.Separator },
-            { label: "Extract shared functions across files", mode: "modules",
-              detail: "Use shared/ under the nearest directory shared by the callers" },
-            { label: "Move or rename modules by responsibility", mode: "modules" },
-            { label: "Merge fragmented modules", mode: "cleanup", detail: "Allow deletion of superseded private files" },
-            { label: "Simplify dependencies and remove cycles", mode: "modules" },
-            { label: "Delete obsolete private modules", mode: "cleanup" }
-          ], { title: `Refactor ${title} · ${count} file(s)`, canPickMany: true });
-          if (!choices?.length) return;
-          const modes = new Set(choices.map(choice => choice.mode));
-          const cleanup = modes.has("cleanup");
-          const target = graph.target(path, range, includeShared, modes.has("modules") || cleanup ? { cleanup } : undefined);
-          const imports = target.selection?.modules?.importsOnly;
-          const extra = await vscode.window.showInputBox({ title: "Additional refactoring instructions (optional)",
-            ...(imports?.length ? { prompt: "May update imports only in: " + imports.join(", ") } : {}), placeHolder: "Press Enter to continue" });
-          if (extra === undefined) return;
-          await sidebar.refactorApi(scope, target, modes.has("split"), [`Refactor ${title} (${typeof range === "object" ? "directory" : range})`,
-            ...choices.map(choice => "- " + choice.label), extra].join("\n"));
-          return;
+          return sidebar.startBuiltinCode(resourceActionCode("format", { scope, path, ...(namespace && { range: "namespace" }) }));
         }
         const editor = await vscode.window.showTextDocument(uri);
         if (payload.line) {
@@ -362,38 +306,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           if (!await vscode.env.openExternal(vscode.Uri.joinPath(vscode.Uri.file(path), ".."))) throw new Error("VS Code could not open the resource folder.");
           return;
         }
-        if (document.entry.kind === "api") {
-          const entry = document.entry;
-          if (entry.apiModule?.public === false) throw new Error("Select a public API entry.");
-          const index = await application.readApiIndex(entry.scope, entry.path);
-          if (await vscode.window.showWarningMessage(`Delete API '${entry.name}'?`, {
-            modal: true, detail: `Move ${path} to Trash and remove its export from index.ts. Private modules are retained.`
-          }, "Move to Trash") !== "Move to Trash") return false;
-          await application.deleteApi(entry.scope, entry.path, document.content, index);
-          await application.reload();
-          await sidebar.resourcesChanged();
-          return true;
-        }
-        let removed: boolean;
-        try {
-          removed = await removeManagedResource(document.entry, root, {
-            confirm: async (plan) => await vscode.window.showWarningMessage(`Delete ${plan.label}?`, {
-              modal: true,
-              detail: `${plan.skills.length ? `This removes the entire pack and all ${plan.skills.length} Skills: ${plan.skills.join(", ")}.\n\n` : ""}Files and folders will be moved to Trash:\n${plan.targets.join("\n")}`
-            }, "Move to Trash") === "Move to Trash",
-            dirtyPaths: () => vscode.workspace.textDocuments.filter((document) => document.isDirty && document.uri.scheme === "file").map((document) => document.uri.fsPath),
-            trash: async (target) => {
-              try { await vscode.workspace.fs.delete(vscode.Uri.file(target), { recursive: true, useTrash: true }); }
-              catch (error) { if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") throw error; }
-            }
-          });
-        } catch (error) {
-          await application.reload();
-          await sidebar.resourcesChanged();
-          throw error;
-        }
-        if (removed) { await application.reload(); await sidebar.resourcesChanged(); }
-        return removed;
+        const entry = document.entry;
+        await sidebar.startBuiltinCode(resourceActionCode("delete", { type: entry.kind, scope: entry.scope, path: entry.path }));
+        return !(await dataSource.definition(entry.id));
       }
       if (command.endsWith(".newResource")) {
         const kind = payload.kind;
@@ -645,33 +560,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       "Use the Command Palette to run 'Workspaces: Manage Workspace Trust'."
     );
   };
-  const pickMcpCredentialServer = async (verifyOnly = false): Promise<string | undefined> => {
+  const pickMcpCredentialServer = async (): Promise<string | undefined> => {
     if (!application.isTrustedLocalWorkspace()) {
       await vscode.window.showErrorMessage("MCP credentials require a trusted local workspace.");
       return undefined;
-    }
-    if (verifyOnly) {
-      // Verification is a read-only handshake, so any configured server is a
-      // candidate — including stdio and servers a rejected manifest dropped.
-      const choices = application.mcpServerChoices();
-      if (!choices.length) {
-        await vscode.window.showErrorMessage("No MCP servers are configured in .dext/mcp.");
-        return undefined;
-      }
-      const picked = await vscode.window.showQuickPick(
-        choices.map((choice) => ({
-          label: choice.name,
-          description: choice.reason ? "rejected configuration" : choice.detail
-        })),
-        { placeHolder: "Choose an MCP server to verify" }
-      );
-      if (!picked) return undefined;
-      const choice = choices.find((candidate) => candidate.name === picked.label);
-      if (choice?.reason) {
-        await vscode.window.showErrorMessage(`MCP server '${picked.label}' was rejected: ${choice.reason}`);
-        return undefined;
-      }
-      return picked.label;
     }
     const credential = await vscode.window.showQuickPick([
       { label: "HTTP · Bearer", description: "Send Authorization: Bearer ...", transport: "http" as const, credentialKind: "bearer" as const },
@@ -784,6 +676,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("dext.review.insert", (target: vscode.CommentThread | vscode.Comment) =>
       reportCommandError(() => diffComments.insert(target, insertReview))),
     vscode.commands.registerCommand("dext.review.remove", (thread: vscode.CommentThread) => diffComments.remove(thread)),
+    vscode.commands.registerCommand("dext.review.fix", () =>
+      reportCommandError(() => sidebar.startBuiltinCode(builtinActionCode("review.fix")))),
     vscode.commands.registerCommand("dext.review.collect", () => reportCommandError(() => diffComments.collect(insertReview))),
     vscode.commands.registerCommand("dext.history.openTurnDiff", (context?: ConversationContext) =>
       reportCommandError(async () => {
@@ -869,6 +763,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         sidebar.showChat();
       })
     ),
+    ...(["changes", "export", "summarize"] as const).map(action =>
+      vscode.commands.registerCommand("dext.history." + action, (target?: ConversationContext) =>
+        reportCommandError(async () => {
+          const session = await historySession(target);
+          if (target?.turnId !== undefined && !session.turns.some(turn => turn.id === target.turnId)) throw new Error("Unknown conversation turn.");
+          await sidebar.startBuiltinCode(builtinActionCode(`history.${action}`, {
+            sessionId: session.id, ...(target?.turnId && { turnId: target.turnId })
+          }));
+        }))),
     vscode.commands.registerCommand("dext.history.copyConversation", (context?: ConversationContext) =>
       reportCommandError(async () => {
         await vscode.env.clipboard.writeText(conversationMarkdown(await historySession(context)));
@@ -993,10 +896,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("dext.verifyMcpServer", () =>
       reportCommandError(async () => {
-        const serverName = await pickMcpCredentialServer(true);
-        if (!serverName) return;
-        await application.verifyMcpServer(serverName);
-        await vscode.window.showInformationMessage(`MCP server '${serverName}' is ready.`);
+        await sidebar.startBuiltinCode(builtinActionCode("api.verify"));
       })
     ),
     vscode.commands.registerCommand("dext.triggerSuggest", () => sidebar.triggerSuggest()),
@@ -1024,10 +924,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("dext.fixProblem", (target: ProblemTarget) =>
       reportCommandError(async () => {
-        const references = await problemReferences(target);
-        await focusSidebar();
-        sidebar.showChat();
-        await sidebar.fixProblem(references);
+        await sidebar.startBuiltinCode(builtinActionCode("problems.fix", { ids: problemIds(target) }));
       })
     ),
     vscode.commands.registerCommand("dext.addTerminalSelectionToChat", () =>

@@ -2,7 +2,7 @@
 
 [组件目录](./ui-framework.zh-CN.md) · [渲染架构](./ui-architecture.zh-CN.md) · [可运行的进度面板](./examples/ui-workflow-progress.ts) · [可运行的审核确认页](./examples/ui-review-confirmation.ts)
 
-工作流作者可从 **Resources → UI Kit → UI Guide** 打开[界面设计指南](../.dext/UI-GUIDE.md)。维护面向用户的指南时，编辑[中文模板](../src/app/uiGuide.md)和[英文模板](../src/app/uiGuide.en.md)。组件目录和组合示例沿用 UI Kit 数据，由[手册生成器](../src/app/handbook.ts)填入。
+工作流作者可从 **Resources → UI Kit → UI Guide** 打开[界面设计指南](../.dext/handbook/ui-guide.md)。维护面向用户的指南时，编辑[中文章节](../src/app/handbook/zh/)和[英文章节](../src/app/handbook/en/)中的 `ui-*.md`。组件、视觉和动效在同一页按章节阅读，[可运行示例](../.dext/handbook/ui-examples.md)单列。组件目录和组合示例沿用 UI Kit 数据，由[手册生成器](../src/app/handbook.ts)填入。
 
 ## 设计依据与取舍
 
@@ -88,7 +88,7 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 
 - 同级内容优先交错，相关指标同时出现，有因果顺序的步骤才依次入场。限制首尾启动间隔，交互与数据提交不等待动画结束。
 - 仅在当前活动视图播放。减少动态效果、强制配色和历史回放保留最终状态。按键、关闭和错误文字在无动画时仍可用。
-- 在 [UI Guide 的动效表](../.dext/UI-GUIDE.md#动效)查组件属性和 UI Kit 示例。浏览器适配集中在 [motion.ts](../src/platform/browser/ui/motion.ts)，样式和时长在 [ui.css](../media/ui.css)。
+- 在 [UI Guide 的动效表](../.dext/handbook/ui-guide.md#动效规范)查组件属性和 UI Kit 示例。组件通过 [motion.ts](../src/platform/browser/ui/motion.ts) 请求播放。状态变化和循环提示使用同一播放引擎。静止外观、时长和缓动在 [ui.css](../media/ui.css) 中定义。
 
 ## 控件状态
 
@@ -146,7 +146,7 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 - **找问题**　无序列表直接放 Disclosure。标题与位置相邻，行头可用宽度不超过 22rem 时元信息单独一行。已展开行有背景和方向提示，正文沿左侧线阅读。
 - **判断效果**　首层把问题、修复和各阶段结果放在一起。验证三个简短结果用键值组即可。不应为了利用宽度把短说明与长表格分居两侧。
 - **查证据**　解释与回归用例是两个并列入口。核实过程与依据各自可独立阅读，示例以两栏各 336px、间距 24px 为起点。空间不足就按文档顺序排列。长段落使用 76ch 上限，实际中文字符数随字体变化。测试名可完整选择和换行。
-- 明确启用的搜索和筛选始终可用。List、Table 只有多页时才显示翻页控件，过滤为单页时保留匹配数。少量数据直接列出，搜索、筛选与每页数量按[指南](../.dext/UI-GUIDE.md)选择。
+- 明确启用的搜索和筛选始终可用。List、Table 只有多页时才显示翻页控件，过滤为单页时保留匹配数。少量数据直接列出，搜索、筛选与每页数量按[视觉规范](../.dext/handbook/ui-guide.md#按需展示和反例)选择。
 - 用相同数据对照 UI Kit 预览、Output 和 History。至少在 320px、中等宽度和约 1000px 查看三种主题的截图，确认展开后长名称、键盘焦点、操作和证据都能读到。
 
 ### 实时进度与设置

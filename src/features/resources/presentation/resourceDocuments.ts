@@ -273,7 +273,7 @@ function renderSkillPack(pack: ResourcePackRef, entries: readonly ResourceEntry[
   const iconButton = (command: string, icon: string, title: string) =>
     ui.Button({ action: `${prefix}.${command}`, label: title, icon, iconOnly: true });
   const buttons = [
-    ...(pack.updatable ? [iconButton("upgradeSkillPack", "cloud-download", `Update ${pack.name} to the latest GitHub version`)] : []),
+    ...(pack.updatable ? [iconButton("checkSkillPack", "search", "Check for updates"), iconButton("upgradeSkillPack", "cloud-download", `Update ${pack.name} to the latest GitHub version`)] : []),
     ...(pack.install ? [iconButton("installSkillPack", "play", `Run install.mjs for ${pack.name}`)] : []),
     ...(pack.update ? [iconButton("updateSkillPack", "refresh", `Run update.mjs for ${pack.name}`)] : [])
   ];
@@ -352,14 +352,15 @@ export function editableResource(entry: ResourceEntry): boolean {
 const API_ACTIONS = [
   { action: "openResourceSource", label: "Open source", icon: "file-code" },
   { action: "editResourceDocument", label: "Edit in Dext", icon: "edit", description: "Describe changes to this API" },
-  { action: "refactorApi", label: "Refactor", icon: "wand", description: "Reorganize the API while preserving its behavior" }
+  { action: "refactorApi", label: "Refactor", icon: "wand", description: "Reorganize the API while preserving its behavior" },
+  { action: "apiFlow", label: "Flow in Code", icon: "type-hierarchy" }
 ] as const;
 
 const MODULE_ACTIONS = [
   API_ACTIONS[0],
   { action: "apiReferences", label: "Find references", icon: "references" },
   { action: "formatApi", label: "Format module", icon: "indent" },
-  API_ACTIONS[2]
+  API_ACTIONS[2], API_ACTIONS[3]
 ] as const;
 
 function renderResourceActions(entry: ResourceEntry, prefix: string): HtmlFragment[] {
@@ -540,7 +541,8 @@ export function renderResourceList(document: ResourceListDocument, options: Reso
     ui.Button({ action: prefix + ".reloadMethods", label: "Refresh", icon: "refresh", iconOnly: true }),
     ...(document.groups.some(group => group.entries.some(entry => entry.kind === "api" && editableResource(entry)))
       ? [ui.Button({ action: prefix + ".checkApis", label: "Check all APIs", icon: "checklist", iconOnly: true })] : []),
-    ...(options.openResourceDirectory ? [ui.Button({ action: prefix + ".openResourceDirectory",
+    ...(options.openResourceDirectory ? [ui.Button({ action: prefix + ".listResources", label: "List resources in Code", icon: "code", iconOnly: true }),
+      ui.Button({ action: prefix + ".openResourceDirectory",
       label: directory, icon: "folder-opened", iconOnly: true })] : []),
     ...(options.createKinds?.length ? [ui.Menu({ id: "resource-create-menu", label: "New resource", items: options.createKinds.map(kind =>
       ({ action: kind, label: "New " + RESOURCE_LABELS[kind] })) })] : []),

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { OperationItem } from "../../shared/contracts/operationResults.js";
 import * as vscode from "vscode";
 import { formatReviewSnapshot } from "../../features/workspace/domain/fileReference.js";
 import { hoverDocument, type SelectionTarget } from "./attachments.js";
@@ -10,6 +12,8 @@ interface ReviewLocation {
 }
 
 interface ReviewNote extends ReviewLocation {
+  id: string;
+  resolved?: boolean;
   lines: string;
   snapshot: string;
   text: string;
@@ -77,7 +81,7 @@ export class DiffComments implements vscode.Disposable {
     const thread = this.controller.createCommentThread(document.uri, range, []);
     thread.canReply = false;
     thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
-    this.notes.set(thread, { ...target, lines, snapshot, text: "" });
+    this.notes.set(thread, { ...target, id: randomUUID(), lines, snapshot, text: "" });
     this.edit(thread);
   }
 
@@ -97,7 +101,11 @@ export class DiffComments implements vscode.Disposable {
     if (!thread || comment.mode !== vscode.CommentMode.Editing) return;
     const note = this.notes.get(thread)!;
     const text = save && typeof comment.body === "string" ? comment.body.trim() : "";
-    if (text) note.text = text;
+    if (text && text !== note.text) {
+      note.text = text;
+      note.id = randomUUID();
+      note.resolved = false;
+    }
     if (!note.text) {
       this.remove(thread);
       return;
@@ -111,16 +119,36 @@ export class DiffComments implements vscode.Disposable {
   private pending(): vscode.CommentThread[] {
     const pending = [];
     for (const [thread, note] of this.notes) {
-      if (thread.contextValue === "dextReview" && note.text !== note.addedText) pending.push(thread);
+      if (thread.contextValue === "dextReview" && !note.resolved && note.text !== note.addedText) pending.push(thread);
     }
     return pending;
+  }
+
+  snapshots(): OperationItem<"ReviewItem">[] {
+    return this.pending().filter(thread => !this.inserting.has(thread)).map(thread => {
+      const { id, path, lines, side, snapshot, text } = this.notes.get(thread)!;
+      return { id, path, lines, side, snapshot, text };
+    });
+  }
+
+  resolve(ids: readonly string[]): string[] {
+    const done: string[] = [];
+    for (const thread of this.pending()) {
+      const note = this.notes.get(thread)!;
+      if (!this.inserting.has(thread) && ids.includes(note.id)) {
+        note.resolved = true;
+        done.push(note.id);
+      }
+    }
+    this.updateCount();
+    return done;
   }
 
   private updateCount(): void {
     const pending = this.pending();
     for (const [thread, note] of this.notes) {
       if (thread.contextValue !== "dextReview") continue;
-      thread.label = note.text === note.addedText
+      thread.label = note.resolved ? "Dext review · Applied" : note.text === note.addedText
         ? "Dext review · Added to Input"
         : "Dext review · " + pending.length + " pending";
     }

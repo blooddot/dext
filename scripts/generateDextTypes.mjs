@@ -19,7 +19,7 @@
  * `tsc` emit.
  */
 
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -54,6 +54,7 @@ async function loadGenerator({ workspace = false } = {}) {
       contents: [
         'export { dextFiles, dextSharedDeclaration, dextModuleDeclaration } from "./src/features/dextApi/domain/dextApiTypes.ts";',
         workspace ? 'export { workspaceHandbooks } from "./src/app/handbook.ts";' : "",
+        workspace ? 'export { legacyHandbookFiles } from "./src/app/legacyHandbook.ts";' : "",
         workspace ? 'export { resolveOutputLanguages } from "./src/app/outputLanguage.ts";' : "",
         workspace ? 'export { parseMcpManifest } from "./src/features/mcp/domain/mcpManifest.ts";' : ""
       ].join("\n"),
@@ -162,8 +163,8 @@ async function projectMcpMethods(generator, workspace, settings) {
 }
 
 /** Portable workspace files, including the same handbook the extension writes. */
-export async function buildWorkspaceLayout(workspace) {
-  const generator = await loadGenerator({ workspace: true });
+export async function buildWorkspaceLayout(workspace, generator) {
+  generator ??= await loadGenerator({ workspace: true });
   const settings = await workspaceSettings(path.resolve(workspace));
   const files = generator.dextFiles(
     await projectMcpMethods(generator, workspace, settings),
@@ -171,7 +172,7 @@ export async function buildWorkspaceLayout(workspace) {
   );
   const { handbook } = generator.resolveOutputLanguages(settings["dext.outputLanguage"]);
   const manual = generator.workspaceHandbooks[handbook];
-  return [...files, manual, manual.guide];
+  return [...files, ...manual.files];
 }
 
 /** Whether `current` is the generated text, ignoring the line endings the checkout
@@ -243,10 +244,12 @@ async function runCli(argv) {
     return;
   }
 
-  const files = await buildWorkspaceLayout(options.workspace);
+  const generator = await loadGenerator({ workspace: true });
+  const files = await buildWorkspaceLayout(options.workspace, generator);
   const directory = path.join(path.resolve(options.workspace), ".dext");
   if (options.check) {
     const problems = [];
+    for (const legacy of await generator.legacyHandbookFiles(options.workspace)) problems.push(`Obsolete generated handbook file: ${legacy}`);
     for (const file of files) {
       const target = path.join(directory, file.path);
       let existing;
@@ -274,7 +277,11 @@ async function runCli(argv) {
       const current = await readFile(target, "utf8").catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
-      if (current !== undefined && file.marker && !current.startsWith(file.marker)) throw new Error(`Preserved existing user file ${target}.`);
+      if (current !== undefined && file.marker && !current.startsWith(file.marker)) {
+        console.error(`Preserved existing user file ${target}.`);
+        process.exitCode = 1;
+        continue;
+      }
       if (current !== undefined && sameText(current, file.content)) continue;
     }
     try {
@@ -284,6 +291,9 @@ async function runCli(argv) {
       throw error;
     }
     console.log(`wrote ${path.relative(process.cwd(), target)}`);
+  }
+  if (!process.exitCode) {
+    for (const legacy of await generator.legacyHandbookFiles(options.workspace)) await unlink(legacy);
   }
 }
 
