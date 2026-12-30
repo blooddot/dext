@@ -82,7 +82,8 @@ Hover、Focus、箭头旋转使用 fast、duration、chevron 三个时间变量�
 
 ## 动效编排
 
-- Webview 按需加载本地打包的 Anime.js，使用 [Anime.js 时间轴](https://animejs.com/documentation/timeline/)、[交错](https://animejs.com/documentation/utilities/stagger/)、[拖拽](https://animejs.com/documentation/draggable/) 和[布局转场](https://animejs.com/documentation/layout/)。Code 只传组件属性。
+- 扩展外壳也可在需要播放动效的元素上使用 UI Kit 播放器。会话运行圆环用 `data-ui-motion="spin"` 复用旋转预设，资源分组箭头用 `data-ui-motion="transition"` 和 CSS 的 `--dext-tween` 声明要过渡的属性。展开方向和运行状态由组件本身决定，减少动态效果时仍能看清状态。
+- UI Kit 组件动效统一由 Webview 按需加载的本地 Anime.js 播放，支持[时间轴](https://animejs.com/documentation/timeline/)、[交错](https://animejs.com/documentation/utilities/stagger/)、[拖拽](https://animejs.com/documentation/draggable/) 和[布局转场](https://animejs.com/documentation/layout/)。Code 只传组件属性。
 - 顺序与节奏参考 [Fluent 2 Motion](https://fluent2.microsoft.design/motion)。减少动态效果、拖拽替代操作和页签键盘行为分别参考 [WCAG 2.3.3](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html)、[WCAG 2.5.7](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html) 和 [WAI-ARIA Tabs](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)。
 - 提示的堆叠和暂停参考 [Fluent 2 Toast](https://fluent2.microsoft.design/components/web/react/core/toast/usage) 与 [Radix Toast](https://www.radix-ui.com/primitives/docs/components/toast)。列表和数字参考 [AutoAnimate](https://auto-animate.formkit.com/) 与 [NumberFlow](https://number-flow.barvian.me/vanilla)。这些是设计参考。时长、队列容量、行数和拖动阈值由 Dext 设定。
 

@@ -89,7 +89,7 @@ const fieldHelp: Record<string, string> = {
   "Section.description": "Plain text below the heading. Omitted by default.",
   "Steps.orientation": "Auto uses available width, label lengths and stage count. Force horizontal or vertical if needed.",
   "Steps.statusLabel": "Optional caption next to task, for example a localized status.",
-  "Steps.items": "The first running, paused, waiting, blocked or failed stage marks the current step.",
+  "Steps.items": "The first running stage is current. If none is running, the first paused, waiting, blocked or failed stage is current.",
   "Empty.text": "A non-empty visible message.",
   "Trace.ordered": "Defaults to false.",
   "Trace.children": "Only TraceLine nodes are allowed directly inside a Trace.",

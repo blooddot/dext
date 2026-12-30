@@ -87,23 +87,34 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     "a running-state change on another tab keeps the focused tab mounted");
   assert.deepEqual(await tabIds(), initialIds, 'tab IDs survive rerendering');
   assert.deepEqual(await states(), [{ running:true,spinner:true,action:false,disabled:true },idle], 'only the executing conversation shows an activity indicator');
-  assert.deepEqual(await evaluate(`(() => {
-    const ring = document.querySelector('.conversation-tab.running .conversation-tab-activity');
-    return [ring.checkVisibility(), getComputedStyle(ring).animationName, getComputedStyle(ring, '::before').content];
-  })()`), [true, 'dext-loading-spin', '""'], 'the tab draws a single ring even after Monaco registers its icon font');
-  assert.equal(await evaluate(`(() => {
-    const ring = document.querySelector('.conversation-tab.running .conversation-tab-activity');
-    document.body.classList.add('vscode-reduce-motion');
-    const duration = parseFloat(getComputedStyle(ring).animationDuration);
-    document.body.classList.remove('vscode-reduce-motion');
-    return duration < 0.001;
-  })()`), true, 'Reduce Motion takes priority over the icon font animation duration');
+  await evaluate(`window.tabRing = document.querySelector('.conversation-tab.running .conversation-tab-activity')`);
+  const ringEffects = () => evaluate(`tabRing.getAnimations().map(a => [a.id, a.effect.getTiming().duration])`);
+  const spin = [['dext-loading-spin', 700]];
+  assert.deepEqual(await ringEffects(), [], 'the visible running indicator starts static while the engine is unavailable');
+  await evaluate(await readFile('dist/webview/motion.js', 'utf8'));
+  assert.deepEqual(await ringEffects(), spin, 'one shared effect drives the running ring');
+  assert.deepEqual(await evaluate(`[getComputedStyle(tabRing).animationName, getComputedStyle(tabRing, '::before').content]`),
+    ['none', '""'], 'the icon font adds no second rotation or glyph');
+  await evaluate(`document.body.classList.add('vscode-reduce-motion')`);
+  assert.deepEqual(await ringEffects(), [], 'VS Code Reduce Motion stops the active ring');
+  await evaluate(`document.body.classList.remove('vscode-reduce-motion')`);
+  assert.deepEqual(await ringEffects(), spin);
+  for (const [name, value] of [['prefers-reduced-motion', 'reduce'], ['forced-colors', 'active']]) {
+    await send('Emulation.setEmulatedMedia', { features: [{ name, value }] });
+    await settle();
+    assert.deepEqual(await ringEffects(), [], name + ' keeps the running indicator static');
+    assert.equal(await evaluate('tabRing.checkVisibility()'), true);
+    await send('Emulation.setEmulatedMedia', { features: [] });
+    await settle();
+    assert.deepEqual(await ringEffects(), spin);
+  }
   const command = await evaluate("navigator.platform.startsWith('Mac') ? 4 : 2");
   await evaluate(`document.querySelector('.conversation-tab-close').click()`);
   await key('w', 87, command);
   assert.equal(await evaluate(`sent.filter(m=>m.type==='closeConversation').length`), 0);
   await evaluate('tabs(false)');await settle();
   assert.deepEqual(await states(), [idle,idle], 'completion hides the indicator and restores tab actions');
+  assert.deepEqual(await ringEffects(), [], 'completion releases the running animation');
   await evaluate(`document.querySelector('.conversation-tab-pin').focus()`);await key('Enter', 13);
   await click('.conversation-tab-close');
   assert.deepEqual(await evaluate(`sent.filter(m=>m.type==='pinConversation'||m.type==='closeConversation')`), [
@@ -277,6 +288,9 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(`host({type:'executing',sessionId:'active',turnId:'live',source:'Current task',value:true,switchId:${switchId}})`);
   assert.deepEqual(await openTurns(), ['live'], 'only the running turn opens on replay');
   await click('details.output-turn[data-turn-id="saved"] > summary');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-running')].filter(ring =>
+    ring.getAnimations().some(a => a.id === 'dext-loading-spin')).map(ring => ring.closest('[data-turn-id]').dataset.turnId)`),
+    ['live'], 'only the running turn header spins when a saved turn is expanded');
   assert.equal(await evaluate(`document.querySelector('[data-turn-id="saved"]').textContent.includes('Previous result')`), true,
     'the previous result still loads on demand');
   console.log('PASS switching to a running tab opens only the live turn');

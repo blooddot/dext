@@ -58,6 +58,8 @@ await runWebviewChecks(async ({ evaluate, send }) => {
   const styles = await Promise.all(['dist/markdown/github-markdown.css', 'dist/webview/main.css'].map(path => readFile(path, 'utf8')));
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(styles.join('\n'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
+  // This CDP fixture evaluates bundles without a script URL. Exercise live interactions with the production engine loaded.
+  await evaluate(await readFile('dist/webview/motion.js', 'utf8'));
   await evaluate(`window.selection={profileId:'pi',mode:'agent',permission:'full-access',model:'test',reasoningEffort:'',speed:'',serviceTier:''};
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'pi',provider:'pi',label:'Pi',command:'pi',models:['test']}],agentSelection:selection}});
     host({type:'conversations',sessions:[{id:'active',title:'Stream',updatedAt:1,turnCount:0,pinned:false,running:false}],activeId:'active',selection,planStatus:'new',hostInitiated:true});

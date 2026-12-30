@@ -1,4 +1,4 @@
-import { measureRows } from "./dataMotion.js";
+import { measureRows } from "./motion.js";
 import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
 import { listItem, uiViewResultSchema, type UiDataView, type UiTable } from "../../../shared/ui/contracts/uiView.js";
 import { dataRows, initialBrowseState, visibleRows, type BrowseState, type DataRow, type RowKey } from "../../../shared/ui/rendering/dataRows.js";

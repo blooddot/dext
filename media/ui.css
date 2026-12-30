@@ -272,7 +272,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(:where([data-scr
   width: 12px;
   color: var(--vscode-descriptionForeground);
   font-size: var(--dext-font-caption);
-  transition: transform var(--dext-ui-duration) ease;
+  --dext-tween: transform var(--dext-ui-duration) ease; transition: var(--dext-native-tween, var(--dext-tween));
 }
 details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 
@@ -289,7 +289,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
   bottom: 7px;
   color: var(--vscode-descriptionForeground);
   opacity: 0;
-  transition: opacity var(--dext-ui-duration) ease;
+  --dext-tween: opacity var(--dext-ui-duration) ease; transition: var(--dext-native-tween, var(--dext-tween));
 }
 
 .output-copyable:hover > .output-copy,
@@ -377,7 +377,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 }
 :is(.interaction-button, .ui-dialog-actions button, .interaction-option, .ui-dialog-option, .interaction-close, .interaction-select button, .composer-menu-option[aria-checked],
     .interaction-options > button, .resource-panel button, .resource-definition button, .resource-group > summary) {
-  transition: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration), color var(--dext-ui-duration);
+  --dext-tween: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration), color var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
 }
 
 /* Style the Monaco wrapper only. The editor owns its textarea and IME. */
@@ -396,7 +396,7 @@ dext-ui-data > .data-tools :is(input, select), .interaction-reference-field, .in
   font: var(--dext-ui-control-font);
   color: var(--vscode-input-foreground, var(--dext-ui-fg));
   background: var(--dext-ui-input);
-  transition: border-color var(--dext-ui-duration), box-shadow var(--dext-ui-duration);
+  --dext-tween: border-color var(--dext-ui-duration), box-shadow var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
   &::placeholder { color: var(--vscode-input-placeholderForeground); }
   &:where(:hover:not(:disabled, [readonly], [data-readonly], fieldset:disabled *)) { border-color: var(--dext-ui-muted); }
   &:is([readonly], [data-readonly]) {
@@ -629,7 +629,7 @@ dext-ui-toast > button, dext-ui-diff .diff-header button {
   width: var(--dext-ui-icon-control); height: var(--dext-ui-icon-control); min-height: 0; padding: 0; border: 0;
   border-radius: var(--dext-ui-radius-small); background: transparent; color: var(--dext-ui-muted);
   font-size: var(--dext-ui-icon); line-height: 1; cursor: pointer; text-decoration: none;
-  transition: background-color var(--dext-ui-fast), color var(--dext-ui-fast);
+  --dext-tween: background-color var(--dext-ui-fast), color var(--dext-ui-fast); transition: var(--dext-native-tween, var(--dext-tween));
   &:is(:hover, [aria-pressed=true]):not(:disabled) { background: var(--vscode-toolbar-hoverBackground, var(--dext-ui-surface-hover)); color: var(--dext-ui-fg); }
   &:focus-visible { outline: 1px solid var(--dext-ui-focus); outline-offset: -1px; }
   &:disabled { cursor: default; opacity: var(--dext-ui-disabled-opacity); }
@@ -722,7 +722,7 @@ dext-ui-media > video { width: 100%; background: #000; }
   border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #454545) 82%, var(--vscode-foreground));
   border-radius: var(--dext-ui-radius);
   background: var(--vscode-editor-background);
-  transition: border-color var(--dext-ui-duration) ease, box-shadow var(--dext-ui-duration) ease;
+  --dext-tween: border-color var(--dext-ui-duration) ease, box-shadow var(--dext-ui-duration) ease; transition: var(--dext-native-tween, var(--dext-tween));
 }
 .code-editor:focus-within {
   border-color: var(--vscode-focusBorder);
@@ -735,7 +735,7 @@ dext-ui-media > video { width: 100%; background: #000; }
   display: inline-flex; align-items: center; min-width: 0; min-height: 0; gap: var(--dext-space-xs); padding: 0;
   background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer;
   overflow-wrap: anywhere; text-align: start; border-radius: var(--dext-ui-radius-small);
-  & i { transition: transform var(--dext-ui-chevron); }
+  & i { --dext-tween: transform var(--dext-ui-chevron); transition: var(--dext-native-tween, var(--dext-tween)); }
   &[aria-expanded=true] i { transform: rotate(90deg); }
   &:hover { background: var(--dext-ui-surface-hover); }
 }
@@ -841,7 +841,7 @@ dext-ui-steps + [data-ui=toolbar][data-compact] { padding-top: var(--dext-space-
     display: flex; align-items: center; gap: var(--dext-space-xs); cursor: pointer;
     font-weight: 500; min-height: var(--dext-ui-compact); list-style: none; border-radius: var(--dext-ui-radius-small);
     &:hover { background: var(--dext-ui-surface-hover); }
-    &::before { content: "\eab6" / ""; font: 14px codicon; color: var(--dext-ui-muted); transition: transform var(--dext-ui-chevron); }
+    &::before { content: "\eab6" / ""; font: 14px codicon; color: var(--dext-ui-muted); --dext-tween: transform var(--dext-ui-chevron); transition: var(--dext-native-tween, var(--dext-tween)); }
   }
   &[open] > summary::before { transform: rotate(90deg); }
   & > summary > .disclosure-meta:not(:empty) { margin-inline-start: var(--dext-space-xs); font-size: var(--dext-font-caption); font-weight: normal; color: var(--dext-ui-muted); }
@@ -936,7 +936,8 @@ dext-ui-tabs {
     }
   }
   & progress:indeterminate + .progress-track::after {
-    background: repeating-linear-gradient(110deg, var(--dext-ui-accent) 0 3px, transparent 3px 7px);
+    /* Park the sweep segment in the center when motion is off. */
+    width: 25%; transform: translateX(150%);
   }
   @media (forced-colors: active) {
     & .progress-track { --dext-ui-accent: Highlight; background: Canvas; outline: 1px solid CanvasText; forced-color-adjust: none; }
@@ -960,9 +961,9 @@ dext-ui-tooltip {
     appearance: none; cursor: pointer; margin: 2px; padding: 2px; box-sizing: border-box;
     width: 34px; height: 20px; border: 1px solid var(--dext-ui-muted); border-radius: 10px;
     background: var(--dext-ui-choice-highlight);
-    transition: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration);
+    --dext-tween: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
     &:hover:enabled { border-color: var(--dext-ui-fg); }
-    &::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; transition: transform var(--dext-ui-duration); background: var(--dext-ui-fg); }
+    &::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; --dext-tween: transform var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween)); background: var(--dext-ui-fg); }
     &:checked { background: var(--dext-ui-accent); border-color: var(--dext-ui-accent); }
     &:checked::before { transform: translateX(14px); background: var(--vscode-button-foreground, white); }
   }
@@ -1069,83 +1070,52 @@ dext-ui-toast[popover] {
   &::before, & > span { grid-area: 1 / 1; justify-self: end; }
   &::before { content: attr(data-roll) / ""; }
 }
-/* Motion belongs to live surfaces. A stored view has the same markup but no playback. */
-@keyframes dext-check {
-  from { scale: .5; opacity: 0; }
-  70% { scale: 1.15; }
-  to { scale: 1; opacity: 1; }
-}
-@keyframes dext-shake {
-  20%, 60% { translate: -3px 0; }
-  40%, 80% { translate: 3px 0; }
-}
-@keyframes dext-skeleton {
-  from { background-position: 160% 0; }
-  to { background-position: -60% 0; }
-}
+:where(.interaction-form) { --dext-live-duration: 0ms; }
+/* Shell controls share these styles. UI Kit surfaces play their state changes through Anime.js. */
+@property --dext-tween { syntax: "*"; inherits: false; initial-value: none; }
+:is(.interaction-form, .interaction-dialog, [data-script-view]) { --dext-native-tween: none; }
+html[data-ui-motion-ready] body { --dext-surface-exit: var(--dext-motion-normal); }
+:is(.interaction-form, .interaction-dialog, [data-script-view]) .codicon-loading { animation: none; }
 @keyframes dext-loading-spin { to { transform: rotate(1turn); } }
 @keyframes dext-progress-shimmer {
   from { background-position: 100% center; }
   80%, to { background-position: 0% center; }
 }
-@keyframes dext-progress-sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(400%); }
-}
-@keyframes dext-dialog-enter {
-  from { opacity: 0; clip-path: inset(4% 2% round var(--dext-ui-radius-dialog)); }
-  to { opacity: 1; clip-path: inset(-24px round var(--dext-ui-radius-dialog)); }
-}
-@keyframes dext-badge-pulse {
-  50% { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
-}
-@keyframes dext-step-pulse {
-  0% { transform: scale(1); opacity: .65; }
-  75%, 100% { transform: scale(1.38); opacity: 0; }
-}
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   body:not(.vscode-reduce-motion) {
-    & .interaction-dialog[data-dialog-motion] {
-      &[open] {
-        animation: dext-dialog-enter var(--dext-motion-transition) var(--dext-motion-ease-out);
-        &::backdrop {
-          transition: opacity var(--dext-motion-transition) ease-out;
-          @starting-style { opacity: 0; }
-        }
-      }
-      &:not([open]), &:not([open])::backdrop {
-        opacity: 0; pointer-events: none;
-        transition-property: opacity, clip-path, overlay, display;
-        transition-duration: var(--dext-motion-normal);
-        transition-timing-function: var(--dext-motion-ease-in);
-        transition-behavior: allow-discrete;
-      }
-      &:not([open]) { clip-path: inset(4% 2% round var(--dext-ui-radius-dialog)); }
-    }
-    & [data-ui-gallery] > [data-ui="loading"] > span { animation: dext-loading-spin var(--dext-motion-spin) linear infinite; }
-    & :is(.interaction-form[data-ui-live]:not([data-collapsed]), .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body])) {
-      & :is([data-ui="spinner"], [data-ui="loading"]):not([data-motion="none"]) > :first-child {
-        animation: dext-loading-spin var(--dext-motion-spin) linear infinite;
-      }
-      & dext-ui-overlay[data-drawer] > [popover] { --motion-offset: 100% 0; }
-      & dext-ui-overlay:not([data-drawer]) > [popover] { --motion-offset: 0 4px; }
+    & .interaction-dialog[data-dialog-motion], & [data-ui-gallery] > [data-ui="loading"], & [data-ui-motion] {
       --dext-live-duration: var(--dext-motion-transition);
-      & :is(.interaction-select-popup, dext-ui-tooltip > [role=tooltip]):popover-open,
-      & :is(.interaction-field-error, .interaction-error):not(:empty) {
-        transition: opacity var(--dext-motion-normal) var(--dext-motion-ease-out);
-        @starting-style { opacity: .55; }
+    }
+    /* The platform keeps the top layer painted during the Anime.js exit, while hit testing and focus change immediately. */
+    & .interaction-dialog[data-dialog-motion],
+    & .interaction-form[data-ui-live]:not([data-collapsed]) :is(dext-ui-toast:not([data-motion=none]), dext-ui-overlay:not([data-motion=none]) > [popover]),
+    & .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body]) :is(dext-ui-toast:not([data-motion=none]), dext-ui-overlay:not([data-motion=none]) > [popover]) {
+      &:is([hidden], dialog:not([open]), [popover]:not(:popover-open)), &:not([open])::backdrop {
+        pointer-events: none;
+        transition: display var(--dext-surface-exit, 0ms) allow-discrete, overlay var(--dext-surface-exit, 0ms) allow-discrete;
       }
+    }
+    & :is(.interaction-form[data-ui-live]:not([data-collapsed]), .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body])) {
+      --dext-live-duration: var(--dext-motion-transition);
+    }
+    /* Newly rendered reports keep their entry and browsing transitions, never busy indicators. */
+    & [data-run-output] [data-script-view]:not([data-ui-body]) {
+      --dext-report-duration: var(--dext-motion-transition);
+    }
+    & :is(.interaction-form[data-ui-live]:not([data-collapsed]), [data-run-output] [data-script-view]:not([data-ui-body])) {
       & dext-ui-motion > [data-entering] { opacity: 0; }
+      & [data-ui="disclosure"][data-motion="auto"]::details-content {
+        interpolate-size: allow-keywords; overflow: clip; content-visibility: visible; visibility: hidden;
+        block-size: 0; opacity: 0;
+      }
+      & [data-ui="disclosure"][open][data-motion="auto"]::details-content { block-size: auto; opacity: 1; visibility: visible; }
+      & [data-ui="disclosure"][data-folding]::details-content { block-size: auto; opacity: 1; visibility: visible; }
+      & [data-folding] > :is(.disclosure-body, [data-ui=branches]) { overflow: clip; box-sizing: border-box; }
+    }
+    & :is(.interaction-form[data-ui-live]:not([data-collapsed]), .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body])) {
       & [data-ui="skeleton"]:not([data-motion="none"]) > span {
         background-image: linear-gradient(100deg, transparent 35%, color-mix(in srgb, currentColor 10%, transparent), transparent 65%);
         background-size: 220% 100%;
-        animation: dext-skeleton var(--dext-motion-pulse) linear infinite;
-      }
-      & [data-ui="alert"][data-ui-tone="success"][data-motion="check"] > :first-child {
-        animation: dext-check var(--dext-motion-enter) var(--dext-motion-ease-out);
-      }
-      & [data-ui="alert"][data-ui-tone="error"][data-motion="shake"] {
-        animation: dext-shake var(--dext-motion-enter) ease-out;
       }
       & [data-drag-handle] {
         flex: 1; cursor: grab; user-select: none; touch-action: none;
@@ -1153,7 +1123,7 @@ dext-ui-toast[popover] {
         &:active { cursor: grabbing; }
       }
       & .interaction-button:enabled:not([data-motion="none"]) {
-        transition: scale var(--dext-motion-fast), background-color var(--dext-ui-duration), border-color var(--dext-ui-duration);
+        --dext-tween: scale var(--dext-motion-fast), background-color var(--dext-ui-duration), border-color var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
         &:active { scale: .97; }
       }
       & button[data-motion="ripple"] {
@@ -1163,49 +1133,18 @@ dext-ui-toast[popover] {
           pointer-events: none; background: currentColor; opacity: 0;
         }
       }
-      & [data-ui="disclosure"][data-motion="auto"]::details-content {
-        interpolate-size: allow-keywords; overflow: clip; content-visibility: visible; visibility: hidden;
-        block-size: 0; opacity: 0;
-        transition: block-size var(--dext-motion-transition) var(--dext-motion-ease-out),
-          opacity var(--dext-motion-normal), visibility var(--dext-motion-transition);
-      }
-      & [data-ui="disclosure"][open][data-motion="auto"]::details-content { block-size: auto; opacity: 1; visibility: visible; }
       & dext-ui-toast[data-floating]:not([popover]) { display: none; }
-      & dext-ui-toast { --motion-offset: 0 8px; }
-      & dext-ui-toast[popover] { --motion-offset: 0 -8px; }
-      & dext-ui-toast:not([data-motion="none"]), & dext-ui-overlay:not([data-motion="none"]) > [popover] {
-        transition-property: opacity, translate, display, overlay;
-        transition-behavior: allow-discrete;
-        transition-duration: var(--dext-motion-transition);
-        transition-timing-function: var(--dext-motion-ease-out);
-        @starting-style { opacity: 0; translate: var(--motion-offset); }
-        &:is([hidden], [popover]:not(:popover-open)) {
-          opacity: 0; translate: var(--motion-offset); pointer-events: none;
-          transition-duration: var(--dext-motion-normal);
-          transition-timing-function: var(--dext-motion-ease-in);
-        }
-      }
-      & [data-motion="pulse"][data-status="in_progress"] {
-        animation: dext-badge-pulse var(--dext-motion-pulse) ease-in-out infinite;
-      }
-      & [data-ui="progress"]:not([data-motion="none"]) {
-        & progress:indeterminate + .progress-track::after {
-          width: 25%; background: var(--dext-ui-accent);
-          animation: dext-progress-sweep var(--dext-motion-pulse) linear infinite;
-        }
-        &[data-advance] .progress-track::after { transition: transform var(--dext-motion-transition) var(--dext-motion-ease-out); }
-      }
       & dext-ui-steps:not([data-motion="none"]) {
-        & .step-marker { transition: box-shadow var(--dext-motion-transition) var(--dext-motion-ease-out); }
+        & .step-marker { --dext-tween: box-shadow var(--dext-motion-transition) var(--dext-motion-ease-out); }
         & li[aria-current="step"][data-status=in_progress] > .step-marker::after {
           content: ""; position: absolute; inset: -2px; border-radius: inherit;
           border: 1px solid var(--dext-ui-info); pointer-events: none;
-          animation: dext-step-pulse var(--dext-motion-pulse) ease-out infinite;
         }
         /* The horizontal connector belongs to the arriving step. In a column
            each connector extends down from the preceding step. */
         &:not([data-vertical], [data-orientation=vertical]) > ol > li:not(:first-child)::before,
         &:is([data-vertical], [data-orientation=vertical]) > ol > li:not(:last-child)::after {
+          --dext-tween: background-size var(--dext-motion-enter) var(--dext-motion-ease-out);
           background: linear-gradient(var(--dext-ui-status), var(--dext-ui-status))
             left top / 0% 100% no-repeat var(--dext-ui-border-default);
         }
@@ -1213,22 +1152,17 @@ dext-ui-toast[popover] {
         &:not([data-vertical], [data-orientation=vertical]) > ol > li:not(:first-child):is([data-status=completed], [data-status=in_progress])::before,
         &:is([data-vertical], [data-orientation=vertical]) > ol > li[data-status=completed]:not(:last-child)::after {
           background-size: 100% 100%;
-          transition: background-size var(--dext-motion-enter) var(--dext-motion-ease-out);
         }
-      }
-      & [data-card][data-enter="fadeUp"] {
-        transition: opacity var(--dext-motion-enter) var(--dext-motion-ease-out), translate var(--dext-motion-enter) var(--dext-motion-ease-out);
-        @starting-style { opacity: 0; translate: 0 4px; }
       }
       & [data-update="highlight"] { --card-highlight: var(--dext-motion-enter); }
     }
+    & .turn-activity > .turn-section > summary > .turn-section-meta { animation: dext-progress-shimmer var(--dext-motion-shimmer) linear infinite; }
     & .turn-activity > .turn-section > summary > .turn-section-meta,
     & .interaction-form[data-ui-live]:not([data-collapsed]) [data-motion="shimmer"],
     & .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body]) [data-motion="shimmer"] {
       --progress-base: color-mix(in srgb, currentColor 65%, var(--vscode-editor-background, Canvas));
       background-image: linear-gradient(100deg, var(--progress-base) 34%, currentColor 50%, var(--progress-base) 66%);
       background-size: 300% 100%; background-clip: text; -webkit-text-fill-color: transparent;
-      animation: dext-progress-shimmer var(--dext-motion-shimmer) linear infinite;
     }
   }
 }
@@ -1307,7 +1241,7 @@ dext-ui-diff {
 }
 :is([data-file], [data-menu-action], [data-ui=table] :is(tr[tabindex], th button), [data-ui=disclosure] > summary,
     dext-ui-tabs [role=tab], dext-ui-overlay > button, dext-ui-data > nav button, dext-ui-pages > nav button) {
-  transition: background-color var(--dext-ui-fast), color var(--dext-ui-fast), border-color var(--dext-ui-fast);
+  --dext-tween: background-color var(--dext-ui-fast), color var(--dext-ui-fast), border-color var(--dext-ui-fast); transition: var(--dext-native-tween, var(--dext-tween));
   &:focus-visible { outline: 1px solid var(--dext-ui-focus); outline-offset: -1px; }
   &:active:not(:disabled) { background: var(--dext-ui-selection-hover); }
 }

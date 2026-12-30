@@ -1,4 +1,4 @@
-import { rollValue } from "./dataMotion.js";
+import { advanceProgress, highlightUpdate, rollValue } from "./motion.js";
 import { bindData, updateData } from "./dataComponents.js";
 import type { UiButton, UiSlot } from "../../../shared/ui/contracts/uiComposition.js";
 import type { UiComponentResponse, UiFormAction, UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
@@ -50,19 +50,6 @@ interface Binding {
   open?: boolean;
 }
 
-function highlightUpdate(card: HTMLElement): void {
-  if (!card.checkVisibility()) return;
-  const style = getComputedStyle(card);
-  // Only live, motion-enabled cards inherit this duration (in ms).
-  const duration = parseFloat(style.getPropertyValue("--card-highlight"));
-  if (!duration) return;
-  const id = "dext-card-highlight";
-  for (const animation of card.getAnimations()) if (animation.id === id) animation.cancel();
-  card.animate([{ backgroundColor: "var(--dext-ui-selection)" }, {}], {
-    id, duration, easing: style.getPropertyValue("--dext-motion-ease-out")
-  });
-}
-
 function syncAttributes(target: Element, source: Element, names: string[]): void {
   for (const name of names) {
     const value = source.getAttribute(name);
@@ -93,10 +80,13 @@ function syncFeedback({ element, node }: Binding, previous: Binding["node"]): bo
   } else if (node.type === "Progress" && previous.type === "Progress") {
     const next = renderUiNode(domUiAdapter(element.ownerDocument), node);
     element.firstElementChild!.textContent = next.firstElementChild!.textContent;
-    syncAttributes(element.querySelector("progress")!, next.querySelector("progress")!, ["aria-label", "max", "value"]);
-    element.toggleAttribute("data-advance", node.value !== undefined && previous.value !== undefined &&
-      node.value > previous.value && (node.max ?? 100) === (previous.max ?? 100));
-    syncAttributes(element.lastElementChild!, next.lastElementChild!, ["style"]);
+    const progress = element.querySelector("progress")!;
+    const from = progress.position;
+    syncAttributes(progress, next.querySelector("progress")!, ["aria-label", "max", "value"]);
+    const track = element.querySelector<HTMLElement>(".progress-track")!;
+    syncAttributes(track, next.lastElementChild!, ["style"]);
+    advanceProgress(track, from, progress.position, node.motion !== "none" && from >= 0 &&
+      progress.position > from && (node.max ?? 100) === (previous.max ?? 100));
   } else if (node.type === "Loading" || node.type === "Spinner") {
     element.lastChild!.textContent = node.label;
   } else if (node.type === "Text" || node.type === "Badge") {

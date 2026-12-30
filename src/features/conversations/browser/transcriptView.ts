@@ -348,6 +348,8 @@ export class TranscriptView {
         footer.hidden = running;
         // Move the same disclosures so streaming updates keep their open state.
         if (running) {
+          // Only output produced in this live turn retains navigation motion after completion.
+          output.body.setAttribute("data-run-output", "");
           activity = adapter.element("div", { class: "turn-activity" }, []);
           process.disclosure.replaceWith(activity);
           activity.append(process.disclosure, metrics);

@@ -168,7 +168,7 @@ function renderResourceGroup(group: ResourceGroup, collapsed: Set<string>): stri
     ...(pack?.version ? [renderFeedback(adapter, ui.Badge({ text: pack.version }), { class: "resource-pack-version" })] : []),
     renderFeedback(adapter, ui.Badge({ text: String(count) }), { class: "resource-count" }),
     ...(group.controls ?? pack?.controls ?? []),
-    adapter.element("span", { class: "resource-group-chevron", "aria-hidden": "true" }, [TraceIcon(adapter, "chevron-down")])
+    adapter.element("span", { class: "resource-group-chevron", "data-ui-motion": "transition", "aria-hidden": "true" }, [TraceIcon(adapter, "chevron-down")])
   ]);
   const body = [Trace(adapter, [{ html: group.entries }])];
   if (!namespace && !pack && !count && !group.entries) body.push(renderFeedback(adapter, ui.Empty({ text: `No ${path} resources found.` }), { class: "resource-empty" }));

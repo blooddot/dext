@@ -9,7 +9,9 @@ const icons = {
 };
 
 export function stepSummary({ items }: Sequence) {
-  const current = items.findIndex(({ status }) => status && status !== "completed" && status !== "skipped" && status !== "pending");
+  const running = items.findIndex(item => item.status === "in_progress");
+  const current = running >= 0 ? running : items.findIndex(({ status }) =>
+    status && status !== "completed" && status !== "skipped" && status !== "pending");
   const settled = items.filter(item => item.status === "completed" || item.status === "skipped").length;
   return { current, count: (current < 0 ? settled : current + 1) + " / " + items.length };
 }

@@ -1,53 +1,10 @@
-import type * as Anime from "animejs";
-
-declare global {
-  interface Window {
-    dextMotion?: Pick<typeof Anime, "createDraggable" | "createLayout" | "createTimeline" | "stagger">;
-  }
-}
-
-// Resolve only against the trusted Webview entry. Neither URLs nor scripts
-// come from the view definition. History and native effects need no library.
-const entry = typeof document === "undefined" ? null : document.currentScript as HTMLScriptElement | null;
-let loading: Promise<void> | undefined;
-
-function loadMotion(): Promise<void> {
-  if (!entry?.src || window.dextMotion) return Promise.resolve();
-  return loading ??= new Promise<void>(resolve => {
-    const script = document.createElement("script");
-    script.src = new URL("motion.js", entry.src).href;
-    script.nonce = entry.nonce ?? "";
-    script.onload = script.onerror = () => resolve();
-    document.head.append(script);
-  }).finally(() => { loading = undefined; });
-}
-
-export function prepareMotion(element: HTMLElement): void {
-  if (duration(element)) void loadMotion();
-}
-
-// CSS owns the gate for live views, collapsed forms, reduced motion and forced colors.
-function duration(element: HTMLElement): number {
-  return parseFloat(getComputedStyle(element).getPropertyValue("--dext-live-duration")) || 0;
-}
-
-/** Stop library effects as soon as the owning view becomes static. */
-function watchMotion(element: HTMLElement, stop: () => void): () => void {
-  const changes = new AbortController();
-  const { signal } = changes;
-  const check = () => { if (!duration(element)) stop(); };
-  const observer = new MutationObserver(check);
-  observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  const form = element.closest(".interaction-form");
-  const running = element.closest(".output-turn")?.querySelector(":scope > summary .turn-running");
-  if (form) observer.observe(form, { attributes: true, attributeFilter: ["data-collapsed", "data-ui-live"] });
-  if (running) observer.observe(running, { attributes: true, attributeFilter: ["hidden"] });
-  form?.addEventListener("ui-stop", stop, { signal });
-  matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").addEventListener("change", check, { signal });
-  return () => { changes.abort(); observer.disconnect(); };
-}
+import { cssDurationMs, duration, loadMotion, playMotion, stopMotion, watchMotion } from "./motionEngine.js";
+import { registerStyleMotion } from "./styleMotion.js";
+export { rollValue, measureRows } from "./dataMotion.js";
+export { prepareMotion } from "./motionEngine.js";
 
 export function registerMotion(): void {
+  registerStyleMotion();
   customElements.define("dext-ui-motion", class extends HTMLElement {
     private frame = 0;
     private stop?: () => void;
@@ -65,7 +22,7 @@ export function registerMotion(): void {
 
     private async play(): Promise<void> {
       this.played = true;
-      const ms = duration(this);
+      const ms = duration(this, "dext-group");
       if (!ms || !this.checkVisibility() || this.matches(":focus-within") || this.children.length > 80) return;
       const targets = [...this.children].filter((item): item is HTMLElement => item instanceof HTMLElement &&
         item.checkVisibility() && !item.matches("[popover], [data-motion=none], [data-card][data-enter]"));
@@ -81,7 +38,7 @@ export function registerMotion(): void {
         };
         await loadMotion();
         clearTimeout(timeout);
-        if (!this.stop || !window.dextMotion || !duration(this) || this.matches(":focus-within")) {
+        if (!this.stop || !window.dextMotion || !duration(this, "dext-group") || this.matches(":focus-within")) {
           this.stop?.();
           return;
         }
@@ -102,7 +59,7 @@ export function registerMotion(): void {
         for (const target of targets) delete target.dataset.entering;
       };
       this.stop = stop;
-      const unwatch = watchMotion(this, stop);
+      const unwatch = watchMotion(this, "dext-group", stop);
       this.addEventListener("focusin", stop);
       timeline.add(targets, {
         opacity: [0, 1],
@@ -126,7 +83,7 @@ export function dragDrawer(panel: HTMLElement, grip: HTMLElement): (() => void) 
     unwatch();
     draggable?.revert();
   };
-  const unwatch = watchMotion(panel, stop);
+  const unwatch = watchMotion(panel, "dext-drag", stop);
   void loadMotion().then(() => {
     if (!active || !window.dextMotion || !panel.matches(":popover-open")) return;
     draggable = window.dextMotion.createDraggable(panel, {
@@ -146,7 +103,7 @@ const restoring = new WeakSet<HTMLElement>();
 
 /** Pair cards only inside the outgoing and incoming panels, never across requests. */
 export function switchPanel(root: HTMLElement, before: HTMLElement | undefined, after: HTMLElement, select: () => void) {
-  const ms = duration(root);
+  const ms = duration(root, "dext-tab");
   if (!ms || !before || before === after || root.dataset.motion === "none") {
     select();
     return;
@@ -175,31 +132,18 @@ export function switchPanel(root: HTMLElement, before: HTMLElement | undefined, 
         requestAnimationFrame(() => restoring.delete(root));
       };
       let active = true;
-      const unwatch = watchMotion(root, stop);
+      const unwatch = watchMotion(root, "dext-layout", stop);
       layout.update(select, { onComplete: () => queueMicrotask(stop) });
       return stop;
     }
   }
   select();
   // Enter from the tab strip so the moving panel never extends the scrollable bottom.
-  const fade = after.animate([{ opacity: 0, translate: "0 -4px" }, {}], { id: "dext-tab", duration: ms, easing: "ease-out" });
-  return watchAnimation(after, fade);
+  return playMotion(after, "dext-tab", [{ opacity: 0, translate: "0 -4px" }, { opacity: 1, translate: "none" }], ms);
 }
 
-/** Fade the new content after a page change. Leave navigation and focus at full opacity. */
 export function fadePage(page: HTMLElement): (() => void) | undefined {
-  const ms = duration(page);
-  if (!ms) return;
-  return watchAnimation(page, page.animate([{ opacity: .55 }, { opacity: 1 }], {
-    id: "dext-page", duration: ms, easing: "ease-out"
-  }));
-}
-
-function watchAnimation(element: HTMLElement, animation: Animation) {
-  const stop = () => animation.cancel();
-  const unwatch = watchMotion(element, stop);
-  void animation.finished.then(unwatch, unwatch);
-  return stop;
+  return playMotion(page, "dext-page", [{ opacity: .55 }, { opacity: 1 }], duration(page, "dext-page"));
 }
 
 /** A pseudo-element keeps the button's label, icon and focus ring intact. */
@@ -210,8 +154,24 @@ export function ripple(event: MouseEvent): void {
   const x = event.detail ? event.clientX - rect.left : rect.width / 2;
   const y = event.detail ? event.clientY - rect.top : rect.height / 2;
   const radius = Math.hypot(Math.max(x, rect.width - x), Math.max(y, rect.height - y));
-  for (const animation of button.getAnimations()) if (animation.id === "dext-ripple") animation.cancel();
-  watchAnimation(button, button.animate([{ clipPath: `circle(0 at ${x}px ${y}px)`, opacity: 0.3 },
-    { clipPath: `circle(${radius}px at ${x}px ${y}px)`, opacity: 0 }],
-  { id: "dext-ripple", pseudoElement: "::after", duration: duration(button) * 1.5, easing: "ease-out" }));
+  playMotion(button, "dext-ripple", [{ clipPath: `circle(0 at ${x}px ${y}px)`, opacity: .3 },
+    { clipPath: `circle(${radius}px at ${x}px ${y}px)`, opacity: 0 }], duration(button) * 1.5, { pseudo: "::after" });
+}
+
+export function highlightUpdate(card: HTMLElement): void {
+  if (!card.checkVisibility()) return;
+  stopMotion(card, "dext-card-highlight");
+  const style = getComputedStyle(card);
+  const duration = cssDurationMs(style.getPropertyValue("--card-highlight"));
+  if (!duration) return;
+  playMotion(card, "dext-card-highlight", [{ backgroundColor: style.getPropertyValue("--dext-ui-selection") },
+    { backgroundColor: style.backgroundColor }], duration);
+}
+
+export function advanceProgress(track: HTMLElement, from: number, to: number, animate: boolean): void {
+  const id = "dext-progress-advance";
+  if (!animate) { stopMotion(track, id); return; }
+  const start = track.getAnimations({ subtree: true }).some(effect => effect.id === id)
+    ? getComputedStyle(track, "::after").transform : `scaleX(${from})`;
+  playMotion(track, id, [{ transform: start }, { transform: `scaleX(${to})` }], duration(track), { pseudo: "::after" });
 }

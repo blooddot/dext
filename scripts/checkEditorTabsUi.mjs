@@ -239,12 +239,26 @@ try {
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="MCP.files"] .resource-name').textContent`), 'readFile');
       assert.equal(await evaluate(`!!document.querySelector('[data-resource-node="API"]').querySelector('[data-resource-id="api:project:mcp/files/readFile.ts"]')`), false);
       assert.equal(await evaluate(`!!document.querySelector('[data-resource-node="MCP"]').querySelector('[data-resource-id="api:project:mcp/files/readFile.ts"]')`), true);
-      await evaluate(`document.querySelector('[data-resource-node="API"] > summary .resource-group-chevron .codicon').click()`);
+      await waitFor(`!!window.dextMotion`, 'resource group motion engine');
+      await evaluate(`window.apiArrow = document.querySelector('[data-resource-node="API"] > summary .resource-group-chevron')`);
+      assert.deepEqual(await evaluate(`(async () => {
+        apiArrow.querySelector('.codicon').click();
+        await Promise.resolve();
+        return apiArrow.getAnimations().map(animation => animation.id);
+      })()`), ['dext-control-transform']);
+      await waitFor(`!apiArrow.getAnimations().length && new DOMMatrix(getComputedStyle(apiArrow).transform).b === -1`, 'collapsed arrow');
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="API"]').open`), false);
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="MCP"]').open`), true);
       await evaluate(`document.querySelector('[data-resource-node="API"] > summary').focus()`);
       await key('Enter', 13);
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="API"]').open`), true);
+      await waitFor(`!apiArrow.getAnimations().length && getComputedStyle(apiArrow).transform === 'none'`, 'expanded arrow');
+      if (themeName === 'dark') {
+        await evaluate(`document.body.classList.add('vscode-reduce-motion'); apiArrow.click()`);
+        assert.deepEqual(await evaluate(`[apiArrow.getAnimations().length, new DOMMatrix(getComputedStyle(apiArrow).transform).b]`),
+          [0, -1], 'Reduce Motion immediately points the arrow at the collapsed state');
+        await evaluate(`apiArrow.click(); document.body.classList.remove('vscode-reduce-motion')`);
+      }
       await evaluate(`document.querySelector('.resource-toolbar [data-resource-command] .codicon').click()`);
       assert.equal(await evaluate(`messages[0].command`), 'dext.reloadMethods');
       await evaluate(`messages=[]`);
@@ -385,6 +399,8 @@ try {
   await provider.showList();
   themeClass = 'vscode-dark';
   themeCss = galleryTheme;
+  await send('Network.enable');
+  await send('Network.setBlockedURLs', { urls: ['*/motion.js'] });
   await load(providerBody, { galleryUri: `${origin}/uiGallery.js`, editorTokenTheme: { string: { foreground: "#ea936a" } } }, `window.violations = [];
     window.MonacoEnvironment = {globalAPI: true};
     addEventListener("securitypolicyviolation", e => violations.push(e.violatedDirective));
@@ -394,6 +410,12 @@ try {
   const selectDext = await evaluate(`document.querySelector('button[data-resource-scope="builtin"]').click(); messages.at(-1)`);
   assert.equal(selectDext.type, 'resourceScope');
   await navigate(selectDext);
+  await waitFor(`!window.dextMotionLoading`, 'optional motion bundle failure on the resource list');
+  await evaluate(`window.staticArrow = document.querySelector('.resource-group[open] > summary .resource-group-chevron'); staticArrow.click()`);
+  assert.deepEqual(await evaluate(`[!!window.dextMotion, staticArrow.closest('details').open, new DOMMatrix(getComputedStyle(staticArrow).transform).b]`),
+    [false, false, -1], 'resource groups still collapse when the optional engine is unavailable');
+  await evaluate(`staticArrow.click()`);
+  assert.equal(await evaluate(`getComputedStyle(staticArrow).transform`), 'none');
   assert.equal(await evaluate(`document.querySelector('[data-resource-search]').value`), '');
   await navigate(await evaluate(`document.querySelector('[data-resource-navigate="back"]').click();messages.at(-1)`));
   assert.equal(await evaluate(`document.querySelector('[data-resource-search]').value`), 'not here');
@@ -526,6 +548,17 @@ try {
   await evaluate("document.body.dataset.dextTheme='dark';pick('Form');document.querySelector('.gallery-list [aria-pressed=true]').scrollIntoView({block:'center'});window.scrollTo(0,0)");
   await waitFor("document.querySelector('.gallery-preview input[role=switch]')?.checkVisibility()", "Form controls");
   await writeFile(join(artifacts, 'gallery-form.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate("pick('Stagger in');window.coldGroup=document.querySelector('.gallery-preview dext-ui-motion');void 0");
+  await waitFor(`!window.dextMotionLoading && !coldGroup.querySelector('[data-entering]')`, 'motion loading failure');
+  assert.equal(await evaluate("!window.dextMotion && Array.from(coldGroup.children).every(x=>getComputedStyle(x).opacity==='1')"), true, 'unavailable library leaves items visible');
+  await evaluate("pick('Drag drawer');act('replay')");
+  await waitFor("document.querySelector('.gallery-preview [popover]:popover-open')?.checkVisibility()", 'drawer without drag support');
+  await key('Escape', 27);
+  await waitFor("!document.querySelector('.gallery-preview :popover-open')", 'native dismissal without a library');
+  await send('Network.setBlockedURLs', { urls: [] });
+  await send('Network.disable');
+  await evaluate("pick('Spin')");
+  await waitFor("document.documentElement.hasAttribute('data-ui-motion-ready') && !!window.dextMotion", "local Anime.js under CSP");
   const preview = '.gallery-preview';
   // Sample the actual effects at the interaction, before a short transition can finish.
   const feedback = async (name, selector, trigger) => evaluate(`{
@@ -534,15 +567,15 @@ try {
     const target=root.querySelector('${selector}');
     getComputedStyle(target).opacity;
     ${trigger};
-    target.getAnimations({subtree:true}).map(a=>a.transitionProperty || a.id);
+    Promise.resolve().then(()=>target.getAnimations({subtree:true}).map(a=>a.id));
   }`);
   for (const reduce of [false,true]) {
     await evaluate(`document.body.classList.toggle('vscode-reduce-motion',${reduce})`);
     for (const [name,selector,trigger,effect] of [
-      ['Select','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'opacity'],
-      ['MultiSelect','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'opacity'],
-      ['Tooltip','[role=tooltip]',"target.parentElement.focus()", 'opacity'],
-      ['Input','.interaction-field-error',"edit('.gallery-preview input','a')", 'opacity'],
+      ['Select','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'dext-popup'],
+      ['MultiSelect','.interaction-select-popup',"root.querySelector('[aria-haspopup=listbox]').click()", 'dext-popup'],
+      ['Tooltip','[role=tooltip]',"target.parentElement.focus()", 'dext-popup'],
+      ['Input','.interaction-field-error',"edit('.gallery-preview input','a')", 'dext-error-enter'],
       ['Pagination','dext-ui-pages',"target.querySelector('[aria-label=\"Next page\"]').click()", 'dext-page']
     ]) {
       const effects = await feedback(name,selector,trigger);
@@ -550,9 +583,10 @@ try {
     }
     for (const [name, selector] of [['Tree', 'details'], ['FileTree', 'details details']]) {
       await evaluate(`pick('${name}');window.branch=document.querySelector('.gallery-preview ${selector}')`);
-      const branchStyle = "getComputedStyle(branch,'::details-content')";
-      assert.equal(await evaluate(`parseFloat(${branchStyle}.transitionDuration)>0`), !reduce, name);
+
       await evaluate("branch.querySelector('summary').click()");
+      if (!reduce) await waitFor("branch.getAnimations({subtree:true}).some(a=>a.id==='dext-disclosure')", name + ' collapse motion');
+      else assert.equal(await evaluate("branch.getAnimations({subtree:true}).some(a=>a.id==='dext-disclosure')"), false);
       await waitFor("!branch.open && !branch.querySelector('[data-ui=branches]').checkVisibility({visibilityProperty:true})", name + ' closed');
       await evaluate("branch.querySelector('summary').click()");
       await waitFor("branch.open && branch.querySelector('[data-ui=branches]').checkVisibility({visibilityProperty:true})", name + ' opened');
@@ -666,19 +700,19 @@ try {
     const replayMotion = `{
       act('replay');
       const surface = document.querySelector('.gallery-preview ${selector}');
-      surface.getAnimations().map(a => a.animationName || a.transitionProperty);
+      Promise.resolve().then(()=>surface.getAnimations().map(a => a.id));
     }`;
     await evaluate(`pick('${name}')`);
     const enter = await evaluate(replayMotion);
     if (selector === 'dialog') assert.ok(enter.includes('dext-dialog-enter'), name + ' entry: ' + enter);
-    else assert.ok(enter.includes('opacity') && enter.includes('translate'), name + ' entry: ' + enter);
+    else assert.ok(enter.includes('dext-surface'), name + ' entry: ' + enter);
     await waitFor(`!document.querySelector('.gallery-preview ${selector}').getAnimations().length`, name + ' entered');
     if (selector === 'dialog') {
       assert.equal(await evaluate(`{
         const dialog = document.querySelector('.gallery-preview dialog:modal');
         dialog.querySelector('[aria-label="Close interaction"]').click();
         !dialog.open && getComputedStyle(dialog).pointerEvents === 'none' &&
-          dialog.getAnimations().some(a => a.transitionProperty === 'opacity');
+          dialog.getAnimations().some(a => a.id === 'dext-dialog-enter');
       }`), true, 'dialog releases focus scope before exit');
       await waitFor("!document.querySelector('.gallery-preview dialog').checkVisibility()", 'dialog exit');
     } else {
@@ -686,9 +720,9 @@ try {
         const surface = document.querySelector('.gallery-preview ${selector}');
         surface.querySelector('button').click();
         if (getComputedStyle(surface).pointerEvents !== 'none') throw new Error('Closing surface intercepts clicks');
-        surface.getAnimations().map(a => a.transitionProperty);
+        Promise.resolve().then(()=>surface.getAnimations().map(a => a.id));
       }`);
-      assert.ok(exit.includes('opacity') && exit.includes('translate'), name + ' exit: ' + exit);
+      assert.ok(exit.includes('dext-surface'), name + ' exit: ' + exit);
       await waitFor(`!document.querySelector('.gallery-preview ${selector}').checkVisibility()`, name + ' dismissed');
     }
     await evaluate("document.body.classList.add('vscode-reduce-motion')");
@@ -702,13 +736,13 @@ try {
     ['Tab switch', 'dext-tab', "preview.querySelectorAll('[role=tab]')[1].click()"]
   ]) {
     const sample = `(()=>{pick('${name}');const preview=document.querySelector('.gallery-preview');${trigger};
-      return preview.getAnimations({subtree:true}).some(a=>(a.animationName||a.id)==='${effect}')})()`;
+      return Promise.resolve().then(()=>preview.getAnimations({subtree:true}).some(a=>a.id==='${effect}'))})()`;
     assert.equal(await evaluate(sample), true, name);
     await evaluate("document.body.classList.add('vscode-reduce-motion')");
     assert.equal(await evaluate(sample), false, name + ' reduced motion');
     await evaluate("document.body.classList.remove('vscode-reduce-motion')");
   }
-  assert.equal(await evaluate("!!window.dextMotion"), false, 'CSS and native effects keep the library deferred');
+  assert.equal(await evaluate("!!window.dextMotion"), true, 'controls use the local motion bundle');
   const [rx,ry] = await evaluate(`pick('Ripple button');window.rippleTarget=document.querySelector('.gallery-preview [data-motion=ripple]');
     rippleTarget.scrollIntoView({block:'center'});(r=>[r.x+12,r.y+12])(rippleTarget.getBoundingClientRect())`);
   await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:rx,y:ry});
@@ -716,20 +750,10 @@ try {
   await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',x:rx,y:ry,buttons:1,clickCount:1});
   await waitFor("getComputedStyle(rippleTarget).scale==='0.97'", 'button pressed');
   await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',x:rx,y:ry,buttons:0,clickCount:1});
+  await waitFor("getComputedStyle(rippleTarget).scale === 'none' && !rippleTarget.style.scale", "button releases its pressed scale");
   await key('Tab',9);
   await key('Tab',9,8);
   assert.equal(await evaluate("rippleTarget.matches(':focus-visible') && getComputedStyle(rippleTarget).outlineStyle!=='none'"), true, "keyboard focus remains visible");
-  await send('Network.enable');
-  await send('Network.setBlockedURLs', { urls: ['*/motion.js'] });
-  await evaluate("pick('Stagger in');window.coldGroup=document.querySelector('.gallery-preview dext-ui-motion');void 0");
-  await waitFor(`document.querySelector('script[src$="/motion.js"]') && !coldGroup.querySelector('[data-entering]')`, 'motion loading failure');
-  assert.equal(await evaluate("!window.dextMotion && Array.from(coldGroup.children).every(x=>getComputedStyle(x).opacity==='1')"), true, 'unavailable library leaves items visible');
-  await evaluate("pick('Drag drawer');act('replay')");
-  await waitFor("document.querySelector('.gallery-preview [popover]:popover-open')?.checkVisibility()", 'drawer without drag support');
-  await key('Escape', 27);
-  await waitFor("!document.querySelector('.gallery-preview :popover-open')", 'native dismissal without a library');
-  await send('Network.setBlockedURLs', { urls: [] });
-  await send('Network.disable');
   for (const name of ['Timeline', 'Stagger in', 'Parallel entry']) {
     const group = `pick('${name}');window.entryGroup=document.querySelector('.gallery-preview dext-ui-motion');
       new Promise(done=>requestAnimationFrame(()=>done(Array.from(entryGroup.children, x=>getComputedStyle(x).opacity))))`;
@@ -799,33 +823,34 @@ try {
     assert.ok(!(await evaluate(update)).includes(effect), name + ' reduced motion');
     await evaluate("document.body.classList.remove('vscode-reduce-motion')");
   }
-  // Chromium animates ::details-content but omits its transitions from getAnimations().
   await evaluate("pick('Expand details');window.fold=document.querySelector('.gallery-preview details')");
   const foldStyle = "getComputedStyle(fold,'::details-content')";
   assert.equal(await evaluate(`${foldStyle}.blockSize`), '0px');
-  assert.equal(await evaluate(`${foldStyle}.transitionProperty.includes('block-size') && parseFloat(${foldStyle}.transitionDuration)>0`), true);
   await evaluate("fold.querySelector('summary').click()");
   await waitFor(`${foldStyle}.opacity === '1' && parseFloat(${foldStyle}.blockSize)>0`, 'expanded details');
   await evaluate("fold.querySelector('summary').click()");
   await waitFor(`${foldStyle}.blockSize === '0px'`, 'collapsed details');
   await evaluate("document.body.classList.add('vscode-reduce-motion')");
-  assert.equal(await evaluate(`parseFloat(${foldStyle}.transitionDuration)`), 0);
+  await evaluate("fold.querySelector('summary').click()");
+  assert.equal(await evaluate("fold.getAnimations({subtree:true}).some(a=>a.id==='dext-disclosure')"), false);
   await evaluate("document.body.classList.remove('vscode-reduce-motion')");
   await evaluate("pick('Fade up & highlight')");
   await evaluate("document.querySelector('.gallery-list [aria-pressed=true]').scrollIntoView({block:'center'});window.scrollTo(0,0)");
   await waitFor("!document.querySelector('.gallery-preview [data-card]').getAnimations().length", "Motion preview entry");
   await writeFile(join(artifacts, 'gallery-motion.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
-  const transition = await evaluate(`{
+  const transition = await evaluate(`(async () => {
     act('replay');
     const card = document.querySelector('.gallery-preview [data-card]');
     const progress = card.querySelector('progress');
-    const enter = card.getAnimations().map(a=>a.transitionProperty);
+    await Promise.resolve();
+    const enter = card.getAnimations().map(a=>a.id);
     act('advance');
-    [enter.includes('translate'), progress === card.querySelector('progress'), progress.value,
+    await Promise.resolve();
+    return [enter.includes('dext-card-enter'), progress === card.querySelector('progress'), progress.value,
       card.getAnimations({subtree:true}).some(a => a.id === 'dext-card-highlight'),
-      card.getAnimations({subtree:true}).some(a => a.transitionProperty === 'transform')];
-  }`);
-  assert.deepEqual(transition, [true,true,8,true,true], 'entry, one child patch and native bar transition');
+      card.getAnimations({subtree:true}).some(a => a.id === 'dext-progress-advance')];
+  })()`);
+  assert.deepEqual(transition, [true,true,8,true,true], 'entry, one child patch and bar transition');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await evaluate("act('replay');act('advance')");
   assert.deepEqual(await motion('[data-card]'), [], 'no entry, highlight or progress transition');

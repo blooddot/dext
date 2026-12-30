@@ -26,6 +26,19 @@ it.each(["in_progress", "paused", "waiting", "failed", "blocked"] as const)(
   }
 );
 
+it("keeps an earlier failure visible while marking the running step as current", () => {
+  const steps = ui.Steps({ items: [
+    { title: "Format", status: "failed" }, { title: "Types", status: "in_progress" }, { title: "Test", status: "pending" }
+  ] });
+
+  const html = renderUiView(htmlUiAdapter, { kind: "view", nodes: [steps] })!.html;
+
+  expect(stepSummary(steps)).toEqual({ current: 1, count: "2 / 3" });
+  expect(html).toContain('data-status="failed"');
+  expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+  expect(html).toContain('data-status="in_progress" aria-current="step"');
+});
+
 it.each([
   { items: [] }, { items: Array.from({ length: 129 }, () => ({ title: "Large" })) },
   { items: [{ title: " " }] }, { items: [{ title: "Build", status: "unknown" }] },

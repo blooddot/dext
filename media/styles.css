@@ -502,6 +502,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   max-width: 128px;
 }
 
+.conversation-tab-activity, .turn-running { --dext-motion-spin: 700ms; }
+
 .conversation-tab .conversation-tab-activity.codicon {
   display: none;
   flex: 0 0 auto;
@@ -513,7 +515,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   border-radius: 50%;
   font-size: 0;
   line-height: 0;
-  animation: dext-loading-spin 700ms linear infinite;
   color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
 }
 
@@ -3363,7 +3364,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
   border-radius: 50%;
   font-size: 0;
   line-height: 0;
-  animation: dext-loading-spin 700ms linear infinite;
   /* The geometric ring already has a centred box, so it does not need the
      font glyph's baseline correction. */
   position: relative;

@@ -63,6 +63,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate(mermaidBundle.outputFiles[0].text);
   await evaluate(diagramsBundle.outputFiles[0].text);
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(await readFile('dist/webview/main.css', 'utf8'))};document.head.append(style);}`);
+  await evaluate(await readFile('dist/webview/motion.js', 'utf8'));
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
   const checkMarkdownImage = async section => {
     await evaluate(`document.querySelector('${section} dext-local-image').scrollIntoView({block:'center'})`);
@@ -663,16 +664,18 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-turn-id=display-view] [data-ui=section] > h3')].map(node=>node.textContent)`),
     ['Summary', 'Details', 'Notes']);
   assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-script-view] .output-copyable > pre > code').textContent`), 'src/view.ts');
-  const spinnerMotion = () => evaluate(`getComputedStyle(document.querySelector('[data-turn-id=display-view] [data-ui=spinner] .codicon')).animationName`);
-  assert.equal(await spinnerMotion(), 'dext-loading-spin');
+  const spinnerMotion = () => evaluate(`document.querySelector('[data-turn-id=display-view] [data-ui=spinner] .codicon')
+    .getAnimations().map(animation => [animation.id, animation.effect.getTiming().duration])`);
+  assert.deepEqual(await spinnerMotion(), [['dext-loading-spin', 900]], 'bundled spinner timing in milliseconds');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  assert.equal(await spinnerMotion(), 'none');
+  await settle();
+  assert.deepEqual(await spinnerMotion(), []);
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-script-view] button:disabled').getClientRects().length`), 0);
   assert.equal(await evaluate(`document.querySelector('[data-turn-id=display-view] [data-turn-section=changes] > summary').getClientRects().length`), 0);
   await evaluate(`host({type:'executing',value:false,sessionId:'active',turnId:'display-view',
     changes:[{path:'src/view.ts',reason:'fixture change'}]});`);
-  assert.equal(await spinnerMotion(), 'none', 'recorded progress must stop moving once the turn settles');
+  assert.deepEqual(await spinnerMotion(), [], 'recorded progress must stop moving once the turn settles');
   assert.deepEqual(await evaluate(`(() => {
     const turn = document.querySelector('[data-turn-id=display-view]');
     return {
@@ -688,6 +691,37 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     type: 'addTurnChangeToInput', sessionId: 'active', turnId: 'display-view', path: 'src/view.ts'
   });
   console.log('PASS Conversation file links and Diff buttons send distinct requests');
+
+  const report = execution({ kind: 'view', nodes: [{ type: 'Stack', motion: { enter: 'fade' }, children: [
+    { type: 'Disclosure', title: 'Details', motion: 'auto', children: [{type:'Text',text:'Ready'}] },
+    { type: 'Tabs', label: 'Report', children: ['First','Second'].map(title => ({type:'Tab',title,children:[{type:'Text',text:title}]})) }
+  ] }] });
+  const finished = { kind:'workflow', executions:[report], steps:[{method:'ui.render',state:'success',response:report}] };
+  const inspectReport = () => evaluate(`(async () => {
+    const root = document.querySelector('[data-turn-id=report] [data-script-view]');
+    const fold = root.querySelector('details');
+    const has = id => root.getAnimations({subtree:true}).some(animation => animation.id === id);
+    await new Promise((resolve,reject) => {
+      const timeout = setTimeout(() => reject(new Error('Report details did not open')), 3000);
+      fold.addEventListener('toggle', () => { clearTimeout(timeout); resolve(); }, {once:true});
+      fold.querySelector('summary').click();
+    });
+    const second = root.querySelectorAll('[role=tab]')[1];
+    second.click();
+    return [fold.open, second.getAttribute('aria-selected'), has('dext-disclosure'), has('dext-tab')];
+  })()`);
+  assert.equal(await evaluate(`(async () => {
+    host({type:'executing',value:true,sessionId:'active',turnId:'report',mode:'code',startedAt:Date.now()});
+    host({type:'execution',sessionId:'active',turnId:'report',response:${JSON.stringify(finished)}});
+    host({type:'executing',value:false,sessionId:'active',turnId:'report'});
+    await new Promise(requestAnimationFrame);
+    return !!document.querySelector('[data-turn-id=report] [data-entering]');
+  })()`), true, 'a report that finishes in the same frame still enters once');
+  assert.deepEqual(await inspectReport(), [true, 'true', true, true]);
+  const restored = {id:'active',createdAt:1,updatedAt:13,turns:[{...record,id:'report',response:finished}]};
+  await evaluate(`host({type:'outputSession',hostInitiated:true,session:${JSON.stringify(restored)}})`);
+  await settle();
+  assert.deepEqual(await inspectReport(), [true, 'true', false, false], 'restored output stays interactive without replaying motion');
 
   const data = [
     { id: 'a', title: 'Alpha', detail: '**timeout** in handler', passed: false },
@@ -728,7 +762,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     const label = document.querySelector('[data-turn-id=browse] [data-motion=shimmer]');
     const [running] = label.getAnimations();
     host({type:'display',sessionId:'active',turnId:'browse',index:0,componentId:'task',step:${JSON.stringify(changing)}});
-    [running?.animationName, running === label.getAnimations()[0], label.textContent];
+    [running?.id, running === label.getAnimations()[0], label.textContent];
   }`), ['dext-progress-shimmer',true,'Reading items'], 'updating a label preserves the running animation');
   await evaluate(`host({type:'display',sessionId:'active',turnId:'browse',index:0,step:${JSON.stringify(partial)}})`);
   await click(search);

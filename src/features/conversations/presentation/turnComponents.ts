@@ -62,7 +62,7 @@ export function renderTurnHeader<E>(adapter: UiRenderAdapter<E>, row: TurnHeader
     class: history ? "history-meta history-record-time" : "output-turn-time"
   });
   const runningIcon = history ? undefined : Spinner(adapter, {
-    class: "turn-running codicon codicon-loading codicon-modifier-spin", hidden: true, title: "Dext turn running", role: false
+    class: "turn-running codicon", "data-ui-motion": "spin", hidden: true, title: "Dext turn running", role: false
   }, "Dext turn running");
   const planStatus = TraceDescription(adapter, [row.planStatus ?? "Running"], { class: "plan-status", hidden: !plan });
   const summary = DisclosureTrigger(adapter, [

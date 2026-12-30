@@ -87,6 +87,7 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
     window.q=s=>document.querySelector(s);
     window.appearance=name=>{document.body.className='vscode-'+name;document.body.dataset.dextTheme=name.startsWith('high-contrast')?'auto':name;document.body.dataset.dextReady='true';};
     appearance('dark');`);
+  await evaluate(await readFile("dist/webview/motion.js", "utf8"));
   await evaluate(await readFile("dist/webview/main.js", "utf8"));
   await evaluate(`window.selection={profileId:'test',mode:'agent',permission:'full-access',model:'m',reasoningEffort:'',speed:'',serviceTier:''};
     host({type:'state',state:{methods:[],diagnostics:[],mcpServers:[],globalDiagnostics:[],agentProfiles:[{id:'test',provider:'deepseek-harness',label:'Harness',command:'dsh',models:['m']}],agentSelection:selection}});
@@ -144,7 +145,7 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   live.start();
   await show("p", latest);
   const pulses = () => evaluate(`Array.from(q('dext-ui-steps').querySelectorAll('li'))
-    .filter(item => getComputedStyle(item.querySelector('.step-marker'), '::after').animationName === 'dext-step-pulse')
+    .filter(item => item.querySelector('.step-marker').getAnimations({subtree:true}).some(a => a.id === 'dext-step-pulse'))
     .map(item => item.querySelector('.step-label').textContent)`);
   const updateSteps = async patch => {
     live.handle.updateComponent("phases", patch);
@@ -164,14 +165,15 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   for (const [width, pseudo] of [[1080, "::before"], [360, "::after"]]) {
     await resize(width, "dark");
     assert.deepEqual(await pulses(), [titles[0]]);
-    await evaluate(`window.filling = []; window.phaseEvents = new AbortController();
-      q('dext-ui-steps').addEventListener('transitionrun', e => {
-        if (e.propertyName === 'background-size') filling.push([e.pseudoElement, e.target.querySelector('.step-label').textContent]);
-      }, { signal: phaseEvents.signal })`);
     await updateSteps({ items: items(1) });
-    await paint();
+    const filling = await evaluate(`Array.from(q('dext-ui-steps').querySelectorAll('li')).flatMap(item =>
+      item.getAnimations({subtree:true}).filter(a => a.id === 'dext-control-' + '${pseudo}' + 'background-size')
+        .map(a => [a.effect.pseudoElement, item.querySelector('.step-label').textContent]))`);
+    assert.deepEqual(filling, [[pseudo, titles[width === 1080 ? 1 : 0]]]);
     assert.deepEqual(await pulses(), [titles[1]]);
-    assert.deepEqual(await evaluate("phaseEvents.abort(); filling"), [[pseudo, titles[width === 1080 ? 1 : 0]]]);
+    await updateSteps({ items: items(1).map((item, i) => i === 0 ? { ...item, status: "failed" } : item) });
+    assert.deepEqual(await pulses(), [titles[1]], "an earlier failure keeps its icon, not the current halo");
+    assert.equal(await evaluate("q('li[data-status=failed]').hasAttribute('aria-current')"), false);
     await updateSteps({ items: items(0) });
   }
   for (const status of ["paused", "waiting", "failed", "blocked", "completed"]) {
@@ -275,8 +277,8 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   await show("minimal", latest);
   await evaluate("document.querySelectorAll('.agent-input-history details, details.agent-input-history').forEach(el => { el.open = true; })");
   const historicalMarker = ".agent-input-history li[aria-current=step][data-status=in_progress] .step-marker";
-  assert.equal(await evaluate(`q('${historicalMarker}').checkVisibility() && getComputedStyle(q('${historicalMarker}'), '::after').animationName`),
-    "none", "expanded history retains the current marker without pulsing");
+  assert.equal(await evaluate(`q('${historicalMarker}').checkVisibility() && q('${historicalMarker}').getAnimations({subtree:true}).length`),
+    0, "expanded history retains the current marker without pulsing");
   await input({ userInput: question });
   await resize(720,"dark");
   await click(".interaction-option input");

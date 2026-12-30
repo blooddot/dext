@@ -49,8 +49,8 @@ p { overflow-wrap: anywhere; }
 .resource-pack-version { color: var(--vscode-descriptionForeground); font-size: 12px; font-weight: 400; }
 /* Flex centering + a fixed width keeps the icon on the count badge's line and the
    pack checkbox column aligned with the entry checkboxes. */
-.resource-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 16px; transition: transform var(--dext-ui-duration) ease; }
-.resource-group:not([open]) .resource-group-chevron { transform: rotate(-90deg); }
+.resource-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 16px; --dext-tween: transform var(--dext-ui-duration) ease; }
+.resource-group:not([open]) > summary .resource-group-chevron { transform: rotate(-90deg); }
 .resource-tree-actions { display: inline-flex; gap: 4px; margin-left: auto; }
 .resource-icon-button { min-height: 0; width: 26px; height: 26px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; color: var(--vscode-foreground); flex-shrink: 0; }
 .resource-icon-button:hover, .resource-icon-button[aria-expanded="true"] { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }

@@ -45,7 +45,7 @@ function createTab(options: ConversationTabStripOptions, conversation: Conversat
     id: `conversation-tab-${encodeURIComponent(node.value)}`, class: "conversation-tab-label", "aria-controls": options.panel.id
   });
   const activity = Spinner(adapter, {
-    class: "conversation-tab-activity codicon codicon-loading codicon-modifier-spin",
+    class: "conversation-tab-activity codicon", "data-ui-motion": "spin",
     title: "Dext turn running", role: false
   }, "Dext turn running");
   const action = renderUiButton(adapter, tabAction(conversation)) as HTMLButtonElement;
