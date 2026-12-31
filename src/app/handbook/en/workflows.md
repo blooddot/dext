@@ -172,7 +172,7 @@ Before designing a workflow interface, read the [Dext UI Guide](./ui-guide.md) a
 
 Run **Dext: View Resources** and open **UI Kit**. Find a component by name and edit the TypeScript example to preview it. Click **Copy** or **Insert in Input** and run it in Code. The preview renders supported examples only.
 
-For dialogs, floating messages and changes to data, see [Motion and examples](./ui-guide.md#motion-guidelines). Use **Replay** in **UI Kit → Motion**. Choose sequential, staggered or parallel entry with `motion` on `Stack` or `Grid`. See [Choreography and interaction](./ui-guide.md#choreography-and-interaction) and [Standards and implementation references](./ui-guide.md#standards-and-implementation-references). For numbers and lists, call `view.updateComponent` with the same `id` so the view can animate from the previous state. History keeps the final result.
+For dialogs, floating messages and changes to data, see [Motion and examples](./ui-guide.md#motion-guidelines). Use **Play** in **UI Kit → Motion**. Choose sequential, staggered or parallel entry with `motion` on `Stack` or `Grid`. See [Choreography and interaction](./ui-guide.md#choreography-and-interaction) and [Standards and implementation references](./ui-guide.md#standards-and-implementation-references). For numbers and lists, call `view.updateComponent` with the same `id` so the view can animate from the previous state. History keeps the final result.
 
 | Goal | Call | Reading the result |
 | --- | --- | --- |

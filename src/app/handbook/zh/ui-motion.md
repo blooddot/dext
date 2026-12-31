@@ -1,6 +1,6 @@
 ## 动效规范
 
-在 **UI Kit** 搜索下表中的示例名或组件名。**Replay** 重播当前示例，支持局部更新的示例还可点 **Update component**。时长和缓动见 **Design Tokens → Motion**。
+在 **UI Kit** 搜索下表中的示例名或组件名。**Play** 从头播放当前示例，支持局部更新的示例还可点 **Update component**。时长和缓动见 **Design Tokens → Motion**。
 
 | 使用场景 | 组件与触发条件 | UI Kit 示例 |
 | --- | --- | --- |

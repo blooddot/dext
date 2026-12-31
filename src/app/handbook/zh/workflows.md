@@ -172,7 +172,7 @@ console.log(answer.text);
 
 执行 **Dext: View Resources**，进入 **UI Kit**。按名称搜索组件，修改 TypeScript 示例看预览，点击 **Copy** 或 **Insert in Input**，再到 Code 运行。预览只渲染支持的示例。
 
-需要弹框进出、悬浮提示或数据变化反馈时，先看[动效选型与示例](./ui-guide.md#动效规范)。在 **UI Kit → Motion** 用 **Replay** 重播。多项内容一起出现时，用 `Stack` 或 `Grid` 的 `motion` 配置顺序、交错或并行入场，参见[编排与交互](./ui-guide.md#编排与交互)和[规范与实现依据](./ui-guide.md#规范与实现依据)。数值和列表变化用同一个 `id` 调用 `view.updateComponent`，让界面从上一次状态过渡到新状态。历史记录保留最终结果。
+需要弹框进出、悬浮提示或数据变化反馈时，先看[动效选型与示例](./ui-guide.md#动效规范)。在 **UI Kit → Motion** 用 **Play** 播放。多项内容一起出现时，用 `Stack` 或 `Grid` 的 `motion` 配置顺序、交错或并行入场，参见[编排与交互](./ui-guide.md#编排与交互)和[规范与实现依据](./ui-guide.md#规范与实现依据)。数值和列表变化用同一个 `id` 调用 `view.updateComponent`，让界面从上一次状态过渡到新状态。历史记录保留最终结果。
 
 | 目标 | 写法 | 读取结果 |
 | --- | --- | --- |

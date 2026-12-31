@@ -158,11 +158,12 @@ export function mountUiGallery(
   const row = (...controls: HTMLElement[]) => element("div", { class: "gallery-row" }, controls);
   const section = (heading: string, controls: HTMLElement[], ...body: HTMLElement[]) =>
     element("section", {}, [row(element("h2", {}, [heading]), ...controls), ...body]);
-  const replay = button("replay", "Replay", () => {
+  const replay = button("replay", "Play", () => {
     update();
     if (error.textContent) return;
     stage.querySelector<HTMLButtonElement>('[data-gallery-action="open"], dext-ui-overlay > button')?.click();
   });
+  replay.title = "Play the current preview from the start";
   const detail = element("div", { class: "gallery-detail" }, [
     row(title, mode, guide), description, section("Live preview", [replay, narrow], stage),
     section("TypeScript", [feedback, reset, copy, insert], container, error)

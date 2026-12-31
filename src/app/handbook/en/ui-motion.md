@@ -1,6 +1,6 @@
 ## Motion guidelines
 
-Search the **UI Kit** for the example or component name below. Use **Replay** to restart the preview and **Update component** where available to simulate a patch. See **Design Tokens → Motion** for durations and easing.
+Search the **UI Kit** for the example or component name below. Use **Play** to restart the preview and **Update component** where available to simulate a patch. See **Design Tokens → Motion** for durations and easing.
 
 | Use case | Component and trigger | UI Kit example |
 | --- | --- | --- |
