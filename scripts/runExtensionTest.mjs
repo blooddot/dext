@@ -7,15 +7,15 @@ import { runTests } from "@vscode/test-electron";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const configured = process.env.VSCODE_EXECUTABLE_PATH;
-const defaultExecutable = process.platform === "win32"
-  ? join(process.env.LOCALAPPDATA ?? "", "Programs", "Microsoft VS Code", "Code.exe")
+const defaultExecutables = process.platform === "win32"
+  ? [join(process.env.LOCALAPPDATA ?? "", "Programs", "Microsoft VS Code", "Code.exe")]
   : process.platform === "darwin"
-    ? "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
-    : "/usr/bin/code";
-const vscodeExecutablePath = configured || defaultExecutable;
+    ? ["Code", "Electron"].map(name => join("/Applications/Visual Studio Code.app/Contents/MacOS", name))
+    : ["/usr/bin/code"];
+const vscodeExecutablePath = (configured ? [configured] : defaultExecutables).find(existsSync);
 const useDownloadedBuild = process.env.DEXT_TEST_DOWNLOAD === "1";
 
-if (!useDownloadedBuild && !existsSync(vscodeExecutablePath)) {
+if (!useDownloadedBuild && !vscodeExecutablePath) {
   throw new Error("VS Code executable not found. Set VSCODE_EXECUTABLE_PATH to run the host test.");
 }
 
