@@ -2876,8 +2876,6 @@ button.primary.executing::after {
     transparent 72%
   );
   border-radius: inherit;
-  transform: translateX(-125%) skewX(-8deg);
-  animation: dext-running-sheen 2.2s linear infinite;
 }
 
 button.primary.executing > * {
@@ -2890,20 +2888,16 @@ button.primary.executing > * {
   58%, 100% { transform: translateX(125%) skewX(-8deg); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.primary.executing { animation: none; }
-  /* Reduced motion still gets a static highlight instead of losing the
-     running-state affordance entirely. */
-  button.primary.executing::after {
-    animation: none;
-    transform: none;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not(.vscode-reduce-motion, .vscode-high-contrast, .vscode-high-contrast-light) {
+    & button.primary.executing::after {
+      animation: dext-running-sheen var(--dext-motion-shimmer) linear infinite;
+    }
   }
 }
 
 button.primary.circular-action.executing::after {
   background: linear-gradient(105deg, transparent 20%, color-mix(in srgb, currentColor 22%, transparent) 40%, color-mix(in srgb, currentColor 50%, transparent) 50%, color-mix(in srgb, currentColor 22%, transparent) 60%, transparent 80%);
-  animation-duration: 2.4s;
-  animation-timing-function: ease-in-out;
 }
 
 button.primary.circular-action.executing > .codicon,
