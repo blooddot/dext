@@ -502,8 +502,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .agent-todo-item.act
   max-width: 128px;
 }
 
-.conversation-tab-activity, .turn-running { --dext-motion-spin: 700ms; }
-
 .conversation-tab .conversation-tab-activity.codicon {
   display: none;
   flex: 0 0 auto;

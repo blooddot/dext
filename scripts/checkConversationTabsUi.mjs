@@ -89,10 +89,11 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.deepEqual(await states(), [{ running:true,spinner:true,action:false,disabled:true },idle], 'only the executing conversation shows an activity indicator');
   await evaluate(`window.tabRing = document.querySelector('.conversation-tab.running .conversation-tab-activity')`);
   const ringEffects = () => evaluate(`tabRing.getAnimations().map(a => [a.id, a.effect.getTiming().duration])`);
-  const spin = [['dext-loading-spin', 700]];
+  const spin = [['dext-loading-spin', 1375]];
+  await evaluate("document.body.style.setProperty('--dext-motion-spin', '1375ms')");
   assert.deepEqual(await ringEffects(), [], 'the visible running indicator starts static while the engine is unavailable');
   await evaluate(await readFile('dist/webview/motion.js', 'utf8'));
-  assert.deepEqual(await ringEffects(), spin, 'one shared effect drives the running ring');
+  assert.deepEqual(await ringEffects(), spin, 'the running ring inherits the shared spin duration');
   assert.deepEqual(await evaluate(`[getComputedStyle(tabRing).animationName, getComputedStyle(tabRing, '::before').content]`),
     ['none', '""'], 'the icon font adds no second rotation or glyph');
   await evaluate(`document.body.classList.add('vscode-reduce-motion')`);
@@ -115,6 +116,7 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await evaluate('tabs(false)');await settle();
   assert.deepEqual(await states(), [idle,idle], 'completion hides the indicator and restores tab actions');
   assert.deepEqual(await ringEffects(), [], 'completion releases the running animation');
+  await evaluate("document.body.style.removeProperty('--dext-motion-spin')");
   await evaluate(`document.querySelector('.conversation-tab-pin').focus()`);await key('Enter', 13);
   await click('.conversation-tab-close');
   assert.deepEqual(await evaluate(`sent.filter(m=>m.type==='pinConversation'||m.type==='closeConversation')`), [
