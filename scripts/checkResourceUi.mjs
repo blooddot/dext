@@ -288,16 +288,27 @@ try {
       } };
       import { editResourceForm, deleteResourceForm, sharedFormatForm } from "./src/features/resources/presentation/resourceActionForms.ts";
       import { showUi } from "./src/shared/ui/api/interactionUi.ts";
-      import { patchForm } from "./src/features/conversations/presentation/operationForms.ts";
+      import { chooseMany, chooseOne, exportPreview, patchForm } from "./src/features/conversations/presentation/operationForms.ts";
       import { scriptForm, upgradeForm } from "./src/features/resources/presentation/skillPackForms.ts";
-      window.startAction = action => showUi(formHost, ({
-        patch: patchForm([{uri:"file:///workspace/src/feature.ts",before:"const limit = 0;",after:"const limit = 50;"}]),
-        upgrade: upgradeForm([{id:"demo",scope:"project",from:"1.0",to:"1.1",commitFrom:"abc123",commitTo:"def456",detail:"Added one Skill. Local changes will be replaced."}]),
-        install: scriptForm("demo · project", "/workspace/.dext/skill-packs/demo/install.mjs", "/workspace"),
-        edit: editResourceForm({ scope:"project", type:"rule", path:"review.md" }, "Check the public API."),
-        remove: deleteResourceForm("Skill pack demo", "global", ["skills/demo", "skills/review", "skill-packs/demo"], ["demo", "review"]),
-        format: sharedFormatForm("project", ["dev/cases.ts"], ["dev/shared/format.ts"], ["dev/cases.ts","dev/review.ts"])
-      })[action]);
+      window.startAction = action => {
+        const metadata = { ui: formHost };
+        if (action === "server") return chooseOne(metadata, "Verify MCP server", "Server",
+          [{ value:"docs",label:"docs" },{ value:"workspace",label:"workspace" }]);
+        if (action === "select") return chooseMany(metadata, "Select fixes", [
+          { label:"Cannot find name 'readScope'.",description:"src/features/conversations/presentation/operationResults.ts:42:8" },
+          { label:"Parameter is unused.",description:"src/app/operations/history/export.ts:13:4" }
+        ], item => item, "Generate patch");
+        return showUi(formHost, ({
+          patch: patchForm([{uri:"file:///workspace/src/features/conversations/presentation/operationResults.ts",before:"const limit = 0;",after:"const limit = 50;"}], uri => uri.slice("file:///workspace/".length)),
+          upgrade: upgradeForm([{id:"demo",scope:"project",from:"1.0",to:"1.1",commitFrom:"abc123",commitTo:"def456",
+            detail:"Added Skills: review.\\n+ skills/review/SKILL.md\\n~ skills/demo/SKILL.md\\nLocal edits inside these directories are replaced.\\n\\nMoved to Trash:\\n/workspace/.dext/skills/demo"}]),
+          install: scriptForm("demo · project", "/workspace/project with spaces/.dext/skill-packs/demo/install.mjs", "/workspace/project with spaces"),
+          preview: exportPreview("Review changes · 1 turn", "## Changes\\n\\n**Updated** the preview.\\n\\n- Review the patch\\n- Check the tests"),
+          edit: editResourceForm({ scope:"project", type:"rule", path:"review.md" }, "Check the public API."),
+          remove: deleteResourceForm("Skill pack demo", "global", ["skills/demo", "skills/review", "skill-packs/demo"], ["demo", "review"]),
+          format: sharedFormatForm("project", ["dev/cases.ts"], ["dev/shared/review/formatDiagnosticLocations.ts"], ["dev/cases.ts","dev/review.ts"])
+        })[action]);
+      };
       window.cancelAction = () => requests.get("resource-form-" + (requests.size - 1)).respond({kind:"ui", type:"form", status:"cancelled", answers:{}}, 0);
       import { withProgress } from "./src/features/conversations/presentation/operationProgress.ts";
       window.startProgress = (resource, turnId) => {
@@ -498,17 +509,24 @@ try {
     partial: "problems.fix", diagnostics: "problems.list", review: "review.collect", preview: "history.export",
     changes: "history.changes", history: "history.list", packs: "skills.upgrade", script: "skills.update",
     installed: "skills.list", conflict: "review.fix", saved: "history.export", resources: "api.list", checked: "skills.check" };
-  for (const action of ["edit", "remove", "format", "patch", "upgrade", "install"]) {
+  for (const action of ["edit", "remove", "format", "server", "select", "patch", "upgrade", "install", "preview"]) {
     await evaluate(`host({type:'executing',sessionId:'creating',value:true,turnId:'${action}',mode:'code',source:'await ${operations[action] ?? "api." + action}({...})',startedAt:Date.now()});
       window.actionTurn='${action}'; window.actionResult=startAction(actionTurn);void 0`);
     await settle();
     const form = `document.querySelector('[data-turn-id=${action}] form[aria-label]')`;
     if (action === "format") await evaluate(form + ".querySelector('details summary').click()");
-    await captureResourceState("action-" + action, form);
+    if (action === "preview") assert.equal(await evaluate(form + ".querySelector('.markdown-body strong').textContent"), "Updated");
+    await captureResourceState("action-" + action, form, async () => {
+      if (action !== "patch") return;
+      const path = form + ".querySelector('.diff-header strong')";
+      assert.equal(await evaluate(path + ".textContent"), "src/features/conversations/presentation/operationResults.ts");
+      assert.ok(await evaluate(path + ".scrollWidth <= " + path + ".clientWidth + 1"), "Diff path wraps without clipping");
+    });
     assert.ok(await evaluate(form + ".querySelector('button:not([disabled])').tabIndex >= 0"));
     await evaluate("cancelAction()");
     await settle();
-    assert.equal(await evaluate("Promise.race([actionResult.then(value=>value.status),new Promise(done=>setTimeout(()=>done(null),3000))])"), "cancelled");
+    const outcome = await evaluate("Promise.race([actionResult.then(value=>value?.status ?? 'no selection'),new Promise(done=>setTimeout(()=>done(null),3000))])");
+    assert.equal(outcome, action === "server" || action === "select" ? "no selection" : "cancelled");
     await evaluate(`host({type:'executing',sessionId:'creating',value:false,turnId:'${action}'})`);
   }
   const issues = Array.from({length:11}, (_, i) => ({path:"dev/cases.ts", line:i+26, rule:"long-function", severity:"warning",
@@ -718,7 +736,7 @@ try {
     new Promise(resolve => setTimeout(() => resolve(false), 3000))
   ])`), true, "MCP dialog is removed after closing");
   assert.deepEqual(await evaluate(`uiErrors`), []);
-  console.log("PASS: resource tab entry, resource types and palettes, save destinations, shared composer, stop, scoped diff/apply, tab isolation, save failure/retry, retained saved tab, synchronized action colors, neutral disabled actions, keyboard focus, pack tree with tri-state skills, selected-only slash completion, Code creation and refactor forms, Structure finding selection, live import and path validation, creation and refactor progress including repair and failure, Code edit, delete, shared format, partial checks and empty lists, AI report before Draft, hidden/disabled states, 320 px import layout, narrow dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
+  console.log("PASS: resource tabs, palettes, save/retry, shared composer, scoped diff/apply, keyboard focus, pack tree, slash completion, Code creation, refactor, edit, delete, shared format, findings, partial and empty results, diagnostic selection and pagination, review, Skill packs, MCP verification, history, Markdown, single and multi-stage progress, expanded details and errors at 320/520/1000 px in dark/light/high-contrast themes. Screenshots: .tmp-tb/resource-ui");
 } finally {
   server.close();
   try { await shutdown?.(); } catch {}

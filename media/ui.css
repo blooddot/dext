@@ -1238,7 +1238,12 @@ dext-ui-diff {
     display: flex; align-items: center; gap: var(--dext-space-xs); padding: var(--dext-space-xs) var(--dext-space-sm);
     background: var(--vscode-editorGroupHeader-tabsBackground, var(--dext-ui-choice-highlight));
     font-size: var(--dext-font-caption); font-variant-numeric: tabular-nums;
-    & strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    container: diff-toolbar / inline-size;
+    flex-wrap: wrap;
+    & strong { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    @container diff-toolbar (max-width: 24rem) {
+      & strong { flex-basis: 100%; }
+    }
     & .diff-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--dext-ui-success)); }
     & .diff-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground)); }
   }

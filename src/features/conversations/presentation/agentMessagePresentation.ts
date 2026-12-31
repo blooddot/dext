@@ -122,8 +122,8 @@ function section(title: string, value: unknown, options: Partial<Pick<AgentMessa
   return text ? [{ title, text, tone: options.tone ?? "normal", code: options.code ?? false }] : [];
 }
 
-export function presentAgentMessage(raw: string): AgentMessagePresentation {
-  const value = parsedResult(raw);
+export function presentAgentMessage(raw: string, allowStructured = true): AgentMessagePresentation {
+  const value = allowStructured ? parsedResult(raw) : undefined;
   if (!value) return {
     structured: false,
     kind: "message",

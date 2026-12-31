@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { isUserInstruction } from "../src/features/conversations/presentation/agentMessagePresentation.js";
 
 // Replaying a stored turn renders one event per call, so building the whole
 // Process copy timeline each time made opening a long turn quadratic in it.
@@ -16,7 +17,7 @@ describe("Process copy payload", () => {
     const copyText = vi.fn(() => "whole timeline");
     const setProcessCopy = vi.fn<(read: () => string) => void>();
     const context = {
-      trace: { renderEvent: vi.fn(), copyReader: () => copyText },
+      isUserInstruction, trace: { renderEvent: vi.fn(), copyReader: () => copyText },
       transcript: { active: { ensureBody: () => ({ setProcessCopy }) } },
       agentTokenUsage: undefined, agentProgressState: "Thinking",
       updateAgentProgress: vi.fn(), updateTurnTokenUsage: vi.fn()

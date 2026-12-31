@@ -32,6 +32,28 @@ export function renderInputSource<E>(adapter: UiRenderAdapter<E>, source: string
   });
 }
 
+export function renderInstructionText<E>(adapter: UiRenderAdapter<E>, text: string, spill?: E): E {
+  return adapter.element("div", { class: "turn-instruction-text markdown-body" }, [
+    ...renderInputSource(adapter, text), ...(spill ? [spill] : [])
+  ]);
+}
+
+export function renderSingleInstruction<E>(adapter: UiRenderAdapter<E>, row: E): E {
+  return adapter.element("div", { class: "turn-instructions", "data-turn-section": "instructions" }, [
+    adapter.element("div", { class: "turn-instruction-label" }, ["User instruction"]), row
+  ]);
+}
+
+export function renderInstructionGroup<E>(adapter: UiRenderAdapter<E>, rows: readonly E[]) {
+  const count = adapter.element("span", {}, [String(rows.length)]);
+  const label = adapter.element("span", {}, ["User instructions · ", count]);
+  const items = adapter.element("div", { class: "turn-instruction-items" }, rows);
+  const section = Disclosure(adapter, DisclosureTrigger(adapter, [TraceChevron(adapter), label]), [items], {
+    class: "turn-section turn-instructions", "data-turn-section": "instructions"
+  });
+  return { section, count, items };
+}
+
 interface TurnHeader<E> {
   name: string;
   renamed: boolean;

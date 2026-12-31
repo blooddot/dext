@@ -19,6 +19,7 @@ interface MessageBody {
   kind: "message";
   raw: string;
   final: boolean;
+  output?: true;
   paintedAt?: number;
   timer?: number;
 }
@@ -134,6 +135,7 @@ export class AgentTraceView {
   private renderFrame: number | undefined;
   // Detached conversation nodes and older turns retain their own latest text.
   private readonly bodies = new WeakMap<HTMLElement, MessageBody | CommandBody>();
+  private readonly answers = new WeakMap<HTMLElement, { id: string; body: HTMLElement; state: MessageBody }>();
   /** Copy payloads in rendered order, updated while the turn streams. */
   private copyEvents = new Map<string, AgentStreamEvent>();
   private copySequence = 0;
@@ -219,6 +221,50 @@ export class AgentTraceView {
     this.commandIds = new Set();
     this.copyEvents = new Map();
     this.copySequence = 0;
+  }
+
+  /** A provider may identify a message as final only after its last chunk. */
+  renderAnswer(output: HTMLElement, id: string, event: LiveAgentEvent): void {
+    const key = `prose:${id}`;
+    const previous = this.eventItems.get(key);
+    if (previous) {
+      previous.row.remove();
+      this.eventItems.delete(key);
+      this.copyEvents.delete(key);
+    }
+    const row = output.firstElementChild;
+    let answer = row instanceof HTMLElement ? this.answers.get(row) : undefined;
+    if (!answer || answer.id !== id) {
+      if (answer) row?.remove();
+      if (event.answerDisplay === "onCompletion" || !event.text) return;
+      const adapter = domUiAdapter(this.host.document);
+      const body = adapter.element("div", { class: "output-text-copyable" }, []);
+      const state: MessageBody = { kind: "message", raw: "", final: false, output: true };
+      answer = { id, body, state };
+      this.bodies.set(body, state);
+      const section = adapter.element("section", { class: "execution-result" }, [body]);
+      this.answers.set(section, answer);
+      output.replaceChildren(section);
+    }
+    answer.state.raw = streamText(answer.state.raw, event);
+    this.markPending(answer.body, event.done);
+    this.host.revealResult();
+  }
+
+  /** Let the normal result renderer reuse the Markdown nodes the reader already sees. */
+  finishAnswer(output: HTMLElement, text: string): HTMLElement | undefined {
+    const row = output.firstElementChild;
+    if (!(row instanceof HTMLElement)) return undefined;
+    const answer = this.answers.get(row);
+    if (!answer) return undefined;
+    this.answers.delete(row);
+    this.clearMessageTimer(answer.state);
+    this.pendingRenders.delete(answer.body);
+    answer.body.removeAttribute("data-trace-pending");
+    answer.state.raw = text;
+    answer.state.final = true;
+    this.renderMessageItem(answer.body, answer.state);
+    return answer.body;
   }
 
   /** Renders a process event into the current panel. */
@@ -361,7 +407,7 @@ export class AgentTraceView {
   }
 
   private renderMessageItem(body: HTMLElement, state: MessageBody): void {
-    const presentation = presentAgentMessage(state.raw);
+    const presentation = presentAgentMessage(state.raw, !state.output);
     const previous = body.querySelector<HTMLElement>(":scope > .markdown-body");
     // An inert document avoids loading images in the comparison tree.
     const document = this.host.document;

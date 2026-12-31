@@ -48,7 +48,8 @@ export async function repair(context: OperationCall, items: Target[], current: (
     if (!await insideRealRoot(root, fileURLToPath(change.uri), { allowRoot: false })) throw new Error("Patch leaves workspace.");
   }
   advance(2, true);
-  if (!await submit(metadata, patchForm(changes))) return receipt("cancelled", "Patch discarded.");
+  const displayPath = (uri: string) => relative(root, fileURLToPath(uri)).split(sep).join("/");
+  if (!await submit(metadata, patchForm(changes, displayPath))) return receipt("cancelled", "Patch discarded.");
   if (!await valid()) return receipt("conflict", "Selection changed after preview.");
   context.app.requireTrustedRoot();
   metadata.signal?.throwIfAborted();
@@ -58,7 +59,7 @@ export async function repair(context: OperationCall, items: Target[], current: (
   const observer = watch?.(picks.map(item => item.path));
   try {
     const { result: applied } = await apply(context, result);
-    const files = applied.files.map(file => relative(root, fileURLToPath(file.uri)).split(sep).join("/"));
+    const files = applied.files.map(file => displayPath(file.uri));
     if (applied.status !== "applied") return receipt(applied.status, applied.summary, files);
     advance(3);
     return receipt("applied", applied.summary, files, await observer?.wait());

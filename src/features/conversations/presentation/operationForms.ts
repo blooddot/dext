@@ -9,6 +9,15 @@ export function actionForm(title: string, children: Parameters<typeof ui.Form>[0
   ] });
 }
 
+export function exportPreview(label: string, markdown: string) {
+  const limit = 4000;
+  return { ...actionForm("Export Markdown", [
+    ui.Text({ text: label, tone: "muted" }),
+    ...(markdown.length > limit ? [ui.Alert({ tone: "info", text: "Preview shortened. The saved file includes the full selection." })] : []),
+    ui.Markdown({ source: markdown.slice(0, limit) })
+  ], "Save as…", false, "Close preview"), id: "history-export-preview" };
+}
+
 export async function submit(metadata: ExecutionMetadata, form: ReturnType<typeof actionForm> & { id?: string }) {
   if (!metadata.ui) throw new Error("Open this action in a Code conversation.");
   const reply = await showUi(metadata.ui, form, metadata.signal);
@@ -26,8 +35,9 @@ export async function chooseMany<T>(metadata: ExecutionMetadata, title: string, 
       return { value: String(i), label: label.slice(0, 1900), description: description.slice(0, 1900) };
     });
     const more = offset + page.length < items.length;
+    const label = items.length === page.length ? "Include in this run" : `Items · ${offset + 1}–${offset + page.length} of ${items.length}`;
     const values = await submit(metadata, actionForm(title, [
-      ui.CheckboxGroup({ name: "items", label: "Selected items · " + (offset + 1) + "–" + (offset + page.length) + " of " + items.length,
+      ui.CheckboxGroup({ name: "items", label,
         options, required: false, defaultValue: options.map(option => option.value) })
     ], more ? "Next" : action));
     if (!values) return;
@@ -37,26 +47,27 @@ export async function chooseMany<T>(metadata: ExecutionMetadata, title: string, 
   return selected;
 }
 
-export async function chooseOne(metadata: ExecutionMetadata, title: string, items: { value: string; label: string }[]) {
+export async function chooseOne(metadata: ExecutionMetadata, title: string, label: string, items: { value: string; label: string }[]) {
   if (!items.length) throw new Error("No matching items available.");
   for (let offset = 0; offset < items.length; offset += 50) {
     const options = items.slice(offset, offset + 50);
     if (offset + 50 < items.length) options.push({ value: "__next_page__", label: "Next page" });
-    const values = await submit(metadata, actionForm(title, [ui.Select({ name: "item", label: title, options })], "Continue"));
+    const values = await submit(metadata, actionForm(title, [ui.Select({ name: "item", label, options })], "Continue"));
     if (!values) return;
     if (typeof values.item === "string" && values.item !== "__next_page__") return values.item;
   }
 }
 
-export function patchForm(changes: PatchChange[]) {
+export function patchForm(changes: PatchChange[], displayPath: (uri: string) => string) {
   return actionForm("Review changes", changes.map(change => {
     const before = change.before === "" ? [] : change.before.split("\n");
     const after = change.after === "" ? [] : change.after.split("\n");
     const start = (change.range?.start.line ?? 0) + 1;
     const patch = ["@@ -" + start + "," + before.length + " +" + start + "," + after.length + " @@",
       ...before.map(line => "-" + line), ...after.map(line => "+" + line)].join("\n");
-    return ui.Disclosure({ title: change.uri, meta: "L" + start, open: changes.length === 1, children: [
-      ui.Diff({ label: change.uri, mode: "inline", patch })
-    ] });
+    const path = displayPath(change.uri);
+    const diff = ui.Diff({ label: path, mode: "inline", patch });
+    if (changes.length === 1) return diff;
+    return ui.Disclosure({ title: path, meta: "L" + start, children: [diff] });
   }), "Apply", false, "Discard");
 }

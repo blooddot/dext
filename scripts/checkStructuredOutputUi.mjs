@@ -366,6 +366,44 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.match(proseCopy, /Following the group[\s\S]*Reviewing results/);
   assert.ok(proseCopy.endsWith('Reviewing results\n\nUser instruction\n' + instruction.text));
   assert.doesNotMatch(proseCopy, /First|start|Second|other|EncodedCommand|one\.ts|EditDone/);
+  const instructions = "document.querySelector('.turn-instructions')";
+  assert.equal(await evaluate(`${instructions}.checkVisibility()`), false);
+  await click(processSummary);
+  assert.equal(await evaluate(`${instructions}.querySelector('.turn-instruction-label').innerText`), 'User instruction');
+  await click('.turn-instructions .attachment-open');
+  assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='openFileReference')"),
+    { type: 'openFileReference', sessionId: 'active', turnId: record.id, reference: instructionImage });
+  const secondInstruction = { ...instruction, id: 'steer-2', text: '只传本次检查发现的问题，按文件分组。', replace: true };
+  const appendInstruction = async event => {
+    await evaluate(`host({type:'agentEvent',sessionId:'active',event:${JSON.stringify(event)}})`);
+    await settle();
+  };
+  await appendInstruction(secondInstruction);
+  assert.equal(await evaluate(`${instructions}.innerText.trim()`), 'User instructions · 2');
+  assert.equal(await evaluate(`${instructions}.firstElementChild===document.activeElement`), true);
+  await key('Enter', 13);
+  await appendInstruction({ ...secondInstruction, id: 'steer-3' });
+  await appendInstruction(secondInstruction);
+  assert.deepEqual(await evaluate(`[
+    ${instructions}.open, ${instructions}.firstElementChild===document.activeElement,
+    ${instructions}.firstElementChild.innerText, [...${instructions}.querySelectorAll('.turn-instruction-text')].map(el=>el.textContent)
+  ]`), [true, true, 'User instructions · 3', [
+    instruction.text.replace('@.dext-global/attachments/', ''), secondInstruction.text, secondInstruction.text
+  ]]);
+  for (const width of [320, 480, 1000]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settle();
+    assert.equal(await evaluate(`[...${instructions}.querySelectorAll('.turn-instruction-text')].every(el=>
+      el.checkVisibility() && el.scrollWidth<=el.clientWidth+1)`), true, 'Expanded instructions fit at ' + width);
+  }
+  await click(processSummary);
+  assert.equal(await evaluate(`${instructions}.checkVisibility()`), false);
+  await click(processSummary);
+  assert.equal(await evaluate(`${instructions}.open && ${instructions}.checkVisibility()`), true);
+  await click('.turn-instructions > summary');
+  assert.equal(await evaluate(`${instructions}.innerText.trim()`), 'User instructions · 3');
+  await click(processSummary);
+  console.log('PASS live instructions group in arrival order, keep keyboard focus and hide all text when collapsed');
   await click(allView);
   assert.equal(await evaluate(`firstCommand.open && firstCommand.offsetHeight>0 && firstCommand===document.querySelector('.agent-trace-command')`), true);
   console.log('PASS Text filters grouped, standalone and incoming tools, preserves counts, copy scope and open commands');
@@ -549,11 +587,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   await settle();
   assert.deepEqual(await evaluate("messages.findLast(m=>m.type==='loadStoredTurn')"),
     { type: 'loadStoredTurn', sessionId: 'active', turnId: 'clean-row' });
-  await evaluate(`host({type:'storedTurn',sessionId:'active',turn:${JSON.stringify({ ...cleanCopy, process: record.process, timing: finalTiming })}})`);
+  await evaluate(`host({type:'storedTurn',sessionId:'active',turn:${JSON.stringify({ ...cleanCopy, process: [...record.process, instruction, secondInstruction], timing: finalTiming })}})`);
   await settle();
   assert.equal(await evaluate("document.querySelector('.json-output-text').textContent"), displayed);
   assert.equal(await evaluate("document.querySelector('[data-turn-section=process]').open"), false);
+  assert.equal(await evaluate(`${instructions}.innerText.trim()`), 'User instructions · 2');
+  assert.equal(await evaluate("document.querySelectorAll('.agent-stream-panel [data-user-instruction]').length"), 0);
   await click(processSummary);
+  assert.equal(await evaluate(`${instructions}.checkVisibility()`), false);
+  assert.equal(await evaluate("document.querySelectorAll('.agent-stream-panel [data-user-instruction]').length"), 2);
   assert.ok(await evaluate("document.querySelector('[data-turn-section=process]').textContent.includes('Historical trace')"));
   assert.ok(await evaluate("!!document.querySelector('.agent-trace-command')"));
   console.log('PASS Clean Fork loads saved Thinking for the opened row');
@@ -1044,6 +1086,21 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   assert.equal(await evaluate("messages.findLast(m=>m.type==='copy').text"), 'User instruction\n' + instruction.text);
   await click(allView);
   console.log('PASS Text shows and copies user instructions even with no agent prose');
+
+  const failedSteer = { ...steered, output: '', error: 'Run interrupted', process: [instruction, secondInstruction] };
+  await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(failedSteer))};
+    document.querySelector('.history-record').open=true;`);
+  assert.equal(await evaluate(`${instructions}.innerText.trim()`), 'User instructions · 2');
+  assert.match(await evaluate("document.querySelector('.turn-output').innerText"), /Run interrupted/);
+  await evaluate('richCopies.length=0');
+  await click('.turn-output > [data-copy]');
+  assert.equal(await evaluate("richCopies[0].getType('text/plain').then(blob=>blob.text())"), 'Run interrupted');
+  await click('.turn-instructions > summary');
+  assert.deepEqual(await evaluate(`[...${instructions}.querySelectorAll('.turn-instruction-text')].map(el=>el.textContent)`),
+    [instruction.text.replace('@.dext-global/attachments/', ''), secondInstruction.text]);
+  await click(processSummary);
+  assert.equal(await evaluate(`${instructions}.checkVisibility()`), false);
+  console.log('PASS interrupted History keeps instructions together and its error visible');
 
   await evaluate(`document.getElementById('history-fixture').innerHTML=${JSON.stringify(renderHistoryRecord(markdownRecord))};
     document.querySelector('.history-record').open=true;`);

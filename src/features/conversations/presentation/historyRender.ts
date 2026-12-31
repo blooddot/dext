@@ -4,7 +4,7 @@ import { turnChanges, type TurnChange } from "../domain/turnDiff.js";
 import { turnMetrics } from "./turnMetrics.js";
 import { FileReferenceChip, fileReferenceChipDescriptor } from "../../../shared/ui/components/content/fileReferenceChip.js";
 import { renderUiButton, renderToolbar } from "../../../shared/ui/components/pageControls.js";
-import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderInputSource, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderCompaction, renderInputSource, renderInstructionGroup, renderInstructionText, renderSingleInstruction, renderProcessFilter, renderTurnSection, renderTurnHeader, renderTurnOutput, renderTurnMarkdown, renderTurnJson, renderTurnResult, renderTurnMessage, renderTurnSteps, renderTurnError } from "./turnComponents.js";
 import { htmlUiAdapter, type HtmlFragment } from "../../../shared/ui/rendering/htmlUiAdapter.js";
 import { CodeBlock, Markdown } from "../../../shared/ui/components/content/contentComponents.js";
 import { Disclosure, DisclosureTrigger } from "../../../shared/ui/components/content/disclosure.js";
@@ -345,9 +345,16 @@ function renderRecordBody(
   const errorHtml = record.error ? renderTurnError(htmlUiAdapter, record.error).html : "";
   const outputCopy = entries ? turnOutputCopyText(entries, record.error) : record.error || record.output;
   const processSummary = processSection(turn.process, record, sessionId, lazyProcess);
+  const instructions = record.process.flatMap((event, index) => {
+    if (!isUserInstruction(event)) return [];
+    const spill = spillButton("Open full instruction", lines?.[index]);
+    return [renderInstructionText(htmlUiAdapter, event.text, spill ? { html: spill } : undefined)];
+  });
+  const instructionSummary = instructions.length > 1 ? renderInstructionGroup(htmlUiAdapter, instructions).section.html
+    : instructions.length ? renderSingleInstruction(htmlUiAdapter, instructions[0]!).html : "";
   const outputSection = renderTurnOutput(htmlUiAdapter, [{ html: outputHtml + errorHtml + spillButton("Open full error", lines?.error) }],
     outputCopy ? { html: copyButton(outputCopy, "Copy output") } : undefined).section.html;
-  return `${todoHtml}${processSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}`;
+  return `${todoHtml}${processSummary}${instructionSummary}${outputSection}${changedFiles(changes, sessionId, record.id)}${turnMetrics(htmlUiAdapter, turnUsage(record.process), record.timing).map(item => item.html).join("")}`;
 }
 
 /** The name a conversation carries until the user renames it: the opening line

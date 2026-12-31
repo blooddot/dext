@@ -248,7 +248,8 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
     }
     await execution.steer(text, imagePaths);
     this.options.events.append(sessionId, execution.events, {
-      phase: "tool", toolKind: "step", solo: true, title: "User instruction", text, done: true
+      phase: "tool", id: randomBytes(12).toString("hex"), toolKind: "step", solo: true, title: "User instruction",
+      text, replace: true, done: true
     });
   }
 
@@ -320,6 +321,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       outputLanguage: useConversationResources ? this.options.host.outputLanguage() ?? null : null,
       ...(mode === "ask" && !resource && session.activePlanPath ? { discussionPlan: session.activePlanPath } : {})
     };
+    const previewAnswer = !resource && (mode === "agent" || (mode === "ask" && !conversationTurn.discussionPlan));
     const selectedRules = useConversationResources ? [...(selection.rules ?? [])] : [];
     const selectedSkills = useConversationResources ? [...(selection.skills ?? [])] : [];
     // Pi packages are a provider capability rather than conversation content,
@@ -445,7 +447,11 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
           const scoped = planRun ? { ...event, id: `plan-round-${planRun.rounds}:${event.id ?? "stream"}` } : event;
           const updates = todoProgress ? todoProgress.consume(scoped) : [event];
           for (const update of updates) {
-            this.options.events.append(sessionId, events, { ...update });
+            const row = { ...update };
+            if (previewAnswer && row.phase === "message" && row.finalAnswer && row.id) {
+              row.answerDisplay = row.done ? "onCompletion" : "stream";
+            }
+            this.options.events.append(sessionId, events, row);
           }
         },
         onMcpEvent: (event: McpProcessEvent) => {
@@ -637,6 +643,7 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
       }
       this.options.sessions.recordTurn(sessionId, turn);
       await this.options.sessions.postConversationState();
+      this.options.events.flush();
       await this.options.notifier.executed(sessionId, turnId, response);
     } catch (error) {
       failed = true;
@@ -649,11 +656,21 @@ export class TurnExecutionCoordinator implements TurnInteractionPort {
         outcome = planExecution.planOutcome;
       }
       const response = error instanceof DextRunError || error instanceof ExecutionCancelledError ? error.response : undefined;
+      // With no committed answer, keep the last received text in Thinking for
+      // both the open turn and its history. Output will show the failure.
+      for (const [index, event] of events.entries()) {
+        if (!event.answerDisplay) continue;
+        const message = { ...event, replace: true, done: true };
+        delete message.answerDisplay;
+        events[index] = message;
+        this.options.events.append(sessionId, events, message);
+      }
       const turn = await this.options.history.addFailure(source, events, error, sessionId, mode, turnId, await recordContext(), response);
       saved = turn;
       await this.options.sessions.saveProviderSessions(session);
       this.options.sessions.recordTurn(sessionId, turn);
       await this.options.sessions.postConversationState();
+      this.options.events.flush();
       await this.options.notifier.failed(sessionId, turnId, error instanceof Error ? error.message : String(error), planExecution?.planOutcome, response);
     } finally {
       clearInterval(timer);

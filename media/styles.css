@@ -3387,6 +3387,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record > su
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .output-turn-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .history-record-time,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-mode,
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-instruction-label,
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section.turn-instructions > summary,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section.agent-input-history > summary,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="changes"] > summary,
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-turn-section="process"] > summary {
@@ -3581,7 +3583,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 }
 .turn-activity .turn-section-meta > span { display: inline-block; white-space: pre; }
 .turn-activity .metric-panels { margin-bottom: 6px; }
-.turn-activity + .turn-output:has(> .turn-output-body:empty) { display: none; }
+.turn-activity ~ .turn-output:has(> .turn-output-body:empty) { display: none; }
 
 .turn-section {
   margin: 0;
@@ -3606,6 +3608,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   margin-top: var(--dext-space-sm);
 }
 
+.turn-section.turn-instructions > summary,
 .turn-section.agent-input-history > summary,
 .turn-section[data-turn-section="changes"] > summary,
 .turn-section[data-turn-section="process"] > summary {
@@ -3618,6 +3621,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   font-size: 12px;
 }
 
+.turn-section.turn-instructions > summary > .disclosure-chevron,
 .turn-section.agent-input-history > summary > .disclosure-chevron,
 .turn-section[data-turn-section="changes"] > summary > .disclosure-chevron,
 .agent-input-disclosure > summary > .disclosure-chevron,
@@ -3628,6 +3632,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   transition: opacity var(--dext-ui-duration) ease-out, transform var(--dext-ui-duration) ease-out;
 }
 
+.turn-section.turn-instructions[open] > summary,
 .turn-section.agent-input-history[open] > summary,
 .turn-section[data-turn-section="changes"][open] > summary,
 .turn-section[data-turn-section="process"][open] > summary {
@@ -3651,6 +3656,21 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
   padding-left: 8px;
 }
 
+.turn-instructions { margin-top: var(--dext-space-sm); }
+.turn-instruction-label { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.turn-instruction-text.markdown-body { margin: 0; white-space: pre-wrap; }
+.turn-instruction-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dext-space-sm);
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--dext-quiet-divider);
+}
+:is([data-turn-section="process"][open], .turn-activity:has(> [data-turn-section="process"][open])) + .turn-instructions {
+  display: none;
+}
+
 /* The answer is never a fold target. */
 .turn-output {
   margin-top: 14px;
@@ -3659,7 +3679,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .turn-section[data-t
 }
 
 /* Carry the open Thinking rail across the divider at the start of the answer. */
-:is([data-turn-section="process"][open], .turn-activity:has(> [data-turn-section="process"][open])) + .turn-output {
+:is([data-turn-section="process"][open], .turn-activity:has(> [data-turn-section="process"][open])) ~ .turn-output {
   position: relative;
   margin-top: 8px;
   &::before {

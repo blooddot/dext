@@ -539,6 +539,8 @@ export interface AgentStreamEvent {
   done?: boolean;
   /** Set only when the provider identifies the final answer. */
   finalAnswer?: boolean;
+  /** Only a top-level reply identified before completion can stream into Output. */
+  answerDisplay?: "stream" | "onCompletion";
   eventType?: string;
   compactionResult?: AgentCompactionResult;
   usage?: AgentTokenUsage;

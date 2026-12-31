@@ -1,8 +1,7 @@
 import type { OperationCall } from "../../codeOperations.js";
 import type { OperationResult } from "../../../shared/contracts/operationResults.js";
 import { conversationMarkdown, historyTurnMarkdown } from "../../../features/conversations/presentation/historyRender.js";
-import { actionForm, submit } from "../../../features/conversations/presentation/operationForms.js";
-import { ui } from "../../../shared/ui/api/uiComponents.js";
+import { exportPreview, submit } from "../../../features/conversations/presentation/operationForms.js";
 import { selection } from "./shared/selection.js";
 
 export async function exportHistory(context: OperationCall): Promise<OperationResult<"historyExport">> {
@@ -14,10 +13,7 @@ export async function exportHistory(context: OperationCall): Promise<OperationRe
   const markdown = turn ? historyTurnMarkdown(turn, session.turns.indexOf(turn)) : conversationMarkdown(session);
   let save = args.save === true;
   if (args.echo || save) {
-    const preview = markdown.length > 4000 ? markdown.slice(0, 4000) + "\n… [preview truncated]" : markdown;
-    const response = await submit(metadata, { ...actionForm("Export Markdown", [
-      ui.Text({ text: label }), ui.CodeBlock({ code: preview })
-    ], "Save as…", false, "Close preview"), id: "history-export-preview" });
+    const response = await submit(metadata, exportPreview(label, markdown));
     if (!response && save) return cancelled;
     save = !!response;
   }

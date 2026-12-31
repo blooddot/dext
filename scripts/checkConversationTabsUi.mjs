@@ -287,6 +287,12 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
     'the collapsed result is not rendered in the background');
   await evaluate(`host({type:'executing',sessionId:'active',turnId:'live',source:'Current task',value:true,switchId:${switchId}})`);
   assert.deepEqual(await openTurns(), ['live'], 'only the running turn opens on replay');
+  await evaluate(`host({type:'agentEvents',sessionId:'active',switchId:${switchId},events:[
+    {phase:'message',id:'reply',answerDisplay:'stream',text:'Restored answer',replace:true,done:true}]});
+    host({type:'agentEvent',sessionId:'pinned',event:{phase:'message',id:'reply',answerDisplay:'stream',text:'Other tab'}})`);
+  await settle();
+  assert.equal(await evaluate(`document.querySelector('[data-turn-id="live"] .turn-output-body').textContent.trim()`),
+    'Restored answer', 'returning to a running tab restores its answer while execution settles');
   await click('details.output-turn[data-turn-id="saved"] > summary');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.turn-running')].filter(ring =>
     ring.getAnimations().some(a => a.id === 'dext-loading-spin')).map(ring => ring.closest('[data-turn-id]').dataset.turnId)`),

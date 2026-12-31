@@ -18,7 +18,7 @@ import {
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import type { UiButton } from "../../../shared/ui/contracts/uiComposition.js";
 import { renderToolbar, renderUiButton } from "../../../shared/ui/components/pageControls.js";
-import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderInputSource, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
+import { renderTurnChanges, renderTurnChangeLink, renderTurnChangeRow, renderInputSource, renderInstructionGroup, renderInstructionText, renderSingleInstruction, renderProcessFilter, renderTurnHeader, renderTurnOutput, renderTurnSection } from "../presentation/turnComponents.js";
 import { openForkMenu } from "./forkMenu.js";
 import type { CompactForkRequest } from "../contracts/protocol.js";
 import { turnMetrics } from "../presentation/turnMetrics.js";
@@ -47,6 +47,7 @@ export interface OutputTurnElements {
 }
 
 interface OutputTurnBody {
+  addInstruction(text: string, id?: string, spill?: HTMLElement): void;
   setRunning(running: boolean): void;
   process: HTMLElement;
   processDisclosure: HTMLDetailsElement;
@@ -327,6 +328,9 @@ export class TranscriptView {
     const todos = this.host.createTodos();
     const questions = this.host.createQuestions(turnId, sessionId);
     const output = renderTurnOutput(adapter, []);
+    const instructionIds = new Set<string>();
+    let singleInstruction: HTMLElement | undefined;
+    let instructionGroup: ReturnType<typeof renderInstructionGroup<HTMLElement>> | undefined;
     if (lines && lines !== true) {
       if (lines.process !== undefined) process.body.append(spillButton("Open saved process text", lines.process));
       if (lines.error !== undefined) output.section.append(spillButton("Open full error", lines.error));
@@ -341,6 +345,25 @@ export class TranscriptView {
       [todos.element, questions.element, process.disclosure, output.section, changes.disclosure, footer]);
     disclosure.append(body);
     return {
+      addInstruction(text, id, spill) {
+        if (id && instructionIds.has(id)) return;
+        if (id) instructionIds.add(id);
+        const row = renderInstructionText(adapter, text, spill);
+        if (instructionGroup) {
+          instructionGroup.items.append(row);
+          instructionGroup.count.textContent = String(instructionGroup.items.childElementCount);
+        } else if (singleInstruction) {
+          const section = singleInstruction.parentElement!;
+          const hadFocus = section.contains(document.activeElement);
+          instructionGroup = renderInstructionGroup(adapter, [singleInstruction, row]);
+          section.replaceWith(instructionGroup.section);
+          if (hadFocus) instructionGroup.section.querySelector("summary")?.focus({ preventScroll: true });
+          singleInstruction = undefined;
+        } else {
+          singleInstruction = row;
+          output.section.before(renderSingleInstruction(adapter, row));
+        }
+      },
       setRunning: (running: boolean) => {
         if (running === Boolean(activity)) return;
         const focus = document.activeElement;

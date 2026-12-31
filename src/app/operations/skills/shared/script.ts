@@ -13,7 +13,7 @@ export async function script(context: OperationCall, action: "install" | "update
     const cwd = app.requireTrustedRoot();
     const items = (await list(context)).items.filter(item => item[action] && (!args.pack || args.pack === item.id));
     if (!items.length) throw new Error("No installed pack provides this script.");
-    const index = args.pack && items.length === 1 ? "0" : await chooseOne(metadata, "Select pack", items.map((item, i) =>
+    const index = args.pack && items.length === 1 ? "0" : await chooseOne(metadata, "Select pack", "Skill pack", items.map((item, i) =>
       ({ value: String(i), label: item.name + " · " + item.scope })));
     const pack = items[Number(index)];
     if (!pack) return { status: "cancelled", pack: "", scope: "project", output: "" };

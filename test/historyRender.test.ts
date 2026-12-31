@@ -16,7 +16,7 @@ function choiceRows(html: string): [string, string][] {
  * repeats the timeline text and would confuse source-order assertions. */
 function processBody(html: string): string {
   const start = html.indexOf('data-turn-section="process"');
-  const end = html.indexOf('data-turn-section="output"', start);
+  const end = html.slice(start).search(/data-turn-section="(?:instructions|output)"/) + start;
   return html.slice(html.indexOf("</summary>", start), end);
 }
 

@@ -24,7 +24,7 @@ export function deleteResourceForm(label: string, scope: ResourceScope, targets:
   return ui.Form({ title: "Delete " + label + "?", children: [
     ui.Text({ text: RESOURCE_PAGE_LABELS[scope] + " · Move to Trash" }),
     ...(skills.length ? [ui.Alert({ tone: "warning", text: "This removes the entire pack, including " + skills.join(", ") + "." })] : []),
-    ui.CodeBlock({ code: targets.join("\n") }),
+    ui.Code({ text: targets.join("\n") }),
     ...(index ? [ui.Text({ text: "Remove the public export and keep private modules." }), ui.Code({ text: index })] : [])
   ], footer: [cancel(), ui.Button({ action: "submit", label: "Move to Trash", variant: "danger" })] });
 }
@@ -32,9 +32,9 @@ export function deleteResourceForm(label: string, scope: ResourceScope, targets:
 export function sharedFormatForm(scope: ResourceScope, writable: string[], shared: string[], affected: string[]) {
   return ui.Form({ title: "Format shared modules", children: [
     ui.Text({ text: RESOURCE_PAGE_LABELS[scope] + " · Changes stay in the editor for review." }),
-    ui.CodeBlock({ code: shared.join("\n") }),
+    ui.Code({ text: shared.join("\n") }),
     ...(affected.length ? [ui.Disclosure({ title: "Affected APIs", meta: String(affected.length), children: [
-      ui.CodeBlock({ code: affected.join("\n") })
+      ui.Code({ text: affected.join("\n") })
     ] })] : [ui.Text({ text: "No static public callers found." })])
   ], footer: [cancel(), ...(writable.length ? [ui.Button({ action: "skip", label: "Skip shared", variant: "secondary" })] : []),
     ui.Button({ action: "submit", label: "Include shared", variant: "primary" })] });

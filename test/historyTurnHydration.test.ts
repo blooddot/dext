@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { prepareHistoryTrace } from "../src/features/conversations/domain/agentTraceReplay.js";
+import { isUserInstruction } from "../src/features/conversations/presentation/agentMessagePresentation.js";
 import { readHistoryResponse } from "../src/features/conversations/domain/historyResponse.js";
 import { turnUsage, presentTurn } from "../src/features/conversations/presentation/turnPresentation.js";
 import { renderTurnResult } from "../src/features/conversations/presentation/turnComponents.js";
@@ -94,7 +95,7 @@ function harness() {
     pendingAgentEventBatches: [{ sessionId: "session", events: [{ phase: "message", text: "live delta" }] }], agentEventBatchFrame: 2
   };
   const context = {
-    prepareHistoryTrace, readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, turnUsage,
+    prepareHistoryTrace, isUserInstruction, readHistoryResponse, presentTurn, renderTurnResult, domUiAdapter, turnUsage,
     ...state, turn, record, executing: true, trace, transcript,
     // The Webview's acceptance cache and plan-label state, mirroring the host.
     planAcceptanceBySession: new Map(), planLabelStates: new WeakMap(),

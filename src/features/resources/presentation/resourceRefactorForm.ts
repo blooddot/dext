@@ -54,7 +54,7 @@ function scopeForm(defaults: RefactorScope, project: boolean) {
 
 function fileDetails(label: string, paths: string[]) {
   if (!paths.length) return [];
-  return [ui.Disclosure({ title: label, meta: String(paths.length), children: [ui.CodeBlock({ code: paths.join("\n") })] })];
+  return [ui.Disclosure({ title: label, meta: String(paths.length), children: [ui.Code({ text: paths.join("\n") })] })];
 }
 
 async function reviewGoals(host: UiInteraction, scope: RefactorScope, review: ReviewedScope, input: string, signal?: AbortSignal) {

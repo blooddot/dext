@@ -420,11 +420,14 @@ it("preserves raw unknown history while bounding new interaction summaries and o
   expect(sessions[0]?.turns[0]).toEqual(legacy);
 });
 
-it("stores only the scope of a Markdown preview", async () => {
+it.each([
+  { type: "CodeBlock", code: "other conversation body" },
+  { type: "Markdown", source: "other conversation body" }
+] as const)("stores only the scope of a $type export preview", async preview => {
   const store = memoryStore(new MemoryHistoryBackend());
   const form = uiCallForm("input", { label: "Preview" });
   form.componentId = "history-export-preview";
-  form.layout = [{ type: "Text", text: "Scope" }, { type: "CodeBlock", code: "other conversation body" }];
+  form.layout = [{ type: "Text", text: "Scope" }, preview];
   await store.addSuccess("Export", [{ phase: "input", text: "", uiInteraction: {
     sessionId: "s", turnId: "t", requestId: "r", status: "closed", form
   } }], { kind: "workflow", executions: [] }, "s", "code", "t");

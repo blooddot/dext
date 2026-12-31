@@ -12,6 +12,7 @@ import { domUiAdapter } from "../platform/browser/ui/domUiAdapter.js";
 import { TRANSCRIPT_PAGE_SIZE, type DextHistoryRecord } from "../features/conversations/contracts/history.js";
 import type { ConversationSummary, LiveAgentEvent, SidebarHistorySession } from "../features/conversations/contracts/protocol.js";
 import { prepareHistoryTrace } from "../features/conversations/domain/agentTraceReplay.js";
+import { isUserInstruction } from "../features/conversations/presentation/agentMessagePresentation.js";
 import { readHistoryResponse } from "../features/conversations/domain/historyResponse.js";
 import { renderTurnError, renderTurnSteps, renderTurnJson, renderTurnMarkdown, renderTurnResult } from "../features/conversations/presentation/turnComponents.js";
 import { CodeBlock, Markdown } from "../shared/ui/components/content/contentComponents.js";
@@ -1817,10 +1818,10 @@ function syncTurnActions(): void {
 }
 
 
-function renderExecution(response: RuntimeResponse): HTMLElement[] {
+function renderExecution(response: RuntimeResponse, markdown = copyableText): HTMLElement[] {
   return renderTurnResult({
     ...domUiAdapter(document),
-    markdown: copyableText,
+    markdown,
     json: jsonOutput,
     plan: (planPath) => planActions(document, planPath, (reference) => vscode.postMessage({ type: "openFileReference", reference }))
   }, response.result, response.patchApplication);
@@ -1868,7 +1869,8 @@ function renderResult(response: InputExecutionResponse, error?: string): void {
   trace.renderFileChanges(entries);
   const displays = pendingDisplays.get(target);
   pendingDisplays.delete(target);
-  const render = (steps: WorkflowStepResponse[]) => renderTurnSteps(domUiAdapter(document), steps, renderExecution, output => {
+  const execution = (result: RuntimeResponse) => renderExecution(result, text => trace.finishAnswer(target, text) ?? copyableText(text));
+  const render = (steps: WorkflowStepResponse[]) => renderTurnSteps(domUiAdapter(document), steps, execution, output => {
     renderMarkdownDiagrams(output);
     colorizeCodeBlocks(output);
     return output;
@@ -2063,7 +2065,11 @@ function renderAgentEvent(event: LiveAgentEvent, replay = false, spillButton?: H
     if (event.text) updateAgentProgress(event.text);
     return;
   }
-  trace.renderEvent(event, spillButton);
+  if (!replay && isUserInstruction(event)) transcript.active?.ensureBody().addInstruction(event.text, event.id);
+  if (event.answerDisplay && event.id) {
+    const body = transcript.active?.ensureBody();
+    if (body && !replay) trace.renderAnswer(body.output, event.id, event);
+  } else trace.renderEvent(event, spillButton);
   // A getter: replaying a long turn calls this once per event, and joining the
   // whole timeline each time made hydration quadratic in its length.
   transcript.active?.ensureBody().setProcessCopy?.(trace.copyReader(), event.phase === "tool");
@@ -2226,9 +2232,15 @@ function renderStoredTurn(record: DextHistoryRecord, turn: OutputTurnElements, s
     }
   }
 
-  // Only the events whose cards sit outside Process (todos and agent questions)
-  // paint here; the timeline itself waits for its first expand.
-  for (const event of record.process) if (event.phase === "todo" || event.phase === "input") renderAgentEvent(event);
+  // Paint content outside Thinking now; its timeline stays lazy until expanded.
+  for (const [index, event] of record.process.entries()) {
+    if (event.phase === "todo" || event.phase === "input") renderAgentEvent(event);
+    else if (isUserInstruction(event)) {
+      const line = record.spillLines?.[index];
+      body.addInstruction(event.text, event.id, record.spillPath && line !== undefined
+        ? turn.spillButton("Open full instruction", line) : undefined);
+    }
+  }
   if (agentStream) finishAgentProgress();
   const duration = response?.executions.reduce((total, item) => total + item.durationMs, 0) ?? 0;
   if (body.processMeta) body.processMeta.textContent = presentTurn({ durationMs: duration, timing: record.timing }).process.detail ?? "";
@@ -3085,6 +3097,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     pendingBuilds.delete(message.sessionId);
   }
   if (message.type === "execution" && message.sessionId === browser.activeId) {
+    flushAgentEventBatches();
     transcript.select(message.turnId);
     const planResult = message.response.executions.find((execution) => execution.result.kind === "plan" && execution.result.executePlan)?.result;
     // Acceptance is part of the label, so the live row must read the same list a
@@ -3099,6 +3112,7 @@ window.addEventListener("message", (event: MessageEvent<WebviewResponse>) => {
     pendingBuilds.delete(message.sessionId);
   }
   if (message.type === "executionFailed" && message.sessionId === browser.activeId) {
+    flushAgentEventBatches();
     transcript.select(message.turnId);
     if (transcript.active?.planExecutionStatus && !transcript.active.planExecutionStatus.hidden) {
       setPlanLabel(transcript.active, message.sessionId, [], message.message, message.planOutcome);

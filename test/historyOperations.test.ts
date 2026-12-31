@@ -63,6 +63,7 @@ it("sends only selected answers and inputs within the transcript budget", async 
   const copy = structuredClone(turns);
   expect(await history.summarize(context)).toMatchObject({ truncated: true, text: "summary" });
   const [{ input }] = ask.mock.calls[0]! as [{ input: string }];
+  expect(input).toContain("Markdown");
   expect(input).toContain("two-answer");
   expect(input).not.toMatch(/one-question|hidden trace/);
   expect(input.length).toBeLessThan(24200);

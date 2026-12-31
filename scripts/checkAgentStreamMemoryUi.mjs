@@ -70,6 +70,49 @@ await runWebviewChecks(async ({ evaluate, settle, click, send }) => {
   await settle();
   await verify();
   console.log(`PASS 4,500 interleaved events: ${log.length} retained rows, ${wireCharacters} wire text characters; live, previous and reopened Process copy exact`);
+  for (const width of [360, 1024]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    const turnId = 'answer-' + width;
+    await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'${turnId}',mode:'agent'});
+      window.answerTurn=document.querySelector('[data-turn-id="${turnId}"]');
+      window.answerOutput=answerTurn.querySelector('.turn-output-body');
+      window.answerEvent=event=>host({type:'agentEvent',sessionId:'active',event:{phase:'message',id:'answer',...event}});
+      answerEvent({id:'progress',text:'Checking files',done:true});
+      answerEvent({answerDisplay:'stream',text:'## Result',replace:true});`);
+    await settle();
+    assert.deepEqual(await evaluate(`[answerTurn.querySelector('[data-turn-section=process]').open,
+      answerOutput.querySelector('h2')?.textContent,answerOutput.offsetHeight>0]`), [false, 'Result', true]);
+    await evaluate(`window.answerHeading=answerOutput.querySelector('h2');
+      answerEvent({answerDisplay:'stream',text:'\\n\\nPartial'});
+      answerTurn.querySelector('[data-turn-section=process]').open=true;`);
+    await settle();
+    assert.deepEqual(await evaluate(`[answerOutput.querySelector('p')?.textContent,
+      answerHeading===answerOutput.querySelector('h2'),answerTurn.querySelector('.agent-stream-panel').textContent.trim()]`),
+      ['Partial', true, 'Checking files']);
+    await evaluate(`{const finalStep={method:{id:'agent'},durationMs:1,result:{kind:'agent',text:'## Result\\n\\nVerified'}};
+      host({type:'agentEvents',sessionId:'active',events:[{id:'answer',phase:'message',answerDisplay:'stream',text:'Old snapshot',replace:true}]});
+      host({type:'execution',sessionId:'active',turnId:'${turnId}',response:{kind:'workflow',executions:[finalStep]}});
+      host({type:'executing',value:false,sessionId:'active',turnId:'${turnId}'});}`);
+    await settle();
+    assert.deepEqual(await evaluate(`[answerOutput.querySelectorAll('.execution-result').length,
+      answerOutput.querySelector('p')?.textContent,answerHeading===answerOutput.querySelector('h2')]`), [1, 'Verified', true]);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'interrupted',mode:'ask'});
+    window.interrupted=document.querySelector('[data-turn-id="interrupted"]');
+    answerEvent({text:'Unclassified'});
+    answerEvent({text:'Late answer',answerDisplay:'onCompletion',replace:true,done:true});`);
+  assert.deepEqual(await evaluate(`[interrupted.querySelector('.turn-output-body').textContent,
+    interrupted.querySelectorAll('.agent-trace-message').length]`), ['', 0]);
+  await evaluate(`answerEvent({id:'next',text:'Draft',answerDisplay:'stream'});
+    answerEvent({id:'next',text:'Draft',replace:true,done:true});
+    host({type:'executionFailed',sessionId:'active',turnId:'interrupted',message:'Stopped by user'});
+    host({type:'executing',value:false,sessionId:'active',turnId:'interrupted'});
+    interrupted.querySelector('[data-turn-section=process]').open=true;`);
+  await settle();
+  assert.equal(await evaluate("interrupted.querySelector('.turn-output-body').textContent"), 'Stopped by user');
+  assert.equal(await evaluate("interrupted.querySelector('.agent-stream-panel').textContent.trim()"), 'Draft');
+  console.log('PASS streamed Markdown, folded and expanded Thinking, canonical result, late classification and interruption');
   await evaluate(`host({type:'executing',value:true,sessionId:'active',turnId:'terminal',source:'terminal stream',mode:'agent',startedAt:Date.now()});
     window.terminalEvent=(text,replace=false)=>host({type:'agentEvent',sessionId:'active',event:{phase:'tool',id:'terminal',solo:true,title:'Shell',text,replace}});
     terminalEvent('passed\\n10%\\r');

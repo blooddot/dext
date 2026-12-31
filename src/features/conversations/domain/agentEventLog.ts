@@ -23,7 +23,8 @@ export function appendAgentEvent(
       ? { ...previous, ...event, text: event.text || previous.text,
         ...(previous.usage || event.usage ? { usage: { ...previous.usage, ...event.usage } } : {}) }
       : event.phase === "todo" ? event
-        : { ...previous, ...event, text: event.replace ? event.text : previous.text + event.text, replace: true };
+        : { ...previous, ...event, text: event.replace ? event.text : previous.text + event.text, replace: true,
+          ...(previous.answerDisplay && { answerDisplay: previous.answerDisplay }) };
   }
   // Both ends, like the stored history: an event cut here must keep the end a
   // terminal command reported, or the tail is lost before it is ever stored.

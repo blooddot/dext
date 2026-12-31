@@ -14,6 +14,34 @@ function deferred() {
 }
 
 describe("TurnExecutionCoordinator", () => {
+  it.each(["ask", "agent"] as const)("streams the marked Codex reply in %s and saves only progress in Thinking", async mode => {
+    const h = createConversationHarness({
+      executeConversation: async (_mode, _input, metadata) => {
+        const send = (method: string, params: Record<string, unknown>) =>
+          metadata.onAgentEvent!(codexConversationEvent(method, params)!);
+        send("item/completed", { item: { type: "agentMessage", id: "progress", phase: "commentary", text: "Checking" } });
+        const item = { type: "agentMessage", id: "reply", phase: "final_answer" };
+        send("item/started", { item });
+        send("item/agentMessage/delta", { itemId: "reply", delta: "Part" });
+        h.events.flush();
+        send("item/agentMessage/delta", { itemId: "reply", delta: " two" });
+        h.events.flush();
+        send("item/completed", { item: { ...item, text: "Part two" } });
+        return { kind: "workflow", executions: [] };
+      }
+    });
+    await h.seed([conversation("stream")]);
+
+    await h.coordinator.execute(h.controller.active(), mode, "prompt");
+
+    const frames = h.messages.filter(message => message.type === "agentEvent").map(message => message.event);
+    expect(frames.filter(event => event.answerDisplay === "stream").map(event => [event.text, event.replace]))
+      .toEqual([["Part", true], [" two", false], ["Part two", true]]);
+    const types = h.messages.map(message => message.type);
+    expect(types.lastIndexOf("agentEvent")).toBeLessThan(types.indexOf("execution"));
+    expect((await h.history.sessions())[0]?.turns[0]?.process.map(event => event.text)).toEqual(["Checking"]);
+  });
+
   it.each(["completed", "failed", "cancelled"] as const)("after compaction %s, only a completed boundary enables lookup on the next turn", async status => {
     const h = createConversationHarness({
       executeConversation: async (_mode, input, metadata) => {
@@ -426,7 +454,11 @@ describe("TurnExecutionCoordinator", () => {
 
   it("clears the running state and stores the failure when execution throws", async () => {
     const h = createConversationHarness({
-      executeConversation: async (): Promise<InputExecutionResponse> => { throw new Error("provider failed"); }
+      executeConversation: async (_mode, _input, metadata): Promise<InputExecutionResponse> => {
+        metadata.onAgentEvent?.({ phase: "message", id: "reply", finalAnswer: true, text: "Partial reply" });
+        h.events.flush();
+        throw new Error("provider failed");
+      }
     });
     await h.seed([conversation("session")]);
     h.controller.activate(h.controller.session("session")!);
@@ -435,6 +467,10 @@ describe("TurnExecutionCoordinator", () => {
     const turn = (await h.history.sessions())[0]?.turns[0];
     expect(turn?.error).toBe("provider failed");
     expect(turn?.mode).toBe("agent");
+    const frames = h.messages.filter(message => message.type === "agentEvent").map(message => message.event);
+    expect(frames.map(event => event.answerDisplay)).toEqual(["stream", undefined]);
+    expect(turn?.process).toEqual([expect.objectContaining({ id: "reply", text: "Partial reply", replace: true })]);
+    expect(turn?.process[0]?.answerDisplay).toBeUndefined();
   });
 
   it("stops at the user's request without starting a continuation round", async () => {

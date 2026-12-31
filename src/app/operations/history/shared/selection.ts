@@ -12,7 +12,7 @@ export async function selection(context: OperationCall) {
   const host = historyHost(context);
   const { arguments: args, metadata } = context.call;
   const choices = summaries(host);
-  const sessionId = args.sessionId ?? await chooseOne(metadata, "Choose conversation", choices.map(item =>
+  const sessionId = args.sessionId ?? await chooseOne(metadata, "Choose conversation", "Conversation", choices.map(item =>
     ({ value: item.id, label: item.title + " · " + item.turnCount + " turns · " + new Date(item.updatedAt).toLocaleString() })));
   if (sessionId === undefined) return;
   const item = choices.find(choice => choice.id === sessionId);
