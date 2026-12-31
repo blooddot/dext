@@ -2890,6 +2890,10 @@ button.primary.executing > * {
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   body:not(.vscode-reduce-motion, .vscode-high-contrast, .vscode-high-contrast-light) {
+    &.history-panel > [data-ui="loading"]:not([data-motion="none"]) > span,
+    & #result-body[data-loading="true"]::after {
+      animation: dext-loading-spin var(--dext-motion-spin) linear infinite;
+    }
     & button.primary.executing::after {
       animation: dext-running-sheen var(--dext-motion-shimmer) linear infinite;
     }
@@ -3171,7 +3175,6 @@ button.primary.stopping {
   border: 2px solid var(--vscode-descriptionForeground);
   border-right-color: transparent;
   border-radius: 50%;
-  animation: dext-loading-spin 700ms linear infinite;
   opacity: .7;
   pointer-events: none;
 }

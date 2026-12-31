@@ -384,10 +384,6 @@ export class DextHistoryPanel implements vscode.Disposable {
   <meta name="dext-mermaid" content="${mermaid.toString()}">
   <style>
     body > [data-ui="loading"] { position: fixed; inset: 0; font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
-    @keyframes history-loading { to { transform: rotate(1turn); } }
-    @media (prefers-reduced-motion: no-preference) {
-      body:not(.vscode-reduce-motion) > [data-ui="loading"] > span { animation: history-loading 900ms linear infinite; }
-    }
   </style>
   <link rel="stylesheet" href="${codicons.toString()}">
   <link rel="stylesheet" href="${markdownStyle.toString()}">
