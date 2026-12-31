@@ -345,7 +345,7 @@ export function createApiDataSource(options: ApiDataSourceOptions): ResourceEdit
       }
       if (entry.name !== "ui.render") return { entry, content: "" };
       // The interactive Table example is specific to ui.open, not read-only rendering.
-      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name) || name.startsWith("UiCanvas"))
+      const apiTypes = reference?.dext?.filter(({ name }) => UI_RENDER_TYPES.has(name) || name.includes("Motion") || name.startsWith("UiCanvas"))
         .map(member => {
           if (member.name !== "UiTable" || !member.example) return member;
           const display = { ...member };

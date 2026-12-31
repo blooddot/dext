@@ -472,6 +472,7 @@ declare module "dext" {
   /** Grouped actions for ui.Menu in ui.open. */
   export interface UiActionMenu {
     type: "Menu";
+    motion?: UiMenuMotionConfig;
     id: string;
     label: string;
     items: UiMenuItem[];
@@ -481,9 +482,9 @@ declare module "dext" {
   export interface UiAlert {
     type: "Alert";
     id?: string;
+    motion?: UiAlertMotionConfig;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "info".
-    motion?: "check" | "shake" | "none";
   }
 
   /** Result returned by ui.alert. */
@@ -497,27 +498,28 @@ declare module "dext" {
   export interface UiBadge {
     type: "Badge";
     id?: string;
+    motion?: UiBadgeMotionConfig; // Pulse only while status is in_progress.
     text: string;
     status?: "pending" | "in_progress" | "completed" | "skipped" | "failed" | "paused" | "waiting" | "blocked"; // Task status. Omitted by default.
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // When omitted, the task status keeps its original appearance.
-    motion?: "pulse" | "none"; // Pulse only while status is in_progress.
   }
 
   /** Group children with themed padding, optional border and vertical spacing. */
   export interface UiBox {
     type: "Box";
     id?: string;
+    motion?: UiBoxMotionConfig;
     padding?: UiGap;
     gap?: UiGap;
     border?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** A body action or footer submit button. Set motion to ripple for pointer and keyboard feedback. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
+  /** A body action or footer submit button. Text actions use a light ripple. Ghost and icon-only buttons use state colors. Set motion to ripple to request it explicitly. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
   export interface UiButton {
     type: "Button";
     id?: string;
-    motion?: "auto" | "ripple" | "none";
+    motion?: UiButtonMotionConfig;
     label: string;
     action: string;
     description?: string;
@@ -587,22 +589,16 @@ declare module "dext" {
   export interface UiCard {
     type: "Card";
     id?: string;
+    motion?: UiCardMotionConfig;
     title: string;
     description?: string;
-    motion?: UiCardMotion;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
-  }
-
-  /** Optional live card transitions. History stays static. */
-  export interface UiCardMotion {
-    enter?: "fadeUp"; // Fade in and rise slightly on entry.
-    shared?: string; // Match this card across panels within one shared Tabs group.
-    update?: "highlight"; // Briefly highlight the card when a child component changes.
   }
 
   /** Choose multiple options. */
   export interface UiCheckboxGroup {
     type: "CheckboxGroup";
+    motion?: UiCheckboxGroupMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -656,7 +652,7 @@ declare module "dext" {
   export interface UiDataList {
     type: "List";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiListMotionConfig;
     ordered?: boolean;
     label?: string;
     searchable?: boolean;
@@ -688,7 +684,7 @@ declare module "dext" {
   export interface UiDisclosure {
     type: "Disclosure";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiDisclosureMotionConfig;
     title: string;
     meta?: string;
     open?: boolean;
@@ -699,7 +695,7 @@ declare module "dext" {
   export interface UiDrawer {
     type: "Drawer";
     id?: string;
-    motion?: "drag" | "auto" | "none";
+    motion?: UiDrawerMotionConfig;
     label: string;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
@@ -765,6 +761,7 @@ declare module "dext" {
   export interface UiFileTree {
     type: "FileTree";
     id?: string;
+    motion?: UiFileTreeMotionConfig;
     label: string;
     selectable?: boolean;
     paths: string[];
@@ -785,6 +782,7 @@ declare module "dext" {
     gap?: UiGap | number; // Theme gap or 0–128 pixels.
     type: "Flex";
     id?: string;
+    motion?: UiFlexMotionConfig;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
@@ -815,24 +813,18 @@ declare module "dext" {
   export interface UiGrid {
     type: "Grid";
     id?: string;
-    motion?: UiGroupMotion;
+    motion?: UiGridMotionConfig;
     columns?: number;
     minColumnWidth?: number;
     gap?: UiGap;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
 
-  /** Entry choreography for Stack and Grid. */
-  export interface UiGroupMotion {
-    enter: "fade" | "fadeUp" | "scaleIn"; // Entry preset applied to visible direct children.
-    order?: "parallel" | "sequence" | "stagger"; // Stagger by default. Sequence runs one child at a time. Parallel starts all together.
-    from?: "first" | "last" | "center"; // Origin of stagger or sequence. Defaults to first.
-  }
-
   /** Display a local PNG, JPEG, GIF, WebP or BMP from the workspace or Dext attachments. */
   export interface UiImage {
     type: "Image";
     id?: string;
+    motion?: UiImageMotionConfig;
     src: string;
     alt: string;
     preview?: boolean;
@@ -842,6 +834,7 @@ declare module "dext" {
   export interface UiInline {
     type: "Inline";
     id?: string;
+    motion?: UiInlineMotionConfig;
     gap?: UiGap; // Defaults to "sm".
     wrap?: boolean; // Defaults to true.
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
@@ -850,6 +843,7 @@ declare module "dext" {
   /** A single-line text field. */
   export interface UiInput {
     type: "Input";
+    motion?: UiInputMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -873,9 +867,9 @@ declare module "dext" {
   export interface UiKeyValue {
     type: "KeyValue";
     id?: string;
+    motion?: UiKeyValueMotionConfig;
     label: string;
     value: string | number | boolean;
-    motion?: "roll" | "none";
     variant?: "default" | "metric";
   }
 
@@ -886,6 +880,7 @@ declare module "dext" {
   export interface UiList {
     type: "List";
     id?: string;
+    motion?: UiListMotionConfig;
     ordered?: boolean;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
     searchable?: boolean;
@@ -896,7 +891,7 @@ declare module "dext" {
   export interface UiLoading {
     type: "Loading";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiLoadingMotionConfig;
     label: string;
   }
 
@@ -910,6 +905,7 @@ declare module "dext" {
   /** A single-choice field or a grouped action menu with items and onEvent. Items can show an icon, description and checked state (true, false or mixed). */
   export interface UiMenu {
     type: "Menu";
+    motion?: UiMenuMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -938,6 +934,7 @@ declare module "dext" {
   /** Choose multiple options from a dropdown. */
   export interface UiMultiSelect {
     type: "MultiSelect";
+    motion?: UiMultiSelectMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -958,6 +955,7 @@ declare module "dext" {
   /** A numeric field with optional bounds and step. */
   export interface UiNumberInput {
     type: "NumberInput";
+    motion?: UiNumberInputMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -984,6 +982,7 @@ declare module "dext" {
   export interface UiPagination {
     type: "Pagination";
     id?: string;
+    motion?: UiPaginationMotionConfig;
     label: string;
     pageSize?: number;
     total?: number; // Total item count for on-demand pages. Requires ui.open, onEvent, id and value. Omit for local paging.
@@ -995,6 +994,7 @@ declare module "dext" {
   /** A secret field omitted from drafts, change events and history. */
   export interface UiPasswordInput {
     type: "PasswordInput";
+    motion?: UiPasswordInputMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1010,7 +1010,7 @@ declare module "dext" {
   export interface UiPopover {
     type: "Popover";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiPopoverMotionConfig;
     label: string;
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
@@ -1019,7 +1019,7 @@ declare module "dext" {
   export interface UiProgress {
     type: "Progress";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiProgressMotionConfig;
     label: string;
     value?: number;
     max?: number;
@@ -1028,6 +1028,7 @@ declare module "dext" {
   /** Choose one radio option. */
   export interface UiRadioGroup {
     type: "RadioGroup";
+    motion?: UiRadioGroupMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1068,6 +1069,7 @@ declare module "dext" {
   /** A search field with a clear action. */
   export interface UiSearchInput {
     type: "SearchInput";
+    motion?: UiSearchInputMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1084,6 +1086,7 @@ declare module "dext" {
   export interface UiSection {
     type: "Section";
     id?: string;
+    motion?: UiSectionMotionConfig;
     title: string; // A non-empty visible heading.
     description?: string; // Plain text below the heading. Omitted by default.
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
@@ -1092,6 +1095,7 @@ declare module "dext" {
   /** Choose one option from a dropdown. */
   export interface UiSelect {
     type: "Select";
+    motion?: UiSelectMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1135,7 +1139,7 @@ declare module "dext" {
   export interface UiSkeleton {
     type: "Skeleton";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiSkeletonMotionConfig;
     label: string;
     lines?: number;
   }
@@ -1143,6 +1147,7 @@ declare module "dext" {
   /** A numeric range control. */
   export interface UiSlider {
     type: "Slider";
+    motion?: UiSliderMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1161,7 +1166,7 @@ declare module "dext" {
   export interface UiSpinner {
     type: "Spinner";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiSpinnerMotionConfig;
     label: string; // A non-empty visible name.
   }
 
@@ -1169,7 +1174,7 @@ declare module "dext" {
   export interface UiStack {
     type: "Stack";
     id?: string;
-    motion?: UiGroupMotion;
+    motion?: UiStackMotionConfig;
     gap?: UiGap; // Defaults to "md".
     children: UiLayoutChild[]; // Display children in declaration order. An empty array is allowed.
   }
@@ -1184,11 +1189,11 @@ declare module "dext" {
   export interface UiSteps {
     type: "Steps";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiStepsMotionConfig;
     task?: string;
     statusLabel?: string; // Optional caption next to task, for example a localized status.
     orientation?: "auto" | "horizontal" | "vertical"; // Auto uses available width, label lengths and stage count. Force horizontal or vertical if needed.
-    items: UiStepItem[]; // The first running, paused, waiting, blocked or failed stage marks the current step.
+    items: UiStepItem[]; // The first running stage is current. If none is running, the first paused, waiting, blocked or failed stage is current.
   }
 
   /** A dialog or inline form. */
@@ -1199,7 +1204,7 @@ declare module "dext" {
     description?: string;
     children: UiBody[];
     notify?: boolean; // Set true to request a response reminder in Dext or VS Code. Defaults to false.
-    motion?: "auto" | "none";
+    motion?: UiDialogMotionConfig;
     collapsible?: boolean;
     help?: string;
     metaId?: string;
@@ -1210,6 +1215,7 @@ declare module "dext" {
   /** A boolean toggle. */
   export interface UiSwitch {
     type: "Switch";
+    motion?: UiSwitchMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1234,7 +1240,7 @@ declare module "dext" {
   export interface UiTable {
     type: "Table";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiTableMotionConfig;
     label: string;
     columns: (string | UiTableColumn)[];
     rows?: (string | number | boolean)[][];
@@ -1266,7 +1272,7 @@ declare module "dext" {
   export interface UiTabs {
     type: "Tabs";
     id?: string;
-    motion?: "auto" | "shared" | "none";
+    motion?: UiTabsMotionConfig;
     label: string;
     selected?: number;
     value?: string;
@@ -1286,14 +1292,15 @@ declare module "dext" {
   export interface UiText {
     type: "Text";
     id?: string;
+    motion?: UiTextMotionConfig; // Use shimmer for ongoing work. Set none when the task stops.
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success"; // Defaults to "normal".
-    motion?: "shimmer" | "none"; // Use shimmer for ongoing work. Set none when the task stops.
   }
 
   /** A multiline text field. */
   export interface UiTextarea {
     type: "Textarea";
+    motion?: UiTextareaMotionConfig;
     id?: string;
     name: string;
     label: string;
@@ -1310,7 +1317,7 @@ declare module "dext" {
   export interface UiToast {
     type: "Toast";
     id?: string;
-    motion?: "auto" | "none";
+    motion?: UiToastMotionConfig;
     text: string;
     tone?: "normal" | "muted" | "info" | "warning" | "error" | "success";
     placement?: "inline" | "floating";
@@ -1331,6 +1338,7 @@ declare module "dext" {
   export interface UiTooltip {
     type: "Tooltip";
     id?: string;
+    motion?: UiTooltipMotionConfig;
     label: string;
     text: string;
   }
@@ -1381,6 +1389,7 @@ declare module "dext" {
   export interface UiTree {
     type: "Tree";
     id?: string;
+    motion?: UiTreeMotionConfig;
     title: string;
     selectable?: boolean;
     open?: boolean;
@@ -1394,6 +1403,158 @@ declare module "dext" {
     src: string;
     label: string;
   }
+
+  export interface UiMotionFrame { offset: number; opacity?: number; x?: number; y?: number; scale?: number; rotate?: number }
+
+  export type UiMotionEffect<E extends string> = E extends string ? {
+    effect: E; durationMs?: number; delayMs?: number; repeat?: number;
+  } & ({ ease?: "linear" | "easeIn" | "easeOut" | "easeInOut" } | { ease: "spring"; bounce?: number })
+    & (E extends "keyframes" ? { frames: UiMotionFrame[] } :
+      E extends "lift" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "shake" ? { distance?: number } :
+      E extends "press" | "bounce" | "scale" | "scaleIn" | "scaleOut" ? { scale?: number } : {}) : never;
+
+  export interface UiMotionOptions {
+    Grid: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; order?: "stagger" | "sequence" | "parallel" | "grid"; from?: "first" | "last" | "center"; staggerMs?: number; timeline?: { id: string; atMs: number; enter: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> }[] };
+    Stack: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; order?: "stagger" | "sequence" | "parallel" | "grid"; from?: "first" | "last" | "center"; staggerMs?: number; timeline?: { id: string; atMs: number; enter: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> }[] };
+    Inline: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; order?: "stagger" | "sequence" | "parallel" | "grid"; from?: "first" | "last" | "center"; staggerMs?: number; timeline?: { id: string; atMs: number; enter: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> }[] };
+    Flex: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; order?: "stagger" | "sequence" | "parallel" | "grid"; from?: "first" | "last" | "center"; staggerMs?: number; timeline?: { id: string; atMs: number; enter: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> }[] };
+    Box: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; hover?: UiMotionEffect<"lift" | "scale" | "highlight">; update?: UiMotionEffect<"highlight" | "crossfade"> };
+    Section: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; hover?: UiMotionEffect<"lift" | "scale" | "highlight">; update?: UiMotionEffect<"highlight" | "crossfade"> };
+    Card: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; hover?: UiMotionEffect<"lift" | "scale" | "highlight">; update?: UiMotionEffect<"highlight" | "crossfade">; shared?: string };
+    Text: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; update?: UiMotionEffect<"crossfade" | "highlight">; active?: UiMotionEffect<"shimmer"> };
+    Badge: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; update?: UiMotionEffect<"crossfade" | "highlight">; active?: UiMotionEffect<"pulse"> };
+    Alert: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; success?: UiMotionEffect<"check" | "pulse">; error?: UiMotionEffect<"shake" | "pulse"> };
+    Image: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    KeyValue: { update?: UiMotionEffect<"roll" | "count" | "highlight" | "crossfade"> };
+    Button: { hover?: UiMotionEffect<"lift" | "scale" | "highlight">; press?: UiMotionEffect<"press" | "ripple" | "bounce">; focus?: UiMotionEffect<"highlight" | "ring">; active?: UiMotionEffect<"spin"> };
+    Switch: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; press?: UiMotionEffect<"press" | "bounce">; update?: UiMotionEffect<"highlight" | "crossfade"> };
+    CheckboxGroup: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; press?: UiMotionEffect<"press" | "bounce">; update?: UiMotionEffect<"highlight" | "crossfade"> };
+    RadioGroup: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; press?: UiMotionEffect<"press" | "bounce">; update?: UiMotionEffect<"highlight" | "crossfade"> };
+    Input: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    Textarea: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    NumberInput: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    PasswordInput: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    SearchInput: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    Slider: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight"> };
+    Select: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    MultiSelect: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    Menu: { focus?: UiMotionEffect<"highlight" | "ring">; error?: UiMotionEffect<"shake" | "highlight">; enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    Spinner: { active?: UiMotionEffect<"spin"> };
+    Loading: { active?: UiMotionEffect<"spin"> };
+    Skeleton: { active?: UiMotionEffect<"sweep"> };
+    Progress: { update?: UiMotionEffect<"advance">; success?: UiMotionEffect<"pulse" | "highlight">; active?: UiMotionEffect<"sweep"> };
+    Steps: { update?: UiMotionEffect<"advance">; success?: UiMotionEffect<"pulse" | "highlight">; error?: UiMotionEffect<"shake" | "highlight">; active?: UiMotionEffect<"pulse"> };
+    List: { layout?: UiMotionEffect<"move">; enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight"> };
+    Table: { layout?: UiMotionEffect<"move">; enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight"> };
+    Disclosure: { expand?: UiMotionEffect<"height" | "fade" | "scaleIn">; collapse?: UiMotionEffect<"height" | "fade" | "scaleOut"> };
+    Tree: { expand?: UiMotionEffect<"height" | "fade" | "scaleIn">; collapse?: UiMotionEffect<"height" | "fade" | "scaleOut"> };
+    FileTree: { expand?: UiMotionEffect<"height" | "fade" | "scaleIn">; collapse?: UiMotionEffect<"height" | "fade" | "scaleOut"> };
+    Tabs: { update?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; layout?: UiMotionEffect<"shared"> };
+    Pagination: { update?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    Toast: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight"> };
+    Dialog: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight"> };
+    Form: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+    Drawer: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight">; drag?: { effect: "slideLeft" | "slideRight"; threshold?: number; ease?: "linear" | "easeIn" | "easeOut" | "easeInOut" | "spring"; bounce?: number } };
+    Popover: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes">; exit?: UiMotionEffect<"fade" | "scaleOut" | "slideLeft" | "slideRight"> };
+    Tooltip: { enter?: UiMotionEffect<"fade" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "scaleIn" | "reveal" | "keyframes"> };
+  }
+
+  export interface UiMotion<K extends keyof UiMotionOptions> {
+    /** Return a new definition. A different effect replaces the previous stage. */
+    with(patch: Partial<UiMotionOptions[K]>): UiMotion<K>;
+    /** Return an independent plain configuration for a component. */
+    build(): UiMotionOptions[K];
+  }
+
+  export type UiGroupMotion = Omit<UiMotionOptions["Grid"], "enter"> & { enter?: UiMotionOptions["Grid"]["enter"] | "fade" | "fadeUp" | "scaleIn" };
+
+  export type UiCardMotion = Omit<UiMotionOptions["Card"], "enter" | "update"> & { enter?: UiMotionOptions["Card"]["enter"] | "fadeUp"; update?: UiMotionOptions["Card"]["update"] | "highlight" };
+
+  export type UiGridMotionConfig = UiGroupMotion | "none" | "auto";
+
+  export type UiStackMotionConfig = UiGroupMotion | "none" | "auto";
+
+  export type UiInlineMotionConfig = UiGroupMotion | "none" | "auto";
+
+  export type UiFlexMotionConfig = UiGroupMotion | "none" | "auto";
+
+  export type UiBoxMotionConfig = UiMotionOptions["Box"] | "none" | "auto";
+
+  export type UiSectionMotionConfig = UiMotionOptions["Section"] | "none" | "auto";
+
+  export type UiCardMotionConfig = UiCardMotion | "none" | "auto";
+
+  export type UiTextMotionConfig = UiMotionOptions["Text"] | "none" | "auto" | "shimmer";
+
+  export type UiBadgeMotionConfig = UiMotionOptions["Badge"] | "none" | "auto" | "pulse";
+
+  export type UiAlertMotionConfig = UiMotionOptions["Alert"] | "none" | "auto" | "check" | "shake";
+
+  export type UiImageMotionConfig = UiMotionOptions["Image"] | "none" | "auto";
+
+  export type UiKeyValueMotionConfig = UiMotionOptions["KeyValue"] | "none" | "auto" | "roll";
+
+  export type UiButtonMotionConfig = UiMotionOptions["Button"] | "none" | "auto" | "ripple";
+
+  export type UiSwitchMotionConfig = UiMotionOptions["Switch"] | "none" | "auto";
+
+  export type UiCheckboxGroupMotionConfig = UiMotionOptions["CheckboxGroup"] | "none" | "auto";
+
+  export type UiRadioGroupMotionConfig = UiMotionOptions["RadioGroup"] | "none" | "auto";
+
+  export type UiInputMotionConfig = UiMotionOptions["Input"] | "none" | "auto";
+
+  export type UiTextareaMotionConfig = UiMotionOptions["Textarea"] | "none" | "auto";
+
+  export type UiNumberInputMotionConfig = UiMotionOptions["NumberInput"] | "none" | "auto";
+
+  export type UiPasswordInputMotionConfig = UiMotionOptions["PasswordInput"] | "none" | "auto";
+
+  export type UiSearchInputMotionConfig = UiMotionOptions["SearchInput"] | "none" | "auto";
+
+  export type UiSliderMotionConfig = UiMotionOptions["Slider"] | "none" | "auto";
+
+  export type UiSelectMotionConfig = UiMotionOptions["Select"] | "none" | "auto";
+
+  export type UiMultiSelectMotionConfig = UiMotionOptions["MultiSelect"] | "none" | "auto";
+
+  export type UiMenuMotionConfig = UiMotionOptions["Menu"] | "none" | "auto";
+
+  export type UiSpinnerMotionConfig = UiMotionOptions["Spinner"] | "none" | "auto";
+
+  export type UiLoadingMotionConfig = UiMotionOptions["Loading"] | "none" | "auto";
+
+  export type UiSkeletonMotionConfig = UiMotionOptions["Skeleton"] | "none" | "auto";
+
+  export type UiProgressMotionConfig = UiMotionOptions["Progress"] | "none" | "auto";
+
+  export type UiStepsMotionConfig = UiMotionOptions["Steps"] | "none" | "auto";
+
+  export type UiListMotionConfig = UiMotionOptions["List"] | "none" | "auto";
+
+  export type UiTableMotionConfig = UiMotionOptions["Table"] | "none" | "auto";
+
+  export type UiDisclosureMotionConfig = UiMotionOptions["Disclosure"] | "none" | "auto";
+
+  export type UiTreeMotionConfig = UiMotionOptions["Tree"] | "none" | "auto";
+
+  export type UiFileTreeMotionConfig = UiMotionOptions["FileTree"] | "none" | "auto";
+
+  export type UiTabsMotionConfig = UiMotionOptions["Tabs"] | "none" | "auto" | "shared";
+
+  export type UiPaginationMotionConfig = UiMotionOptions["Pagination"] | "none" | "auto";
+
+  export type UiToastMotionConfig = UiMotionOptions["Toast"] | "none" | "auto";
+
+  export type UiDialogMotionConfig = UiMotionOptions["Dialog"] | "none" | "auto";
+
+  export type UiFormMotionConfig = UiMotionOptions["Form"] | "none" | "auto";
+
+  export type UiDrawerMotionConfig = UiMotionOptions["Drawer"] | "none" | "auto" | "drag";
+
+  export type UiPopoverMotionConfig = UiMotionOptions["Popover"] | "none" | "auto";
+
+  export type UiTooltipMotionConfig = UiMotionOptions["Tooltip"] | "none" | "auto";
 
   export interface UiFieldReference { $field: string }
 
@@ -1445,13 +1606,14 @@ declare module "dext" {
 
   export type UiOpenAction<T> = Exclude<Extract<UiMembers<T>, UiButton>["action"], "cancel">;
 
-  export type UiActionPatch = Partial<Pick<UiButton, "icon" | "label" | "disabled" | "loading">>
-    & (Required<Pick<UiButton, "icon">> | Required<Pick<UiButton, "label">> | Required<Pick<UiButton, "disabled">> | Required<Pick<UiButton, "loading">>);
+  export type UiActionPatch = Partial<Pick<UiButton, "motion" | "icon" | "label" | "disabled" | "loading">>
+    & (Required<Pick<UiButton, "motion">> | Required<Pick<UiButton, "icon">> | Required<Pick<UiButton, "label">> | Required<Pick<UiButton, "disabled">> | Required<Pick<UiButton, "loading">>);
 
   export type UiFieldErrors<T> = keyof UiValues<T> extends never
     ? Record<string, never> : Partial<Record<keyof UiValues<T>, string>>;
 
   export type UiFieldPatch<F extends UiControl> = {
+    motion?: Extract<UiControl, { type: F["type"] }> extends { motion?: infer M } ? M : never;
     value?: UiValue<F> | null;
     hidden?: boolean; disabled?: boolean; required?: boolean;
     options?: F extends { options: unknown } ? UiSelect["options"] : never;
@@ -1481,13 +1643,13 @@ declare module "dext" {
   }
 
   type UiComponentPatch<N> = N extends UiButton ? UiActionPatch
-    : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
-    : N extends { type: "Tree" } ? { open: boolean }
-    : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
-    : N extends UiDataList ? Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination">>
+    : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label" | "motion">>
+    : N extends { type: "Tree" } ? { open: boolean; motion?: UiTreeMotionConfig } | { motion: UiTreeMotionConfig }
+    : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open" | "motion">>
+    : N extends UiDataList ? (Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination" | "motion">>) | { motion: UiListMotionConfig }
     : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
-    : N extends { type: "Tabs" } ? { value: string }
-    : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
+    : N extends { type: "Tabs" } ? { value: string; motion?: UiTabsMotionConfig } | { motion: UiTabsMotionConfig }
+    : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number; motion?: UiPaginationMotionConfig } | { motion: UiPaginationMotionConfig }
     : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;
 
   export type UiComponentUpdates<T> = {
@@ -1685,6 +1847,8 @@ declare module "dext" {
 
   /** Interactive questions and read-only output for the current turn. */
   export const ui: {
+    /** Create a reusable local motion definition. Pass .build() to the component. */
+    motion<K extends keyof UiMotionOptions>(type: K, config: UiMotionOptions[NoInfer<K>]): UiMotion<K>;
     /** Reference a scalar field of the current List record inside itemTemplate. */
     field(name: string): UiFieldReference;
     /** Grid of 1–12 columns, or auto-fit with minColumnWidth in pixels (default 180). Choose one. Use motion.enter and motion.order to animate child entry. */
@@ -1806,12 +1970,12 @@ declare module "dext" {
     RadioGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiRadioGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiRadioGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
     /** Choose multiple options. */
     CheckboxGroup<const N extends string, R extends boolean = true, H extends boolean = false, D extends boolean = false, const I extends string = never>(props: Omit<UiCheckboxGroup, "type" | "name" | "id" | "required" | "hidden" | "disabled"> & { name: N; id?: I; required?: R; hidden?: H; disabled?: D }): UiCheckboxGroup & { name: N; id?: NoInfer<I>; required?: NoInfer<R>; hidden?: NoInfer<H>; disabled?: NoInfer<D> };
-    /** A body action or footer submit button. Set motion to ripple for pointer and keyboard feedback. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
+    /** A body action or footer submit button. Text actions use a light ripple. Ghost and icon-only buttons use state colors. Set motion to ripple to request it explicitly. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only. */
     Button<const A extends string, const I extends string = never>(props: Omit<UiButton, "type" | "action" | "id"> & { action: A; id?: I }): UiButton & { action: A; id?: NoInfer<I> };
     /** A modal form for ui.show or ui.open. Set motion to none to disable entry, exit and content motion. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge). */
-    Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
+    Dialog<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer" | "motion"> & { motion?: UiDialogMotionConfig; children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Dialog"; children: C; footer?: F };
     /** An inline form for ui.show or ui.open. Set motion to none to disable content motion. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed. */
-    Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
+    Form<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer" | "motion"> & { motion?: UiFormMotionConfig; children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "Form"; children: C; footer?: F };
     List<const I extends string = never>(props: Omit<UiDataList, "type" | "id"> & { id?: I }): UiDataList & { id?: NoInfer<I> };
     Text(props: Omit<UiTemplateNode<UiText>, "type">): UiTemplateNode<UiText>;
     Markdown(props: Omit<UiTemplateNode<UiMarkdown>, "type">): UiTemplateNode<UiMarkdown>;

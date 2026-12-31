@@ -1,3 +1,5 @@
+import type { ButtonPurpose } from "../contracts/motionSpec.js";
+import { motionAttributes } from "../rendering/uiMotion.js";
 import type { UiActionMenu, UiButton, UiControl } from "../contracts/uiComposition.js";
 import type { ComponentAttributes, UiRenderAdapter, Children } from "../rendering/renderAdapter.js";
 import { Disclosure, DisclosureTrigger } from "./content/disclosure.js";
@@ -9,10 +11,12 @@ import { Overlay } from "./navigation/navigationComponents.js";
 
 /** Native attributes and custom markup come only from the trusted page adapter. */
 export function renderUiButton<E>(adapter: UiRenderAdapter<E>, node: UiButton, attributes: ComponentAttributes = {},
-  content?: Children<E>): E {
+  content?: Children<E>, purpose?: ButtonPurpose): E {
   const icon = node.loading ? "loading" : node.icon;
+  purpose ??= "aria-pressed" in attributes ? "selection" : "aria-current" in attributes ? "navigation" :
+    "aria-expanded" in attributes ? "disclosure" : undefined;
   return Button(adapter, {
-    "data-motion": node.motion ?? false, "aria-label": node.iconOnly ? node.label : false, "data-variant": node.variant ?? false,
+    ...motionAttributes("Button", node.motion, undefined, { ...node, ...(purpose && { purpose }) }), "aria-label": node.iconOnly ? node.label : false, "data-variant": node.variant ?? false,
     title: node.description ?? (node.iconOnly ? node.label : false),
     disabled: !!(node.loading || node.disabled), "aria-busy": node.loading ? "true" : false, ...attributes
   }, content ?? [...(icon ? [TraceIcon(adapter, icon, node.loading ? { class: "codicon codicon-loading codicon-modifier-spin" } : {})] : []),
@@ -73,5 +77,5 @@ export function renderActionMenu<E>(adapter: UiRenderAdapter<E>, node: UiActionM
       else entries.push(...buttons);
     }
   }
-  return Overlay(adapter, entries, node.label, false);
+  return Overlay(adapter, entries, node.label, false, node.motion);
 }

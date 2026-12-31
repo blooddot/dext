@@ -589,3 +589,328 @@ await ui.show(ui.Dialog({
   ]
 }));
 ```
+
+## 动效示例
+
+在 **UI Kit → Motion** 中搜索以下示例，修改参数后重播。
+
+### 默认按钮反馈
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Button feedback",
+  children: [
+    ui.Toolbar({
+      label: "Compare feedback",
+      children: [
+        ui.Button({ action: "default", label: "Default" }),
+        ui.Button({ action: "explicit", label: "Ripple", motion: "ripple" }),
+        ui.Button({
+          action: "custom",
+          label: "Custom press",
+          motion: {
+            "press": {
+              "effect": "press",
+              "durationMs": 140
+            }
+          }
+        }),
+        ui.Button({ action: "static", label: "Static", motion: "none" }),
+        ui.Button({ action: "copy", label: "Copy", icon: "copy", iconOnly: true }),
+        ui.Button({ action: "building", label: "Building", loading: true })
+      ]
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Progress advance
+
+```ts
+import { ui } from "dext";
+
+const view = await ui.render(ui.Progress({
+  id: "build",
+  label: "Build progress",
+  value: 0,
+  max: 100,
+  motion: {
+    "update": {
+      "effect": "advance",
+      "durationMs": 800,
+      "ease": "easeOut"
+    }
+  }
+}));
+await view.updateComponent("build", { value: 64 });
+```
+
+### Spring card
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Review",
+  children: [
+    ui.Card({
+      title: "Check complete",
+      motion: {
+        "enter": {
+          "effect": "fadeUp",
+          "durationMs": 520,
+          "distance": 20,
+          "ease": "spring",
+          "bounce": 0.34
+        },
+        "hover": {
+          "effect": "lift",
+          "distance": 3
+        }
+      },
+      children: [
+        ui.Text({ text: "No issues found." })
+      ]
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Grid wave
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Stages",
+  children: [
+    ui.Grid({
+      columns: 3,
+      motion: {
+        "enter": {
+          "effect": "scaleIn",
+          "scale": 0.8,
+          "durationMs": 340
+        },
+        "order": "grid",
+        "from": "center",
+        "staggerMs": 100
+      },
+      children: [
+        ui.Badge({ text: "Read" }),
+        ui.Badge({ text: "Plan" }),
+        ui.Badge({ text: "Build" }),
+        ui.Badge({ text: "Test" }),
+        ui.Badge({ text: "Check" }),
+        ui.Badge({ text: "Ship" })
+      ]
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Timed stages
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Checks",
+  children: [
+    ui.Stack({
+      motion: {
+        "timeline": [
+          {
+            "id": "types",
+            "atMs": 0,
+            "enter": {
+              "effect": "fadeUp"
+            }
+          },
+          {
+            "id": "tests",
+            "atMs": 240,
+            "enter": {
+              "effect": "slideRight",
+              "distance": 16
+            }
+          }
+        ]
+      },
+      children: [
+        ui.Text({ id: "types", text: "Types passed" }),
+        ui.Text({ id: "tests", text: "Tests passed" })
+      ]
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Custom frames
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Ready",
+  children: [
+    ui.Card({
+      title: "Review ready",
+      motion: {
+        "enter": {
+          "effect": "keyframes",
+          "durationMs": 420,
+          "frames": [
+            {
+              "offset": 0,
+              "opacity": 0,
+              "scale": 0.94
+            },
+            {
+              "offset": 0.7,
+              "opacity": 1,
+              "scale": 1.02
+            },
+            {
+              "offset": 1,
+              "opacity": 1,
+              "scale": 1
+            }
+          ]
+        }
+      },
+      children: [
+        ui.Text({ text: "Open the report to see details." })
+      ]
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Count up
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Tests",
+  children: [
+    ui.KeyValue({
+      label: "Passed",
+      variant: "metric",
+      id: "count",
+      value: 48,
+      motion: {
+        "update": {
+          "effect": "count",
+          "durationMs": 480
+        }
+      }
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Draw check
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Build",
+  children: [
+    ui.Alert({
+      tone: "success",
+      text: "Build passed.",
+      motion: {
+        "success": {
+          "effect": "check",
+          "durationMs": 440
+        }
+      }
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### Text reveal
+
+```ts
+import { ui } from "dext";
+
+await (await ui.open(ui.Form({
+  title: "Report",
+  children: [
+    ui.Text({
+      text: "All checks passed",
+      motion: {
+        "enter": {
+          "effect": "reveal",
+          "durationMs": 460
+        }
+      }
+    })
+  ],
+  footer: [
+
+  ]
+}), { onEvent() {} })).closed;
+```
+
+### 复用配置与连续更新
+
+仅在 Code 中运行。确认后更新数值并停止扫光。
+
+```ts
+import { ui } from "dext";
+
+const base = ui.motion("Card", { enter: { effect: "fadeUp", distance: 8 } });
+const detail = base.with({ enter: { effect: "scaleIn", ease: "spring" } });
+const view = await ui.render(ui.Stack({ children: [
+  ui.Card({ title: "Build", motion: base.build(), children: [
+    ui.Text({ id: "task", text: "Checking", motion: "shimmer" })
+  ] }),
+  ui.Card({ title: "Tests", motion: detail.build(), children: [
+    ui.KeyValue({ id: "count", label: "Passed", value: 0, motion: { update: { effect: "count" } } })
+  ] })
+] }));
+for (const value of [8, 16]) {
+  const result = await ui.confirm({ message: "Show next result?", onCancel: "return" });
+  if (!result.confirmed) break;
+  await view.updateComponent("count", { value });
+}
+await view.updateComponent("task", { text: "Stopped", motion: "none" });
+```
+
+### 静态对照
+
+```ts
+import { ui } from "dext";
+
+await ui.show(ui.Dialog({ title: "Review", motion: "none", children: [
+  ui.Card({ title: "Result", motion: { enter: "fadeUp" }, children: [ui.Text({ text: "Ready" })] })
+] }));
+```

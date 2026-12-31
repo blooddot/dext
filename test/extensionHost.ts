@@ -499,6 +499,9 @@ async function verifyGeneratedDextProject(folder: vscode.WorkspaceFolder): Promi
   await vscode.workspace.fs.stat(marker);
   const manual = await read(handbook);
   const guideText = await read(guide);
+  const examples = await read(vscode.Uri.joinPath(directory, "handbook", "ui-examples.md"));
+  assert.ok(guideText.includes("**Custom frames**") && guideText.includes("staggerMs"));
+  assert.ok(examples.includes("ui.motion(") && examples.includes(".build()") && !examples.includes("{{"));
   assert.equal((await app.uiGuide()).uri?.toString(), guide.toString());
   assert.ok(manual.includes("](./handbook/ui-guide.md)") && manual.includes("](./handbook/workflows.md)"));
   const uiChapter = await read(workflows);

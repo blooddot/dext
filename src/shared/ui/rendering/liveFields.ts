@@ -1,3 +1,4 @@
+import { motionSchema } from "../contracts/uiMotion.js";
 import { checkComponentSize } from "../components/liveComponents.js";
 import { scalarValue, isMultiField, uiChangeSchema, validateUiAnswers, type UiField, type UiFieldAnswer,
   type UiFieldUpdate, type UiFormDefinition } from "../contracts/uiForm.js";
@@ -58,6 +59,11 @@ export function patchUiFields(current: UiFieldSnapshot, changes: Record<string, 
     if (field.secret) throw new Error("Cannot update a secret field.");
     const { options, value, ...props } = patch;
     const next = { ...field };
+    if (props.motion !== undefined) {
+      if (!field.componentType || field.componentType === "Editor") throw new Error("This field has no configurable motion.");
+      const motion = motionSchema(field.componentType).parse(props.motion, { jitless: true });
+      if (motion !== undefined) next.motion = motion;
+    }
     if (props.hidden !== undefined) next.hidden = props.hidden;
     if (props.disabled !== undefined) next.disabled = props.disabled;
     if (props.required !== undefined) next.required = props.required;

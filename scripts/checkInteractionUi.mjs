@@ -39,6 +39,8 @@ try {
   };
   const artifacts = resolve(".tmp-tb/interaction-ui"); await mkdir(artifacts, { recursive: true });
   const bundle = await build({ stdin: { contents: 'export { openLiveRequest } from "./src/shared/ui/rendering/liveUiRequest.ts"; export { editAgentSettings } from "./src/webview/agentSettings.ts"; export { registerEditor } from "./src/platform/browser/ui/interactionControls.ts"; export { registerMarkdownImages } from "./src/platform/browser/markdownImages.ts"; export { patchUiFields, resetUiFields } from "./src/shared/ui/rendering/liveFields.ts"; export { ui } from "./src/shared/ui/api/uiComponents.ts"; export { composeUiForm } from "./src/shared/ui/contracts/uiComposition.ts"; export { AgentInputView } from "./src/features/conversations/browser/agentInputView.ts"; export { InteractionForm } from "./src/platform/browser/ui/interactionForm.ts"; export { McpAssistantView } from "./src/webview/mcpAssistantView.ts"; export { dialogUi } from "./src/platform/browser/ui/dialogUi.ts"; export { InteractionDialog } from "./src/platform/browser/ui/interactionDialog.ts"; export { uiCallForm, parseUiForm } from "./src/shared/ui/contracts/uiForm.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: "iife", globalName: "InteractionUI" });
+  const motionBundle = await build({ entryPoints: ["src/webview/motion.ts"], bundle: true, write: false, format: "iife" });
+  await evaluate(motionBundle.outputFiles[0].text);
   await evaluate(bundle.outputFiles[0].text);
   // Mermaid is a separate lazy bundle. This harness has no server, so evaluate it
   // once and let `markdownDiagrams.ts` use the renderer it installs on globalThis;
@@ -759,6 +761,31 @@ try {
   console.log("PASS Flex proportions, lazy menu, roving tabs, scalar controls, live updates and hidden-panel validation");
 
   await evaluate(`{
+    const ui = InteractionUI.dialogUi;
+    window.progressView = ui.open(ui.Dialog({title:"Progress",children:[
+      ui.Progress({label:"Waiting",motion:"none"}),
+      ui.Progress({label:"Review",value:2,max:5,motion:"none"})
+    ]}));
+  }`);
+  for (const width of [1080, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: false });
+    const bars = await evaluate(`[...progressView.element.querySelectorAll("progress")].map(bar => {
+      const track = bar.nextElementSibling;
+      const fill = getComputedStyle(track, "::after");
+      const transform = new DOMMatrix(fill.transform);
+      const trackWidth = track.getBoundingClientRect().width;
+      const ratio = parseFloat(fill.width) * transform.a / trackWidth;
+      return { position: bar.position, solid: fill.backgroundImage === "none" && fill.backgroundColor !== "rgba(0, 0, 0, 0)",
+        start: Number((transform.e / trackWidth).toFixed(3)),
+        ratio: Number(ratio.toFixed(2)), animation: fill.animationName };
+    })`);
+    assert.deepEqual(bars[0], { position: -1, solid: true, start: 0.375, ratio: 0.25, animation: "none" });
+    assert.deepEqual(bars[1], { position: 0.4, solid: true, start: 0, ratio: 0.4, animation: "none" });
+  }
+  await evaluate("progressView.close()");
+  console.log("PASS static progress shows a centered waiting segment or the supplied fraction at both widths");
+
+  await evaluate(`{
     const ui=InteractionUI.dialogUi;
     const quiet=ui.open(ui.Dialog({title:"No motion",motion:"none",children:[
       ui.Toast({text:"Saved"}),ui.Text({text:"Busy",motion:"shimmer"})
@@ -769,7 +796,7 @@ try {
     window.grouped=ui.open(ui.Dialog({title:"Grid",children:[
       ui.Grid({minColumnWidth:185,children:[
         ui.Card({title:"Profile",children:[ui.SearchInput({name:"term",label:"Filter",required:false})]}),
-        ui.Box({padding:"sm",children:[ui.PasswordInput({name:"key",label:"Key"})]})
+        ui.Box({padding:"sm",children:[ui.PasswordInput({name:"key",label:"Key",motion:{focus:{effect:"ring",durationMs:360,delayMs:20,repeat:1}}})]})
       ]}),
       ui.Pagination({label:"Details",pageSize:1,children:[
         ui.Popover({label:"Help",children:[ui.Text({text:"Hello"})]}),
@@ -787,6 +814,13 @@ try {
   assert.equal(await evaluate("grid.children[1].offsetTop>grid.children[0].offsetTop && grid.scrollWidth<=grid.clientWidth"),true);
   await send("Emulation.setDeviceMetricsOverride", { width: 880, height: 640, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate("grid.children[1].offsetTop===grid.children[0].offsetTop"),true);
+  const timing = await evaluate(`{
+    const field = group.querySelector('input[type=password]');
+    field.focus();
+    const effect = field.closest('fieldset').getAnimations().find(a=>a.id==='dext-interact')?.effect.getTiming();
+    [document.activeElement === field, effect?.duration, effect?.delay, effect?.iterations];
+  }`);
+  assert.deepEqual(timing, [true,360,20,2]);
   await fillField("group.querySelector('input[type=password]')","sensitive");
   await fillField("group.querySelector('input[type=search]')","filter");
   assert.equal(await evaluate("edits.length>0 && !JSON.stringify(edits).includes('sensitive')"),true);
@@ -1238,6 +1272,17 @@ try {
     }});
     InteractionUI.registerEditor(ReferenceUI.createMonacoField);
     window.observed=[];
+    window.imageEntry = new Promise((resolve, reject) => {
+      const timer=setTimeout(()=>reject(new Error("Image motion did not load")),4000);
+      const observe=event=>{
+        const img=event.target;
+        if (!(img instanceof HTMLImageElement) || img.alt!=="Preview") return;
+        document.removeEventListener("load",observe,true);
+        clearTimeout(timer);
+        resolve([img.alt,img.getAnimations().find(a=>a.id==="dext-image")?.effect.getTiming().duration]);
+      };
+      document.addEventListener("load",observe,true);
+    });
     window.dataView=ui.open(ui.Dialog({title:"Release",children:[
       ui.Input({name:"name",label:"Name",defaultValue:"main",rules:[{minLength:3,message:"Too short"}]}),
       ui.PasswordInput({name:"password",label:"Secret"}),
@@ -1246,7 +1291,7 @@ try {
         dataSource:[{id:"a",age:11},{id:"b",age:2}],selectable:true,pagination:{pageSize:1}}),
       ui.Tree({id:"branch",title:"Root",selectable:true,children:[]}),
       ui.FileTree({id:"files",label:"Files",paths:["src/index.ts"],selectable:true}),
-      ui.Image({id:"image",src:"preview.png",alt:"Preview",preview:true}),
+      ui.Image({id:"image",src:"preview.png",alt:"Preview",preview:true,motion:{enter:{effect:"reveal",durationMs:420}}}),
       ui.Video({id:"clip",src:"clip.mp4",label:"Clip"}),
       ui.Editor({mode:"code",name:"code",label:"Code",height:128,lineNumbers:false,wordWrap:false,tabSize:3,required:false})
     ]}),{onEvent(event){observed.push([event.type,event.value ?? event.action ?? event.id]);}});
@@ -1257,6 +1302,7 @@ try {
     nameInput.value="ab";secretInput.value="private";
   }`);
   assert.deepEqual(await evaluate("(async()=>[await dataView.validate(),await dataView.validateField('name'),await dataView.getValues()])()"),[false,false,{name:"ab"}]);
+  assert.deepEqual(await evaluate("imageEntry"),["Preview",420]);
   assert.equal(await evaluate("dataRoot.innerText.includes('Too short')"),true);
   assert.equal(await evaluate("dataView.focus('name').then(()=>document.activeElement===nameInput)"),true);
   assert.deepEqual(await evaluate("dataView.resetFields(['name']);[nameInput.value,secretInput.value]"),["main","private"]);

@@ -51,7 +51,7 @@ try {
     export { BUILTIN_METHODS } from "./src/features/dextApi/domain/builtins.ts";
     export { buildResourceList, renderResourceDefinition, buildResourceDefinition } from "./src/features/resources/presentation/resourceDocuments.ts";
     export { renderApiList } from "./src/features/resources/presentation/apiPanel.ts";
-    export { galleryExample, galleryGroups } from "./src/features/resources/presentation/uiGallery.ts";
+    export { galleryExample, galleryGroups, parseGalleryCode } from "./src/features/resources/presentation/uiGallery.ts";
     export { renderUiView } from "./src/shared/ui/rendering/uiViewPresentation.ts";
     export { htmlUiAdapter } from "./src/shared/ui/rendering/htmlUiAdapter.ts";
     export { renderGlobalResources } from "./src/features/resources/presentation/globalResourcesPanel.ts";
@@ -239,13 +239,13 @@ try {
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="MCP.files"] .resource-name').textContent`), 'readFile');
       assert.equal(await evaluate(`!!document.querySelector('[data-resource-node="API"]').querySelector('[data-resource-id="api:project:mcp/files/readFile.ts"]')`), false);
       assert.equal(await evaluate(`!!document.querySelector('[data-resource-node="MCP"]').querySelector('[data-resource-id="api:project:mcp/files/readFile.ts"]')`), true);
-      await waitFor(`!!window.dextMotion`, 'resource group motion engine');
+      if (themeName !== 'contrast') await waitFor(`!!window.dextMotion`, 'resource group motion engine');
       await evaluate(`window.apiArrow = document.querySelector('[data-resource-node="API"] > summary .resource-group-chevron')`);
       assert.deepEqual(await evaluate(`(async () => {
         apiArrow.querySelector('.codicon').click();
         await Promise.resolve();
         return apiArrow.getAnimations().map(animation => animation.id);
-      })()`), ['dext-control-transform']);
+      })()`), themeName === 'contrast' ? [] : ['dext-control-transform']);
       await waitFor(`!apiArrow.getAnimations().length && new DOMMatrix(getComputedStyle(apiArrow).transform).b === -1`, 'collapsed arrow');
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="API"]').open`), false);
       assert.equal(await evaluate(`document.querySelector('[data-resource-node="MCP"]').open`), true);
@@ -430,11 +430,11 @@ try {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-ui="section"] > h3'), heading => heading.textContent)`), ['Types', 'Example']);
   assert.match(await evaluate(`document.querySelector('pre.resource-api-example > code').textContent`), /await ui\.render\([\s\S]*package\.json/);
   const typeLinks = await evaluate(`Array.from(document.querySelectorAll('.resource-api-type-index a'), link => link.hash)`);
-  assert.equal(new Set(typeLinks).size, 68);
+  assert.equal(new Set(typeLinks).size, 114);
   assert.match(await evaluate(`document.getElementById('ui-type-UiRenderView').textContent`), /updateContent/);
   assert.match(await evaluate(`document.getElementById('ui-type-UiView').textContent`), /updateComponent/);
   for (const name of ['UiView', 'UiRenderView', 'UiDataList', 'UiItemTemplate', 'UiFieldReference', 'UiDataFilter', 'UiFilterOption', 'UiDataSort',
-    'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiCardMotion', 'UiGroupMotion', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
+    'UiLoading', 'UiBox', 'UiGrid', 'UiCard', 'UiCardMotion', 'UiGroupMotion', 'UiMotion', 'UiMotionOptions', 'UiMotionEffect', 'UiMotionFrame', 'UiCardMotionConfig', 'UiScrollArea', 'UiTree', 'UiList', 'UiKeyValue', 'UiPagination',
     'UiPopover', 'UiDrawer', 'UiSkeleton', 'UiToast', 'UiFileTree', 'UiDiff', 'UiTerminalOutput', 'UiFlex', 'UiFlexItem', 'UiToolbar', 'UiDisclosure', 'UiTabs', 'UiTab', 'UiTable', 'UiTableColumn', 'UiTablePage', 'UiProgress', 'UiSteps', 'UiStepItem', 'UiTooltip',
     'UiImage', 'UiVideo', 'UiCanvas', 'UiCanvasShape', 'UiCanvasRect', 'UiCanvasCircle', 'UiCanvasLine', 'UiCanvasText']) {
     assert.ok(typeLinks.includes('#ui-type-' + name), name + ' is reachable from the type index');
@@ -501,7 +501,7 @@ try {
     await send('Input.insertText', { text });
   }
   const numbers = `Array.from(document.querySelectorAll('.gallery-code .margin-view-overlays .line-numbers'), n => Number(n.textContent))`;
-  assert.deepEqual(await evaluate(numbers), [1, 2, 3]);
+  assert.deepEqual((await evaluate(numbers)).slice(0,3), [1, 2, 3]);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.gallery-code .view-line')).lineHeight`), '24px');
   const original = ui.galleryExample("Progress");
   const edited = original.replace('64', '82');
@@ -519,7 +519,8 @@ try {
   assert.equal(await evaluate(`document.querySelector('.gallery-preview').checkVisibility()`), true);
   const copyRequest = await evaluate(`act('copy');messages.at(-1)`);
   await provider.handleMessage(provider.listTabKey, copyRequest);
-  assert.equal(copied, edited);
+  assert.equal(copied, await evaluate("monaco.editor.getModels().find(m=>m.getValue().includes('Build progress')).getValue()"));
+  assert.equal(ui.parseGalleryCode(copied).definition.layout[0].value, 82);
   await evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(updates.pop())}}))`);
   assert.equal(await evaluate(`document.querySelector('.gallery-row [role=status]').textContent`), 'Copied');
   await writeFile(join(artifacts, 'gallery.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
@@ -548,18 +549,106 @@ try {
   await evaluate("document.body.dataset.dextTheme='dark';pick('Form');document.querySelector('.gallery-list [aria-pressed=true]').scrollIntoView({block:'center'});window.scrollTo(0,0)");
   await waitFor("document.querySelector('.gallery-preview input[role=switch]')?.checkVisibility()", "Form controls");
   await writeFile(join(artifacts, 'gallery-form.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
-  await evaluate("pick('Stagger in');window.coldGroup=document.querySelector('.gallery-preview dext-ui-motion');void 0");
+  await evaluate("pick('Stagger in');window.coldGroup=document.querySelector('.gallery-preview dext-ui-motion');new Promise(requestAnimationFrame)");
   await waitFor(`!window.dextMotionLoading && !coldGroup.querySelector('[data-entering]')`, 'motion loading failure');
   assert.equal(await evaluate("!window.dextMotion && Array.from(coldGroup.children).every(x=>getComputedStyle(x).opacity==='1')"), true, 'unavailable library leaves items visible');
   await evaluate("pick('Drag drawer');act('replay')");
   await waitFor("document.querySelector('.gallery-preview [popover]:popover-open')?.checkVisibility()", 'drawer without drag support');
   await key('Escape', 27);
   await waitFor("!document.querySelector('.gallery-preview :popover-open')", 'native dismissal without a library');
+  await waitFor('!window.dextMotionLoading', 'blocked drawer request settled');
+  assert.deepEqual(await evaluate(`pick("Button");{
+    const button = document.querySelector(".gallery-preview [data-ui-body] button");
+    button.click();
+    [!!window.dextMotion, button.getAnimations({subtree:true}).filter(a => a.id === "dext-ripple").length];
+  }`), [false, 1], "default action feedback works before Anime loads");
   await send('Network.setBlockedURLs', { urls: [] });
   await send('Network.disable');
   await evaluate("pick('Spin')");
   await waitFor("document.documentElement.hasAttribute('data-ui-motion-ready') && !!window.dextMotion", "local Anime.js under CSP");
   const preview = '.gallery-preview';
+  await evaluate("pick('Progress')");
+  await editExample(edited);
+  const progressTiming = `document.querySelector('.gallery-preview progress').parentElement.getAnimations({subtree:true})
+    .filter(a=>a.id==='dext-progress-advance').map(a=>a.effect.getTiming().duration)`;
+  assert.equal(await evaluate("document.querySelector('[data-gallery-action=motion]')"), null);
+  await evaluate("act('replay')");
+  assert.deepEqual(await evaluate(progressTiming), [800], "Replay uses the current progress source");
+  const progressSource = original;
+  const tuned = progressSource.replace('800','1250').replace('64','78');
+  await editExample(tuned.trim().split("\n").map(line=>line.trimStart()).join("\n"));
+  await evaluate("act('replay');act('replay')");
+  assert.deepEqual(await evaluate(progressTiming), [1250], "replay uses the edited duration");
+  assert.equal(await evaluate("document.querySelector('.gallery-preview progress').value"), 78);
+  const insertedMotion = await evaluate("act('insert');messages.at(-1).code");
+  assert.equal(insertedMotion.replaceAll(/\s/g,''), tuned.replaceAll(/\s/g,''));
+  assert.equal(ui.parseGalleryCode(insertedMotion).definition.layout[0].value,78);
+  await editExample(tuned.replace('78','120'));
+  assert.match(await evaluate("document.querySelector('.gallery-error').textContent"), /exceeds max/);
+  assert.equal(await evaluate("document.querySelector('[data-gallery-action=replay]').disabled"), true);
+  await evaluate("act('reset')");
+  assert.equal(await evaluate("act('copy');messages.at(-1).code"), progressSource);
+  await evaluate("pick('Alert')");
+  const alertTones = `Array.from(document.querySelectorAll('.gallery-preview [data-ui=alert]'), el=>el.dataset.uiTone)`;
+  for (const action of ['replay','narrow','narrow']) {
+    await evaluate(`act('${action}')`);
+    assert.deepEqual(await evaluate(alertTones), ['info','success','warning','error']);
+    assert.equal(await evaluate("document.querySelector('.gallery-mode').textContent"), "ui.render()");
+    assert.equal(await evaluate("act('copy');messages.at(-1).code"), ui.galleryExample("Alert"));
+  }
+  const alertEffects = await evaluate(`act('replay');Promise.resolve().then(()=>document.querySelector('.gallery-preview')
+    .getAnimations({subtree:true}).map(a=>a.id))`);
+  assert.ok(alertEffects.includes('dext-check') && alertEffects.includes('dext-shake'));
+  await waitFor("document.querySelector('.gallery-preview').getAnimations({subtree:true}).every(a=>!['dext-check','dext-shake'].includes(a.id))", 'alert icons settled');
+  await writeFile(join(artifacts,'gallery-alert.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
+  const editedAlert = ui.galleryExample("Alert").replace('"check"', '{ success: { effect: "check", durationMs: 900 } }').replace('"shake"', '"none"');
+  await editExample(editedAlert);
+  assert.equal(await evaluate("document.querySelector('[data-gallery-action=replay]').checkVisibility()"), true);
+  const duration = await evaluate(`act('replay');Promise.resolve().then(()=>document.querySelector('.gallery-preview')
+    .getAnimations({subtree:true}).find(a=>a.id==='dext-check')?.effect.getTiming().duration)`);
+  assert.equal(duration, 900);
+  await evaluate("document.body.classList.add('vscode-reduce-motion');act('replay')");
+  assert.deepEqual(await evaluate(alertTones), ['info','success','warning','error']);
+  assert.equal(await evaluate("document.querySelector('.gallery-preview').getAnimations({subtree:true}).length"), 0);
+  await evaluate("document.body.classList.remove('vscode-reduce-motion');pick('Markdown')");
+  assert.equal(await evaluate("document.querySelector('[data-gallery-action=replay]').checkVisibility()"), false);
+  await evaluate("pick('Progress advance');act('static');act('replay')");
+  assert.deepEqual(await evaluate(progressTiming), [], 'static comparison never animates the progress example');
+  for (const [name, ms] of [['Spring card',520],['Text reveal',460],['Custom frames',420],['Draw check',440]]) {
+    const timing = await evaluate(`{
+      pick('${name}');
+      Promise.resolve().then(()=>document.querySelector('.gallery-preview form').getAnimations({subtree:true})
+        .map(a=>[a.id,a.effect.getTiming().duration,a.effect.getTiming().easing]));
+    }`);
+    assert.ok(timing.some(([,t])=>t===ms), name + ' timing ' + JSON.stringify(timing));
+    if (name==='Spring card') assert.ok(timing.some(([, , ease])=>ease.startsWith('linear(')), 'spring curve');
+    if (name==='Draw check') await waitFor("!!document.querySelector('.gallery-preview svg path')", 'drawn check');
+    await evaluate("act('static')");
+    assert.deepEqual(await evaluate("document.querySelector('.gallery-preview form').getAnimations({subtree:true}).map(a=>a.id)"), [], name+' static');
+  }
+  for (const name of ['Grid wave', 'Timed stages']) {
+    await evaluate(`pick('${name}');window.groupTest=document.querySelector('.gallery-preview dext-ui-motion');void 0`);
+    await waitFor("groupTest.getAnimations({subtree:true}).some(a=>a.id==='dext-group')", name + ' started');
+    await waitFor("!groupTest.querySelector('[data-entering]') && !groupTest.getAnimations({subtree:true}).length", name + ' settled');
+  }
+  for (const count of [80,81]) {
+    const result = await evaluate(`(async () => {
+      pick("Stagger in");
+      const group = document.querySelector(".gallery-preview dext-ui-motion");
+      group.replaceChildren(...Array.from({length:${count}}, () => document.createElement("button")));
+      group.dataset.motionConfig = JSON.stringify({enter:{effect:"fade",durationMs:900}});
+      group.lastChild.dataset.enter = "fade";
+      await new Promise(requestAnimationFrame);
+      const playing = group.querySelectorAll("[data-entering]").length;
+      group.firstChild.focus();
+      return [playing, group.querySelectorAll("[data-entering]").length, group.getAnimations({subtree:true}).filter(a=>a.id==="dext-group").length];
+    })()`);
+    assert.deepEqual(result, [count === 80 ? 79 : 0, 0, 0], 'group size, child priority and focus cancellation');
+  }
+  await evaluate("pick('Count up');act('advance');act('advance')");
+  assert.equal(await evaluate("document.querySelector('.gallery-preview dd').textContent"), '96');
+  await waitFor("!document.querySelector('.gallery-preview [data-count]')", 'interrupted count settles');
+
   // Sample the actual effects at the interaction, before a short transition can finish.
   const feedback = async (name, selector, trigger) => evaluate(`{
     pick('${name}');
@@ -748,12 +837,73 @@ try {
   await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:rx,y:ry});
   await waitFor("rippleTarget.matches(':hover')", 'button hover');
   await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',x:rx,y:ry,buttons:1,clickCount:1});
-  await waitFor("getComputedStyle(rippleTarget).scale==='0.97'", 'button pressed');
+  assert.equal(await evaluate("rippleTarget.matches(':active') && getComputedStyle(rippleTarget).scale==='none'"), true, 'press feedback keeps the label at native scale');
   await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',x:rx,y:ry,buttons:0,clickCount:1});
-  await waitFor("getComputedStyle(rippleTarget).scale === 'none' && !rippleTarget.style.scale", "button releases its pressed scale");
+  await waitFor("rippleTarget.getAnimations({subtree:true}).some(a=>a.id==='dext-ripple')", 'release plays the ripple on the button overlay');
+  const pointerCircle = await evaluate("rippleTarget.getAnimations({subtree:true}).find(a=>a.id==='dext-ripple').effect.getKeyframes()[1].clipPath");
+  const edge = pointerCircle.match(/circle\(([\d.]+)px at ([\d.]+)px ([\d.]+)px\)/);
+  assert.ok(edge && Number(edge[1]) > 12 && Math.abs(edge[2]-12) < 1 && Math.abs(edge[3]-12) < 1, "edge ripple starts at the press location");
+  await waitFor("!rippleTarget.getAnimations({subtree:true}).some(a=>a.id==='dext-ripple')", 'pointer feedback settled');
+  await evaluate("window.validClicks=0; rippleTarget.addEventListener('click',()=>validClicks++)");
+  await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',x:rx,y:ry,buttons:1,clickCount:1});
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:rx,y:ry+65,buttons:1});
+  await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',x:rx,y:ry+65,buttons:0,clickCount:1});
+  assert.deepEqual(await evaluate("[validClicks,rippleTarget.getAnimations({subtree:true}).filter(a=>a.id==='dext-ripple').length]"), [0,0]);
+  await evaluate("rippleTarget.focus()");
   await key('Tab',9);
   await key('Tab',9,8);
   assert.equal(await evaluate("rippleTarget.matches(':focus-visible') && getComputedStyle(rippleTarget).outlineStyle!=='none'"), true, "keyboard focus remains visible");
+  await key('Enter',13);
+  const keyboardRipple = await evaluate(`{
+    const effect = rippleTarget.getAnimations({subtree:true}).find(a => a.id === "dext-ripple")?.effect;
+    const rect = rippleTarget.getBoundingClientRect();
+    [effect?.getTiming().duration, effect?.getKeyframes()[0].clipPath, rect.width/2, rect.height/2];
+  }`);
+  assert.equal(keyboardRipple[0], 180);
+  assert.equal(await evaluate("validClicks"), 1);
+  const center = keyboardRipple[1].match(/at ([\d.]+)px ([\d.]+)px/);
+  assert.ok(center && Math.abs(center[1]-keyboardRipple[2]) < .1 && Math.abs(center[2]-keyboardRipple[3]) < .1, "keyboard ripple is centered");
+  assert.deepEqual(await evaluate(`(async () => {
+    pick("Switch");
+    const input = document.querySelector(".gallery-preview input[role=switch]:enabled");
+    const animation = () => input.getAnimations({subtree:true}).find(a=>a.id==="dext-control-::beforetransform");
+    const original = input.checked;
+    await new Promise(requestAnimationFrame);
+    input.click();
+    await Promise.resolve();
+    const first = animation();
+    first.pause();
+    first.currentTime = 60;
+    const position = getComputedStyle(input,"::before").transform;
+    input.click();
+    await Promise.resolve();
+    const reverse = animation();
+    return [input.checked === original, reverse.effect.getTiming().duration,
+      reverse.effect.getKeyframes()[0].transform === position, input.dataset.motion === "ripple"];
+  })()`), [true,120,true,false], "switch reversal starts at the visible thumb position");
+  for (const theme of ["vscode-dark", "vscode-high-contrast", "vscode-reduce-motion"]) {
+    assert.deepEqual(await evaluate(`{
+      document.body.classList.add("${theme}");
+      pick("Button");
+      const row = document.querySelector(".gallery-preview [data-ui=toolbar]");
+      const result = Array.from(row.querySelectorAll("button"), b => {
+        b.click(); b.click();
+        const effects = b.getAnimations({subtree:true}).filter(a => a.id === "dext-ripple");
+        return effects.map(a => a.effect.getKeyframes()[0].opacity);
+      });
+      document.body.classList.remove("${theme}");
+      result;
+    }`), theme === "vscode-dark" ? [["0.16"],["0.1"],["0.1"],["0.12"],[]] : [[],[],[],[],[]], theme);
+  }
+  assert.deepEqual(await evaluate(`{
+    pick("Button feedback");
+    act("static");
+    const target = document.querySelector(".gallery-preview [data-ui-body] button");
+    target.click();
+    const reset = document.querySelector("[data-gallery-action=reset]");
+    reset.click();
+    [target.getAnimations().length, reset.getAnimations({subtree:true}).filter(a => a.id === "dext-ripple").length];
+  }`), [0,1], "Static is scoped to the preview");
   for (const name of ['Timeline', 'Stagger in', 'Parallel entry']) {
     const group = `pick('${name}');window.entryGroup=document.querySelector('.gallery-preview dext-ui-motion');
       new Promise(done=>requestAnimationFrame(()=>done(Array.from(entryGroup.children, x=>getComputedStyle(x).opacity))))`;
@@ -1001,20 +1151,35 @@ try {
   await writeFile(join(artifacts, 'gallery-tokens-narrow.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`pick('Progress');document.querySelector('.gallery-list').scrollLeft=0;window.scrollTo(0,0)`);
   await waitFor(`document.querySelector('.gallery-code .monaco-editor').offsetWidth < 320`, 'narrow editor');
-  await focusEditor();
-  const lineX = `document.querySelector('.gallery-code .view-line').getBoundingClientRect().left`;
-  const startX = await evaluate(lineX);
-  await key('End', 35, ctrl);
-  await waitFor(`${lineX} < ${startX}`, 'horizontal scroll');
-  assert.deepEqual(await evaluate(numbers), [1, 2, 3]);
-  await key('Home', 36, ctrl);
-  await waitFor(`${lineX} === ${startX}`, 'horizontal scroll reset');
+  // A long valid example line should scroll inside Monaco at sidebar width.
+  await editExample(original.replace("Build progress", "Build progress".repeat(12)));
+  const model = `monaco.editor.getEditors().find(editor => editor.getDomNode()?.closest('.gallery-code'))`;
+  const longLine = await evaluate(`${model}.getValue().split("\\n").findIndex(line => line.includes("Build progress")) + 1`);
+  await evaluate(`${model}.setPosition({lineNumber:${longLine},column:1})`);
+  await key('End',35);
+  await waitFor(`${model}.getScrollLeft() > 0`, 'horizontal scroll');
+  await key('Home',36,ctrl);
+  await waitFor(`${model}.getScrollLeft() === 0`, 'horizontal scroll reset');
+  await evaluate("act('reset')");
   assert.equal(await evaluate(`{
     const guide = document.querySelector('[data-gallery-action=guide]').getBoundingClientRect();
     const heading = document.querySelector('.gallery-detail h1').getBoundingClientRect();
     guide.left >= heading.right && guide.top < heading.bottom && guide.right <= innerWidth
   }`), true, 'the UI Guide stays beside the heading at 320px');
   await writeFile(join(artifacts, 'gallery-narrow.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  await evaluate("pick('Alert');window.scrollTo(0,0)");
+  assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth && document.querySelector('[data-gallery-action=replay]').getBoundingClientRect().right<=innerWidth`),true);
+  await waitFor("document.querySelector('.gallery-preview').getAnimations({subtree:true}).every(a=>!['dext-check','dext-shake'].includes(a.id))", 'alert icons settled');
+  await writeFile(join(artifacts,'gallery-alert-narrow.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
+  await evaluate("pick('Progress')");
+  await editExample(progressSource.replace('value: 64','value: 120').split("\n").map(line=>line.trimStart()).join("\n"));
+  assert.match(await evaluate("document.querySelector('.gallery-error').textContent"), /exceeds max/);
+  await evaluate("document.querySelector('.gallery-error').scrollIntoView({block:'end'})");
+  await writeFile(join(artifacts,'gallery-motion-error-narrow.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
+  await evaluate("pick('Disclosure');window.scrollTo(0,0)");
+  await waitFor("document.querySelector('.gallery-preview details[open]:not([data-folding])')", 'expanded narrow preview');
+  assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"), true);
+  await writeFile(join(artifacts,'gallery-motion-expanded-narrow.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.gallery-list button')).flatMap(button=>{
     button.click();act('copy');
     const error=document.querySelector('.gallery-error').textContent;

@@ -1,3 +1,5 @@
+import type { Arrangement } from "./motionSpec.js";
+import { motionSchema } from "./uiMotion.js";
 import { z } from "zod";
 import serializationLimits from "../../contracts/dextSerializationLimits.json";
 
@@ -95,9 +97,8 @@ function validRecords(options: { searchFields?: string[] | undefined; filters?: 
   });
 }
 
-export const automaticMotion = z.enum(["auto", "none"]).optional();
 export const table = z.strictObject({
-  type: z.literal("Table"), id: uiId, motion: automaticMotion, label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
+  type: z.literal("Table"), id: uiId, motion: motionSchema("Table"), label: caption, columns: z.array(z.union([caption, tableColumn])).min(1).max(32),
   rows: z.array(z.array(cell).max(32)).max(500).optional(),
   rowKey: key.optional(), dataSource: z.array(z.record(key, cell)).max(500).optional(),
   selectable: z.boolean().optional(),
@@ -132,26 +133,16 @@ export function tableTitles(table: UiTable) {
   return table.columns.map(column => typeof column === "string" ? column : column.title);
 }
 export const stepItem = z.strictObject({ title: caption, status });
-export const groupMotion = z.strictObject({
-  enter: z.enum(["fade", "fadeUp", "scaleIn"]),
-  order: z.enum(["parallel", "sequence", "stagger"]).optional(),
-  from: z.enum(["first", "last", "center"]).optional()
-});
-export const cardMotion = z.strictObject({
-  enter: z.literal("fadeUp").optional(),
-  shared: z.string().regex(/^[a-zA-Z][\w-]{0,63}$/).optional(),
-  update: z.literal("highlight").optional()
-});
 const steps = z.strictObject({
-  type: z.literal("Steps"), id: uiId, motion: automaticMotion, task: caption.optional(), statusLabel: caption.optional(),
+  type: z.literal("Steps"), id: uiId, motion: motionSchema("Steps"), task: caption.optional(), statusLabel: caption.optional(),
   orientation: z.enum(["auto", "horizontal", "vertical"]).optional(),
   items: z.array(stepItem).min(1).max(128)
 });
 const progress = z.strictObject({
-  type: z.literal("Progress"), id: uiId, motion: automaticMotion, label: caption, value: z.number().nonnegative().optional(), max: z.number().positive().optional()
+  type: z.literal("Progress"), id: uiId, motion: motionSchema("Progress"), label: caption, value: z.number().nonnegative().optional(), max: z.number().positive().optional()
 }).refine(p => p.value === undefined || p.value <= (p.max ?? 100), "Progress exceeds max.");
 const fileTree = z.strictObject({
-  type: z.literal("FileTree"), id: uiId, label: caption,
+  type: z.literal("FileTree"), id: uiId, motion: motionSchema("FileTree"), label: caption,
   selectable: z.boolean().optional(), paths: z.array(caption).max(500)
 }).refine(tree => {
   let segments = 0;
@@ -163,26 +154,26 @@ const fileTree = z.strictObject({
 }, "Use relative file paths with up to 32 levels and 2048 segments in total.");
 const contentLeaves = [
   fileTree,
-  z.strictObject({ type: z.literal("KeyValue"), id: uiId, label: caption, value: cell, motion: z.enum(["roll", "none"]).optional(), variant: z.enum(["default", "metric"]).optional() }),
-  z.strictObject({ type: z.literal("Toast"), id: uiId, motion: automaticMotion, text: caption, tone,
+  z.strictObject({ type: z.literal("KeyValue"), id: uiId, motion: motionSchema("KeyValue"), label: caption, value: cell, variant: z.enum(["default", "metric"]).optional() }),
+  z.strictObject({ type: z.literal("Toast"), id: uiId, motion: motionSchema("Toast"), text: caption, tone,
     placement: z.enum(["inline", "floating"]).optional(), durationMs: z.int().min(0).max(60000).optional() }),
-  z.strictObject({ type: z.literal("Loading"), id: uiId, motion: automaticMotion, label: caption }),
-  z.strictObject({ type: z.literal("Skeleton"), id: uiId, motion: automaticMotion, label: caption, lines: z.int().min(1).max(12).optional() }),
+  z.strictObject({ type: z.literal("Loading"), id: uiId, motion: motionSchema("Loading"), label: caption }),
+  z.strictObject({ type: z.literal("Skeleton"), id: uiId, motion: motionSchema("Skeleton"), label: caption, lines: z.int().min(1).max(12).optional() }),
   z.strictObject({ type: z.literal("Diff"), id: uiId, label: caption, mode: z.enum(["inline", "side-by-side"]).optional(),
     patch: text.refine(patch => patch.split("\n").length <= 4096) }),
   z.strictObject({ type: z.literal("TerminalOutput"), id: uiId, label: caption, text }),
-  table, progress, steps, z.strictObject({ type: z.literal("Tooltip"), id: uiId, label: caption, text: caption }),
-  z.strictObject({ type: z.literal("Image"), id: uiId, src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption, preview: z.boolean().optional() }),
+  table, progress, steps, z.strictObject({ type: z.literal("Tooltip"), id: uiId, motion: motionSchema("Tooltip"), label: caption, text: caption }),
+  z.strictObject({ type: z.literal("Image"), id: uiId, motion: motionSchema("Image"), src: mediaPath(/\.(png|jpe?g|gif|webp|bmp)$/i), alt: caption, preview: z.boolean().optional() }),
   z.strictObject({ type: z.literal("Video"), id: uiId, src: mediaPath(/\.(mp4|webm|ogv)$/i), label: caption }),
   canvasSchema,
-  z.strictObject({ type: z.literal("Text"), id: uiId, text, tone, motion: z.enum(["shimmer", "none"]).optional() }),
+  z.strictObject({ type: z.literal("Text"), id: uiId, motion: motionSchema("Text"), text, tone }),
   z.strictObject({ type: z.literal("Markdown"), id: uiId, source: text }),
   z.strictObject({ type: z.literal("Code"), id: uiId, text }),
   z.strictObject({ type: z.literal("CodeBlock"), id: uiId, code: text }),
   z.strictObject({ type: z.literal("Separator"), id: uiId }),
-  z.strictObject({ type: z.literal("Badge"), id: uiId, text, status, tone, motion: z.enum(["pulse", "none"]).optional() }),
-  z.strictObject({ type: z.literal("Spinner"), id: uiId, motion: automaticMotion, label: z.string().regex(/\S/, "A Spinner requires a visible name.") }),
-  z.strictObject({ type: z.literal("Alert"), id: uiId, text, tone, motion: z.enum(["check", "shake", "none"]).optional() })
+  z.strictObject({ type: z.literal("Badge"), id: uiId, motion: motionSchema("Badge"), text, status, tone }),
+  z.strictObject({ type: z.literal("Spinner"), id: uiId, motion: motionSchema("Spinner"), label: z.string().regex(/\S/, "A Spinner requires a visible name.") }),
+  z.strictObject({ type: z.literal("Alert"), id: uiId, motion: motionSchema("Alert"), text, tone })
 ] as const;
 const empty = z.strictObject({ type: z.literal("Empty"), id: uiId, text: text.regex(/\S/, "An Empty requires visible text.") });
 const leaves = [...traceLeaves, ...contentLeaves] as const;
@@ -203,21 +194,33 @@ const itemSettings = z.strictObject({
   alignSelf: z.enum(FLEX_ALIGN).optional()
 });
 
+function timelineTargets(group: { children?: unknown; motion?: unknown }, context: z.RefinementCtx): void {
+  if (!group.motion || typeof group.motion !== "object" || !("timeline" in group.motion) || !Array.isArray(group.children)) return;
+  const ids = group.children.map((child: unknown) => child && typeof child === "object" && "id" in child ? child.id : undefined);
+  const { timeline } = group.motion as Arrangement;
+  if (!Array.isArray(timeline) || timeline.some(item => !item || typeof item.id !== "string")) return;
+  timeline.forEach(({ id }, i) => {
+    if (ids.filter(value => value === id).length !== 1 || timeline.some((other, j) => j < i && other.id === id)) {
+      context.addIssue({ code: "custom", path: ["motion", "timeline", i, "id"], message: "Choose a unique direct child id." });
+    }
+  });
+}
+
 /** The display and form trees share container settings, with different child schemas. */
 export function groupSchemas<T extends z.ZodType>(children: T, live = false) {
   return [
-    z.strictObject({ type: z.literal("Grid"), id: uiId, motion: groupMotion.optional(), columns: z.int().min(1).max(12).optional(),
-      minColumnWidth: z.int().min(1).max(2048).optional(), gap, children })
+    z.strictObject({ type: z.literal("Grid"), id: uiId, motion: motionSchema("Grid"), columns: z.int().min(1).max(12).optional(),
+      minColumnWidth: z.int().min(1).max(2048).optional(), gap, children }).superRefine(timelineTargets)
       .refine(grid => grid.columns === undefined || grid.minColumnWidth === undefined, "Choose columns or minColumnWidth."),
-    z.strictObject({ type: z.literal("Box"), id: uiId, padding: gap, gap, border: z.boolean().optional(), children }),
-    z.strictObject({ type: z.literal("Card"), id: uiId, title: caption, description: text.optional(), motion: cardMotion.optional(), children }),
+    z.strictObject({ type: z.literal("Box"), id: uiId, motion: motionSchema("Box"), padding: gap, gap, border: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Card"), id: uiId, motion: motionSchema("Card"), title: caption, description: text.optional(), children }),
     z.strictObject({ type: z.literal("ScrollArea"), id: uiId, label: caption, maxHeight: z.int().min(32).max(4096).optional(), children }),
-    z.strictObject({ type: z.literal("List"), id: uiId, ordered: z.boolean().optional(), children,
+    z.strictObject({ type: z.literal("List"), id: uiId, motion: motionSchema("List"), ordered: z.boolean().optional(), children,
       searchable: z.boolean().optional(), pagination: tablePage.optional() })
       .refine(list => list.pagination?.total === undefined && list.pagination?.value === undefined,
         "On-demand List paging requires dataSource."),
-    z.strictObject({ type: z.literal("Tree"), id: uiId, title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
-    z.strictObject({ type: z.literal("Pagination"), id: uiId, label: caption, pageSize: z.int().min(1).max(500).optional(),
+    z.strictObject({ type: z.literal("Tree"), id: uiId, motion: motionSchema("Tree"), title: caption, selectable: z.boolean().optional(), open: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Pagination"), id: uiId, motion: motionSchema("Pagination"), label: caption, pageSize: z.int().min(1).max(500).optional(),
       total: z.int().nonnegative().optional(), value: z.int().positive().optional(), defaultValue: z.int().positive().optional(), children })
       .refine(group => {
         if (group.value !== undefined && group.defaultValue !== undefined) return false;
@@ -227,21 +230,21 @@ export function groupSchemas<T extends z.ZodType>(children: T, live = false) {
         if (group.total === undefined) return current <= Math.max(1, Math.ceil(count / size));
         return live && !!group.id && group.value !== undefined && validPageSize(group.total, current, size, count);
       }, "Choose one valid page."),
-    z.strictObject({ type: z.literal("Popover"), id: uiId, motion: automaticMotion, label: caption, children }),
-    z.strictObject({ type: z.literal("Drawer"), id: uiId, motion: z.enum(["drag", "auto", "none"]).optional(), label: caption, children }),
-    z.strictObject({ type: z.literal("Stack"), id: uiId, motion: groupMotion.optional(), gap, children }),
-    z.strictObject({ type: z.literal("Inline"), id: uiId, gap, wrap: z.boolean().optional(), children }),
+    z.strictObject({ type: z.literal("Popover"), id: uiId, motion: motionSchema("Popover"), label: caption, children }),
+    z.strictObject({ type: z.literal("Drawer"), id: uiId, motion: motionSchema("Drawer"), label: caption, children }),
+    z.strictObject({ type: z.literal("Stack"), id: uiId, motion: motionSchema("Stack"), gap, children }).superRefine(timelineTargets),
+    z.strictObject({ type: z.literal("Inline"), id: uiId, motion: motionSchema("Inline"), gap, wrap: z.boolean().optional(), children }).superRefine(timelineTargets),
     z.strictObject({
-      type: z.literal("Section"), id: uiId,
+      type: z.literal("Section"), id: uiId, motion: motionSchema("Section"),
       title: text.regex(/\S/, "A Section requires a visible title."),
       description: text.optional(),
       children
     }),
-    flexSettings.extend({ type: z.literal("Flex"), id: uiId, children }),
+    flexSettings.extend({ type: z.literal("Flex"), id: uiId, motion: motionSchema("Flex"), children }).superRefine(timelineTargets),
     itemSettings.extend({ type: z.literal("FlexItem"), id: uiId, children }),
     z.strictObject({ type: z.literal("Toolbar"), id: uiId, label: caption,
       compact: z.boolean().optional(), trailing: z.boolean().optional(), children }),
-    z.strictObject({ type: z.literal("Disclosure"), id: uiId, motion: automaticMotion, title: caption, meta: text.max(2000).optional(), open: z.boolean().optional(), children })
+    z.strictObject({ type: z.literal("Disclosure"), id: uiId, motion: motionSchema("Disclosure"), title: caption, meta: text.max(2000).optional(), open: z.boolean().optional(), children })
   ] as const;
 }
 export function tabSchema<T extends z.ZodType>(children: T) {
@@ -249,7 +252,7 @@ export function tabSchema<T extends z.ZodType>(children: T) {
 }
 export function tabsSchema<T extends z.ZodType<{ value?: string | undefined }>>(panel: T) {
   return z.strictObject({
-    type: z.literal("Tabs"), id: uiId, motion: z.enum(["auto", "shared", "none"]).optional(), label: caption, selected: z.int().nonnegative().optional(),
+    type: z.literal("Tabs"), id: uiId, motion: motionSchema("Tabs"), label: caption, selected: z.int().nonnegative().optional(),
     value: caption.optional(), defaultValue: caption.optional(), children: z.array(panel).min(1).max(32)
   }).refine(group => {
     const keys = group.children.map((tab, index) => tab.value ?? String(index));
@@ -344,7 +347,7 @@ function validTemplate(template: unknown, rows: DataRow[]): boolean {
 }
 
 export const dataList = z.strictObject({
-  type: z.literal("List"), id: uiId, motion: automaticMotion, ordered: z.boolean().optional(), label: caption.optional(),
+  type: z.literal("List"), id: uiId, motion: motionSchema("List"), ordered: z.boolean().optional(), label: caption.optional(),
   ...dataOptions, sortOptions: z.array(dataSort).max(32).optional(),
   rowKey: key.optional(), itemTemplate: templateSchema.optional(),
   dataSource: z.array(z.union([z.string(), z.record(key, cell)])).max(500)
@@ -447,7 +450,7 @@ function inspectNodes(nodes: unknown): NodeIssue | undefined {
             characters += path.length;
             if (characters > UI_VIEW_MAX_BYTES) return tooLarge(fieldPath);
           }
-        } else if (((type === "Card" || type === "Stack" || type === "Grid") && key === "motion") || (type === "Steps" && key === "items") || ((type === "Table" || type === "List") &&
+        } else if (key === "motion" || (type === "Steps" && key === "items") || ((type === "Table" || type === "List") &&
             ["filters", "searchFields", "sortOptions", "itemTemplate"].includes(key))) {
           const inspect = (entry: unknown, depth: number): boolean => {
             if (depth > 28 || ++characters > UI_VIEW_MAX_BYTES) return false;

@@ -338,7 +338,10 @@ describe("resource documents", () => {
       expect((await app.uiGuide()).uri).toBeUndefined();
       expect((await app.uiGuide()).content).toContain("# Dext ");
       expect((await app.uiGuide()).content).toContain("ui.Dialog");
-      expect((await app.uiGuide()).content).not.toContain("](./ui-examples.md)");
+      const bundled = (await app.uiGuide()).content;
+      expect(bundled).not.toMatch(/\]\(\.\/ui-(guide|examples)\.md/);
+      expect(bundled).toContain("ui.motion(");
+      expect(bundled).toContain("**Custom frames**");
       expect(send.mock.calls[0]?.[1]).not.toContain("ui-guide.md");
       expect(send.mock.calls[0]?.[1].includes(".dext/handbook/workflows.md")).toBe(isTrusted);
     } finally {

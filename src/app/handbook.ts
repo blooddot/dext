@@ -1,3 +1,4 @@
+import { DEFAULT_FEEDBACK, MOTION, MOTION_LIMITS, STATIC, EASES } from "../shared/ui/contracts/motionSpec.js";
 import { apiGuidance } from "../features/resources/contracts/resourceSession.js";
 import { contributes, engines, version } from "../../package.json";
 import { BUILTIN_METHODS } from "../features/dextApi/domain/builtins.js";
@@ -101,6 +102,28 @@ function render(template: string, settingHelp: SettingHelp, separator: string, g
     }).join("\n"));
 }
 
+function motionGuide(zh: boolean): string {
+  const labels = zh ? ["组件", "触发阶段与可用效果", "参数", "范围", "由容器控制或保持静态"] :
+    ["Component", "Stages and effects", "Parameter", "Range", "Controlled by a parent or static"];
+  const defaults = new Map<string, string>(Object.entries(DEFAULT_FEEDBACK));
+  const names = new Map(Object.entries(zh
+    ? { action: "动作按钮使用轻涟漪，紧凑控件使用状态色", control: "控件反馈", field: "聚焦与校验", keyed: "稳定行键", surface: "进出场" }
+    : { action: "Action ripple or compact state color", control: "Control feedback", field: "Focus and validation", keyed: "Stable keys", surface: "Enter and exit" }));
+  const rows = Object.entries(MOTION).map(([name, stages]) => {
+    const options = Object.entries<readonly string[]>(stages).map(([stage, effects]) =>
+      "`" + stage + "` → " + effects.join(", "));
+    const feedback = defaults.get(name) ?? (zh ? "静态" : "Static");
+    return "| `" + name + "` | " + (names.get(feedback) ?? feedback) + " | " + options.join(" · ") + " |";
+  });
+  return [
+    "| " + labels[0] + (zh ? " | 默认表现 | " : " | Default | ") + labels[1] + " |", "| --- | --- | --- |", ...rows,
+    "", labels[4] + " · " + STATIC.join(", "), "",
+    "| " + labels[2] + " | " + labels[3] + " |", "| --- | --- |",
+    ...Object.entries(MOTION_LIMITS).map(([key, [min, max]]) => "| `" + key + "` | " + min + "–" + max + " |"),
+    "| `ease` | " + EASES.join(", ") + " |"
+  ].join("\n");
+}
+
 function workspaceHandbook(language: "zh" | "en") {
   const zh = language === "zh";
   const separator = zh ? "、" : ", ";
@@ -113,9 +136,14 @@ function workspaceHandbook(language: "zh" | "en") {
   });
   const ui = uiTemplates[language];
   const source = ui.guide.map(section => section.trimEnd()).join("\n\n");
-  const guide = chapterFile("ui-guide", source, documentText(source, separator));
+  const guide = chapterFile("ui-guide", source, documentText(source, separator)
+    .replace("{{motionGuide}}", () => motionGuide(zh))
+    .replace("{{motionIndex}}", () => categories.Motion.map(name => "**" + name + "**").join(separator)));
   let examplesText = documentText(ui.examples, separator);
   for (const name of categories.Compositions) {
+    examplesText = examplesText.replace("{{" + name + "}}", () => galleryExample(name, zh));
+  }
+  for (const name of categories.Motion) {
     examplesText = examplesText.replace("{{" + name + "}}", () => galleryExample(name, zh));
   }
   const examples = chapterFile("ui-examples", ui.examples, examplesText);
@@ -132,6 +160,6 @@ export function bundledUiGuide(handbook: typeof workspaceHandbooks.en): string {
   const { guide, examples } = handbook;
   const exampleAnchor = examples.title.toLowerCase().replaceAll(" ", "-");
   const guideAnchor = guide.title.toLowerCase().replaceAll(" ", "-");
-  return guide.content.replace("](./ui-examples.md)", `](#${exampleAnchor})`) + "\n"
-    + examples.content.slice(marker.length + 1).replace("](./ui-guide.md)", `](#${guideAnchor})`);
+  return guide.content.replaceAll("](./ui-examples.md#", "](#").replaceAll("](./ui-examples.md)", `](#${exampleAnchor})`) + "\n"
+    + examples.content.slice(marker.length + 1).replaceAll("](./ui-guide.md#", "](#").replaceAll("](./ui-guide.md)", `](#${guideAnchor})`);
 }

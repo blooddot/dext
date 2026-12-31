@@ -351,6 +351,7 @@ describe("API reference catalog", () => {
     expect(shipped!.dext?.map(type => type.name)).not.toContain("UiSubmission");
     expect(shipped!.dext?.map(type => type.name)).not.toContain("UiLiveHandle");
     const components = ui?.members?.filter(member => /^[A-Z]/.test(member.name)) ?? [];
+    expect(ui?.members?.find(member => member.name === "motion")?.signature).toContain("UiMotion<K>");
     expect(ui?.members?.find(member => member.name === "field")?.signature).toContain("field(name: string): UiFieldReference");
     expect(components.map(member => member.name).sort()).toEqual(Object.keys(builders).sort());
     for (const member of components) expect(member.documentation, member.name).toBeTruthy();

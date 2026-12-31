@@ -15,6 +15,8 @@ For **Dext {{version}}** and VS Code `{{vscode}}`.
 
 {{chapters}}
 
+[Motion guidelines](./handbook/ui-guide.md#motion-guidelines) · [Motion examples](./handbook/ui-examples.md#motion-examples)
+
 ## Getting started
 
 1. Open a project folder in VS Code. To use AI, install and sign in to Codex CLI, Claude Code, DeepSeek Harness, or Pi locally. Run **Dext: Configure Agent** to configure the CLI. For Pi, link your existing installation.

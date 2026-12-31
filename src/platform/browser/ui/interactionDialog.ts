@@ -1,3 +1,4 @@
+import { syncMotion } from "./motionEngine.js";
 import type { InteractionForm } from "./interactionForm.js";
 import { Button, IconButton } from "../../../shared/ui/components/input/nativeControls.js";
 import { TraceIcon } from "../../../shared/ui/components/content/traceComponents.js";
@@ -7,7 +8,7 @@ import { domUiAdapter } from "./domUiAdapter.js";
 /** Keep these controls together outside the scrolling form in both surfaces. */
 export function mountInteractionControls(target: HTMLElement, form: InteractionForm) {
   const adapter = domUiAdapter(target.ownerDocument);
-  const fullscreen = Button(adapter, { class: "interaction-close interaction-fullscreen-toggle" });
+  const fullscreen = Button(adapter, { class: "interaction-close interaction-fullscreen-toggle", "data-feedback": "compact" });
   const render = (full: boolean): void => {
     const label = full ? "Restore interaction size" : "Fullscreen interaction";
     fullscreen.replaceChildren(TraceIcon(adapter, full ? "chrome-restore" : "chrome-maximize"));
@@ -60,6 +61,7 @@ export class InteractionDialog {
     if (this.element.open || !this.element.isConnected) return;
     const active = this.element.ownerDocument.activeElement;
     this.previousFocus = active instanceof HTMLElement ? active : undefined;
+    syncMotion(this.element, "Dialog", this.form.definition.motion);
     this.element.toggleAttribute("data-dialog-motion", this.form.definition.motion !== "none");
     this.element.showModal();
     // Notices and confirmations start on the dialog, away from window and submit buttons.

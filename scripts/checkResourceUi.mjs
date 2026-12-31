@@ -143,6 +143,20 @@ try {
   async function setTheme([, themeClass, background, foreground, accent]) {
     await evaluate(`document.body.className=${JSON.stringify(themeClass)};document.documentElement.style.cssText=${JSON.stringify(`--vscode-font-family:Segoe UI,sans-serif;--vscode-font-size:13px;--vscode-editor-background:${background};--vscode-editor-foreground:${foreground};--vscode-sideBar-background:${background};--vscode-foreground:${foreground};--vscode-input-background:${background};--vscode-input-foreground:${foreground};--vscode-descriptionForeground:${foreground};--vscode-widget-border:${foreground};--vscode-menu-background:${background};--vscode-focusBorder:${accent};--vscode-button-background:${accent};--vscode-button-foreground:${background}`)}`);
   }
+  async function settleActionColors() {
+    await evaluate(`(async () => {
+      const effects = ["resource-save","run","mode-control"].flatMap(id => {
+        const control = document.getElementById(id);
+        getComputedStyle(control).backgroundColor;
+        return control.getAnimations();
+      });
+      let timeout;
+      try {
+        await Promise.race([Promise.allSettled(effects.map(effect => effect.finished)),
+          new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("Action colors did not settle")), 1500); })]);
+      } finally { clearTimeout(timeout); }
+    })()`);
+  }
   for (const theme of themes) {
     const [name] = theme;
     await setTheme(theme);
@@ -151,8 +165,26 @@ try {
     for (const [type, icon] of appearances) {
       await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 800, deviceScaleFactor: 1, mobile: false });
       await evaluate(`resource={type:${JSON.stringify(type)},scope:'project',target:{name:'example',path:'example.md',content:'Original'}};host({type:'resourceContext',sessionId:'resource',resource});`);
+      await settleActionColors();
       disabledFills.add(await evaluate(`getComputedStyle(document.getElementById('resource-save')).backgroundColor`));
       await evaluate(`resource.draft={name:'example',content:'Revised'};host({type:'resourceContext',sessionId:'resource',resource});`);
+      await settleActionColors();
+      const feedback = await evaluate(`(() => {
+        const apply = document.getElementById('resource-save');
+        const undo = document.getElementById('resource-undo');
+        // A detached clone can be mounted and activated without dispatching a real save.
+        const probe = apply.cloneNode(true);
+        probe.removeAttribute("id");
+        apply.after(probe);
+        let activations = 0;
+        probe.onclick = () => activations++;
+        probe.click();
+        const result = [apply.dataset.feedback, undo.dataset.feedback, activations,
+          probe.getAnimations({subtree:true}).filter(a => a.id === "dext-ripple").length];
+        probe.remove();
+        return result;
+      })()`);
+      assert.deepEqual(feedback, ["action","compact",1,name.startsWith("contrast") ? 0 : 1], "dynamic resource actions use shared feedback");
       const appearance = await evaluate(`({
         label:getComputedStyle(document.getElementById('mode-control')).color,
         save:getComputedStyle(document.getElementById('resource-save')).backgroundColor,
@@ -272,14 +304,17 @@ try {
         const publish = node => {
           const response = { invocation: {kind:"invocation",method:"ui.render",arguments:[],source:"code"},
             method:{id:"ui.render",title:"Render UI",kind:"command",source:"builtin"}, result:{kind:"view",nodes:[node]}, durationMs:0 };
+          window.lastDisplay = response;
           host({type:"display",sessionId:"creating",turnId,index:0,step:{method:"ui.render",state:"success",response}});
         };
-        if (resource.repair) {
+        if (resource.repair || resource.summary) {
           let advance, finish;
-          window.repairProgress = withProgress({ renderDisplay(node) { publish(node); return publish; } },
-            "Fix diagnostics", ["Select", "Generate", "Review", "Recheck"],
+          const title = resource.summary ? "Conversation summary" : "Fix diagnostics";
+          const stages = resource.summary ? ["Summarize"] : ["Select", "Generate", "Review", "Recheck"];
+          const closed = withProgress({ renderDisplay(node) { publish(node); return publish; } },
+            title, stages,
             step => new Promise(done => { advance = step; finish = status => done({ status }); }));
-          return { advance, finish };
+          return { advance, finish, closed };
         }
         return renderResourceDraftProgress(node => { publish(node); return publish; }, resource, resource.refactor ? "Read API scope" : "Read resource guidance");
       };
@@ -452,8 +487,17 @@ try {
 
   await evaluate("host({type:'executing',sessionId:'creating',value:true,turnId:'repair',mode:'code',source:'await problems.fix({echo:true})',startedAt:Date.now()})");
   await captureProgress("repair", "action-progress", { repair:true }, 1, false, "Fix diagnostics");
-  await evaluate("progress.finish('cancelled');repairProgress.then(()=>host({type:'executing',sessionId:'creating',value:false,turnId:'repair'}))");
-  const operations = { remove: "api.delete", patch: "review.fix", upgrade: "skills.upgrade", install: "skills.install", partial: "problems.fix" };
+  await evaluate("progress.advance(3);progress.finish('partial');progress.closed");
+  const finished = "document.querySelector('[data-turn-id=repair] [data-card]')";
+  await captureResourceState("action-progress-partial", finished, async () => {
+    assert.equal(await evaluate(finished + ".querySelector('[data-ui=badge][data-status=blocked]')?.textContent"), "Partially completed");
+    assert.equal(await evaluate(finished + ".querySelector('[data-status=in_progress]') === null"), true);
+  });
+  await evaluate("host({type:'executing',sessionId:'creating',value:false,turnId:'repair'})");
+  const operations = { remove: "api.delete", server: "api.verify", select: "problems.fix", patch: "review.fix", upgrade: "skills.upgrade", install: "skills.install",
+    partial: "problems.fix", diagnostics: "problems.list", review: "review.collect", preview: "history.export",
+    changes: "history.changes", history: "history.list", packs: "skills.upgrade", script: "skills.update",
+    installed: "skills.list", conflict: "review.fix", saved: "history.export", resources: "api.list", checked: "skills.check" };
   for (const action of ["edit", "remove", "format", "patch", "upgrade", "install"]) {
     await evaluate(`host({type:'executing',sessionId:'creating',value:true,turnId:'${action}',mode:'code',source:'await ${operations[action] ?? "api." + action}({...})',startedAt:Date.now()});
       window.actionTurn='${action}'; window.actionResult=startAction(actionTurn);void 0`);
@@ -469,18 +513,82 @@ try {
   }
   const issues = Array.from({length:11}, (_, i) => ({path:"dev/cases.ts", line:i+26, rule:"long-function", severity:"warning",
     function:"prepareTask" + i, message:"89 lines.", suggestion:"Separate independent steps, keeping orchestration readable."}));
+  const longPath = "src/features/conversations/presentation/operationResults.ts";
+  const diagnostics = issues.map((issue, i) => ({ id: String(i), path: longPath, line: issue.line, column: 5,
+    endLine: issue.line, endColumn: 20, severity: i === 10 ? "error" : "warning", source: "ts", code: "2304",
+    message: "Cannot find name '" + issue.function + "'." }));
   for (const [method, result] of [
     ["check", {kind:"apiCheck",scope:"project",checked:["dev/cases.ts"],unavailable:["dev/unreadable.ts"],issues}],
     ["verify", {kind:"apiVerify",type:"mcp",target:"docs",status:"failed",durationMs:803,diagnostics:"timeout · Check server availability."}],
-    ["partial", {kind:"problemsFix",status:"partial",selected:["a"],files:["src/feature.ts"],remaining:["a"],message:"Check remaining diagnostics.",added:[],resolved:[],unverified:[]}],
+    ["partial", {kind:"problemsFix",status:"partial",selected:["a","b"],files:[longPath],remaining:["a"],
+      message:"Applied 1 change to 1 file.",added:[],resolved:["b"],unverified:[]}],
+    ["diagnostics", {kind:"problemsList",items:diagnostics,total:11,truncated:false}],
+    ["review", {kind:"reviewCollect",status:"completed",items:[{id:"1",path:longPath,lines:"23–27",side:"modified",text:"Keep the selected result visible after refreshing.",snapshot:"private snapshot"}]}],
+    ["packs", {kind:"skillsUpgrade",status:"partial",updateAvailable:false,items:[
+      {id:"tools",scope:"global",from:"v1",to:"v2",status:"updated",detail:"Added one Skill."},
+      {id:"review",scope:"project",from:"v1",to:"",status:"failed",detail:"No GitHub source."},
+      {id:"docs",scope:"project",from:"v2",to:"v3",status:"skipped",detail:"Local changes will be replaced."}
+    ]}],
+    ["script", {kind:"skillsUpdate",status:"unverified",pack:"review",scope:"project",output:""}],
+    ["history", {kind:"historyList",total:27,offset:10,items:["Review changes","Summarize API diagnostics"].map((title,i) =>
+      ({id:"session-"+i,title,archived:false,turnCount:i+2,updatedAt:1800000000000}))}],
+    ["changes", {kind:"historyChanges",sessionId:"session-1",status:"completed",items:[true,false].map((available,i) =>
+      ({sessionId:"session-1",turnId:"turn-"+i,available,path:longPath,reason:i ? "Refine the file labels." : "Group diagnostic counts."}))}],
+    ["flow", {kind:"apiFlow",scope:"project",entry:"check",path:"demo/check.ts",status:"available",functions:[
+      {name:"check",line:8,exported:true,calls:["read","validate"],apiCalls:["ask L12"]},
+      {name:"read",line:15,exported:false,calls:[],apiCalls:[]}
+    ]}],
+    ["conflict", {kind:"reviewFix",status:"conflict",message:"Selection changed after preview.",selected:["1"],remaining:["1"],files:[]}],
+    ["installed", {kind:"skillsList",items:[
+      {id:"tools",name:"tools",version:"1.1",scope:"global",upgrade:true,install:true,update:true},
+      {id:"preview",name:"Review assistant",version:"0.2",scope:"project",upgrade:false,install:false,update:false}
+    ]}],
+    ["checked", {kind:"skillsCheck",status:"completed",updateAvailable:true,items:[
+      {id:"demo",scope:"project",from:"v1",to:"v1",commitFrom:"abc123",commitTo:"def456",status:"available",
+        detail:"Version v1 is unchanged, but the source content differs.\n+ skills/review/SKILL.md\n- skills/old/SKILL.md"}
+    ]}],
+    ["saved", {kind:"historyExport",sessionId:"session-1",status:"completed",path:"/workspace/exports/review.md",markdown:"private body"}],
+    ["references", {kind:"apiReferences",scope:"project",path:"dev/check.ts",callers:[
+      {path:"dev/shared/read.ts",direct:true,public:false},{path:"dev/cases.ts",direct:false,public:true}
+    ]}],
+    ["resources", {kind:"apiList",items:[{name:"cases",path:"dev/cases.ts",type:"api",scope:"project",public:true}]}],
     ["list", {kind:"apiList",items:[]}]
   ]) {
+    await evaluate("host({type:'outputSession',session:{id:'creating',createdAt:2,updatedAt:2,turns:[]},hostInitiated:true})");
     await evaluate(`host({type:'executing',sessionId:'creating',value:true,turnId:'${method}',source:'await ${operations[method] ?? "api." + method}({ echo: true });',startedAt:Date.now(),mode:'code'});
       host({type:'execution',sessionId:'creating',turnId:'${method}',response:{kind:'workflow',executions:[{invocation:{kind:'invocation',method:'${operations[method] ?? "api." + method}',arguments:[],source:'code'},method:{id:'${operations[method] ?? "api." + method}',title:'${method}',kind:'command',source:'builtin'},durationMs:1,result:${JSON.stringify(result)}}]}})`);
     await evaluate(`host({type:'executing',sessionId:'creating',value:false,turnId:'${method}'})`);
     await settle();
     const view = `document.querySelector('[data-turn-id=${method}] [data-script-view]')`;
+    if (method === "history") {
+      await evaluate(view + ".querySelector('summary').focus()");
+      await key("Enter", 13);
+      await settle();
+      assert.ok(await evaluate(view + ".innerText.includes('session-0')"));
+    }
+    if (method === "packs") assert.equal(await evaluate(view + ".querySelectorAll('details[open]').length"), 2);
+    if (method === "installed") {
+      const positions = await evaluate(`Array.from(${view}.querySelectorAll('li [data-ui=code]'), el => el.getBoundingClientRect().left)`);
+      assert.equal(positions.length, 2);
+      assert.equal(positions[0], positions[1], "Pack ids align with or without a display name");
+    }
+    if (method === "review") assert.equal(await evaluate(view + ".innerText.includes('private snapshot')"), false);
+    if (method === "saved") assert.equal(await evaluate(view + ".innerText.includes('private body')"), false);
+    if (method === "checked") assert.ok(await evaluate(view + ".innerText.includes('+ skills/review/SKILL.md')"));
     await captureResourceState("action-" + method, view);
+    if (method === "diagnostics") {
+      assert.ok(await evaluate(view + ".innerText.includes('prepareTask10')"), "errors appear on the first page");
+      await evaluate(view + ".querySelector('[aria-label=\"Next page\"]').click()");
+      await settle();
+      assert.ok(await evaluate(view + ".innerText.includes('prepareTask9')"));
+      await evaluate(view + ".querySelector('input').focus()");
+      await send("Input.insertText", { text: "prepareTask3" });
+      await settle();
+      assert.equal(await evaluate(view + ".querySelectorAll('li').length"), 1);
+      await key("Escape", 27);
+      await settle();
+      assert.equal(await evaluate(view + ".querySelector('input').value"), "");
+    }
     if (method === "check") {
       await evaluate(`[...${view}.querySelectorAll('details summary')].find(el=>el.textContent.includes('prepareTask0')).click()`);
       await settle();
@@ -488,6 +596,77 @@ try {
       await captureResourceState("action-expanded", view);
     }
   }
+  const summaryText = [
+    "**目标**　收起 Thinking 后，仍能阅读正在生成的答复。",
+    "### 已完成",
+    "- 将答复直接显示在 Output。\n- 在 `User instructions` 中保留追加指令。",
+    "### 验证",
+    "已检查宽屏和窄栏布局。真实模型的流式输出仍待验证。"
+  ].join("\n\n");
+  const summary = { kind: "historySummarize", sessionId: "fixture", text: summaryText, status: "completed", truncated: false };
+  const summaryCode = 'import { history } from "dext";\n\nawait history.summarize({\n  sessionId: "fixture",\n  echo: true\n});';
+  await setTheme(themes[0]);
+  // Runtime.evaluate has no document.currentScript for the Webview's lazy motion loader.
+  await evaluate(await readFile("dist/webview/motion.js", "utf8"));
+  await evaluate(`host({type:"outputSession",session:{id:"creating",createdAt:2,updatedAt:2,turns:[]},hostInitiated:true});
+    host({type:"executing",sessionId:"creating",value:true,turnId:"summary",mode:"code",
+    source:${JSON.stringify(summaryCode)},startedAt:Date.now()});
+    window.progress = startProgress({summary:true}, "summary"); void 0`);
+  await settle();
+  const summaryOutput = "document.querySelector('[data-turn-id=summary] .turn-output-body')";
+  assert.equal(await evaluate(summaryOutput + ".querySelector('dext-ui-steps, [data-card]')"), null);
+  const badge = summaryOutput + ".querySelector('[data-ui=inline] [data-ui=badge]')";
+  const pulses = () => evaluate(badge + ".getAnimations({subtree:true}).filter(a=>a.id==='dext-badge-pulse').length");
+  await evaluate(summaryOutput + ".scrollIntoView({block:'center'})");
+  assert.equal(await evaluate(badge + ".dataset.status"), "in_progress");
+  assert.equal(await pulses(), 1);
+  assert.ok(await evaluate(`(async () => {
+    const el = ${badge}, dot = getComputedStyle(el, "::before");
+    const initial = dot.transform, width = el.offsetWidth, end = performance.now() + 3000;
+    while (performance.now() < end) {
+      await new Promise(requestAnimationFrame);
+      if (dot.content !== "none" && dot.transform !== initial && Number(dot.opacity) > .9)
+        return el.offsetWidth === width && getComputedStyle(el).transform === "none";
+    }
+    return false;
+  })()`), "The status dot pulses without moving the label");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await settle();
+  assert.equal(await pulses(), 0);
+  assert.equal(await evaluate(badge + ".textContent"), "In progress");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  await captureResourceState("action-summary-running", summaryOutput, async theme => assert.equal(await pulses(), theme === 2 ? 0 : 1));
+  await evaluate("progress.finish('completed');progress.closed");
+  await settle();
+  const invocation = { kind: "invocation", method: "history.summarize", arguments: [], source: "code" };
+  const method = { id: "history.summarize", title: "Summarize", kind: "command", source: "builtin" };
+  const execution = { invocation, method, durationMs: 1, result: summary };
+  await evaluate(`host({type:"execution",sessionId:"creating",turnId:"summary",response:{kind:"workflow",executions:[lastDisplay,${JSON.stringify(execution)}]}});
+    host({type:"executing",sessionId:"creating",value:false,turnId:"summary"})`);
+  await settle();
+  assert.equal(await evaluate(summaryOutput + ".querySelectorAll('[data-ui=badge][data-status=completed]').length"), 1);
+  assert.equal(await pulses(), 0);
+  assert.equal(await evaluate(`getComputedStyle(${badge}, "::before").content`), "none");
+  assert.equal(await evaluate(summaryOutput + ".querySelectorAll('.markdown-body li').length"), 2);
+  assert.equal(await evaluate(summaryOutput + ".querySelector('strong').textContent"), "目标");
+  assert.equal(await evaluate(summaryOutput + ".querySelector('.markdown-body code').textContent"), "User instructions");
+  await captureResourceState("action-summary", summaryOutput);
+  const saved = { id: "saved", createdAt: 1, mode: "code", input: summaryCode, process: [],
+    output: JSON.stringify({ kind: "workflow", executions: [
+      await evaluate("lastDisplay"), { ...execution, result: { ...summary, truncated: true } }
+    ] }) };
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await evaluate(`host({type:"outputSession",session:{id:"creating",createdAt:1,updatedAt:2,turns:[${JSON.stringify(saved)}]},hostInitiated:true})`);
+  await settle();
+  const restored = "document.querySelector('[data-turn-id=saved] .turn-output-body')";
+  assert.ok(await evaluate(restored + ".querySelector('[data-ui=alert]') !== null"));
+  assert.equal(await evaluate(restored + ".querySelectorAll('.markdown-body li').length"), 2);
+  await captureResourceState("action-summary-truncated", restored, async () => {
+    const gap = await evaluate(`${restored}.querySelector('.markdown-body').getBoundingClientRect().top -
+      ${restored}.querySelector('[data-ui=alert]').getBoundingClientRect().bottom`);
+    assert.ok(gap >= 8, "truncation warning is separated from the summary");
+  });
+  await send("Emulation.setEmulatedMedia", { features: [] });
   await evaluate("activate('resource')");
 
   // The imported report is rendered before the Draft blocks.

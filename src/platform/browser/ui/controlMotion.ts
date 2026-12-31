@@ -1,4 +1,4 @@
-import { cssDurationMs, playMotion } from "./motionEngine.js";
+import { configOf, cssDurationMs, playMotion } from "./motionEngine.js";
 
 export const controlSelector = [
   "button, input, textarea, select, summary, .disclosure-chevron, .output-copy, .output-copyable, .output-text-copyable",
@@ -47,7 +47,8 @@ export function syncControlStyle(element: HTMLElement, live: boolean): void {
       if (!before || before === next || !ms) continue;
       if (property === "background-size" && next !== "100% 100%") continue;
       const key = property.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-      playMotion(element, id, [{ [key]: active ? current : before }, { [key]: next }], ms, { ease, pseudo });
+      const spec = property === "background-size" ? configOf(element.closest<HTMLElement>("dext-ui-steps")).update : undefined;
+      playMotion(element, id, [{ [key]: active ? current : before }, { [key]: next }], ms, { spec, ease, pseudo });
     }
   }
 }

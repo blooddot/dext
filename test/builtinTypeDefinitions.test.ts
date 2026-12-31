@@ -68,7 +68,7 @@ describe("built-in Dext type definitions", () => {
   it("exposes exactly the builders and public properties accepted by the shared component schemas", () => {
     const components = [...uiDisplaySchemas, ...uiControls, uiButton];
     const names = components.map(schema => schema.shape.type.value);
-    expect(Object.keys(ui).sort()).toEqual([...names, ...uiSurfaceSchema.shape.type.options, "field"].sort());
+    expect(Object.keys(ui).sort()).toEqual([...names, ...uiSurfaceSchema.shape.type.options, "motion", "field"].sort());
     expect(ui.field("title")).toEqual({ $field: "title" });
     expect(builtinTypeDefinition("ui.DataList")?.fields.map(prop => prop.name)).toEqual(Object.keys(dataList.shape));
     for (const schema of [...components, uiSurfaceSchema]) {

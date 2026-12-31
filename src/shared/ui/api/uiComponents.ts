@@ -1,3 +1,4 @@
+import type { Component as MotionComponent, Options } from "../contracts/motionSpec.js";
 import type { TabPanel, UiActionMenu, UiBody, UiButton, UiControl, UiSurface } from "../contracts/uiComposition.js";
 import type { UiDataList, UiFieldReference, UiItemTemplate, UiNode } from "../contracts/uiView.js";
 
@@ -65,7 +66,7 @@ export const UI_COMPONENTS = {
   MultiSelect: "Choose multiple options from a dropdown.",
   RadioGroup: "Choose one radio option.",
   CheckboxGroup: "Choose multiple options.",
-  Button: "A body action or footer submit button. Set motion to ripple for pointer and keyboard feedback. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only.",
+  Button: "A body action or footer submit button. Text actions use a light ripple. Ghost and icon-only buttons use state colors. Set motion to ripple to request it explicitly. With iconOnly, the label remains its accessible name. Use action cancel to dismiss. The danger variant changes appearance only.",
   Dialog: "A modal form for ui.show or ui.open. Set motion to none to disable entry, exit and content motion. Optional collapsible title, help, metaId (Text) and summaryId (Inline with Text or Badge).",
   Form: "An inline form for ui.show or ui.open. Set motion to none to disable content motion. Use metaId for title metadata (Text) and summaryId for an Inline of Text or Badge that remains visible when collapsed."
 } satisfies Record<ComponentName, string>;
@@ -86,7 +87,37 @@ const components = Object.fromEntries(Object.keys(UI_COMPONENTS).map(type => [
   type, (props: object) => ({ ...props, type })
 ])) as { [K in ComponentName]: ComponentBuilder<K> };
 
+
+/** Local immutable definition. Only the plain result of build() crosses the UI boundary. */
+class UiMotion<K extends MotionComponent> {
+  readonly #config: Options<K>;
+  constructor(config: Options<K>) { this.#config = structuredClone(config); }
+
+  with(patch: Partial<Options<K>>): UiMotion<K> {
+    const next = this.build();
+    for (const key of Object.keys(patch) as (keyof Options<K>)[]) {
+      const before = next[key];
+      const value = patch[key];
+      if (value === undefined) continue;
+      if (before && typeof before === "object" && "effect" in before &&
+          value && typeof value === "object" && "effect" in value && value.effect === before.effect) {
+        const stage = { ...before, ...value };
+        if ("ease" in value && value.ease !== "spring" && "bounce" in stage) delete stage.bounce;
+        Object.assign(next, { [key]: stage });
+      } else Object.assign(next, { [key]: value });
+    }
+    return new UiMotion<K>(next);
+  }
+
+  build(): Options<K> { return structuredClone(this.#config); }
+}
+
+function motion<K extends MotionComponent>(_type: K, config: Options<NoInfer<K>>): UiMotion<K> {
+  return new UiMotion<K>(config);
+}
+
 export const ui = {
+  motion,
   ...components,
   field: (name: string): UiFieldReference => ({ $field: name })
 };

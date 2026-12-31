@@ -692,15 +692,15 @@ await runWebviewChecks(async ({ evaluate, settle, send, click, key }) => {
   });
   console.log('PASS Conversation file links and Diff buttons send distinct requests');
 
-  const report = execution({ kind: 'view', nodes: [{ type: 'Stack', motion: { enter: 'fade' }, children: [
-    { type: 'Disclosure', title: 'Details', motion: 'auto', children: [{type:'Text',text:'Ready'}] },
+  const report = execution({ kind: 'view', nodes: [{ type: 'Stack', motion: { enter: { effect: 'fade', durationMs: 360 } }, children: [
+    { type: 'Disclosure', title: 'Details', motion: { expand: { effect: 'height', durationMs: 390 } }, children: [{type:'Text',text:'Ready'}] },
     { type: 'Tabs', label: 'Report', children: ['First','Second'].map(title => ({type:'Tab',title,children:[{type:'Text',text:title}]})) }
   ] }] });
   const finished = { kind:'workflow', executions:[report], steps:[{method:'ui.render',state:'success',response:report}] };
   const inspectReport = () => evaluate(`(async () => {
     const root = document.querySelector('[data-turn-id=report] [data-script-view]');
     const fold = root.querySelector('details');
-    const has = id => root.getAnimations({subtree:true}).some(animation => animation.id === id);
+    const has = id => root.getAnimations({subtree:true}).some(animation => animation.id === id && (id !== 'dext-disclosure' || animation.effect.getTiming().duration === 390));
     await new Promise((resolve,reject) => {
       const timeout = setTimeout(() => reject(new Error('Report details did not open')), 3000);
       fold.addEventListener('toggle', () => { clearTimeout(timeout); resolve(); }, {once:true});

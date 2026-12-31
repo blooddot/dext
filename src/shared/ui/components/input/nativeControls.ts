@@ -9,7 +9,7 @@ export function Button<E>(adapter: UiRenderAdapter<E>, attributes: ComponentAttr
 export function IconButton<E>(
   adapter: UiRenderAdapter<E>, icon: string, label: string, attributes: ComponentAttributes = {}, children: Children<E> = []
 ): E {
-  return Button(adapter, { title: label, ...attributes, "aria-label": label }, [TraceIcon(adapter, icon), ...children]);
+  return Button(adapter, { "data-feedback": "compact", title: label, ...attributes, "aria-label": label }, [TraceIcon(adapter, icon), ...children]);
 }
 
 function choiceInput<E>(

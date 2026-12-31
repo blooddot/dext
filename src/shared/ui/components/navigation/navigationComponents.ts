@@ -1,3 +1,5 @@
+import type { MotionValue } from "../../contracts/motionSpec.js";
+import { motionAttributes } from "../../rendering/uiMotion.js";
 import type { UiTab } from "../../contracts/uiView.js";
 import { TraceIcon } from "../content/traceComponents.js";
 import { Button } from "../input/nativeControls.js";
@@ -43,8 +45,8 @@ export function MenuItem<E>(adapter: UiRenderAdapter<E>, attributes: ComponentAt
 }
 
 /** IDs are assigned on connection so independently rendered History fragments can coexist. */
-export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { title: string; children: Children<E> }[], selected = 0, motion?: "auto" | "shared" | "none"): E {
-  return adapter.element("dext-ui-tabs", { "data-motion": motion ?? false }, [
+export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { title: string; children: Children<E> }[], selected = 0, motion?: MotionValue): E {
+  return adapter.element("dext-ui-tabs", { ...motionAttributes("Tabs", motion) }, [
     TabList(adapter, label, {}, tabs.map((tab, index) =>
       renderTab(adapter, tab, index === selected, { tabindex: index === selected ? "0" : "-1" }))),
     ...tabs.map((tab, index) => adapter.element("div", {
@@ -53,7 +55,7 @@ export function Tabs<E>(adapter: UiRenderAdapter<E>, label: string, tabs: { titl
   ]);
 }
 
-export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label: string, pageSize = 10, current = 1, total?: number): E {
+export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label: string, pageSize = 10, current = 1, total?: number, motion?: MotionValue): E {
   const { element } = adapter;
   const pages: E[] = [];
   if (total !== undefined) {
@@ -67,16 +69,16 @@ export function Pagination<E>(adapter: UiRenderAdapter<E>, children: E[], label:
     element("span", { "aria-live": "polite" }, [`${current} / ${pageCount}`]),
     Button(adapter, { "aria-label": "Next page", disabled: current >= pageCount }, ["›"])
   ]);
-  return element("dext-ui-pages", { role: "group", "aria-label": label,
+  return element("dext-ui-pages", { ...motionAttributes("Pagination", motion), role: "group", "aria-label": label,
     ...(total !== undefined && { "data-page-count": String(pageCount), "data-page-current": String(current) }) }, [...pages, navigation]);
 }
 
-export function Overlay<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, drawer: boolean, motion?: "auto" | "drag" | "none"): E {
+export function Overlay<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, drawer: boolean, motion?: MotionValue): E {
   const { element } = adapter;
-  return element("dext-ui-overlay", { "data-drawer": drawer, "data-motion": motion ?? false }, [
+  return element("dext-ui-overlay", { "data-drawer": drawer, ...motionAttributes(drawer ? "Drawer" : "Popover", motion) }, [
     Button(adapter, { "aria-expanded": "false", "aria-haspopup": "dialog" }, [label]),
     element("div", { role: "dialog", "aria-label": label, popover: "auto" }, [
-      element("header", {}, [motion === "drag" ? element("span", { "data-drag-handle": true }, [label]) : label, Button(adapter, { "aria-label": "Close", title: "Close" }, [TraceIcon(adapter, "close")])]), ...children
+      element("header", {}, [(motion === "drag" || typeof motion === "object" && motion.drag) ? element("span", { "data-drag-handle": true }, [label]) : label, Button(adapter, { "aria-label": "Close", title: "Close" }, [TraceIcon(adapter, "close")])]), ...children
     ])
   ]);
 }

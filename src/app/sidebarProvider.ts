@@ -1792,7 +1792,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           ui.Button({ action: "build", label: "Build", description: "Build the active plan", icon: "play", variant: "primary" }),
           ui.Button({ action: "edit", label: "Edit", description: "Switch to Plan to edit this document", icon: "edit", variant: "primary" }),
           ui.Button({ action: "detach", label: "Detach plan from this conversation", icon: "close", iconOnly: true })
-        ] }), { id: "plan-toolbar", class: "plan-toolbar", hidden: true }, node => node.type === "Badge"
+        ] }), { id: "plan-toolbar", class: "plan-toolbar", "data-feedback-surface": true, hidden: true }, node => node.type === "Badge"
           ? renderFeedback(adapter, node, { id: "plan-status", class: "plan-status" })
           : node.action === "detach" ? renderUiButton(adapter, node, { id: "plan-detach", class: "plan-choose", hidden: true })
           : renderUiButton(adapter, node, { id: "plan-" + node.action, class: "primary plan-build", "aria-label": node.description, hidden: true },
@@ -1804,7 +1804,7 @@ export class DextSidebarProvider implements vscode.WebviewViewProvider {
           ui.Button({ action: "undo", label: "Undo creation", icon: "discard", iconOnly: true }),
           ui.Button({ action: "discard", label: "Discard changes", icon: "close", iconOnly: true }),
           ui.Button({ action: "save", label: "Save", variant: "primary" })
-        ] }), { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", hidden: true }, node =>
+        ] }), { id: "resource-toolbar", class: "plan-toolbar resource-toolbar", "data-feedback-surface": true, hidden: true }, node =>
           node.type === "Badge"
             ? renderFeedback(adapter, node, { id: "resource-status", class: "plan-status", "aria-live": "polite" })
             : renderUiButton(adapter, node, { id: "resource-" + node.action,

@@ -281,6 +281,20 @@ describe("Dext kernel host", () => {
     ]);
   });
 
+  it("transfers built motion as plain data and rejects the local definition", { timeout: 30000 }, async () => {
+    const root = await workspace();
+    const runtime = builtinRuntime(root);
+    const kernel = host(root, (invocation, metadata) => runtime.execute(invocation, [], metadata));
+    const result = await kernel.runSource([
+      'import { ui } from "dext";',
+      'const m = ui.motion("Card", { enter: { effect: "fadeUp" } });',
+      'await ui.render(ui.Card({ title: "Run", motion: m.build(), children: [] }));',
+      'try { await ui.render(ui.Card({ title: "Run", motion: m, children: [] })); } catch (e) { console.log(e.message); }'
+    ].join("\n"));
+    expect(result.executions[0]?.result).toMatchObject({ nodes: [{ motion: { enter: { effect: "fadeUp" } } }] });
+    expect(result.steps?.[1]?.stream?.text).toContain(".build()");
+  });
+
   it("renders through the real host without an interaction handler and refuses JSON coercion", { timeout: 30000 }, async () => {
     const root = await workspace();
     const runtime = builtinRuntime(root);

@@ -85,3 +85,96 @@ Use specific verbs. Explain what changes and how to keep the current state. Only
 ```ts
 {{Confirm action}}
 ```
+
+## Motion examples
+
+Search **UI Kit → Motion** for these examples. Edit the parameters and replay.
+
+### Default button feedback
+
+```ts
+{{Button feedback}}
+```
+
+### Progress advance
+
+```ts
+{{Progress advance}}
+```
+
+### Spring card
+
+```ts
+{{Spring card}}
+```
+
+### Grid wave
+
+```ts
+{{Grid wave}}
+```
+
+### Timed stages
+
+```ts
+{{Timed stages}}
+```
+
+### Custom frames
+
+```ts
+{{Custom frames}}
+```
+
+### Count up
+
+```ts
+{{Count up}}
+```
+
+### Draw check
+
+```ts
+{{Draw check}}
+```
+
+### Text reveal
+
+```ts
+{{Text reveal}}
+```
+
+### Reuse and live updates
+
+Run this in Code. Confirm to update the count and stop shimmer.
+
+```ts
+import { ui } from "dext";
+
+const base = ui.motion("Card", { enter: { effect: "fadeUp", distance: 8 } });
+const detail = base.with({ enter: { effect: "scaleIn", ease: "spring" } });
+const view = await ui.render(ui.Stack({ children: [
+  ui.Card({ title: "Build", motion: base.build(), children: [
+    ui.Text({ id: "task", text: "Checking", motion: "shimmer" })
+  ] }),
+  ui.Card({ title: "Tests", motion: detail.build(), children: [
+    ui.KeyValue({ id: "count", label: "Passed", value: 0, motion: { update: { effect: "count" } } })
+  ] })
+] }));
+for (const value of [8, 16]) {
+  const result = await ui.confirm({ message: "Show next result?", onCancel: "return" });
+  if (!result.confirmed) break;
+  await view.updateComponent("count", { value });
+}
+await view.updateComponent("task", { text: "Stopped", motion: "none" });
+```
+
+### Static comparison
+
+```ts
+import { ui } from "dext";
+
+await ui.show(ui.Dialog({ title: "Review", motion: "none", children: [
+  ui.Card({ title: "Result", motion: { enter: "fadeUp" }, children: [ui.Text({ text: "Ready" })] })
+] }));
+```

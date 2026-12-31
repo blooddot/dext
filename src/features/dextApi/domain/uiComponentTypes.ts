@@ -1,3 +1,4 @@
+import { MOTION, ENTRY, GROUPS, SHORTCUTS, EASES } from "../../../shared/ui/contracts/motionSpec.js";
 import { uiControls, uiSurfaceSchema } from "../../../shared/ui/contracts/uiComposition.js";
 import { actionPatch } from "../../../shared/ui/contracts/uiLive.js";
 import { TEMPLATE_TYPES, TEMPLATE_FIELDS, uiGroups } from "../../../shared/ui/contracts/uiView.js";
@@ -6,6 +7,41 @@ import { UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
 const layouts: string[] = uiGroups.map(schema => schema.shape.type.value);
 const controls = uiControls.map(control => `Ui${control.shape.type.value}`);
 export const COMPONENT_TYPES = new Map<string, string>();
+function literals(values: readonly string[]) { return values.map(value => JSON.stringify(value)).join(" | "); }
+COMPONENT_TYPES.set("UiMotionFrame", "export interface UiMotionFrame { offset: number; opacity?: number; x?: number; y?: number; scale?: number; rotate?: number }");
+COMPONENT_TYPES.set("UiMotionEffect", `export type UiMotionEffect<E extends string> = E extends string ? {
+  effect: E; durationMs?: number; delayMs?: number; repeat?: number;
+} & ({ ease?: ${literals(EASES.filter(e => e !== "spring"))} } | { ease: "spring"; bounce?: number })
+  & (E extends "keyframes" ? { frames: UiMotionFrame[] } :
+    E extends "lift" | "fadeUp" | "fadeDown" | "slideLeft" | "slideRight" | "shake" ? { distance?: number } :
+    E extends "press" | "bounce" | "scale" | "scaleIn" | "scaleOut" ? { scale?: number } : {}) : never;`);
+COMPONENT_TYPES.set("UiMotionOptions", `export interface UiMotionOptions {
+${Object.entries(MOTION).map(([type, stages]) => {
+    const fields = Object.entries<readonly string[]>(stages).map(([stage, names]) => {
+      if (stage === "drag") return 'drag?: { effect: "slideLeft" | "slideRight"; threshold?: number; ease?: ' + literals(EASES) + '; bounce?: number }';
+      return stage + "?: UiMotionEffect<" + literals(names) + ">";
+    });
+    if (type === "Card") fields.push("shared?: string");
+    if (GROUPS.some(key => key === type)) fields.push('order?: "stagger" | "sequence" | "parallel" | "grid"', 'from?: "first" | "last" | "center"',
+      'staggerMs?: number', 'timeline?: { id: string; atMs: number; enter: UiMotionEffect<' + literals(ENTRY) + '> }[]');
+    return "  " + type + ": { " + fields.join("; ") + " };";
+  }).join("\n")}
+}`);
+COMPONENT_TYPES.set("UiMotion", `export interface UiMotion<K extends keyof UiMotionOptions> {
+  /** Return a new definition. A different effect replaces the previous stage. */
+  with(patch: Partial<UiMotionOptions[K]>): UiMotion<K>;
+  /** Return an independent plain configuration for a component. */
+  build(): UiMotionOptions[K];
+}`);
+COMPONENT_TYPES.set("UiGroupMotion", 'export type UiGroupMotion = Omit<UiMotionOptions["Grid"], "enter"> & { enter?: UiMotionOptions["Grid"]["enter"] | "fade" | "fadeUp" | "scaleIn" };');
+COMPONENT_TYPES.set("UiCardMotion", 'export type UiCardMotion = Omit<UiMotionOptions["Card"], "enter" | "update"> & { enter?: UiMotionOptions["Card"]["enter"] | "fadeUp"; update?: UiMotionOptions["Card"]["update"] | "highlight" };');
+for (const type of Object.keys(MOTION)) {
+  const name = "Ui" + type + "MotionConfig";
+  const options = GROUPS.some(key => key === type) ? "UiGroupMotion" : type === "Card" ? "UiCardMotion" : 'UiMotionOptions["' + type + '"]';
+  const shortcuts = Object.keys(Object.entries(SHORTCUTS).find(([key]) => key === type)?.[1] ?? {});
+  COMPONENT_TYPES.set(name, "export type " + name + " = " + options + " | " + literals(["none", "auto", ...shortcuts]) + ";");
+}
+
 COMPONENT_TYPES.set("UiFieldReference", "export interface UiFieldReference { $field: string }");
 COMPONENT_TYPES.set("UiItemTemplate", `type UiTemplateNode<N> = N extends unknown ? {
   [P in keyof N as P extends "id" ? never : P]: P extends "children" ? UiItemTemplate[]
@@ -39,6 +75,7 @@ COMPONENT_TYPES.set("UiActionPatch", `export type UiActionPatch = Partial<Pick<U
 COMPONENT_TYPES.set("UiFieldErrors", `export type UiFieldErrors<T> = keyof UiValues<T> extends never
   ? Record<string, never> : Partial<Record<keyof UiValues<T>, string>>;`);
 COMPONENT_TYPES.set("UiFieldPatch", `export type UiFieldPatch<F extends UiControl> = {
+  motion?: Extract<UiControl, { type: F["type"] }> extends { motion?: infer M } ? M : never;
   value?: UiValue<F> | null;
   hidden?: boolean; disabled?: boolean; required?: boolean;
   options?: F extends { options: unknown } ? UiSelect["options"] : never;
@@ -62,13 +99,13 @@ COMPONENT_TYPES.set("UiDataQuery", `export interface UiDataQuery {
   sort?: { field: string; direction: "asc" | "desc" };
 }`);
 COMPONENT_TYPES.set("UiComponentPatch", `type UiComponentPatch<N> = N extends UiButton ? UiActionPatch
-  : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label">>
-  : N extends { type: "Tree" } ? { open: boolean }
-  : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open">>
-  : N extends UiDataList ? Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination">>
+  : N extends UiActionMenu ? Partial<Pick<UiActionMenu, "items" | "label" | "motion">>
+  : N extends { type: "Tree" } ? { open: boolean; motion?: UiTreeMotionConfig } | { motion: UiTreeMotionConfig }
+  : N extends { type: "Disclosure" } ? Partial<Pick<UiDisclosure, "title" | "meta" | "open" | "motion">>
+  : N extends UiDataList ? (Pick<UiDataList, "dataSource"> & Partial<Pick<UiDataList, "pagination" | "motion">>) | { motion: UiListMotionConfig }
   : N extends UiPasswordInput ? never : N extends UiControl ? UiFieldPatch<N>
-  : N extends { type: "Tabs" } ? { value: string }
-  : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number }
+  : N extends { type: "Tabs" } ? { value: string; motion?: UiTabsMotionConfig } | { motion: UiTabsMotionConfig }
+  : N extends { type: "Pagination" } ? { value: number; children?: UiLayoutChild[]; total?: number; motion?: UiPaginationMotionConfig } | { motion: UiPaginationMotionConfig }
   : N extends UiNode ? N extends { children: unknown } | UiSeparator ? never : Partial<Omit<N, "type" | "id">> : never;`);
 COMPONENT_TYPES.set("UiComponentUpdates", `export type UiComponentUpdates<T> = {
   [N in UiMembers<T> as N extends { id?: infer I extends string }
@@ -165,6 +202,7 @@ for (const [oldName, name] of Object.entries({
 /** Synchronous builders are local functions. */
 export function componentMembers(): string[] {
   return [
+    "  /** Create a reusable local motion definition. Pass .build() to the component. */\n  motion<K extends keyof UiMotionOptions>(type: K, config: UiMotionOptions[NoInfer<K>]): UiMotion<K>;",
     "  /** Reference a scalar field of the current List record inside itemTemplate. */\n  field(name: string): UiFieldReference;",
     ...Object.entries(UI_COMPONENTS).map(([name, description]) =>
       `  /** ${description} */\n  ${componentSignature(name)};`),
@@ -177,7 +215,7 @@ export function componentMembers(): string[] {
 function componentSignature(name: string): string {
   if (name === "Separator") return "Separator(props?: Omit<UiSeparator, \"type\">): UiSeparator";
   if (uiSurfaceSchema.shape.type.options.some(type => type === name)) {
-    return `${name}<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer"> & { children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "${name}"; children: C; footer?: F }`;
+    return `${name}<const C extends UiBody[], const F extends UiButton[] = [(Omit<UiButton, "id"> & { id?: never; action: "submit" })]>(props: Omit<UiSurface, "type" | "children" | "footer" | "motion"> & { motion?: Ui${name}MotionConfig; children: C; footer?: F }): Omit<UiSurface, "children" | "footer"> & { type: "${name}"; children: C; footer?: F }`;
   }
   if (name === "Button") {
     return 'Button<const A extends string, const I extends string = never>(props: Omit<UiButton, "type" | "action" | "id"> & { action: A; id?: I }): UiButton & { action: A; id?: NoInfer<I> }';

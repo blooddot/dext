@@ -58,6 +58,7 @@ await runWebviewChecks(async ({ evaluate, send }) => {
   const styles = await Promise.all(['dist/markdown/github-markdown.css', 'dist/webview/main.css'].map(path => readFile(path, 'utf8')));
   await evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(styles.join('\n'))};document.head.append(style);}`);
   await evaluate(await readFile('dist/webview/main.js', 'utf8'));
+  assert.equal(await evaluate("!!window.dextMotion"), false, "main bundle does not load Anime.js");
   // This CDP fixture evaluates bundles without a script URL. Exercise live interactions with the production engine loaded.
   await evaluate(await readFile('dist/webview/motion.js', 'utf8'));
   await evaluate(`window.selection={profileId:'pi',mode:'agent',permission:'full-access',model:'test',reasoningEffort:'',speed:'',serviceTier:''};
@@ -121,6 +122,42 @@ await runWebviewChecks(async ({ evaluate, send }) => {
   await evaluate(`(${switchWaitingEditors.toString()})()`);
   await send("HeapProfiler.collectGarbage");
   await send("HeapProfiler.collectGarbage");
+  assert.equal(await evaluate("Array.from(window.dextPlayingMotion?.keys() ?? []).filter(element=>!element.isConnected).length"), 0, "detached motion owners after session switches");
+  // Repeated live configuration changes and large groups must not retain discarded owners.
+  const peakMotion = await evaluate(`(async () => {
+    const initial = window.dextPlayingMotion?.size ?? 0;
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const form = document.createElement("form");
+    form.className = "interaction-form";
+    form.dataset.uiLive = "";
+    const label = document.createElement("span");
+    label.textContent = "Checking";
+    label.dataset.motion = "shimmer";
+    const group = document.createElement("dext-ui-motion");
+    group.dataset.motionConfig = JSON.stringify({enter:{effect:"fade"}});
+    group.append(...Array.from({length:81}, () => document.createElement("span")));
+    form.append(label, group);
+    document.body.append(form);
+    await frame();
+    let peak = 0;
+    for (let i = 0; i < 100; i++) {
+      label.dataset.motionConfig = JSON.stringify({active:{effect:"shimmer",durationMs:500+i}});
+      await Promise.resolve();
+      peak = Math.max(peak, window.dextPlayingMotion?.get(label)?.size ?? 0);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.feedback = "action";
+    button.dataset.motion = "ripple";
+    form.append(button);
+    for (let i = 0; i < 80; i++) button.click();
+    if (button.getAnimations({subtree:true}).filter(a => a.id === "dext-ripple").length !== 1) throw new Error("Rapid clicks must replace the previous ripple");
+    const groupPlaying = !!group.querySelector("[data-entering]");
+    form.remove();
+    await frame();
+    return [peak,groupPlaying,Math.max(0,window.dextPlayingMotion.size-initial)];
+  })()`);
+  assert.deepEqual(peakMotion, [1,false,0], "one live task, static bulk updates and no retained motion");
   const retained = await evaluate("waitingRefs.filter(ref => ref.deref()).length");
   assert.equal(retained, 0, "Discarded form editors must be collectible after switching tabs");
   // Exercise the same request across a real Monaco edit, tab switch and submission.
@@ -143,7 +180,7 @@ await runWebviewChecks(async ({ evaluate, send }) => {
   assert.equal(replies.length, 1);
   assert.equal(replies[0].status, "submitted");
   assert.equal(replies[0].answers.code.value, "beforeafter");
-  console.log(JSON.stringify({ ...results, retained }, null, 2));
+  console.log(JSON.stringify({ ...results, retained, peakMotion }, null, 2));
   assert.ok(inputMs.medianMs < 12, "Monaco input exceeded its 12 ms budget");
   assert.equal(report.turns, 48);
   assert.equal(report.bodies, 1);

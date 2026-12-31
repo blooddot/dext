@@ -15,6 +15,8 @@
 
 {{chapters}}
 
+[动效规范](./handbook/ui-guide.md#动效规范) · [动效示例](./handbook/ui-examples.md#动效示例)
+
 ## 首次使用
 
 1. 在 VS Code 打开项目文件夹。要使用 AI，请先在本机安装并登录 Codex CLI、Claude Code、DeepSeek Harness 或 Pi 中的一种。执行 **Dext: Configure Agent** 配置对应 CLI。Pi 需要关联已有安装。

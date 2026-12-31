@@ -1,5 +1,7 @@
 ## Component guidelines
 
+Use ordinary buttons for actions, tabs or pagination for navigation, switches for toggles and Disclosure for details. Supply an accessible name and `iconOnly: true` on icon-only actions.
+
 ### Choose components
 
 **Required** Identify the outcome, exceptions and next step first. Use `ui.render` for read-only results. Keep decision-critical information in the initial view. **Recommended** Choose a pattern below. **Conditional** Adjust thresholds to actual row height, lookup frequency and space.
@@ -16,6 +18,8 @@
 For a single question use `ui.input`, `ui.select`, `ui.radio`, `ui.checkbox` or `ui.confirm`.
 
 ### Live updates
+
+Choose feedback using the [motion guidelines](#motion-guidelines). Advance the current stage, emphasize changed metrics and move rows by stable keys. Keep errors and recovery actions visible. Update values by the same component `id` to preserve the panel.
 
 Give each independently updated component a unique `id`. Update the count, task and stages separately. Send the full current `items` array on retry or rollback. Pair `footer: []` with an `onEvent` handler in `ui.open` to omit the submit bar.
 

@@ -1,3 +1,4 @@
+import { motionSchema } from "../contracts/uiMotion.js";
 import { z } from "zod";
 import { uiActionMenu, uiButton, uiTreeLimits, type UiSlot, type TabPanel } from "../contracts/uiComposition.js";
 import { uiComponentResponseSchema, UI_LIMITS, type UiFormDefinition } from "../contracts/uiForm.js";
@@ -137,7 +138,7 @@ export function patchComponent(form: UiFormDefinition, id: string, patch: Record
     const path = copyPath(form.layout ?? [], id);
     const node = path?.target;
     if (!path || node?.type !== "Pagination" || node.total === undefined) throw new Error("Invalid component update.");
-    if (Object.keys(patch).some(key => key !== "value" && key !== "children" && key !== "total") || patch.value === undefined) {
+    if (Object.keys(patch).some(key => key !== "value" && key !== "children" && key !== "total" && key !== "motion") || patch.value === undefined) {
       throw new Error("Update the page value and children together.");
     }
     Object.assign(node, patch);
@@ -181,6 +182,16 @@ function patchLayout<T extends LayoutNode>(nodes: T[], id: string, patch: Record
   const path = copyPath(nodes, id);
   if (!path) throw new Error("Unknown UI component: " + id);
   const { nodes: layout, target: node } = path;
+  if (node.type === "Field") throw new Error("Use the field update channel.");
+  if (node.type === "Tabs" || node.type === "Pagination" || node.type === "Tree" ||
+      node.type === "Disclosure" || ((node.type === "List" || node.type === "Table") && "dataSource" in node)) {
+    const { motion, ...rest } = patch;
+    if (motion !== undefined) {
+      Object.assign(node, { motion: motionSchema(node.type).parse(motion, { jitless: true }) });
+      if (!Object.keys(rest).length) return layout;
+      patch = rest;
+    }
+  }
   if (node.type === "Button") {
     const props = actionPatch.parse(patch, { jitless: true });
     Object.assign(node, uiButton.parse({ ...node, ...props }, { jitless: true }));

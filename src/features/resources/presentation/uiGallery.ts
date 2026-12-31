@@ -1,4 +1,5 @@
 import { parse, type Expression, type ObjectExpression, type SpreadElement } from "acorn";
+import { patchDisplay } from "../../../shared/ui/components/liveComponents.js";
 import { composeUiForm, type UiBody, type UiSurface } from "../../../shared/ui/contracts/uiComposition.js";
 import { uiViewResultSchema, type UiNode, type UiTab } from "../../../shared/ui/contracts/uiView.js";
 import { ui, UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
@@ -22,14 +23,14 @@ const textInput = () => ui.Input({ ...field, placeholder: "Project name", defaul
 
 /** The mapped type makes an omitted or mismatched builder a compilation error. */
 const examples = {
-  Stack: ui.Stack({ gap: "md", children: badges() }),
+  Stack: ui.Stack({ gap: "md", motion: { enter: "fade", order: "stagger" }, children: badges() }),
   Inline: ui.Inline({ gap: "sm", wrap: true, children: badges() }),
   Flex: ui.Flex({ direction: "row", gap: 12, align: "center", justify: "space-between", wrap: true, children: badges() }),
   FlexItem: ui.FlexItem({ grow: 1, shrink: 1, basis: "60%", children: [ui.Box({ padding: "sm", border: true, children: notes() })] }),
-  Grid: ui.Grid({ columns: 2, gap: "sm", children: ["Windows", "Linux", "macOS", "Web"].map(title =>
+  Grid: ui.Grid({ columns: 2, gap: "sm", motion: { enter: "fade", order: "stagger" }, children: ["Windows", "Linux", "macOS", "Web"].map(title =>
     ui.Card({ title, children: [ui.Badge({ text: "Ready", status: "completed" })] })) }),
   Box: ui.Box({ padding: "md", gap: "sm", border: true, children: badges() }),
-  Card: ui.Card({ title: "Build 142", description: "Desktop · main", children: [ui.Progress({ label: "Checks", value: 72 })] }),
+  Card: ui.Card({ title: "Build 142", motion: { enter: "fadeUp" }, description: "Desktop · main", children: [ui.Progress({ label: "Checks", value: 72 })] }),
   Section: ui.Section({ title: "Deployments", description: "Last 24 hours", children: badges() }),
   ScrollArea: ui.ScrollArea({ label: "Steps", maxHeight: 80, children: tasks() }),
   Separator: ui.Separator(),
@@ -83,7 +84,7 @@ const examples = {
     ] })
   ], footer: footer() }),
   Dialog: ui.Dialog({ title: "Save settings?", children: notes(), footer: footer() }),
-  Text: ui.Text({ text: "Ready to deploy", tone: "info" }),
+  Text: ui.Text({ text: "Ready to deploy", tone: "info", motion: { enter: { effect: "reveal" } } }),
   Markdown: ui.Markdown({ source: "**Build complete**\n\n- Checks passed\n- Ready to review" }),
   Code: ui.Code({ text: "npm run build" }),
   CodeBlock: ui.CodeBlock({ code: "const targets = ['desktop', 'web'];\nconsole.log(targets);" }),
@@ -111,7 +112,8 @@ const examples = {
     { title: "Test", status: "in_progress" }, { title: "Review", status: "pending" },
     { title: "Package", status: "pending" }, { title: "Release", status: "pending" }
   ] }),
-  Progress: ui.Progress({ label: "Build progress", value: 64, max: 100 }),
+  Progress: ui.Progress({ id: "build", label: "Build progress", value: 0, max: 100,
+    motion: { update: { effect: "advance", durationMs: 800, ease: "easeOut" } } }),
   Spinner: ui.Spinner({ label: "Checking dependencies" }),
   Loading: ui.Loading({ label: "Loading conversations…" }),
   Alert: ui.Alert({ text: "Two checks need attention.", tone: "warning" }),
@@ -274,6 +276,57 @@ function buildStages() {
 }
 
 export const motionExamples = {
+  "Spring card": {
+    description: "Adjust the distance, duration and bounce. Hover the card for a separate lift.",
+    surface: ui.Form({ title: "Review", children: [
+      ui.Card({ title: "Check complete", motion: {
+        enter: { effect: "fadeUp", durationMs: 520, distance: 20, ease: "spring", bounce: .34 },
+        hover: { effect: "lift", distance: 3 }
+      }, children: [ui.Text({ text: "No issues found." })] })
+    ], footer: [] })
+  },
+  "Text reveal": {
+    description: "Reveal the complete, selectable label without typing one character at a time.",
+    surface: ui.Form({ title: "Report", children: [
+      ui.Text({ text: "All checks passed", motion: { enter: { effect: "reveal", durationMs: 460 } } })
+    ], footer: [] })
+  },
+  "Count up": {
+    description: "Update repeatedly. Copy always uses the latest value.",
+    surface: ui.Form({ title: "Tests", children: [
+      ui.KeyValue({ label: "Passed", variant: "metric", id: "count", value: 48, motion: { update: { effect: "count", durationMs: 480 } } })
+    ], footer: [] })
+  },
+  "Draw check": {
+    description: "Draw a check once for a successful result.",
+    surface: ui.Form({ title: "Build", children: [
+      ui.Alert({ tone: "success", text: "Build passed.", motion: { success: { effect: "check", durationMs: 440 } } })
+    ], footer: [] })
+  },
+  "Grid wave": {
+    description: "Expand from the center of the visible grid. Resize the preview to change the tracks.",
+    surface: ui.Form({ title: "Stages", children: [
+      ui.Grid({ columns: 3, motion: { enter: { effect: "scaleIn", scale: .8, durationMs: 340 }, order: "grid", from: "center", staggerMs: 100 },
+        children: ["Read", "Plan", "Build", "Test", "Check", "Ship"].map(text => ui.Badge({ text })) })
+    ], footer: [] })
+  },
+  "Timed stages": {
+    description: "Each start time is measured from the start of the group.",
+    surface: ui.Form({ title: "Checks", children: [
+      ui.Stack({ motion: { timeline: [
+        { id: "types", atMs: 0, enter: { effect: "fadeUp" } },
+        { id: "tests", atMs: 240, enter: { effect: "slideRight", distance: 16 } }
+      ] }, children: [ui.Text({ id: "types", text: "Types passed" }), ui.Text({ id: "tests", text: "Tests passed" })] })
+    ], footer: [] })
+  },
+  "Custom frames": {
+    description: "A short overshoot ending at the normal size.",
+    surface: ui.Form({ title: "Ready", children: [
+      ui.Card({ title: "Review ready", motion: { enter: { effect: "keyframes", durationMs: 420, frames: [
+        { offset: 0, opacity: 0, scale: .94 }, { offset: .7, opacity: 1, scale: 1.02 }, { offset: 1, opacity: 1, scale: 1 }
+      ] } }, children: [ui.Text({ text: "Open the report to see details." })] })
+    ], footer: [] })
+  },
   "Stagger in": {
     description: "Replay the grid to see work stages arrive in reading order. Change from to center or last.",
     surface: ui.Form({ title: "Build stages", children: [
@@ -294,6 +347,17 @@ export const motionExamples = {
         ui.KeyValue({ label: "Checks", value: 128, variant: "metric" })
       ] })
     ], footer: [] })
+  },
+  "Button feedback": {
+    description: "Compare default feedback, a custom press and a static action. Use the same control with a pointer or keyboard.",
+    surface: ui.Form({ title: "Button feedback", children: [ui.Toolbar({ label: "Compare feedback", children: [
+      ui.Button({ action: "default", label: "Default" }),
+      ui.Button({ action: "explicit", label: "Ripple", motion: "ripple" }),
+      ui.Button({ action: "custom", label: "Custom press", motion: { press: { effect: "press", durationMs: 140 } } }),
+      ui.Button({ action: "static", label: "Static", motion: "none" }),
+      ui.Button({ action: "copy", label: "Copy", icon: "copy", iconOnly: true }),
+      ui.Button({ action: "building", label: "Building", loading: true })
+    ] })], footer: [] })
   },
   "Ripple button": {
     description: "Press the button or activate it with Enter or Space. Focus remains on the action.",
@@ -391,11 +455,11 @@ export const motionExamples = {
   },
   "Popover reveal": {
     description: "Open the details and press Escape to dismiss the anchored panel.",
-    surface: ui.Form({ title: "Changes", children: [examples.Popover], footer: [] })
+    surface: ui.Form({ title: "Changes", children: [{ ...examples.Popover, motion: { enter: { effect: "fadeUp", durationMs: 320 } } }], footer: [] })
   },
   "Drawer slide": {
     description: "Open the report to slide it in from the right edge. Close it or press Escape to slide it out.",
-    surface: ui.Form({ title: "Build", children: [examples.Drawer], footer: [] })
+    surface: ui.Form({ title: "Build", children: [{ ...examples.Drawer, motion: "auto" }], footer: [] })
   },
   Shimmer: {
     description: "Use one moving highlight on a short task label. Set motion to none when work stops.",
@@ -405,9 +469,14 @@ export const motionExamples = {
     description: "Draw attention to one active status. Pulse stops when the badge leaves in_progress.",
     surface: ui.Form({ title: "Deployment", children: [ui.Badge({ id: "build", status: "in_progress", text: "Building", motion: "pulse" })], footer: [] })
   },
+  "Progress advance": {
+    description: "Adjust durationMs, ease or the target value in updateComponent.",
+    surface: examples.Progress,
+    update: { value: 64 }
+  },
   Spin: {
     description: "Use Spinner for a short inline wait or Loading for an empty content area.",
-    surface: ui.Form({ title: "Workspace", children: [ui.Spinner({ label: "Reading settings…" })], footer: [] })
+    surface: ui.Form({ title: "Workspace", children: [ui.Spinner({ label: "Reading settings…", motion: { active: { effect: "spin", durationMs: 900 } } })], footer: [] })
   },
   Sweep: {
     description: "Omit value when the total is unknown. Switch to real numbers as soon as a total is available.",
@@ -423,11 +492,11 @@ export const motionExamples = {
   },
   "Step transition": {
     description: "Update the stage statuses together. Keep titles stable to move the emphasis without rebuilding the steps.",
-    surface: ui.Form({ title: "Release", children: [ui.Steps({ id: "stages", items: [
+    surface: ui.Form({ title: "Release", children: [ui.Steps({ id: "stages", motion: { update: { effect: "advance", durationMs: 480 } }, items: [
       { title: "Build", status: "completed" }, { title: "Test", status: "in_progress" }, { title: "Ship", status: "pending" }
     ] })], footer: [] })
   }
-} satisfies Record<string, { description: string; surface: UiSurface }>;
+} satisfies Record<string, { description: string; surface: UiSurface | UiNode; update?: { value: number } }>;
 
 export const galleryGroups = { ...compositions, ...motionExamples };
 export type ExampleName = GalleryName | keyof typeof galleryGroups;
@@ -513,21 +582,26 @@ function stateExamples(component: ExampleNode): ExampleNode {
       ] });
     case "Badge":
       return ui.Inline({ gap: "md", children: [
-        component, ui.Badge({ text: "Building", status: "in_progress" }), ui.Badge({ text: "Queued", status: "pending" }),
+        component, ui.Badge({ text: "Building", status: "in_progress", motion: "pulse" }), ui.Badge({ text: "Queued", status: "pending" }),
         ui.Badge({ text: "Waiting", status: "waiting" }), ui.Badge({ text: "Failed", status: "failed" })
       ] });
     case "Alert": case "Toast":
       return ui.Stack({ gap: "md", children: [
         { ...component, tone: "info", text: "Checking the release." },
-        { ...component, tone: "success", text: "All tests passed." },
+        { ...(component.type === "Alert" ? { ...component, motion: "check" as const } : component), tone: "success", text: "All tests passed." },
         { ...component, tone: "warning", text: "Two checks need attention." },
-        { ...component, tone: "error", text: "Build failed. Review the log and retry." }
+        { ...(component.type === "Alert" ? { ...component, motion: "shake" as const } : component), tone: "error", text: "Build failed. Review the log and retry." }
       ] });
     default: return component;
   }
 }
 
 export function galleryExample(name: ExampleName, zh = false): string {
+  if (name === "Progress" || name === "Progress advance") {
+    const { surface, update } = motionExamples["Progress advance"];
+    return 'import { ui } from "dext";\n\nconst view = await ui.render(' + expression(surface) +
+      ');\nawait view.updateComponent("' + surface.id + '", { value: ' + update.value + ' });';
+  }
   const component = isGalleryName(name) ? examples[name] : name === "Repair report" && zh ? repairReport(true) : galleryGroups[name].surface;
   let root: unknown = stateExamples(component);
   if (name === "Tab") root = { type: "Tabs", label: "Details", children: [component, checksTab()] };
@@ -541,8 +615,9 @@ export function galleryExample(name: ExampleName, zh = false): string {
   const form = name === "Button" ? buttonPreview() : surface ? root : previewForm(root);
   const mode = live ? "open" : surface || composeUiForm(form).fields.length ? "show" : "render";
   const body = expression(mode === "render" ? root : form);
+  const handlers = Object.hasOwn(motionExamples, name) ? "{ onEvent() {} }" : OPEN_EVENTS;
   const snippet = mode === "open"
-    ? "await (await ui.open(" + body + ", " + OPEN_EVENTS + ")).closed;"
+    ? "await (await ui.open(" + body + ", " + handlers + ")).closed;"
     : "await ui." + mode + "(" + body + ");";
   return 'import { ui } from "dext";\n\n' + snippet;
 }
@@ -598,6 +673,28 @@ export function parseGalleryCode(code: unknown) {
   if (declaration?.type !== "ImportDeclaration" || declaration.source.value !== "dext" || declaration.specifiers.length !== 1
     || declaration.attributes.length || binding?.type !== "ImportSpecifier" || binding.imported.type !== "Identifier"
     || binding.imported.name !== "ui" || binding.local.name !== "ui") throw new Error('Keep import { ui } from "dext" at the top.');
+  // Accept one literal patch to a single rendered component. Never evaluate the script.
+  if (body.length === 3 && statement?.type === "VariableDeclaration" && statement.kind === "const" && statement.declarations.length === 1) {
+    const variable = statement.declarations[0]!;
+    const render = variable.init?.type === "AwaitExpression" ? variable.init.argument : undefined;
+    const last = body[2];
+    const update = last?.type === "ExpressionStatement" && last.expression.type === "AwaitExpression" ? last.expression.argument : undefined;
+    if (variable.id.type !== "Identifier" || variable.id.name !== "view" ||
+        render?.type !== "CallExpression" || uiMethod(render) !== "render" || render.arguments.length !== 1 ||
+        render.arguments[0]?.type !== "CallExpression" || update?.type !== "CallExpression" ||
+        update.callee.type !== "MemberExpression" || update.callee.computed ||
+        update.callee.object.type !== "Identifier" || update.callee.object.name !== "view" ||
+        update.callee.property.type !== "Identifier" || update.callee.property.name !== "updateComponent" ||
+        update.arguments.length !== 2 || update.arguments[0]?.type !== "Literal" || typeof update.arguments[0].value !== "string" ||
+        update.arguments[1]?.type !== "ObjectExpression") throw new Error("Keep the view.updateComponent example wrapper.");
+    const { nodes } = uiViewResultSchema.parse({ kind: "view", nodes: [readValue(render.arguments[0])] }, { jitless: true });
+    const id = update.arguments[0].value;
+    const patch = readProperties(update.arguments[1], 0);
+    const next = patchDisplay(nodes, id, patch);
+    const initial = composeUiForm(previewForm(nodes[0]));
+    const definition = composeUiForm(previewForm(next[0]));
+    return { definition, transition: { initial, id }, mode: "render", code, snippet: code.slice(declaration.end).trimStart() };
+  }
   if (body.length !== 2 || statement?.type !== "ExpressionStatement" || statement.expression.type !== "AwaitExpression") {
     throw new Error("Expected one awaited ui.render, ui.show or ui.open example.");
   }
@@ -612,7 +709,7 @@ export function parseGalleryCode(code: unknown) {
     throw new Error("Use the example's ui.render, ui.show or ui.open wrapper.");
   }
   const events = call.arguments[1];
-  if (events && code.slice(events.start, events.end).replace(/\s/g, "") !== OPEN_EVENTS.replace(/\s/g, "")) {
+  if (events && !["{onEvent(){}}", OPEN_EVENTS.replace(/\s/g, "")].includes(code.slice(events.start, events.end).replace(/\s/g, ""))) {
     throw new Error("Keep the example's onEvent handler unchanged.");
   }
   const root = readValue(call.arguments[0]);

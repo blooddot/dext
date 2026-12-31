@@ -99,11 +99,11 @@
 
 ### 动效如何跟随组件状态
 
-参考 [Fluent 2 的动效原则](https://fluent2.microsoft.design/motion) 和 [Carbon 的日常交互动效](https://carbondesignsystem.com/elements/motion/overview/)，短反馈采用统一的时长和缓动，长任务每个区域保留一个循环提示。[ui.css](../media/ui.css) 的 `--dext-motion-*` 同时供组件和 UI Kit 的 Design Tokens 使用。工作流只提交 [共享契约](../src/shared/ui/contracts/uiView.ts) 接受的预设名。旧脚本省略 `motion` 时，进度、步骤和加载提示采用默认行为，文字、徽标和卡片保持静态。
+参考 [Fluent 2 的动效原则](https://fluent2.microsoft.design/motion) 和 [Carbon 的日常交互动效](https://carbondesignsystem.com/elements/motion/overview/)，短反馈采用统一的时长和缓动，长任务每个区域保留一个循环提示。[ui.css](../media/ui.css) 的 `--dext-motion-*` 同时供组件和 UI Kit 的 Design Tokens 使用。工作流可提交共享契约支持的简写或结构化配置。`resolveMotion()` 在渲染时按组件和动作语义合并默认阶段，存储和补丁保留原始 JSON。旧脚本省略 `motion` 时，进度、步骤和加载提示采用默认行为，文字、徽标和卡片保持静态。
 
 - CSS 根据活动表单或执行中的回合控制循环播放。历史、已关闭的表单、减少动态效果和强制颜色模式下，状态由文本和静态标记表达。
 - [局部更新](../src/platform/browser/ui/interactionComponents.ts) 保留正在播放的节点。步骤标题、顺序或方向变化会重新测量。卡片只对真实的子组件变更调用浏览器的 Web Animations API，同一卡片的新反馈取代上一次反馈。
-- 预览使用相同的表单和补丁校验。播放时间、动画对象和逐帧数据只存在于 Webview。若将来需要跨组件时间线或弹簧动画，再评估 [Motion](https://motion.dev/docs/animate) 等库的编排能力。
+- 预览使用相同的表单和补丁校验。播放时间、动画对象和逐帧数据只存在于 Webview。复杂编排按需加载本地 Anime.js。普通动作的涟漪通过委托监听有效点击，在按钮伪元素上播放原生动画。主题令牌控制强度和节奏。
 
 ### 内部页面和脚本如何共用组件
 
@@ -132,3 +132,9 @@
 复制或插入时，[Resources 宿主](../src/features/resources/host/resourceBrowserProvider.ts) 确认当前页面为 UI Kit，重新解析并校验编辑后的源码。复制保留完整代码，插入时另提供去掉导入语句的片段。预览表单答案、临时文件与脚本执行权限不参与这条消息路径。
 
 继续阅读 [脚本 UI API 与使用示例](./ui-framework.zh-CN.md) 和 [内部组件目录](./ui-foundation-components.zh-CN.md)。
+
+## 动效
+
+`ui.motion()` 在 Code 内核本地创建不可变定义，`build()` 只输出普通数据。共享契约按组件校验，`motionAttributes()` 统一生成 DOM 和 HTML 使用的属性。Webview 从本地按需加载 Anime.js，按元素和效果管理任务，卸载、替换或禁用时清理。历史只恢复最终状态。
+
+`workspaceHandbook()` 从 `MOTION` 和 `MOTION_LIMITS` 生成能力表与参数参考，从 `galleryExample()` 注入声明式示例。含变量、派生和连续更新的示例只在 Code 运行。`bundledUiGuide()` 将工作区跨页链接转换为内置指南的页内链接。

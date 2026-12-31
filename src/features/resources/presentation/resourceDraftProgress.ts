@@ -33,7 +33,7 @@ export function renderResourceDraftProgress(render: ExecutionMetadata["renderDis
     return ui.Card({ title, children: [
       ui.Inline({ gap: "md", children: [ui.Text({ text: task }), ui.Badge({ text: STATUS_LABELS[status], status })] }),
       ...(error ? [ui.Alert({ tone: "error", text: error.slice(0, 4000) })] : []),
-      ui.Steps({ items: stages.map((label, i) => ({ title: label, status: i < index ? "completed" : i === index ? status : remaining })) }),
+      ui.Steps({ motion: { update: { effect: "advance", durationMs: 240 }, success: { effect: "highlight", durationMs: 260 } }, items: stages.map((label, i) => ({ title: label, status: i < index ? "completed" : i === index ? status : remaining })) }),
       ui.Text({ text: location, tone: "muted" })
     ] });
   }

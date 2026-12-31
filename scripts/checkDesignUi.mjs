@@ -159,7 +159,7 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
     await checkHeader(card);
     const vertical = await evaluate("q('dext-ui-steps').hasAttribute('data-vertical')");
     assert.equal(vertical, width <= 480, String(width));
-    if ([360,720,1080].includes(width)) await capture("progress-" + theme + "-" + width, card);
+    if ([320,360,720,1080].includes(width)) await capture("progress-" + theme + "-" + width, card);
   }
   // Real component updates should fill one new link and transfer the halo to the next marker.
   for (const [width, pseudo] of [[1080, "::before"], [360, "::after"]]) {
@@ -174,6 +174,7 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
     await updateSteps({ items: items(1).map((item, i) => i === 0 ? { ...item, status: "failed" } : item) });
     assert.deepEqual(await pulses(), [titles[1]], "an earlier failure keeps its icon, not the current halo");
     assert.equal(await evaluate("q('li[data-status=failed]').hasAttribute('aria-current')"), false);
+    await capture("failure-" + width, card);
     await updateSteps({ items: items(0) });
   }
   for (const status of ["paused", "waiting", "failed", "blocked", "completed"]) {
@@ -182,6 +183,10 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
   }
   await updateSteps({ items: items(0), motion: "none" });
   assert.deepEqual(await pulses(), [], "component opt-out");
+  await updateSteps({ motion: { active: { effect: "pulse", durationMs: 860, delayMs: 30 } } });
+  assert.deepEqual(await evaluate("q('dext-ui-steps').getAnimations({subtree:true}).filter(a=>a.id==='dext-step-pulse').map(a=>[a.effect.getTiming().duration,a.effect.getTiming().delay])"), [[860,30]]);
+  await updateSteps({ motion: { active: { effect: "pulse", durationMs: 0 } } });
+  assert.deepEqual(await pulses(), [], "zero duration");
   await updateSteps({ motion: "auto" });
   for (const feature of [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "forced-colors", value: "active" }]) {
     await send("Emulation.setEmulatedMedia", { features: [feature] });
@@ -437,6 +442,22 @@ await runWebviewChecks(async ({ send, evaluate, click, key }) => {
         const prev = buttons[i-1];
         assert.ok(button.top === prev.top ? button.left >= prev.right + 8 : button.top >= prev.top + 40);
       }
+    }
+    if ([320,1080].includes(width)) {
+      await evaluate(`(async () => {
+        const fold = q('dialog[open] details');
+        const toggle = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Review expansion timed out")), 3000);
+          fold.addEventListener('toggle', () => {clearTimeout(timer);resolve();}, {once:true});
+        });
+        fold.open = true;
+        await toggle;
+        await Promise.allSettled(fold.getAnimations({subtree:true}).filter(a=>a.id==='dext-disclosure').map(a=>a.finished));
+      })()`);
+      await fit("Expanded review " + width + theme);
+      await capture("expanded-" + theme + "-" + width,"dialog[open]");
+      await evaluate("q('dialog[open] details').open=false");
+      await settleButtons();
     }
     if (width === 720 || width === 320) await capture("review-" + theme + "-" + width,"dialog[open]");
     if (width === 720) {

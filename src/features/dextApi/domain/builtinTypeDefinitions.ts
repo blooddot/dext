@@ -6,6 +6,7 @@ import { resourceCaller, resourceIssue, resourceItem } from "../../../shared/con
  * describe the language contract without exposing host-only fields.
  */
 import { z } from "zod";
+import { motionReferences } from "../../../shared/ui/contracts/uiMotion.js";
 import { UI_COMPONENTS } from "../../../shared/ui/api/uiComponents.js";
 import { uiActionMenu, menuItem, uiButton, uiControls } from "../../../shared/ui/contracts/uiComposition.js";
 import { UI_OPTION_NAMES, uiRuleSchema, uiOptionSchema } from "../../../shared/ui/contracts/uiForm.js";
@@ -13,7 +14,7 @@ import { modelOptionTypes } from "../../agents/domain/builtinCli.js";
 import { BUILTIN_METHODS } from "./builtins.js";
 import { formatFieldType } from "./methodSignature.js";
 import {
-  cardMotion, groupMotion, stepItem, dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
+  stepItem, dataList, dataFilter, dataSort, filterOption, templateSchema, tableColumn, tablePage, uiDisplayReferences, uiDisplaySchemas, UI_VIEW_NODE_TYPES, UI_VIEW_LAYOUT_CHILD_TYPES, UI_VIEW_LINE_CHILD_TYPES,
   UI_VIEW_GAPS, UI_VIEW_LAYOUT_DEFAULTS, UI_VIEW_MAX_DEPTH,
   UI_VIEW_MAX_NODES, UI_VIEW_MAX_BYTES
 } from "../../../shared/ui/contracts/uiView.js";
@@ -45,13 +46,13 @@ const references = new Map<z.core.$ZodType, string>([
   [resourceItem, "ResourceItem"], [resourceIssue, "ResourceIssue"], [resourceCaller, "ResourceCaller"],
   [spacing, "ui.Gap"], [layoutChildren, "list[ui.LayoutChild]"], [traceChildren, "list[ui.TraceLine]"],
   [dataFilter, "ui.DataFilter"], [dataSort, "ui.DataSort"], [filterOption, "ui.FilterOption"], [templateSchema, "ui.ItemTemplate"],
-  [groupMotion, "ui.GroupMotion"], [cardMotion, "ui.CardMotion"], [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
+  [stepItem, "ui.StepItem"], [tableColumn, "ui.TableColumn"], [tablePage, "ui.TablePage"], [menuItem, "ui.MenuItem"],
   [lineChildren, "list[ui.TraceLineChild]"], [drawing, "ui.CanvasShape"], [tab, "ui.Tab"], [uiRuleSchema, "ui.Rule"], [uiOptionSchema, "ui.Option"]
 ]);
 
 /** Stop at named recursive edges. Unknown schema kinds must fail generation, never widen to any. */
 function schemaPropertyType(schema: z.core.$ZodType): string {
-  const reference = references.get(schema);
+  const reference = references.get(schema) ?? motionReferences.get(schema);
   if (reference) return reference;
   if (schema instanceof z.ZodOptional) return schemaPropertyType(schema.unwrap());
   if (schema instanceof z.ZodLiteral) return JSON.stringify(schema.value);
@@ -97,12 +98,6 @@ const fieldHelp: Record<string, string> = {
   "TraceLine.tone": 'Defaults to "normal".',
   "TraceDescription.tone": 'Defaults to "normal".',
   "Text.tone": 'Defaults to "normal".',
-  "GroupMotion.enter": "Entry preset applied to visible direct children.",
-  "GroupMotion.order": "Stagger by default. Sequence runs one child at a time. Parallel starts all together.",
-  "GroupMotion.from": "Origin of stagger or sequence. Defaults to first.",
-  "CardMotion.shared": "Match this card across panels within one shared Tabs group.",
-  "CardMotion.enter": "Fade in and rise slightly on entry.",
-  "CardMotion.update": "Briefly highlight the card when a child component changes.",
   "Text.motion": "Use shimmer for ongoing work. Set none when the task stops.",
   "Badge.motion": "Pulse only while status is in_progress.",
   "Badge.status": "Task status. Omitted by default.",
@@ -204,8 +199,6 @@ const staticTypes: readonly BuiltinTypeDefinition[] = [
     { name: "line", type: "number" }, { name: "character", type: "number" }
   ] },
   { name: "ui.ActionMenu", description: "Grouped actions for ui.Menu in ui.open.", fields: schemaFields(uiActionMenu, "ActionMenu") },
-  { name: "ui.GroupMotion", description: "Entry choreography for Stack and Grid.", fields: schemaFields(groupMotion, "GroupMotion") },
-  { name: "ui.CardMotion", description: "Optional live card transitions. History stays static.", fields: schemaFields(cardMotion, "CardMotion") },
   { name: "ui.StepItem", description: "One stage. Omit status when progress is unknown.", fields: schemaFields(stepItem, "StepItem") },
   { name: "ui.MenuItem", description: "Unique menu action with optional group and submenu.", fields: schemaFields(menuItem, "MenuItem") },
   { name: "ui.DataList", description: "ui.List with strings or keyed records. For records supply rowKey and itemTemplate.", fields: schemaFields(dataList, "DataList") },

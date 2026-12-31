@@ -1,3 +1,4 @@
+import { motionAttributes } from "./uiMotion.js";
 import type { UiSlot } from "../contracts/uiComposition.js";
 import type { UiFormDefinition } from "../contracts/uiForm.js";
 import { listItem, tableRows, tableTitles, uiViewResultSchema, type UiNode } from "../contracts/uiView.js";
@@ -62,15 +63,18 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
     return element;
   }
   function create(node: UiNode | UiSlot, sectionLevel: 3 | 4 | 5 | 6): E {
+    const motionIds = "motion" in node && typeof node.motion === "object" && "timeline" in node.motion &&
+      node.motion.timeline && "children" in node ? JSON.stringify(node.children.map(child =>
+        "id" in child ? child.id : child.type === "Field" ? child.name : null)) : undefined;
     switch (node.type) {
       case "Menu": return bind ? renderActionMenu(adapter, node) : adapter.element("span", {}, [node.label]);
       case "Button": return bind ? renderUiButton(adapter, node, {
         class: "interaction-button" + (node.variant === "primary" ? " interaction-primary" : "")
       }) : adapter.element("span", {}, [node.intent === "submit" ? labels?.get(node.action) ?? node.label : node.label]);
       case "Box": return Box(adapter, node.children.map(child => render(child, sectionLevel)), node);
-      case "Grid": return Grid(adapter, node.children.map(child => render(child, sectionLevel)), node);
+      case "Grid": return Grid(adapter, node.children.map(child => render(child, sectionLevel)), { ...node, motionIds });
       case "ScrollArea": return ScrollArea(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.maxHeight);
-      case "Tree": return Tree(adapter, node.title, node.children.map(child => render(child, sectionLevel)), node.open);
+      case "Tree": return Tree(adapter, node.title, node.children.map(child => render(child, sectionLevel)), node.open, node.motion);
       case "List": {
         if ("dataSource" in node) return adapter.element("dext-ui-data", { "data-model": JSON.stringify(node) }, []);
         const list = List(adapter, node.children.map(child => render(child, sectionLevel)), node.ordered);
@@ -79,7 +83,7 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
           type: "List", ordered: node.ordered, searchable: node.searchable, pagination: node.pagination, dataSource: []
         }) }, [list]);
       }
-      case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue, node.total);
+      case "Pagination": return Pagination(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.pageSize, node.value ?? node.defaultValue, node.total, node.motion);
       case "Popover":
       case "Drawer": return Overlay(adapter, node.children.map(child => render(child, sectionLevel)), node.label, node.type === "Drawer", node.motion);
       case "Toast": return Toast(adapter, node);
@@ -87,9 +91,9 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "KeyValue": return KeyValue(adapter, node);
       case "Diff": return Diff(adapter, node);
       case "TerminalOutput": return TerminalOutput(adapter, node).body;
-      case "FileTree": return FileTree(adapter, node.label, node.paths, !!bind && !!node.selectable);
+      case "FileTree": return FileTree(adapter, node.label, node.paths, !!bind && !!node.selectable, node.motion);
       case "Field": return fields!.get(node.name)!;
-      case "Flex": return Flex(adapter, node.children.map(child => render(child, sectionLevel)), node);
+      case "Flex": return Flex(adapter, node.children.map(child => render(child, sectionLevel)), { ...node, motionIds });
       case "FlexItem": return FlexItem(adapter, node.children.map(child => render(child, sectionLevel)), node);
       case "Toolbar": return renderToolbar(adapter, node, {
         "data-ui": "toolbar", "data-compact": !!node.compact, "data-trailing": !!node.trailing
@@ -102,29 +106,27 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
         adapter.element("span", {}, [node.title]),
         adapter.element("span", { class: "disclosure-meta" }, [node.meta ?? ""])
       ]), [adapter.element("div", { class: "disclosure-body" }, node.children.map(child => render(child, sectionLevel)))],
-        { "data-ui": "disclosure", "data-motion": node.motion ?? false, open: !!node.open });
+        { "data-ui": "disclosure", ...motionAttributes(node.type, node.motion), open: !!node.open });
       case "Table": {
-        const browse = node.motion === "auto" && !!node.rowKey || node.searchable || node.searchFields || node.filters?.length || node.pagination ||
+        const browse = node.motion !== "none" && !!node.rowKey || node.searchable || node.searchFields || node.filters?.length || node.pagination ||
           node.columns.some(column => typeof column !== "string" && column.sortable);
         // Bind live rows directly. Only tables with local controls take a browsing slot in both trees.
         if (bind) return adapter.element(browse ? "dext-ui-data" : "div", {}, []);
         const table = Table(adapter, node);
         return browse ? adapter.element("dext-ui-data", { "data-model": JSON.stringify(node) }, [table]) : table;
       }
-      case "Tooltip": return Tooltip(adapter, node.label, node.text);
+      case "Tooltip": return Tooltip(adapter, node.label, node.text, node.motion);
       case "Steps": return Steps(adapter, node);
       case "Progress": return Progress(adapter, node);
       case "Stack":
-        return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap, motion: node.motion });
+        return Stack(adapter, node.children.map((child) => render(child, sectionLevel)), { motionIds, gap: node.gap, motion: node.motion });
       case "Inline":
-        return Inline(adapter, node.children.map((child) => render(child, sectionLevel)), { gap: node.gap, wrap: node.wrap });
+        return Inline(adapter, node.children.map((child) => render(child, sectionLevel)), { motionIds, gap: node.gap, wrap: node.wrap, motion: node.motion });
       case "Card":
       case "Section": {
         const next = sectionLevel === 6 ? 6 : (sectionLevel + 1) as 4 | 5 | 6;
         return Section(adapter, node.children.map((child) => render(child, next)), {
-          title: node.title, description: node.description, level: sectionLevel, attributes: node.type === "Card" ? {
-            "data-card": true, "data-shared": node.motion?.shared ?? false, "data-enter": node.motion?.enter ?? false, "data-update": node.motion?.update ?? false
-          } : {}
+          title: node.title, description: node.description, level: sectionLevel, attributes: { "data-card": node.type === "Card", ...motionAttributes(node.type, node.motion) }
         });
       }
       case "Loading":
@@ -139,14 +141,14 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "TraceDescription":
         return renderTraceNode(adapter, node);
       case "Text":
-        return adapter.element("span", { "data-ui-tone": node.tone ?? false, "data-motion": node.motion ?? false }, [Text(node.text)]);
+        return adapter.element("span", { "data-ui-tone": node.tone ?? false, ...motionAttributes(node.type, node.motion) }, [Text(node.text)]);
       case "Markdown":
         return Markdown(adapter, node, { trustedLinks: false });
       case "Image":
       case "Video": {
         const label = node.type === "Image" ? node.alt : node.label;
         return adapter.element("dext-ui-media", {
-          "data-preview": node.type === "Image" && !!node.preview, "data-source": node.src, "data-kind": node.type, "aria-label": label
+          ...(node.type === "Image" && motionAttributes("Image", node.motion)), "data-preview": node.type === "Image" && !!node.preview, "data-source": node.src, "data-kind": node.type, "aria-label": label
         }, [label]);
       }
       case "Canvas":
@@ -161,12 +163,12 @@ export function renderUiNode<E>(adapter: MarkupAdapter<E>, root: UiNode | UiSlot
       case "Separator":
         return Separator(adapter);
       case "Spinner":
-        return adapter.element("span", { "data-ui": "spinner", "data-motion": node.motion ?? false }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
+        return adapter.element("span", { "data-ui": "spinner", ...motionAttributes(node.type, node.motion) }, [Spinner(adapter, { class: "codicon codicon-loading" }), " ", node.label]);
       case "Alert": {
         const tone = node.tone ?? "info";
         const icon = tone === "success" ? "check" : tone === "error" || tone === "warning" ? tone : "info";
         return Alert(adapter, [TraceIcon(adapter, icon), adapter.element("span", {}, [node.text])],
-          { role: false, "data-ui": "alert", "data-ui-tone": tone, "data-motion": node.motion ?? false });
+          { role: false, "data-ui": "alert", "data-ui-tone": tone, ...motionAttributes(node.type, node.motion, tone) });
       }
     }
   }

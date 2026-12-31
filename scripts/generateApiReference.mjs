@@ -393,7 +393,7 @@ function dextUiReference(declaration) {
   }
   collectDisplayType(rootType);
   for (const symbol of exports) {
-    if (["UiSurface", "UiShowResult", "UiView", "UiRenderView", "UiOpenView", "UiOpenControls", "UiOpenHandlers"].includes(symbol.getName())) collectDisplayType(symbol);
+    if (["UiMotion", "UiSurface", "UiShowResult", "UiView", "UiRenderView", "UiOpenView", "UiOpenControls", "UiOpenHandlers"].includes(symbol.getName())) collectDisplayType(symbol);
   }
   const uiTypes = exports.filter((symbol) => displayTypes.has(symbol)).map((symbol) => {
     return {

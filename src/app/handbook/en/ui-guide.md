@@ -6,4 +6,6 @@ Dext refreshes this guide automatically. Keep team conventions in project rules.
 
 Start with the closest composition in the [component guidelines](#component-guidelines). Use the [visual guidelines](#visual-guidelines) for layout, status and actions. Consult the [motion guidelines](#motion-guidelines) for transitions and animated feedback. Review the rendered result with the [checklist](#checklist).
 
-[Open the 11 runnable composition examples](./ui-examples.md)
+[Open runnable composition examples](./ui-examples.md) · [Motion examples](./ui-examples.md#motion-examples)
+
+See [default interaction](#default-interaction) for action buttons, selection controls and keyboard feedback.

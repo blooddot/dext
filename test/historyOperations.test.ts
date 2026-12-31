@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { OperationCall } from "../src/app/codeOperations.js";
 import { history } from "../src/app/operations/history/index.js";
-import { historyTurnMarkdown } from "../src/features/conversations/presentation/historyRender.js";
+import { historyTurnMarkdown, renderHistoryRecord } from "../src/features/conversations/presentation/historyRender.js";
 
 function setup(args: object, cancel = false) {
   const turns = ["one", "two"].map((id, i) => ({
@@ -71,4 +71,23 @@ it("sends only selected answers and inputs within the transcript budget", async 
   context.call.arguments = { sessionId: "s" };
   expect((await history.summarize(context)).text).toContain("No turns");
   expect(ask).toHaveBeenCalledOnce();
+});
+
+it("renders saved summary Markdown with the truncation warning and preserves the source for copying", () => {
+  const text = "**Goal**\n\n- Review `src/a.ts`\n- Check [results](https://example.com)";
+  const result = { kind: "historySummarize", sessionId: "s", status: "completed", text, truncated: true };
+  const execution = {
+    invocation: { kind: "invocation", method: "history.summarize", source: "code", arguments: [] },
+    method: { id: "history.summarize", title: "Summarize", kind: "command", source: "builtin" },
+    result, durationMs: 1
+  };
+  const record = { id: "summary", createdAt: 1, input: "summarize", process: [],
+    output: JSON.stringify({ kind: "workflow", executions: [execution] }) };
+
+  const html = renderHistoryRecord(record, "session");
+  expect(html).toContain('data-ui="alert"');
+  expect(html).toContain("<strong>Goal</strong>");
+  expect(html).toContain("<li>Review <code>src/a.ts</code></li>");
+  expect(html).toContain("<li>Check results</li>");
+  expect(historyTurnMarkdown(record)).toContain(text);
 });

@@ -1,3 +1,4 @@
+import { syncMotion } from "./motionEngine.js";
 import { measureRows } from "./motion.js";
 import type { UiComponentResponse } from "../../../shared/ui/contracts/uiForm.js";
 import { listItem, uiViewResultSchema, type UiDataView, type UiTable } from "../../../shared/ui/contracts/uiView.js";
@@ -56,7 +57,7 @@ export function captureBrowsing(root: HTMLElement): (target: HTMLElement) => voi
 function tableSettingsChanged(node: UiTable, previous: UiTable): boolean {
   function settings(table: UiTable) {
     const pagination = table.pagination?.total === undefined ? table.pagination : { pageSize: table.pagination.pageSize };
-    return { ...table, dataSource: undefined, rows: undefined, selectedRowKeys: undefined, pagination };
+    return { ...table, motion: undefined, dataSource: undefined, rows: undefined, selectedRowKeys: undefined, pagination };
   }
   return JSON.stringify(settings(node)) !== JSON.stringify(settings(previous));
 }
@@ -236,7 +237,8 @@ class DataViewController {
     const { node, rows, body, state } = this;
     const remote = node.pagination?.total !== undefined;
     const { items, page, pages, count, start } = visibleRows(rows, state, node.pagination?.pageSize ?? Math.max(1, rows.length), node.pagination);
-    const motion = node.motion === "auto" && !!node.rowKey;
+    const motion = node.motion !== "none" && !!node.rowKey;
+    syncMotion(this.root, node.type, node.motion);
     this.root.toggleAttribute("data-row-motion", motion);
     const play = motion && animate ? measureRows(this.root, this.results, items.length) : undefined;
     state.page = page;

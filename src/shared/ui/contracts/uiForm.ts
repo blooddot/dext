@@ -1,3 +1,4 @@
+import type { Motion, MotionValue } from "./motionSpec.js";
 import type { UiButton, UiControl, UiEditor, UiSlot } from "./uiComposition.js";
 import { z } from "zod";
 import { dataQuery } from "./uiView.js";
@@ -22,7 +23,7 @@ export const uiRuleSchema = z.strictObject({
   message: z.string().regex(/\S/).max(UI_LIMITS.label)
 }).refine(rule => (rule.required || rule.minLength !== undefined || rule.maxLength !== undefined) &&
   (rule.minLength ?? 0) <= (rule.maxLength ?? UI_LIMITS.text), "Invalid field rule.");
-interface UiFieldBase { rules?: z.infer<typeof uiRuleSchema>[]; componentId?: string; componentType?: UiControl["type"]; hidden?: boolean; disabled?: boolean; id: string; label: string; description?: string | undefined; required: boolean }
+interface UiFieldBase { motion?: MotionValue; rules?: z.infer<typeof uiRuleSchema>[]; componentId?: string; componentType?: UiControl["type"]; hidden?: boolean; disabled?: boolean; id: string; label: string; description?: string | undefined; required: boolean }
 export interface UiSelectionField extends UiFieldBase {
   menu?: boolean;
   type: "select" | "radio" | "checkbox";
@@ -82,7 +83,7 @@ export interface UiFormDefinition {
   cancelButton?: UiButton;
   /** Composed surfaces default to false. Shortcut forms keep their usual reminder. */
   notify?: boolean;
-  motion?: "auto" | "none";
+  motion?: Motion<"Dialog"> | undefined;
   collapsible?: boolean;
   metaId?: string;
   summaryId?: string;

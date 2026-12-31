@@ -115,6 +115,7 @@ export function toDextJson(value, label = "value", path = "", { plain = false, i
         if (!plain && typeof current.toJSON === "function") return convert(current.toJSON(), currentPath, depth + 1);
         const prototype = Object.getPrototypeOf(current);
         if (prototype !== Object.prototype && prototype !== null) {
+          if (plain && currentPath.endsWith(".motion")) throw new Error(label + " requires plain JSON at " + describe(currentPath) + ". Use .build() on UiMotion.");
           throw new Error(
             `${label} contains a ${current.constructor?.name ?? "class instance"} at ${describe(currentPath)}; ` +
             "return a plain object, or add a toJSON() method."

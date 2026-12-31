@@ -1,5 +1,7 @@
 # Workflows and custom APIs
 
+Start with the component defaults. Override individual stages as needed and use `ui.motion()` for reusable settings. Try the interaction on the component page or replay the current example. Explore individual effects in the **Motion** category.
+
 [Code workflows](#code-workflows) · [Custom APIs](#custom-apis) · [Interactive UI](#interactive-ui)
 
 ## Code workflows
@@ -171,6 +173,8 @@ console.log(answer.text);
 Before designing a workflow interface, read the [Dext UI Guide](./ui-guide.md) and choose the closest composition. Lead with the outcome and exceptions, then organize evidence. Check the rendered result against the guide before delivery. You can also open it from **UI Kit → UI Guide**. **Compositions** lists examples built from the [component catalog](./ui-guide.md#component-index).
 
 Run **Dext: View Resources** and open **UI Kit**. Find a component by name and edit the TypeScript example to preview it. Click **Copy** or **Insert in Input** and run it in Code. The preview renders supported examples only.
+
+Start with the component defaults. Pass a `motion` object for a local adjustment. For a reusable definition, call `ui.motion()`, derive a variant with `.with()` and pass `.build()` to the component. See [Motion examples](./ui-examples.md#motion-examples). Avoid delaying workflow steps to simulate animations.
 
 For dialogs, floating messages and changes to data, see [Motion and examples](./ui-guide.md#motion-guidelines). Use **Play** in **UI Kit → Motion**. Choose sequential, staggered or parallel entry with `motion` on `Stack` or `Grid`. See [Choreography and interaction](./ui-guide.md#choreography-and-interaction) and [Standards and implementation references](./ui-guide.md#standards-and-implementation-references). For numbers and lists, call `view.updateComponent` with the same `id` so the view can animate from the previous state. History keeps the final result.
 

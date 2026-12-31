@@ -1,3 +1,4 @@
+import { motionAttributes } from "../../rendering/uiMotion.js";
 import type { UiFormDefinition } from "../../contracts/uiForm.js";
 import type { UiNode } from "../../contracts/uiView.js";
 import type { UiRenderAdapter } from "../../rendering/renderAdapter.js";
@@ -39,7 +40,7 @@ function legacyTask<E>({ element }: UiRenderAdapter<E>, node: Sequence, current:
 export function Steps<E>(adapter: UiRenderAdapter<E>, node: Sequence): E {
   const { element } = adapter;
   const { current } = stepSummary(node);
-  return element("dext-ui-steps", { "data-orientation": node.orientation ?? "auto", "data-motion": node.motion ?? false }, [
+  return element("dext-ui-steps", { "data-orientation": node.orientation ?? "auto", ...motionAttributes(node.type, node.motion) }, [
     ...(node.task ? [legacyTask(adapter, node, current, node.task)] : []),
     element("ol", { role: "list" }, node.items.map(({ title, status }, index) => {
       const icon = status && icons[status];

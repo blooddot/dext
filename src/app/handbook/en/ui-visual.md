@@ -1,5 +1,7 @@
 ## Visual guidelines
 
+Check the icon, label and focus ring during repeated clicks and keyboard activation. Verify selection, errors and disabled states under reduced motion and high contrast.
+
 ### Layout and forms
 
 **Recommended hierarchy** Check the theme in **UI Kit → Design Tokens**. Sizes map to `--dext-font-*`. Use the VS Code interface font, weight 600 for headings and 400 for prose. Choose components to express hierarchy.
@@ -21,6 +23,8 @@
 
 | Avoid | Prefer |
 | --- | --- |
+| A one-step tracker | Place the task name and a status `Badge` in an `Inline`. Use `Steps` for a sequence of stages |
+| Raw Markdown in `Text` | Use `Markdown` for summaries with paragraphs, lists and code. Use `Text` for short labels and plain text |
 | Search and paging on four rows | Show 1–10 rows directly. Above 10, add search for lookup and filters for repeated category review. Page long lists in groups of 10–20. Show navigation only for multiple pages. Use the total for remote data |
 | One tab or folding two sentences | Show one section directly. Use tabs for 2–4 independent views. Keep short content visible and summarize long records in 1–2 sentences. Expand critical failures initially |
 | A bullet, arrow, icon and status together | Put `Disclosure` directly in an unordered list. Use the issue as title and location or state as `meta`. Show the other dimension first inside. Keep numbering where order matters |
@@ -44,10 +48,13 @@ Preview all five variants and their disabled states in **UI Kit → Inputs → B
 
 Set `variant` for appearance and preserve `action` and `intent`. Pair `action: "cancel"` with `ghost` for ordinary cancellation or `danger` to stop a workflow. Give destructive submissions their own action. Check `status` and `action` before acting, or `confirmed` for simple confirmations. Closing or cancelling never implies approval.
 
+**Motion**  Keep one moving focal point per region. Describe progress and outcomes in text. Keep evidence and editors steady. Avoid repeated entrances and continuous shaking.
+
 ### Checklist
 
 **Required** Render sanitized samples, inspect screenshots and repeat after corrections. Avoid triggering business writes for preview. State what was verified and what remains untested.
 
+- [ ] Close immediately after repeated updates and move focus. Loops stop and the result remains complete in reduced motion and History.
 - [ ] The initial view identifies outcome, blocker and next step. Each state has a single emphasis.
 - [ ] Match labels to values and issues to locations at a glance. The first expansion explains the effect without reading long evidence. Columns support comparison and stack in reading order.
 - [ ] At 320px, a medium sidebar and about 1000px, inspect closed and open states. Long paths, headings and actions stay accessible without shrinking type, clipping or page-wide horizontal scrolling.

@@ -1,14 +1,15 @@
+import { motionAttributes } from "../../rendering/uiMotion.js";
 import { UI_VIEW_LAYOUT_DEFAULTS, type UiGroupProps } from "../../contracts/uiView.js";
 import type { Children, ComponentAttributes, UiRenderAdapter } from "../../rendering/renderAdapter.js";
 
 export function Flex<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { direction = "row", align = "stretch", justify = "start", gap = "md", wrap = false }: UiGroupProps<"Flex"> = {}
+  { motion, direction = "row", align = "stretch", justify = "start", gap = "md", wrap = false, motionIds }: UiGroupProps<"Flex"> & Targets = {}
 ): E {
   const style = [`flex-direction:${direction}`, `align-items:${align}`, `justify-content:${justify}`,
     `flex-wrap:${wrap ? "wrap" : "nowrap"}`];
   if (typeof gap === "number") style.push(`gap:${gap}px`);
-  return element("div", { "data-ui": "flex", "data-gap": typeof gap === "string" && gap, style: style.join(";") }, children);
+  return element(typeof motion === "object" ? "dext-ui-motion" : "div", { ...choreography(motion, motionIds), "data-ui": "flex", "data-gap": typeof gap === "string" && gap, style: style.join(";") }, children);
 }
 
 export function FlexItem<E>(
@@ -20,26 +21,28 @@ export function FlexItem<E>(
   return element("div", { "data-ui": "flex-item", style }, children);
 }
 
-function choreography(motion: UiGroupProps<"Stack">["motion"]): ComponentAttributes {
-  return motion ? { "data-enter": motion.enter, "data-order": motion.order ?? "stagger", "data-from": motion.from ?? "first" } : {};
+type Targets = { motionIds?: string | undefined };
+function choreography(motion: UiGroupProps<"Stack">["motion"], ids?: string): ComponentAttributes {
+  return typeof motion === "object" ? { ...motionAttributes("Group", motion), "data-motion-ids": ids ?? false, "data-order": motion.order ?? "stagger", "data-from": motion.from ?? "first" }
+    : motionAttributes("Group", motion);
 }
 
 export function Stack<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { gap = UI_VIEW_LAYOUT_DEFAULTS.Stack.gap, motion, attributes = {}, tag = "div" }: UiGroupProps<"Stack"> & {
+  { gap = UI_VIEW_LAYOUT_DEFAULTS.Stack.gap, motion, attributes = {}, tag = "div", motionIds }: UiGroupProps<"Stack"> & Targets & {
     attributes?: ComponentAttributes; tag?: "div" | "section";
   } = {}
 ): E {
-  return element(motion ? "dext-ui-motion" : tag, { "data-ui": "stack", "data-gap": gap, ...choreography(motion), ...attributes }, children);
+  return element(typeof motion === "object" ? "dext-ui-motion" : tag, { "data-ui": "stack", "data-gap": gap, ...choreography(motion, motionIds), ...attributes }, children);
 }
 
 export function Inline<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { gap = UI_VIEW_LAYOUT_DEFAULTS.Inline.gap, wrap = UI_VIEW_LAYOUT_DEFAULTS.Inline.wrap, attributes = {} }: UiGroupProps<"Inline"> & {
+  { motion, gap = UI_VIEW_LAYOUT_DEFAULTS.Inline.gap, wrap = UI_VIEW_LAYOUT_DEFAULTS.Inline.wrap, attributes = {}, motionIds }: UiGroupProps<"Inline"> & Targets & {
     attributes?: ComponentAttributes;
   } = {}
 ): E {
-  return element("div", { "data-ui": "inline", "data-gap": gap, "data-wrap": String(wrap), ...attributes }, children);
+  return element(typeof motion === "object" ? "dext-ui-motion" : "div", { ...choreography(motion, motionIds), "data-ui": "inline", "data-gap": gap, "data-wrap": String(wrap), ...attributes }, children);
 }
 
 export function Section<E>(
@@ -62,17 +65,17 @@ export function Toolbar<E>(
 
 export function Grid<E>(
   { element }: UiRenderAdapter<E>, children: Children<E>,
-  { columns, minColumnWidth = 180, gap = "md", motion }: UiGroupProps<"Grid">
+  { columns, minColumnWidth = 180, gap = "md", motion, motionIds }: UiGroupProps<"Grid"> & Targets
 ): E {
   const tracks = columns ? `repeat(${columns}, minmax(0, 1fr))` : `repeat(auto-fit, minmax(min(100%, ${minColumnWidth}px), 1fr))`;
-  return element(motion ? "dext-ui-motion" : "div", { ...choreography(motion), "data-ui": "grid", "data-gap": gap, style: "grid-template-columns:" + tracks }, children);
+  return element(typeof motion === "object" ? "dext-ui-motion" : "div", { ...choreography(motion, motionIds), "data-ui": "grid", "data-gap": gap, style: "grid-template-columns:" + tracks }, children);
 }
 
 export function Box<E>(
   adapter: UiRenderAdapter<E>, children: Children<E>,
-  { padding = "md", gap, border }: UiGroupProps<"Box">
+  { padding = "md", gap, border, motion }: UiGroupProps<"Box">
 ): E {
-  return Stack(adapter, children, { gap, attributes: { "data-padding": padding, "data-border": !!border } });
+  return Stack(adapter, children, { gap, attributes: { ...motionAttributes("Box", motion), "data-padding": padding, "data-border": !!border } });
 }
 
 export function ScrollArea<E>(adapter: UiRenderAdapter<E>, children: Children<E>, label: string, maxHeight = 240): E {

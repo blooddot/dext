@@ -1,6 +1,7 @@
+import { motionSchema } from "./uiMotion.js";
 import { z } from "zod";
 import { isMultiField, scalarValue, parseUiForm, UI_LIMITS, uiRuleSchema, uiFieldAnswer, uiOptionsSchema, type UiFormAnswers, type UiFormDefinition, type UiFormResult } from "./uiForm.js";
-import { automaticMotion, dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
+import { dataList, layoutChild, uiId, groupSchemas, type UiGroup, tabSchema, tabsSchema, type UiTab, type UiTabs, uiContent, UI_VIEW_MAX_DEPTH, UI_VIEW_MAX_NODES, type UiLayoutChild } from "./uiView.js";
 
 const name = z.string().min(1).max(128).refine(value => value.trim() === value, "Names must not start or end with whitespace.");
 const label = z.string().regex(/\S/).max(UI_LIMITS.label);
@@ -14,24 +15,24 @@ const multi = { ...choice, defaultValue: z.array(label).max(UI_LIMITS.options).o
 const search = { searchable: z.boolean().optional(), placeholder: text.optional() };
 
 export const uiControls = [
-  z.strictObject({ type: z.literal("SearchInput"), ...input }),
-  z.strictObject({ type: z.literal("PasswordInput"), ...field, placeholder: text.optional() }),
-  z.strictObject({ type: z.literal("NumberInput"), ...field, placeholder: text.optional(), defaultValue: z.number().optional(),
+  z.strictObject({ type: z.literal("SearchInput"), motion: motionSchema("SearchInput"), ...input }),
+  z.strictObject({ type: z.literal("PasswordInput"), motion: motionSchema("PasswordInput"), ...field, placeholder: text.optional() }),
+  z.strictObject({ type: z.literal("NumberInput"), motion: motionSchema("NumberInput"), ...field, placeholder: text.optional(), defaultValue: z.number().optional(),
     min: z.number().optional(), max: z.number().optional(), step: z.number().positive().optional() }),
-  z.strictObject({ type: z.literal("Input"), ...input }),
+  z.strictObject({ type: z.literal("Input"), motion: motionSchema("Input"), ...input }),
   z.strictObject({ type: z.literal("Editor"), ...input, mode: z.enum(["text", "code"]),
     language: z.string().regex(/^[\w.+-]{1,48}$/).optional(),
     readOnly: z.boolean().optional(), lineNumbers: z.boolean().optional(), wordWrap: z.boolean().optional(),
     tabSize: z.int().min(1).max(16).optional(), height: z.int().min(80).max(1200).optional() }),
-  z.strictObject({ type: z.literal("Textarea"), ...input }),
-  z.strictObject({ type: z.literal("Menu"), ...single, placeholder: text.optional() }),
-  z.strictObject({ type: z.literal("Switch"), ...field, defaultValue: z.boolean().optional() }),
-  z.strictObject({ type: z.literal("Slider"), ...field, min: z.number().optional(), max: z.number().optional(),
+  z.strictObject({ type: z.literal("Textarea"), motion: motionSchema("Textarea"), ...input }),
+  z.strictObject({ type: z.literal("Menu"), motion: motionSchema("Menu"), ...single, placeholder: text.optional() }),
+  z.strictObject({ type: z.literal("Switch"), motion: motionSchema("Switch"), ...field, defaultValue: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("Slider"), motion: motionSchema("Slider"), ...field, min: z.number().optional(), max: z.number().optional(),
     step: z.number().positive().optional(), defaultValue: z.number().optional() }),
-  z.strictObject({ type: z.literal("Select"), ...single, ...search }),
-  z.strictObject({ type: z.literal("MultiSelect"), ...multi, ...search }),
-  z.strictObject({ type: z.literal("RadioGroup"), ...single }),
-  z.strictObject({ type: z.literal("CheckboxGroup"), ...multi })
+  z.strictObject({ type: z.literal("Select"), motion: motionSchema("Select"), ...single, ...search }),
+  z.strictObject({ type: z.literal("MultiSelect"), motion: motionSchema("MultiSelect"), ...multi, ...search }),
+  z.strictObject({ type: z.literal("RadioGroup"), motion: motionSchema("RadioGroup"), ...single }),
+  z.strictObject({ type: z.literal("CheckboxGroup"), motion: motionSchema("CheckboxGroup"), ...multi })
 ] as const;
 export const uiButtonIcon = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const menuItem = z.strictObject({
@@ -39,11 +40,11 @@ export const menuItem = z.strictObject({
   label, action: name, group: label.optional(), submenu: label.optional(), disabled: z.boolean().optional()
 });
 export const uiActionMenu = z.strictObject({
-  type: z.literal("Menu"), id: name, label, items: z.array(menuItem).min(1).max(UI_LIMITS.options)
+  type: z.literal("Menu"), motion: motionSchema("Menu"), id: name, label, items: z.array(menuItem).min(1).max(UI_LIMITS.options)
 }).refine(menu => new Set(menu.items.map(item => item.action)).size === menu.items.length, "Menu actions must be unique.");
 export type UiActionMenu = z.infer<typeof uiActionMenu>;
 export const uiButton = z.strictObject({
-  type: z.literal("Button"), id: uiId, motion: z.enum(["auto", "ripple", "none"]).optional(), label, action: name, description: text.optional(),
+  type: z.literal("Button"), id: uiId, motion: motionSchema("Button"), label, action: name, description: text.optional(),
   intent: z.enum(["action", "submit"]).optional(), disabled: z.boolean().optional(), loading: z.boolean().optional(),
   iconOnly: z.boolean().optional(), icon: uiButtonIcon.optional(),
   variant: z.enum(["primary", "secondary", "ghost", "outline", "danger"]).optional(),
@@ -58,17 +59,20 @@ export type UiButton = z.infer<typeof uiButton>;
 export type UiControl = z.infer<typeof uiControls[number]>;
 export type UiEditor = Extract<UiControl, { type: "Editor" }>;
 export type UiBody = Content<UiControl>;
-export type UiSlot = Content<{ type: "Field"; name: string }>;
+export type UiSlot = Content<{ type: "Field"; name: string; id?: string }>;
 const children: z.ZodType<UiBody[]> = z.lazy(() => z.array(z.union([child, dataList, uiActionMenu])));
 const child = z.discriminatedUnion("type", [
   ...groupSchemas(children, true), tabsSchema(tabSchema(children)), ...uiContent, ...uiControls, uiButton
 ]);
 export const uiSurfaceSchema = z.strictObject({
   type: z.enum(["Dialog", "Form"]), id: uiId, title: label, description: text.optional(), children,
-  notify: z.boolean().optional(), motion: automaticMotion,
+  notify: z.boolean().optional(), motion: motionSchema("Dialog"),
   collapsible: z.boolean().optional(), help: label.optional(), metaId: uiId, summaryId: uiId,
   footer: z.array(uiButton).max(UI_LIMITS.actions + 1).optional()
-}).superRefine(({ children, metaId, summaryId }, context) => {
+}).superRefine(({ children, metaId, summaryId, type, motion }, context) => {
+  if (type === "Form" && typeof motion === "object" && motion?.exit) {
+    context.addIssue({ code: "custom", path: ["motion", "exit"], message: "Inline forms have no exit stage." });
+  }
   if (metaId && !children.some(node => node.type === "Text" && node.id === metaId)) {
     context.addIssue({ code: "custom", path: ["metaId"], message: "metaId must reference a direct Text child." });
   }
@@ -171,7 +175,7 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
     } else {
       fields.push({ ...common, type: "input", default: node.defaultValue, multiline: node.type !== "Input", placeholder: node.placeholder });
     }
-    return { type: "Field", name: id };
+    return { type: "Field", name: id, ...(node.id && { id: node.id }) };
   }
   const layout = root.children.map(slot);
   const cancel = root.footer?.filter(button => button.action === "cancel") ?? [];
@@ -206,6 +210,7 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
   if (cancel[0]) form.cancelButton = cancel[0];
   for (const field of form.fields) {
     const control = controls.get(field.id)!;
+    if ("motion" in control && control.motion) field.motion = control.motion;
     if (control.rules) {
       if (["Switch", "Slider", "NumberInput"].includes(control.type) &&
         control.rules.some(rule => rule.minLength !== undefined || rule.maxLength !== undefined)) {
@@ -214,7 +219,7 @@ export function composeUiForm(value: unknown, watchEvents = false): UiFormDefini
       field.rules = control.rules;
     }
     if (control.id) field.componentId = control.id;
-    if (watchEvents) field.componentType = control.type;
+    field.componentType = control.type;
     if (field.type === "input" && control.type === "Editor") {
       const { mode, lineNumbers, wordWrap, height, tabSize } = control;
       field.editor = { mode, language: control.language, readOnly: control.readOnly ?? false,

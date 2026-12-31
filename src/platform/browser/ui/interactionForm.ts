@@ -1,6 +1,6 @@
 import { InteractionComponents, syncButton, syncButtonContent } from "./interactionComponents.js";
 import { registerDataViews } from "./dataComponents.js";
-import { ripple } from "./motion.js";
+import { syncMotion } from "./motionEngine.js";
 import { registerUiNavigation, revealUiField } from "./navigation.js";
 import { uiRuleIssue, scalarValue, type UiQueryResponse, REVIEW_FILTER_THRESHOLD, UI_LIMITS, uiFieldAnswer, validateUiAnswers, type UiField, type UiFieldAnswer, type UiFieldUpdate, type UiFormChange, type UiComponentResponse, type UiFormAnswers, type UiFormDefinition, type UiFormResult, type UiInteractionState } from "../../../shared/ui/contracts/uiForm.js";
 import { filterSelectionRows, selectionGroupField } from "./selectionGroupField.js";
@@ -89,9 +89,9 @@ export class InteractionForm {
       title, ...(definition.description ? [interactionMarkdown(definition.description)] : [])
     ]);
     this.element = Form(adapter, definition.title, [head], { class: "interaction-form", novalidate: true, "data-ui-active": true, "data-ui-live": definition.motion !== "none" }) as HTMLFormElement;
-    this.element.addEventListener("click", ripple, true);
+    if (definition.presentation !== "dialog") syncMotion(this.element, "Form", definition.motion);
     if (definition.collapsible) {
-      const toggle = Button(adapter, { class: "interaction-toggle", "aria-expanded": "true" }, [
+      const toggle = Button(adapter, { class: "interaction-toggle", "data-feedback": "disclosure", "aria-expanded": "true" }, [
         element("i", { class: "codicon codicon-chevron-right", "aria-hidden": "true" }, []), definition.title
       ]);
       title.replaceChildren(toggle);
@@ -269,6 +269,7 @@ export class InteractionForm {
       const feedback = Alert(adapter, "", { class: "interaction-field-error", id: `interaction-error-${++fieldErrorId}` });
       fieldErrors.set(field.id, feedback);
       this.controls.set(field.id, control);
+      if (field.motion) syncMotion(fieldset, field.componentType ?? "Field", field.motion);
       fieldset.append(control.element, feedback);
       return fieldset;
     };
@@ -305,7 +306,8 @@ export class InteractionForm {
       const cancel = Button(adapter, { class: "interaction-button interaction-cancel", "data-variant": definition.cancelButton?.variant ?? "ghost" }, [definition.cancel_label]);
       if (cancel instanceof HTMLButtonElement) {
         this.cancelButton = cancel;
-        if (definition.cancelButton) syncButton(cancel, definition.cancelButton);
+        if (definition.cancelButton) syncButton(cancel, { ...definition.cancelButton, variant: definition.cancelButton.variant ?? "ghost" });
+        else syncMotion(cancel, "Button", undefined, undefined, { variant: "ghost" });
       }
       cancel.addEventListener("click", () => this.cancel()); actions.append(cancel);
     }
@@ -450,6 +452,7 @@ export class InteractionForm {
         if (explicit && answer.type === "input") control.setText?.(answer.value);
         if (answer.type === "input" && nativeText && nativeText.value !== answer.value) nativeText.value = answer.value;
         if (field.hidden || field.disabled) control.clearSecret();
+        if (field.motion || prior.motion) syncMotion(old, field.componentType ?? "Field", field.motion);
         old.hidden = !!field.hidden;
         old.disabled = old.inert = !!field.disabled;
         continue;
@@ -527,7 +530,6 @@ export class InteractionForm {
   disable(): void {
     if (this.inactive) return;
     this.inactive = true;
-    this.element.removeEventListener("click", ripple, true);
     this.element.removeAttribute("data-ui-live");
     this.element.removeAttribute("data-ui-active");
     this.element.dispatchEvent(new Event("ui-stop"));

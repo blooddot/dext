@@ -1,15 +1,17 @@
+import { motionSchema } from "./uiMotion.js";
 import { z } from "zod";
 import type { UiDataQuery } from "./uiView.js";
 import { UI_LIMITS, uiOptionsSchema, type UiFormDefinition } from "./uiForm.js";
 import { uiButtonIcon, type UiControl, type UiShowResult } from "./uiComposition.js";
 
 export const actionPatch = z.strictObject({
-  icon: uiButtonIcon.optional(),
+  motion: motionSchema("Button"), icon: uiButtonIcon.optional(),
   label: z.string().regex(/\S/).max(UI_LIMITS.label).optional(),
   disabled: z.boolean().optional(), loading: z.boolean().optional()
 }).refine(value => Object.values(value).some(prop => prop !== undefined), "Empty action update.");
 
 export const uiFieldPatch = z.strictObject({
+  motion: z.unknown().optional(),
   value: z.union([z.boolean(), z.number(), z.string().max(UI_LIMITS.text), z.array(z.string().max(UI_LIMITS.label)).max(UI_LIMITS.options), z.null()]).optional(),
   options: uiOptionsSchema.optional(),
   hidden: z.boolean().optional(), disabled: z.boolean().optional(), required: z.boolean().optional()
@@ -100,7 +102,7 @@ export function updateUiAction(form: UiFormDefinition, id: string, props: UiActi
   const action = form.actions.find(item => item.id === id);
   if (!action) throw new Error(`Unknown form action: ${id}`);
   const patch = actionPatch.parse(props, { jitless: true });
-  const updated = { ...action, ...(patch.icon !== undefined && { icon: patch.icon }), ...(patch.loading !== undefined && { loading: patch.loading }), label: patch.label ?? action.label, disabled: patch.disabled ?? action.disabled ?? false };
+  const updated = { ...action, ...(patch.motion !== undefined && { motion: patch.motion }), ...(patch.icon !== undefined && { icon: patch.icon }), ...(patch.loading !== undefined && { loading: patch.loading }), label: patch.label ?? action.label, disabled: patch.disabled ?? action.disabled ?? false };
   return {
     ...form, submit_label: action.primary ? updated.label : form.submit_label,
     actions: form.actions.map(item => item === action ? updated : item)

@@ -160,3 +160,14 @@ it("uses the supplied page even when local filters and ordering would hide its r
   expect(result).toMatchObject({ page: 2, pages: 2, count: 6, start: 3 });
   expect(result.items).toBe(rows);
 });
+
+it("retains keyed records and template motion while replacing row timing", () => {
+  const form = composeUiForm(ui.Form({ title: "Review", children: [
+    { ...list, itemTemplate: ui.Text({ text: ui.field("title"), motion: { enter: { effect: "reveal" } } }) }
+  ] }));
+  const motion = { layout: { effect: "move", durationMs: 340 } };
+  const next = patchComponent(form, "report", { motion, dataSource: [...dataSource].reverse() });
+  expect(next.layout?.[0]).toMatchObject({ motion, rowKey: "id", itemTemplate: { motion: { enter: { effect: "reveal" } } } });
+  expect(patchComponent(next, "report", { motion: "none" }).layout?.[0]).toMatchObject({ motion: "none" });
+  expect(() => patchComponent(next, "report", { motion: { layout: { effect: "shared" } } })).toThrow(/layout/);
+});

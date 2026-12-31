@@ -1,3 +1,6 @@
+import { countValue } from "./dataMotion.js";
+import { presetFrames } from "./motionPresets.js";
+import { configOf, duration, playMotion, stopMotion, syncMotion } from "./motionEngine.js";
 import { advanceProgress, highlightUpdate, rollValue } from "./motion.js";
 import { bindData, updateData } from "./dataComponents.js";
 import type { UiButton, UiSlot } from "../../../shared/ui/contracts/uiComposition.js";
@@ -14,8 +17,7 @@ export function syncButton(button: HTMLButtonElement, props: UiButton | UiFormAc
 
 /** Submit buttons derive availability from the entire form in a single pass. */
 export function syncButtonContent(button: HTMLButtonElement, props: UiButton | UiFormAction): void {
-  if (props.motion) button.dataset.motion = props.motion;
-  else delete button.dataset.motion;
+  syncMotion(button, "Button", props.motion, undefined, props);
   const icon = props.loading ? "loading" : props.icon;
   const text = props.iconOnly ? "" : props.label;
   if (props.iconOnly) {
@@ -94,25 +96,50 @@ function syncFeedback({ element, node }: Binding, previous: Binding["node"]): bo
     syncAttributes(element, next, ["data-ui-tone", "data-status"]);
     if (element.textContent !== node.text) element.textContent = node.text;
   } else return false;
-  if (node.motion) element.dataset.motion = node.motion;
-  else element.removeAttribute("data-motion");
+
   return true;
 }
 
 /** Preserve local state when either kind of view patches a component. */
 function syncDisplay(binding: Binding, previous: Binding["node"], reset: boolean, explicitOpen: boolean): boolean {
   const { element, node } = binding;
-  const card = !reset && element.closest<HTMLElement>('[data-update="highlight"]');
+  if ("motion" in node || "motion" in previous) {
+    syncMotion(element, node.type, "motion" in node ? node.motion : undefined, "tone" in node ? node.tone : undefined);
+  }
+  const card = !reset && element.parentElement?.closest<HTMLElement>('[data-update="highlight"], [data-update="crossfade"]');
   if (card && JSON.stringify(previous) !== JSON.stringify(node)) highlightUpdate(card);
-  if (syncFeedback(binding, previous)) return true;
+  const config = configOf(element);
+  if (syncFeedback(binding, previous)) {
+    if (reset) return true;
+    const success = node.type === "Progress" && previous.type === "Progress" ?
+      node.value === (node.max ?? 100) && previous.value !== node.value :
+      node.type === "Steps" && previous.type === "Steps" && node.items.every(item => item.status === "completed") &&
+        previous.items.some(item => item.status !== "completed");
+    const failed = node.type === "Steps" && previous.type === "Steps" && node.items.some((item, i) =>
+      item.status === "failed" && previous.items[i]?.status !== "failed");
+    const changed = (node.type === "Text" || node.type === "Badge") && (previous.type === "Text" || previous.type === "Badge") &&
+      (node.text !== previous.text || (node.type === "Badge" && previous.type === "Badge" && node.status !== previous.status));
+    const spec = success ? config.success : failed ? config.error : changed ? config.update : undefined;
+    if (spec) playMotion(element, "dext-feedback", presetFrames(spec), duration(element), { spec });
+    return true;
+  }
   if (node.type === "KeyValue" && previous.type === "KeyValue") {
     element.toggleAttribute("data-metric", node.variant === "metric");
     element.firstElementChild!.textContent = node.label;
     const value = element.querySelector("dd")!;
+    stopMotion(value, "dext-value");
+    stopMotion(value, "dext-count");
+    stopMotion(value, "dext-roll-out");
     value.textContent = String(node.value);
     delete value.dataset.roll;
-    if (!reset && node.motion === "roll" && typeof node.value === "number" && typeof previous.value === "number") {
-      rollValue(value, previous.value, node.value);
+    if (!reset && previous.value !== node.value) {
+      const spec = config.update;
+      if (spec && (spec.effect === "highlight" || spec.effect === "crossfade")) {
+        playMotion(value, "dext-value", presetFrames(spec), duration(value), { spec });
+      } else if (typeof node.value === "number" && typeof previous.value === "number") {
+        if (spec?.effect === "count") countValue(value, previous.value, node.value);
+        else if (node.motion === "roll" || spec?.effect === "roll") rollValue(value, previous.value, node.value);
+      }
     }
     return true;
   }
@@ -273,7 +300,8 @@ export class InteractionComponents {
   private syncBinding(binding: Binding, node: Binding["node"], reset: boolean, explicitOpen: boolean): void {
     const { element, node: previous } = binding;
     binding.node = node;
-    if (node.type === "Pagination" && node.total !== undefined) {
+    if (node.type === "Pagination" && node.total !== undefined && (reset || previous.type !== "Pagination" ||
+        node.value !== previous.value || node.total !== previous.total || JSON.stringify(node.children) !== JSON.stringify(previous.children))) {
       element.dataset.pageCount = String(Math.ceil(node.total / (node.pageSize ?? 10)));
       const page = element.querySelector<HTMLElement>(":scope > [data-ui-page]")!;
       for (const [id, child] of this.bindings) {

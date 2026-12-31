@@ -1,6 +1,8 @@
 import "../../../platform/browser/webviewValidation.js";
+import type { ButtonPurpose } from "../../../shared/ui/contracts/motionSpec.js";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { domUiAdapter } from "../../../platform/browser/ui/domUiAdapter.js";
+import { loadMotion } from "../../../platform/browser/ui/motionEngine.js";
 import { registerUiCanvas } from "../../../platform/browser/ui/canvas.js";
 import { InteractionDialog } from "../../../platform/browser/ui/interactionDialog.js";
 import { InteractionForm } from "../../../platform/browser/ui/interactionForm.js";
@@ -21,8 +23,8 @@ const collapsed = new Set<string>();
 // Keep only the current example's source in this Webview, never preview answers or files.
 let draft: string | undefined;
 
-function button(action: string, label: string, run: () => void): HTMLButtonElement {
-  const control = renderUiButton(adapter, ui.Button({ action, label }), { "data-gallery-action": action }) as HTMLButtonElement;
+function button(action: string, label: string, run: () => void, purpose: ButtonPurpose = "action"): HTMLButtonElement {
+  const control = renderUiButton(adapter, ui.Button({ action, label }), { "data-gallery-action": action }, undefined, purpose) as HTMLButtonElement;
   control.onclick = run;
   return control;
 }
@@ -34,9 +36,10 @@ function designTokens(): HTMLElement {
       "accent", "info", "success", "warning", "danger", "disabled", "selection"]],
     ["Typography", "font", ["metric", "task", "title", "section", "body", "control", "caption", "status"]],
     ["Spacing", "space", ["xs", "sm", "md", "lg", "xl", "2xl"]],
+    ["Ripple opacity", "ripple", ["opacity", "primary", "danger"]],
     ["Corners", "ui", ["radius-small", "radius", "radius-card", "radius-dialog"]],
     ["Controls", "ui", ["control", "compact", "icon-control", "icon"]],
-    ["Motion", "motion", ["fast", "normal", "transition", "enter", "spin", "pulse", "shimmer", "ease-out", "ease-in"]]
+    ["Motion", "motion", ["fast", "normal", "transition", "enter", "spin", "pulse", "shimmer", "ease-out", "ease-in", "feedback", "selection", "ripple", "navigation", "surface"]]
   ] as const;
   const styles = getComputedStyle(document.body);
   return element("div", { class: "gallery-detail gallery-tokens" }, [
@@ -95,19 +98,23 @@ function motionUpdate(form: InteractionForm): HTMLButtonElement | undefined {
         title: item.title, status: i === target.items.length - 1 ? "in_progress" : "completed"
       })) } : undefined;
     if (!patch) continue;
+    let revision = 0;
     const advance = button("advance", "Update component", () => {
-      const next = patchComponent(form.definition, id, patch);
-      form.syncLive({ status: "waiting", form: next, layoutRevision: 1, componentUpdates: { [id]: { revision: 1 } } });
-      advance.disabled = true;
+      revision++;
+      const numeric = target.type === "KeyValue" && typeof target.value === "number";
+      const next = patchComponent(form.definition, id, numeric ? { value: Number(target.value) + 24 * revision } : patch);
+      form.syncLive({ status: "waiting", form: next, layoutRevision: revision, componentUpdates: { [id]: { revision } } });
+      advance.disabled = !numeric;
     });
     return advance;
   }
 }
 
-function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>, replay: HTMLButtonElement): () => void {
+function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>, updateBefore?: HTMLButtonElement, play?: ExampleName): () => void {
   const controller = new AbortController();
   const status = element("div", { class: "gallery-event", role: "status" }, []);
-  const form = new InteractionForm(example.definition, result => { status.textContent = result.status; });
+  const transition = example.transition;
+  const form = new InteractionForm(transition ? transition.initial : example.definition, result => { status.textContent = result.status; });
   const dialog = example.definition.presentation === "dialog" ? new InteractionDialog(form) : undefined;
   form.onAction = result => {
     status.textContent = "Action · " + (result.action ?? result.status);
@@ -120,10 +127,18 @@ function preview(root: HTMLElement, example: ReturnType<typeof parseGalleryCode>
   for (const target of form.element.querySelectorAll<HTMLElement>("dext-ui-media")) {
     content.unshift(mediaPicker(target, controller.signal));
   }
-  const advance = replay.hidden ? undefined : motionUpdate(form);
-  if (advance) replay.before(advance);
+  const advance = !example.transition && updateBefore ? motionUpdate(form) : undefined;
+  if (advance) updateBefore?.before(advance);
   root.dataset.mode = example.mode;
   root.replaceChildren(...content, status);
+  if (transition) {
+    form.syncLive({ status: "waiting", form: example.definition, layoutRevision: 1,
+      componentUpdates: { [transition.id]: { revision: 1 } } });
+  } else if (play && updateBefore) {
+    // Only operate on this isolated preview. The editor's source is never executed.
+    const trigger = play === "Button feedback" || play === "Ripple button" ? "[data-ui-body] button" : '[data-gallery-action="open"], dext-ui-overlay > button';
+    root.querySelector<HTMLButtonElement>(trigger)?.click();
+  }
   return () => { advance?.remove(); controller.abort(); dialog?.close(); form.disable(); };
 }
 
@@ -140,7 +155,7 @@ export function mountUiGallery(
   const stage = element("div", { class: "gallery-preview" }, []);
   const narrow = button("narrow", "320 px", () => {
     narrow.ariaPressed = String(stage.toggleAttribute("data-narrow"));
-  });
+  }, "selection");
   narrow.title = "Constrain preview width to 320 px";
   narrow.ariaPressed = "false";
   const error = element("div", { role: "alert", id: "gallery-error", class: "gallery-error" }, []);
@@ -152,23 +167,29 @@ export function mountUiGallery(
     post({ type: "resourceGalleryAction", requestId: guideRequest, action: "guide" });
   });
   guide.title = "Open the Dext UI Guide";
-  const reset = button("reset", "Reset", () => show(selected));
+  let changingSource = false;
+  const reset = button("reset", "Reset", () => setSource(galleryExample(selected, navigator.language.startsWith("zh"))));
+  reset.title = "Restore the current example’s source";
   const copy = button("copy", "Copy", () => send("copy"));
   const insert = button("insert", "Insert in Input", () => send("insert"));
   const row = (...controls: HTMLElement[]) => element("div", { class: "gallery-row" }, controls);
   const section = (heading: string, controls: HTMLElement[], ...body: HTMLElement[]) =>
     element("section", {}, [row(element("h2", {}, [heading]), ...controls), ...body]);
-  const replay = button("replay", "Play", () => {
-    update();
-    if (error.textContent) return;
-    stage.querySelector<HTMLButtonElement>('[data-gallery-action="open"], dext-ui-overlay > button')?.click();
-  });
+  const replay = button("replay", "Play", () => playExample(selected));
   replay.title = "Play the current preview from the start";
+  const quiet = button("static", "Static", () => {
+    quiet.ariaPressed = String(quiet.ariaPressed !== "true");
+    if (quiet.ariaPressed === "true") stage.dataset.motion = "none";
+    else delete stage.dataset.motion;
+    update();
+  }, "selection");
+  quiet.title = "Disable motion inside the preview";
+  quiet.ariaPressed = "false";
   const detail = element("div", { class: "gallery-detail" }, [
-    row(title, mode, guide), description, section("Live preview", [replay, narrow], stage),
+    row(title, mode, guide), description, section("Live preview", [replay, quiet, narrow], stage),
     section("TypeScript", [feedback, reset, copy, insert], container, error)
   ]);
-  const tokens = button("tokens", "Design Tokens", () => toggleTokens(!detail.hidden));
+  const tokens = button("tokens", "Design Tokens", () => toggleTokens(!detail.hidden), "navigation");
   tokens.ariaPressed = "false";
   root.replaceChildren(element("aside", {}, [search, tokens, list]), detail);
 
@@ -189,6 +210,7 @@ export function mountUiGallery(
   code.onDidChangeModelContent(({ isFlush, versionId }) => {
     // setValue resets the example synchronously. Let typing and IME edits finish
     // before mounting a nested Editor can change Monaco's active input.
+    if (changingSource) return;
     if (isFlush) update();
     else queueMicrotask(() => {
       if (code.getModel()?.getVersionId() === versionId) update();
@@ -214,33 +236,64 @@ export function mountUiGallery(
     pending = undefined;
     copy.disabled = insert.disabled = false;
   }
-  function update(): void {
+  function setSource(source: string): void {
+    dispose?.();
+    dispose = undefined;
+    stage.replaceChildren();
+    changingSource = true;
+    try { code.setValue(source); } finally { changingSource = false; }
+    code.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
+    update();
+  }
+  function playExample(name: ExampleName): void {
+    if (window.dextMotion || name === "Button feedback" || name === "Ripple button") return update(name);
+    const version = code.getModel()?.getVersionId();
+    void loadMotion().then(() => {
+      if (stage.isConnected && version === code.getModel()?.getVersionId() && name === selected) update(name);
+    });
+  }
+  function update(playing?: ExampleName): void {
     pending = undefined;
     feedback.textContent = "";
     try {
       const example = parseGalleryCode(code.getValue());
-      const cleanup = preview(stage, example, replay);
+      if (quiet.ariaPressed === "true") {
+        example.definition.motion = "none";
+        if (example.transition) example.transition.initial.motion = "none";
+      }
+      const lab = Object.hasOwn(motionExamples, selected);
+      replay.hidden = !lab && !example.transition && !Array.from(layoutNodes(example.definition.layout ?? [])).some(node => {
+        const motion = "motion" in node && node.motion;
+        if (motion === "check" || motion === "shake") return true;
+        if (!motion || typeof motion !== "object") return false;
+        return "enter" in motion || "timeline" in motion ||
+          (node.type === "Alert" && ((node.tone === "success" && "success" in motion) || (node.tone === "error" && "error" in motion)));
+      });
+      const cleanup = preview(stage, example, lab ? replay : undefined, playing);
       dispose?.();
       dispose = cleanup;
       container.ariaInvalid = "false";
       error.textContent = "";
       mode.textContent = "ui." + example.mode + "()";
+      replay.disabled = false;
       copy.disabled = insert.disabled = false;
     } catch (cause) {
       container.ariaInvalid = "true";
+      replay.disabled = true;
       copy.disabled = insert.disabled = true;
       const issue = (cause as { issues?: { path: string[]; message: string }[] }).issues?.[0];
       error.textContent = issue ? issue.path.join(".") + " · " + issue.message : String(cause).slice(0, 240);
     }
   }
-  function show(name: ExampleName): void {
+  function show(name: ExampleName, saved?: typeof draft): void {
     selected = name;
+    delete stage.dataset.motion;
     toggleTokens(false);
     title.textContent = isGalleryName(name) ? "ui." + name : name;
-    replay.hidden = !Object.hasOwn(motionExamples, name);
+    quiet.ariaPressed = "false";
+    quiet.hidden = !Object.hasOwn(motionExamples, name);
     description.textContent = isGalleryName(name) ? UI_COMPONENTS[name] : galleryGroups[name].description;
-    code.setValue(galleryExample(name, navigator.language.startsWith("zh")));
-    code.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
+    setSource(saved ?? galleryExample(name, navigator.language.startsWith("zh")));
   }
   function rememberGroups(): void {
     if (query.trim()) return;
@@ -262,7 +315,7 @@ export function mountUiGallery(
         const item = button("select", name, () => {
           if (selected !== name) show(name);
           else if (detail.hidden) toggleTokens(false);
-        });
+        }, "selection");
         if (!isGalleryName(name)) item.dataset.surface = galleryGroups[name].surface.type;
         item.ariaPressed = String(!detail.hidden && name === selected);
         return item;
@@ -273,8 +326,7 @@ export function mountUiGallery(
   }
   search.oninput = filter;
   filter();
-  show(selected);
-  if (draft !== undefined && draft !== code.getValue()) code.setValue(draft);
+  show(selected, draft);
   const active = list.querySelector<HTMLElement>('[aria-pressed="true"]');
   if (active) {
     const bounds = active.getBoundingClientRect(), viewport = list.getBoundingClientRect();

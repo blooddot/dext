@@ -1,3 +1,5 @@
+import type { MotionValue } from "../../contracts/motionSpec.js";
+import { motionAttributes } from "../../rendering/uiMotion.js";
 import { tableTitles, tableRows, type UiNode, type UiTable } from "../../contracts/uiView.js";
 import { Button } from "../input/nativeControls.js";
 import { Disclosure, DisclosureTrigger } from "./disclosure.js";
@@ -79,8 +81,8 @@ export function Table<E>({ element }: UiRenderAdapter<E>, table: UiTable,
   ]);
 }
 
-export function Tooltip<E>({ element }: UiRenderAdapter<E>, label: string | E, text: string): E {
-  return element("dext-ui-tooltip", { tabindex: "0", "aria-description": text }, [
+export function Tooltip<E>({ element }: UiRenderAdapter<E>, label: string | E, text: string, motion?: MotionValue): E {
+  return element("dext-ui-tooltip", { ...motionAttributes("Tooltip", motion), tabindex: "0", "aria-description": text }, [
     label, element("span", { role: "tooltip", popover: "manual", "aria-hidden": "true" }, [text])
   ]);
 }
@@ -89,13 +91,13 @@ export function List<E>({ element }: UiRenderAdapter<E>, children: E[], ordered 
   return element(ordered ? "ol" : "ul", { "data-ui": "list" }, children.map(child => element("li", {}, [child])));
 }
 
-export function Tree<E>(adapter: UiRenderAdapter<E>, title: string, children: Children<E>, open = false): E {
+export function Tree<E>(adapter: UiRenderAdapter<E>, title: string, children: Children<E>, open = false, motion?: MotionValue): E {
   return Disclosure(adapter, DisclosureTrigger(adapter, [title]), [
     adapter.element("div", { "data-ui": "branches" }, children)
-  ], { "data-ui": "disclosure", "data-motion": "auto", open });
+  ], { "data-ui": "disclosure", ...motionAttributes("Tree", motion), open });
 }
 
-export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: string[], selectable = false): E {
+export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: string[], selectable = false, motion?: MotionValue): E {
   type Folder = Map<string, Folder>;
   const root: Folder = new Map();
   const files = new Map<Folder, string>();
@@ -109,14 +111,14 @@ export function FileTree<E>(adapter: UiRenderAdapter<E>, label: string, paths: s
     files.set(folder, path);
   }
   const entries = (folder: Folder): E[] => [...folder].map(([name, nested]) => nested.size
-    ? Tree(adapter, name, entries(nested), true)
+    ? Tree(adapter, name, entries(nested), true, motion)
     : selectable ? Button(adapter, { "data-file": files.get(nested)!, "aria-pressed": "false" }, [name])
     : adapter.element("span", { "data-ui": "file" }, [name]));
-  return Tree(adapter, label, entries(root), true);
+  return Tree(adapter, label, entries(root), true, motion);
 }
 
-export function KeyValue<E>({ element }: UiRenderAdapter<E>, { label, value, variant }: Extract<UiNode, { type: "KeyValue" }>): E {
-  return element("dl", { "data-ui": "key-value", "data-metric": variant === "metric" }, [
+export function KeyValue<E>({ element }: UiRenderAdapter<E>, { label, value, variant, motion }: Extract<UiNode, { type: "KeyValue" }>): E {
+  return element("dl", { "data-ui": "key-value", ...motionAttributes("KeyValue", motion), "data-metric": variant === "metric" }, [
     element("dt", {}, [label]), element("dd", {}, [String(value)])
   ]);
 }

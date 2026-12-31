@@ -127,7 +127,7 @@ function renderResourceNavigation(options: ResourcePanelOptions, page: "list" | 
       ui.Button({ action: "forward", label: "Forward", disabled: !navigation.canGoForward })
     ].map(button => renderUiButton(adapter, button, {
       class: "resource-icon-button", "data-resource-navigate": button.action, "aria-label": button.label, title: button.label
-    }, [button.action === "back" ? "←" : "→"]))),
+    }, [button.action === "back" ? "←" : "→"], "navigation"))),
     adapter.element("span", { class: "resource-pages" }, [
       renderUiButton(adapter, ui.Button({ action: "home", label: "Resources", disabled: page === "list" }), {
         "data-resource-navigate": "home", "aria-current": page === "list" ? "page" : page === "detail" ? "location" : false
@@ -422,7 +422,7 @@ function renderResourceEntry(entry: ResourceEntry, prefix: string, layout: "flat
     adapter.element("span", { class: "resource-entry-heading" }, [name, ...badges]),
     ...(signatures.length ? [adapter.markup("code", { class: "resource-entry-signature" }, signatures.join("<br>"), [])] : []),
     ...(entry.description ? [adapter.element("span", { class: "resource-description" }, [entry.description])] : [])
-  ]);
+  ], "navigation");
   return TraceLine(adapter, [open, ...renderSkillVisibility(entry, prefix), ...renderResourceActions(entry, prefix)], {
     class: "resource-entry", "data-resource-search-text": entry.apiModule?.public === false ? false : flat ? `${entry.name} ${entry.description ?? ""}` : resourceSearchText(entry),
     "data-resource-id": entry.id, "data-resource-path": flat ? entry.path : false

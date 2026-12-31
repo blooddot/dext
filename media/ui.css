@@ -80,8 +80,16 @@ body {
   --dext-motion-shimmer: 2200ms;
   --dext-motion-ease-out: cubic-bezier(0, 0, .2, 1);
   --dext-motion-ease-in: cubic-bezier(.4, 0, 1, 1);
-  --dext-ui-duration: var(--dext-motion-normal);
-  --dext-ui-fast: var(--dext-motion-fast);
+  --dext-motion-feedback: var(--dext-motion-fast);
+  --dext-motion-selection: var(--dext-motion-normal);
+  --dext-motion-ripple: var(--dext-motion-transition);
+  --dext-motion-navigation: var(--dext-motion-transition);
+  --dext-motion-surface: var(--dext-motion-enter);
+  --dext-ripple-opacity: .10;
+  --dext-ripple-primary: .16;
+  --dext-ripple-danger: .12;
+  --dext-ui-duration: var(--dext-motion-selection);
+  --dext-ui-fast: var(--dext-motion-feedback);
   --dext-ui-chevron: 140ms;
 }
 
@@ -113,10 +121,10 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
   --dext-ui-choice-highlight: var(--vscode-list-focusBackground, var(--vscode-list-hoverBackground, Canvas));
 }
 /* VS Code can lay out native controls before linked styles arrive. */
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
   body { --dext-ui-duration: 0ms; --dext-ui-fast: 0ms; --dext-ui-chevron: 0ms; }
 }
-body.vscode-reduce-motion,
+body:is(.vscode-reduce-motion, .vscode-high-contrast, .vscode-high-contrast-light),
 body[data-dext-theme]:not([data-dext-ready]) {
   --dext-ui-duration: 0ms;
   --dext-ui-fast: 0ms;
@@ -208,6 +216,15 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) [data-ui-tone] { col
 }
 :where([data-script-view]) [data-ui="badge"]:not([data-ui-tone]), .interaction-review-count { color: var(--dext-ui-muted); }
 [data-ui="badge"] { box-sizing: border-box; inline-size: fit-content; block-size: fit-content; }
+[data-ui="badge"][data-motion="pulse"][data-status="in_progress"]::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: .5em;
+  border: 3px solid currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 28%, transparent);
+}
 [data-script-view] [data-status="completed"] { --dext-ui-status: var(--dext-ui-success); }
 [data-script-view] [data-status="in_progress"] { --dext-ui-status: var(--dext-ui-info); }
 [data-script-view] :is([data-status="pending"], [data-status="unknown"], [data-status="skipped"]) { --dext-ui-status: var(--dext-ui-pending); }
@@ -315,7 +332,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
   white-space: normal;
   overflow-wrap: anywhere;
   &:where(:hover:enabled) { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
-  &:active:enabled:where(:not(.interaction-button, .ui-dialog-actions button)) { filter: brightness(.9); }
+  &:active:enabled:where(:not([data-feedback], .interaction-button, .ui-dialog-actions button)) { filter: brightness(.9); }
   &:disabled { cursor: default; opacity: var(--dext-ui-disabled-opacity); }
 }
 
@@ -378,6 +395,24 @@ details[open] > summary > .disclosure-chevron { transform: rotate(90deg); }
 :is(.interaction-button, .ui-dialog-actions button, .interaction-option, .ui-dialog-option, .interaction-close, .interaction-select button, .composer-menu-option[aria-checked],
     .interaction-options > button, .resource-panel button, .resource-definition button, .resource-group > summary) {
   --dext-tween: background-color var(--dext-ui-duration), border-color var(--dext-ui-duration), color var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
+}
+
+button[data-feedback] {
+  --dext-tween: background-color var(--dext-ui-fast) var(--dext-motion-ease-out), border-color var(--dext-ui-fast) var(--dext-motion-ease-out), color var(--dext-ui-fast) var(--dext-motion-ease-out);
+  transition: var(--dext-native-tween, var(--dext-tween));
+  &:enabled:active:where(:not(.interaction-button)) {
+    background-color: color-mix(in srgb, var(--vscode-button-secondaryHoverBackground, var(--dext-ui-surface)) 90%, currentColor);
+  }
+  &[data-motion=ripple] {
+    position: relative;
+    &::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: currentColor; opacity: 0; }
+  }
+  &:is(.interaction-primary, [data-variant=primary]) { --dext-ripple-opacity: var(--dext-ripple-primary); }
+  &[data-variant=danger] { --dext-ripple-opacity: var(--dext-ripple-danger); }
+}
+:where([data-motion=none]) button[data-feedback], button[data-feedback][data-motion=none] { transition: none; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not(.vscode-reduce-motion, .vscode-high-contrast, .vscode-high-contrast-light) { --dext-ripple-duration: var(--dext-motion-ripple); }
 }
 
 /* Style the Monaco wrapper only. The editor owns its textarea and IME. */
@@ -1065,6 +1100,15 @@ dext-ui-toast[popover] {
 }
 [data-row-motion] { position: relative; }
 [data-row-exit] { position: absolute; margin: 0; pointer-events: none; list-style: none; }
+[data-ui="key-value"] dd[data-count] {
+  position: relative; -webkit-text-fill-color: transparent;
+  &::before { content: attr(data-count) / ""; position: absolute; inset: 0; -webkit-text-fill-color: currentColor; }
+}
+[data-ui="alert"] .codicon-check:has(> svg) {
+  &::before { display: none; }
+  & > svg { width: 1em; height: 1em; display: block; }
+}
+[data-motion-owner="Text"][data-enter] { display: inline-block; max-width: 100%; }
 [data-ui="key-value"] dd[data-roll] {
   display: grid; overflow: clip;
   &::before, & > span { grid-area: 1 / 1; justify-self: end; }
@@ -1082,9 +1126,9 @@ html[data-ui-motion-ready] body { --dext-surface-exit: var(--dext-motion-normal)
   80%, to { background-position: 0% center; }
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  body:not(.vscode-reduce-motion) {
+  body:not(.vscode-reduce-motion, .vscode-high-contrast, .vscode-high-contrast-light) {
     & .interaction-dialog[data-dialog-motion], & [data-ui-gallery] > [data-ui="loading"], & [data-ui-motion] {
-      --dext-live-duration: var(--dext-motion-transition);
+      --dext-live-duration: var(--dext-motion-navigation);
     }
     /* The platform keeps the top layer painted during the Anime.js exit, while hit testing and focus change immediately. */
     & .interaction-dialog[data-dialog-motion],
@@ -1096,7 +1140,7 @@ html[data-ui-motion-ready] body { --dext-surface-exit: var(--dext-motion-normal)
       }
     }
     & :is(.interaction-form[data-ui-live]:not([data-collapsed]), .output-turn:has(> summary > .turn-running:not([hidden])) [data-script-view]:not([data-ui-body])) {
-      --dext-live-duration: var(--dext-motion-transition);
+      --dext-live-duration: var(--dext-motion-navigation);
     }
     /* Newly rendered reports keep their entry and browsing transitions, never busy indicators. */
     & [data-run-output] [data-script-view]:not([data-ui-body]) {
@@ -1121,17 +1165,6 @@ html[data-ui-motion-ready] body { --dext-surface-exit: var(--dext-motion-normal)
         flex: 1; cursor: grab; user-select: none; touch-action: none;
         &::before { content: "⠿" / ""; margin-inline-end: var(--dext-space-sm); color: var(--dext-ui-muted); }
         &:active { cursor: grabbing; }
-      }
-      & .interaction-button:enabled:not([data-motion="none"]) {
-        --dext-tween: scale var(--dext-motion-fast), background-color var(--dext-ui-duration), border-color var(--dext-ui-duration); transition: var(--dext-native-tween, var(--dext-tween));
-        &:active { scale: .97; }
-      }
-      & button[data-motion="ripple"] {
-        position: relative;
-        &::after {
-          content: ""; position: absolute; inset: 0; border-radius: inherit;
-          pointer-events: none; background: currentColor; opacity: 0;
-        }
       }
       & dext-ui-toast[data-floating]:not([popover]) { display: none; }
       & dext-ui-steps:not([data-motion="none"]) {

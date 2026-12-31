@@ -145,7 +145,7 @@ describe("shared view primitives", () => {
     expect(comparableStructure(markup)).toEqual([serializeOuter(dom as unknown as ParsedElement)]);
     expect(markup).toContain('<div data-ui="stack" data-gap="md"><section data-ui="section"><h3>Report &lt;today&gt;</h3>');
     expect(markup).toContain('<div data-ui="inline" data-gap="sm" data-wrap="true">');
-    expect(markup).toContain('data-status="completed" data-ui-tone="info">Done</span><section data-ui="section"><h4>Details</h4>');
+    expect(markup).toMatch(/data-status="completed"[^>]*data-ui-tone="info">Done<\/span><section data-ui="section"><h4>Details<\/h4>/);
     expect(markup).toContain('<p data-ui="empty">No failures</p>');
     expect(markup).toContain('<pre><code>&lt;source&gt;</code></pre>');
     expect(markup).toContain('title="Copy" disabled');

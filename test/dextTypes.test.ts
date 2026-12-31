@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import ts from "typescript";
 import { categories, galleryExample } from "../src/features/resources/presentation/uiGallery.js";
 import { UI_COMPONENTS } from "../src/shared/ui/api/uiComponents.js";
-import { workspaceHandbooks } from "../src/app/handbook.js";
+import { bundledUiGuide, workspaceHandbooks } from "../src/app/handbook.js";
 import { BUILTIN_METHODS } from "../src/features/dextApi/domain/builtins.js";
 import { dextFiles, dextModuleDeclaration, dextSharedDeclaration, dextStorageFiles, dextTsconfig } from "../src/features/dextApi/domain/dextApiTypes.js";
 import { parseMcpManifest } from "../src/features/mcp/domain/mcpManifest.js";
@@ -297,6 +297,12 @@ describe("generated Dext TypeScript surface", () => {
       'ui.KeyValue({ label: "Files", value: 120, motion: "roll" });',
       '// @ts-expect-error a toast cannot run a number transition',
       'ui.Toast({ text: "Exported", motion: "roll" });',
+      'const baseMotion = ui.motion("Card", { enter: { effect: "fadeUp", distance: 10 } });',
+      'ui.Card({ title: "Run", motion: baseMotion.with({ hover: { effect: "lift" } }).build(), children: [] });',
+      '// @ts-expect-error An action preset cannot roll text.',
+      'ui.motion("Text", { press: { effect: "roll" } });',
+      '// @ts-expect-error The component expects a built configuration.',
+      'ui.Card({ title: "Invalid", motion: baseMotion, children: [] });',
       'const entrance: UiGroupMotion = { enter: "fade", order: "sequence", from: "last" };',
       'ui.Stack({ motion: entrance, children: [ui.Alert({ text: "Done", tone: "success", motion: "check" })] });',
       'ui.Drawer({ label: "Files", motion: "drag", children: [ui.Card({ title: "File", motion: { shared: "file" }, children: [] })] });',
@@ -772,7 +778,16 @@ describe("generated Dext TypeScript surface", () => {
     const motionSection = guide.split("## " + motion + "\n")[1];
     for (const name of categories.Motion) expect(motionSection).toContain("**" + name + "**");
     if (edition === "en") expect(guide).not.toMatch(/[\u4e00-\u9fff、]/);
-    for (const name of categories.Compositions) {
+    expect(chapters[3]).not.toContain("{{");
+    for (const component of Object.keys(UI_COMPONENTS)) expect(motionSection).toContain(component);
+    expect(chapters[3]).toContain("ui.motion(");
+    const bundled = bundledUiGuide(workspaceHandbooks[edition]);
+    const exampleAnchor = edition === "zh" ? "动效示例" : "motion-examples";
+    expect(bundled).toContain("](#" + exampleAnchor + ")");
+    expect(bundled).not.toMatch(/\]\(\.\/ui-(guide|examples)\.md/);
+    expect(index).toContain("](./handbook/ui-examples.md#" + exampleAnchor + ")");
+    expect(chapters[0]).toContain("](./ui-examples.md#" + exampleAnchor + ")");
+    for (const name of [...categories.Compositions, "Progress advance", "Custom frames", "Timed stages", "Count up", "Draw check", "Text reveal"] as const) {
       expect(chapters[3]).toContain(galleryExample(name, edition === "zh"));
       expect(content).not.toContain("ui." + name);
     }

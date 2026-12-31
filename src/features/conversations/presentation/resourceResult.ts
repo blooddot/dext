@@ -1,74 +1,71 @@
 import type { DextResult } from "../../../shared/contracts/types.js";
 import { ui } from "../../../shared/ui/api/uiComponents.js";
 import type { UiLayoutChild, UiViewResult } from "../../../shared/ui/contracts/uiView.js";
+import { facts, paths, resultRows, section } from "./resultLayout.js";
 
-function browsing(count: number) {
-  return count > 10 ? { searchable: true, pagination: { pageSize: 10 } } : {};
-}
-
-function rows(items: string[]): UiLayoutChild[] {
-  if (!items.length) return [];
-  return [ui.List({ dataSource: items.slice(0, 500), ...browsing(items.length) }), ...overflow(items.length)];
-}
-
-function overflow(count: number): UiLayoutChild[] {
-  return count > 500 ? [ui.Text({ text: "Showing the first 500 items. The Code result contains the full list.", tone: "muted" })] : [];
-}
-
-function section(title: string, children: UiLayoutChild[]): UiViewResult {
-  return { kind: "view", nodes: [ui.Section({ title, children })] };
+function location(scope: string, path: string) {
+  return ui.Inline({ gap: "md", children: [ui.Text({ text: scope, tone: "muted" }), ui.Code({ text: path })] });
 }
 
 /** Use the same read-only components for Code output and saved turns. */
 export function resourceResultView(result: DextResult): UiViewResult | undefined {
   switch (result.kind) {
     case "apiFlow":
-      return section("Static calls · " + (result.entry ?? result.path), [
-        ui.Code({ text: result.scope + " · " + result.path }),
-        ...(result.reason ? [ui.Alert({ text: result.reason, tone: "warning" })] :
-          rows(result.functions.map(fn => fn.name + " L" + fn.line + " → " + ([...fn.calls, ...fn.apiCalls].join(", ") || "No calls"))))
+      return section(result.entry ? "Static calls · " + result.entry : "Static calls", [
+        location(result.scope, result.path),
+        ...(result.status === "unavailable" ? [ui.Alert({ text: result.reason || "Static analysis unavailable.", tone: "warning" })] :
+          result.functions.length ? resultRows(result.functions, fn => ({
+            name: fn.name, line: "L" + fn.line, calls: [...fn.calls, ...fn.apiCalls].join(", ") || "No calls"
+          }), ui.Stack({ gap: "sm", children: [
+            ui.Inline({ children: [ui.Code({ text: ui.field("name") }), ui.Text({ text: ui.field("line"), tone: "muted" })] }),
+            ui.Text({ text: ui.field("calls") })
+          ] })) : [ui.Empty({ text: "No functions found in this module." })])
       ]);
     case "apiList":
       return section("Resources · " + result.items.length, result.items.length
-        ? rows(result.items.map(item => [item.scope, item.public === false ? "module" : item.type, item.path].join(" · ")))
+        ? resultRows(result.items, item => ({
+          scope: item.scope, type: item.public === false ? "module" : item.type, path: item.path
+        }), ui.Inline({ gap: "md", children: [
+          ui.Code({ text: ui.field("path") }), ui.Text({ text: ui.field("type") }), ui.Text({ text: ui.field("scope"), tone: "muted" })
+        ] }))
         : [ui.Empty({ text: "No matching resources. Check the location and search text." })]);
     case "apiReferences":
       return section("Static callers · " + result.callers.length, [
-        ui.Code({ text: result.scope + " · " + result.path }),
-        ...rows(result.callers.map(file => (file.direct ? "Direct" : "Indirect") + (file.public ? " · public API" : "") + " · " + file.path)),
+        location(result.scope, result.path),
+        ...resultRows(result.callers, file => ({
+          path: file.path, relation: (file.direct ? "Direct" : "Indirect") + (file.public ? " · public API" : "")
+        }), ui.Inline({ gap: "md", children: [
+          ui.Code({ text: ui.field("path") }), ui.Text({ text: ui.field("relation"), tone: "muted" })
+        ] })),
         ...(!result.callers.length ? [ui.Empty({ text: "No static callers found in this location." })] : [])
       ]);
     case "apiCheck": {
       const { checked, unavailable, issues } = result;
-      const children: UiLayoutChild[] = [ui.Text({ text: result.scope + " · " + checked.length + " checked · " + unavailable.length + " unavailable" })];
-      if (unavailable.length) children.push(ui.Disclosure({ title: "Could not verify", open: true, children: rows(unavailable) }));
+      const children: UiLayoutChild[] = [facts({ Scope: result.scope, Checked: checked.length, Unavailable: unavailable.length })];
+      if (unavailable.length) children.push(ui.Disclosure({ title: "Could not verify", open: true, children: paths(unavailable) }));
       if (issues.length) {
         const findings = [...issues].sort((a, b) => a.severity.localeCompare(b.severity));
-        children.push(ui.List({
-          rowKey: "id", ...browsing(issues.length),
-          dataSource: findings.slice(0, 500).map((issue, id) => ({
-            id, title: issue.function + " · " + issue.message, severity: issue.severity,
-            location: issue.path + ":" + issue.line, suggestion: issue.suggestion
-          })),
-          itemTemplate: ui.Disclosure({ title: ui.field("title"), meta: ui.field("severity"), children: [
-            ui.Code({ text: ui.field("location") }), ui.Text({ text: ui.field("suggestion") })
-          ] })
-        }), ...overflow(issues.length));
+        children.push(...resultRows(findings, issue => ({
+          title: issue.function + " · " + issue.message, severity: issue.severity,
+          location: issue.path + ":" + issue.line, suggestion: issue.suggestion
+        }), ui.Disclosure({ motion: { expand: { effect: "height", durationMs: 160 } }, title: ui.field("title"), meta: ui.field("severity"), open: findings.length === 1, children: [
+          ui.Code({ text: ui.field("location") }), ui.Text({ text: ui.field("suggestion") })
+        ] })));
       } else if (checked.length) {
         children.push(ui.Text({ text: "No findings in the checked files." }));
       } else if (!unavailable.length) children.push(ui.Empty({ text: "No API modules in this location." }));
-      if (checked.length) children.push(ui.Disclosure({ title: "Checked files", children: rows(checked) }));
+      if (checked.length) children.push(ui.Disclosure({ title: "Checked files", children: paths(checked) }));
       return section("Structure findings · " + issues.length, children);
     }
     case "apiFormat":
       return section(result.status === "cancelled" ? "Formatting cancelled" : result.changed.length ? "Formatted in editor" : "No formatting changes", [
-        ui.Text({ text: result.scope + " · " + result.changed.length + " changed · " + result.skipped.length + " skipped" }),
-        ...rows(result.changed),
-        ...(result.skipped.length ? [ui.Disclosure({ title: "Skipped files", children: rows(result.skipped) })] : [])
+        facts({ Scope: result.scope, Changed: result.changed.length, Skipped: result.skipped.length }),
+        ...paths(result.changed),
+        ...(result.skipped.length ? [ui.Disclosure({ title: "Skipped files", children: paths(result.skipped) })] : [])
       ]);
     case "apiDelete":
       return section(result.status === "deleted" ? "Moved to Trash" : "Deletion cancelled", [
-        ui.Text({ text: result.scope + " · " + result.type }), ...rows(result.targets.length ? result.targets : [result.path])
+        facts({ Scope: result.scope, Type: result.type }), ...paths(result.targets.length ? result.targets : [result.path])
       ]);
   }
 }

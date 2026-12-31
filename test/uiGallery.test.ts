@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { categories, compositions, galleryExample, isGalleryName, parseGalleryCode } from "../src/features/resources/presentation/uiGallery.js";
 import { UI_COMPONENTS } from "../src/shared/ui/api/uiComponents.js";
 
+const simpleProgress = 'import { ui } from "dext";\n\nawait ui.render(ui.Progress({ label: "Build progress", value: 64, max: 100 }));';
+
 describe("UI Kit workflow examples", () => {
   const names = Object.values(categories).flat().filter(isGalleryName);
 
@@ -25,8 +27,27 @@ describe("UI Kit workflow examples", () => {
     const source = galleryExample(name);
     const { code, mode, definition } = parseGalleryCode(source);
     expect(code).toBe(source);
-    expect(mode).toBe(name === "Dialog entry" ? "show" : "open");
+    expect(mode).toBe(name === "Dialog entry" ? "show" : name === "Progress advance" ? "render" : "open");
     expect(definition.layout).toHaveLength(1);
+  });
+
+  it("renders all four alert tones with their own feedback in one example", () => {
+    const { mode, definition } = parseGalleryCode(galleryExample("Alert"));
+    expect(mode).toBe("render");
+    expect(definition.layout?.[0]).toMatchObject({ type: "Stack", children: [
+      { type: "Alert", tone: "info" }, { type: "Alert", tone: "success", motion: "check" },
+      { type: "Alert", tone: "warning" }, { type: "Alert", tone: "error", motion: "shake" }
+    ] });
+  });
+
+  it("uses edited progress values for both playback and the copied script", () => {
+    const code = galleryExample("Progress advance").replace("800", "1250").replace("64", "78");
+    const result = parseGalleryCode(code);
+
+    expect(result.transition?.initial.layout?.[0]).toMatchObject({ value: 0 });
+    expect(result.definition.layout?.[0]).toMatchObject({ value: 78, motion: { update: { durationMs: 1250 } } });
+    expect(result.snippet).toContain('await view.updateComponent("build", { value: 78 });');
+    expect(galleryExample("Progress")).toBe(galleryExample("Progress advance"));
   });
 
   it.each(categories.Compositions)("previews %s as a composition without registering a builder", name => {
@@ -100,7 +121,7 @@ describe("UI Kit workflow examples", () => {
 
   it("allows optional properties to be removed and treats quoted code as literal data", () => {
     const text = '");\nthrow new Error("oops"); // <img>';
-    const edited = galleryExample("Progress").replace("value: 64, ", "").replace('"Build progress"', JSON.stringify(text));
+    const edited = simpleProgress.replace("value: 64, ", "").replace('"Build progress"', JSON.stringify(text));
 
     const { definition } = parseGalleryCode(edited);
 
@@ -110,16 +131,23 @@ describe("UI Kit workflow examples", () => {
 
   it.each([
     [null, "Expected a script"],
+    [galleryExample("Progress advance").replace("64", "alert(1)"), "Only ui component calls"],
+    [galleryExample("Progress advance").replace("64", "101"), "Progress exceeds max"],
+    [galleryExample("Progress advance").replace("view.updateComponent", "other.updateComponent"), "wrapper"],
+    [galleryExample("Progress advance").replace("64", "64, value: 10"), "Invalid or duplicate"],
+    [galleryExample("Progress advance") + "\nalert(1)", "Expected one awaited"],
+    [galleryExample("Custom frames").replace('"offset": 0', '"offset": alert(1)'), "Only ui component calls"],
+    [galleryExample("Custom frames").replace('"offset": 0', '"offset": 2'), "offset"],
     ["x".repeat(40001), "40,000 characters"],
     ["import { ui } from 'other';", "Keep import"],
-    [galleryExample("Progress") + "\nalert(1)", "Expected one awaited"],
+    [simpleProgress + "\nalert(1)", "Expected one awaited"],
     [galleryExample("Button").replace("event.type", "alert()"), "onEvent handler"],
-    [galleryExample("Progress").replace("64", "window.alert(1)"), "Only ui component calls"],
-    [galleryExample("Progress").replace("64", "a + b"), "Use literal values"],
-    [galleryExample("Progress").replace("64", "-1"), "value"],
-    [galleryExample("Progress").replace("64", "[]").replace("value:", "__proto__:"), "Invalid or duplicate"],
-    [galleryExample("Progress").replace("value: 64", "value: 64, value: 70"), "Invalid or duplicate"],
-    [galleryExample("Progress").replace("64", "[".repeat(25) + "]".repeat(25)), "nested too deeply"],
+    [simpleProgress.replace("64", "window.alert(1)"), "Only ui component calls"],
+    [simpleProgress.replace("64", "a + b"), "Use literal values"],
+    [simpleProgress.replace("64", "-1"), "value"],
+    [simpleProgress.replace("64", "[]").replace("value:", "__proto__:"), "Invalid or duplicate"],
+    [simpleProgress.replace("value: 64", "value: 64, value: 70"), "Invalid or duplicate"],
+    [simpleProgress.replace("64", "[".repeat(25) + "]".repeat(25)), "nested too deeply"],
     [galleryExample("PasswordInput").replace('name: "token"', 'name: "token", defaultValue: "secret"'), "defaultValue"]
   ] as const)("rejects invalid or executable code %#", (code, reason) => {
     expect(() => parseGalleryCode(code)).toThrow(reason);

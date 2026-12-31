@@ -1,10 +1,13 @@
-import { cssDurationMs, duration, loadMotion, playMotion, stopMotion, watchMotion } from "./motionEngine.js";
+import { entryDelays, presetFrames } from "./motionPresets.js";
+import { animeEase, configOf, motionEase, cssDurationMs, duration, loadMotion, playMotion, stopMotion, watchMotion } from "./motionEngine.js";
 import { registerStyleMotion } from "./styleMotion.js";
 export { rollValue, measureRows } from "./dataMotion.js";
 export { prepareMotion } from "./motionEngine.js";
 
 export function registerMotion(): void {
+  if (customElements.get("dext-ui-motion")) return;
   registerStyleMotion();
+  registerRipple();
   customElements.define("dext-ui-motion", class extends HTMLElement {
     private frame = 0;
     private stop?: () => void;
@@ -24,8 +27,12 @@ export function registerMotion(): void {
       this.played = true;
       const ms = duration(this, "dext-group");
       if (!ms || !this.checkVisibility() || this.matches(":focus-within") || this.children.length > 80) return;
-      const targets = [...this.children].filter((item): item is HTMLElement => item instanceof HTMLElement &&
-        item.checkVisibility() && !item.matches("[popover], [data-motion=none], [data-card][data-enter]"));
+      const config = configOf(this);
+      const ids = JSON.parse(this.dataset.motionIds ?? "[]") as (string | null)[];
+      const children = [...this.children];
+      const targets = children.filter((item, index): item is HTMLElement => item instanceof HTMLElement &&
+        item.checkVisibility() && !item.matches("[popover], [data-motion=none], [data-enter]:not(dext-ui-motion)") &&
+        (!config.timeline || config.timeline.some(segment => segment.id === ids[index])));
       if (!targets.length) return;
       // Never leave content hidden if the optional bundle fails or is slow.
       for (const target of targets) target.dataset.entering = "";
@@ -43,30 +50,39 @@ export function registerMotion(): void {
           return;
         }
       }
-      const { createTimeline, stagger } = window.dextMotion;
-      const { order, from, enter } = this.dataset;
-      // Keep long sequences brief. The first item appears without a delay.
-      const step = order === "parallel" ? 0 : order === "sequence" ? ms : 45;
-      const spacing = Math.min(step, 360 / Math.max(1, targets.length - 1));
-      const origin = from === "last" || from === "center" ? from : "first";
-      const timeline = createTimeline({ autoplay: false, onComplete: () => queueMicrotask(stop) });
+      const { order = "stagger", from = "first" } = this.dataset;
+      const delays = entryDelays(targets.map((el, i) => order === "grid" ? el.getBoundingClientRect() : { left: i, top: 0 }),
+        order, from, config.enter?.durationMs ?? ms, config.staggerMs);
+      const animations: Animation[] = [];
+      const timeline = window.dextMotion.createTimeline({ autoplay: false, onComplete: () => queueMicrotask(stop) });
       const stop = () => {
         if (this.stop !== stop) return;
         delete this.stop;
         unwatch();
         this.removeEventListener("focusin", stop);
-        timeline.revert();
+        timeline.cancel();
+        for (const item of animations) item.cancel();
         for (const target of targets) delete target.dataset.entering;
       };
       this.stop = stop;
       const unwatch = watchMotion(this, "dext-group", stop);
       this.addEventListener("focusin", stop);
-      timeline.add(targets, {
-        opacity: [0, 1],
-        ...(enter === "fadeUp" && { y: [8, 0] }),
-        ...(enter === "scaleIn" && { scale: [0.96, 1] }),
-        duration: ms, ease: "out(3)"
-      }, stagger(spacing, { from: origin }));
+      targets.forEach((target, i) => {
+        const segment = config.timeline?.find(item => item.id === ids[children.indexOf(target)]);
+        const spec = segment?.enter ?? config.enter;
+        if (!spec || spec.durationMs === 0) { delete target.dataset.entering; return; }
+        if (spec.frames && spec.frames[0]?.opacity === undefined) delete target.dataset.entering;
+        const time = spec.durationMs ?? (segment ? 240 : ms);
+        const start = (segment?.atMs ?? delays[i]!) + (spec.delayMs ?? 0);
+        const animation = new Animation(new KeyframeEffect(target, presetFrames(spec), {
+          duration: time, iterations: (spec.repeat ?? 0) + 1, fill: "both", easing: motionEase(spec)
+        }), document.timeline);
+        animation.id = "dext-group";
+        animations.push(animation);
+        animation.currentTime = 0;
+        timeline.add(animation, { currentTime: [0, time * ((spec.repeat ?? 0) + 1)], duration: time * ((spec.repeat ?? 0) + 1), ease: "linear" }, start);
+      });
+      if (!animations.length) { stop(); return; }
       timeline.play();
     }
   });
@@ -85,12 +101,14 @@ export function dragDrawer(panel: HTMLElement, grip: HTMLElement): (() => void) 
   };
   const unwatch = watchMotion(panel, "dext-drag", stop);
   void loadMotion().then(() => {
-    if (!active || !window.dextMotion || !panel.matches(":popover-open")) return;
+    if (!active || !window.dextMotion || !panel.matches(":popover-open")) { stop(); return; }
+    const spec = configOf(panel.parentElement).drag;
+    const left = spec?.effect === "slideLeft";
     draggable = window.dextMotion.createDraggable(panel, {
-      trigger: grip, y: false, x: { snap: [0] }, container: () => [0, panel.offsetWidth, 0, 0],
-      containerFriction: 1, velocityMultiplier: 0, releaseEase: "out(3)",
+      trigger: grip, y: false, x: { snap: [0] }, container: () => left ? [0, 0, 0, -panel.offsetWidth] : [0, panel.offsetWidth, 0, 0],
+      containerFriction: 1, velocityMultiplier: 0, releaseEase: animeEase(spec),
       onRelease: drag => {
-        if (drag.x > panel.offsetWidth / 3 && panel.matches(":popover-open")) panel.hidePopover();
+        if ((left ? -drag.x : drag.x) > panel.offsetWidth * (spec?.threshold ?? 1 / 3) && panel.matches(":popover-open")) panel.hidePopover();
       }
     });
   });
@@ -103,6 +121,7 @@ const restoring = new WeakSet<HTMLElement>();
 
 /** Pair cards only inside the outgoing and incoming panels, never across requests. */
 export function switchPanel(root: HTMLElement, before: HTMLElement | undefined, after: HTMLElement, select: () => void) {
+  const config = configOf(root);
   const ms = duration(root, "dext-tab");
   if (!ms || !before || before === after || root.dataset.motion === "none") {
     select();
@@ -121,8 +140,8 @@ export function switchPanel(root: HTMLElement, before: HTMLElement | undefined, 
       card.dataset.layoutId = targets[0]!.dataset.layoutId = "card-" + card.dataset.shared;
       pairs.push(card, targets[0]!);
     }
-    if (pairs.length) {
-      const layout = window.dextMotion.createLayout(root, { children: pairs, duration: ms, ease: "out(3)" });
+    if (pairs.length && config.layout?.durationMs !== 0) {
+      const layout = window.dextMotion.createLayout(root, { children: pairs, delay: config.layout?.delayMs ?? 0, loop: config.layout?.repeat ?? 0, duration: config.layout?.durationMs ?? ms, ease: animeEase(config.layout) });
       const stop = () => {
         if (!active) return;
         active = false;
@@ -139,33 +158,65 @@ export function switchPanel(root: HTMLElement, before: HTMLElement | undefined, 
   }
   select();
   // Enter from the tab strip so the moving panel never extends the scrollable bottom.
+  if (config.update) return playMotion(after, "dext-tab", presetFrames(config.update), ms, { spec: config.update });
   return playMotion(after, "dext-tab", [{ opacity: 0, translate: "0 -4px" }, { opacity: 1, translate: "none" }], ms);
 }
 
 export function fadePage(page: HTMLElement): (() => void) | undefined {
+  const spec = configOf(page.parentElement).update;
+  if (spec) return playMotion(page, "dext-page", presetFrames(spec), duration(page, "dext-page"), { spec });
   return playMotion(page, "dext-page", [{ opacity: .55 }, { opacity: 1 }], duration(page, "dext-page"));
 }
 
 /** A pseudo-element keeps the button's label, icon and focus ring intact. */
-export function ripple(event: MouseEvent): void {
-  const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-motion="ripple"]:enabled');
-  if (!button || !duration(button)) return;
+function registerRipple(): void {
+  let origin: { target: WeakRef<HTMLButtonElement>; x: number; y: number } | undefined;
+  const clear = () => { origin = undefined; };
+  document.addEventListener("pointerdown", event => {
+    clear();
+    const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-feedback][data-motion="ripple"]:enabled');
+    if (!event.isPrimary || event.button !== 0 || !button) return;
+    const rect = button.getBoundingClientRect();
+    origin = { target: new WeakRef(button), x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }, true);
+  document.addEventListener("pointercancel", clear, true);
+  document.addEventListener("dragstart", clear, true);
+  document.addEventListener("click", event => {
+    const down = origin;
+    clear();
+    ripple(event, down);
+  }, true);
+}
+
+function ripple(event: MouseEvent, origin?: { target: WeakRef<HTMLButtonElement>; x: number; y: number }): void {
+  if (event.button !== 0 || !(event.target instanceof Element)) return;
+  const button = event.target.closest<HTMLButtonElement>('button[data-feedback][data-motion="ripple"]:enabled');
+  if (!button) return;
+  const ms = duration(button, "dext-ripple");
+  if (!ms) { stopMotion(button, "dext-ripple"); return; }
+  const style = getComputedStyle(button);
   const rect = button.getBoundingClientRect();
-  const x = event.detail ? event.clientX - rect.left : rect.width / 2;
-  const y = event.detail ? event.clientY - rect.top : rect.height / 2;
+  const point = origin?.target.deref() === button && event.detail ? origin : undefined;
+  const x = point?.x ?? (event.detail ? event.clientX - rect.left : rect.width / 2);
+  const y = point?.y ?? (event.detail ? event.clientY - rect.top : rect.height / 2);
   const radius = Math.hypot(Math.max(x, rect.width - x), Math.max(y, rect.height - y));
-  playMotion(button, "dext-ripple", [{ clipPath: `circle(0 at ${x}px ${y}px)`, opacity: .3 },
-    { clipPath: `circle(${radius}px at ${x}px ${y}px)`, opacity: 0 }], duration(button) * 1.5, { pseudo: "::after" });
+  playMotion(button, "dext-ripple", [{ clipPath: `circle(0 at ${x}px ${y}px)`, opacity: Number(style.getPropertyValue("--dext-ripple-opacity")) },
+    { clipPath: `circle(${radius}px at ${x}px ${y}px)`, opacity: 0 }], ms, { spec: configOf(button).press ?? { effect: "ripple" }, ease: style.getPropertyValue("--dext-motion-ease-out").trim(), pseudo: "::after" });
 }
 
 export function highlightUpdate(card: HTMLElement): void {
   if (!card.checkVisibility()) return;
   stopMotion(card, "dext-card-highlight");
   const style = getComputedStyle(card);
-  const duration = cssDurationMs(style.getPropertyValue("--card-highlight"));
-  if (!duration) return;
+  const spec = configOf(card).update;
+  const ms = duration(card) && (cssDurationMs(style.getPropertyValue("--card-highlight")) || duration(card));
+  if (!ms) return;
+  if (spec?.effect === "crossfade") {
+    playMotion(card, "dext-card-highlight", presetFrames(spec), ms, { spec });
+    return;
+  }
   playMotion(card, "dext-card-highlight", [{ backgroundColor: style.getPropertyValue("--dext-ui-selection") },
-    { backgroundColor: style.backgroundColor }], duration);
+    { backgroundColor: style.backgroundColor }], ms, { spec });
 }
 
 export function advanceProgress(track: HTMLElement, from: number, to: number, animate: boolean): void {
@@ -173,5 +224,5 @@ export function advanceProgress(track: HTMLElement, from: number, to: number, an
   if (!animate) { stopMotion(track, id); return; }
   const start = track.getAnimations({ subtree: true }).some(effect => effect.id === id)
     ? getComputedStyle(track, "::after").transform : `scaleX(${from})`;
-  playMotion(track, id, [{ transform: start }, { transform: `scaleX(${to})` }], duration(track), { pseudo: "::after" });
+  playMotion(track, id, [{ transform: start }, { transform: `scaleX(${to})` }], duration(track), { spec: configOf(track.parentElement).update, pseudo: "::after" });
 }
