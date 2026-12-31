@@ -44,6 +44,8 @@ vi.mock("vscode", () => {
   };
   return {
     env: { language: "en" },
+    window: { activeColorTheme: { kind: 2 } },
+    extensions: { all: [] },
     FileSystemError, FileType: { File: 1, Directory: 2 },
     RelativePattern: class RelativePattern {},
     Uri: { file: uri, joinPath: (root: { fsPath: string }, ...parts: string[]) => uri(join(root.fsPath, ...parts)) },
