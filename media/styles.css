@@ -2565,7 +2565,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 .composer-popover {
   position: absolute;
   z-index: 20;
-  bottom: 34px;
+  bottom: calc(100% + var(--dext-space-xs));
   left: 0;
   width: max-content;
   min-width: 168px;
@@ -2618,7 +2618,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 
 .composer-menu:last-child .composer-model-submenu {
   right: auto;
-  bottom: 34px;
   left: calc(100% + 4px);
 }
 
@@ -2630,7 +2629,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 .composer-menu:last-child .composer-model-submenu[data-submenu-side="above"] {
   right: auto;
   left: 0;
-  bottom: calc(34px + var(--composer-model-menu-height) + 4px);
+  bottom: calc(100% + var(--dext-space-xs) + var(--composer-model-menu-height) + 4px);
 }
 
 .composer-menu-option {

@@ -882,7 +882,11 @@ describe("sidebar panel layout", () => {
     expect(main).toContain('modelSubmenu: element<HTMLElement>("model-submenu")');
     expect(main).toMatch(/renderModelMenu[\s\S]*elements\.modelSubmenu\.hidden = true/);
     expect(main).toMatch(/renderModelChoices\(elements\.modelSubmenu/);
-    expect(css).toMatch(/\.composer-menu:last-child \.composer-model-submenu \{[\s\S]*?right: auto;[\s\S]*?bottom: 34px;[\s\S]*?left: calc\(100% \+ 4px\);/);
+    expect(css).toMatch(/\.composer-popover \{[^}]*bottom: calc\(100% \+ var\(--dext-space-xs\)\);/);
+    const submenuRule = css.match(/\.composer-menu:last-child \.composer-model-submenu \{([^}]*)\}/)?.[1];
+    expect(submenuRule).toContain("right: auto;");
+    expect(submenuRule).toContain("left: calc(100% + 4px);");
+    expect(submenuRule).not.toContain("bottom:");
     expect(css).toMatch(/\.composer-menu:last-child \.composer-model-submenu\[data-submenu-side="left"\] \{[\s\S]*?right: calc\(var\(--composer-model-menu-width\) \+ 4px\);[\s\S]*?left: auto;/);
     expect(main).toMatch(/function positionModelSubmenu\(\): void \{[\s\S]*?fitsRight[\s\S]*?fitsLeft[\s\S]*?modelSubmenu\.dataset\.submenuSide/);
     // The centered .app-shell column clips its content, so fitting a submenu
