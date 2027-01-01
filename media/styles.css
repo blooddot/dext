@@ -2246,12 +2246,12 @@ body.image-page {
 }
 
 .action-row {
-  min-height: 34px;
+  min-height: 28px;
   flex: 0 0 auto;
   flex-wrap: nowrap;
   gap: 10px;
   justify-content: space-between;
-  margin-top: 6px;
+  margin-top: var(--dext-space-xs);
 }
 
 .composer-controls,
@@ -2328,7 +2328,7 @@ body.image-page {
   min-width: 0;
   width: auto;
   max-width: 154px;
-  height: 30px;
+  height: var(--dext-ui-compact);
   padding: 0 9px;
   display: inline-flex;
   gap: 5px;
@@ -2397,6 +2397,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #model-control[aria-
 
 .composer-control-value {
   min-width: 0;
+  font-size: var(--dext-font-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2515,7 +2516,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) #permission-control.
 .input-section[data-mode="plan"] #mode-control,
 .input-section[data-mode="code"] #mode-control,
 .input-section[data-mode="resource"] #mode-control {
-  height: 32px;
   border-color: color-mix(in srgb, var(--composer-accent) 68%, var(--vscode-widget-border));
   color: var(--composer-accent);
   background: color-mix(in srgb, var(--composer-accent) 14%, var(--vscode-editor-background));
@@ -3019,12 +3019,6 @@ details:not([open]) > :not(summary) {
     height: 34px;
   }
 
-  .action-row {
-    min-height: 28px;
-    margin-top: 4px;
-  }
-
-  .composer-control,
   button.primary {
     height: 26px;
   }
